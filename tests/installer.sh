@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Installer test without touching the host: runs host/install.sh against a
+# sandbox HOME and a PATH with stubbed package managers, sudo, Lima, QEMU and
+# herdr-app. Covers every supported package manager and the failure paths the
+# installer must catch before acting (missing tools, outdated pacman database,
+# unreachable mirror, no sudo, no package manager). Nothing is installed: the
+# stubs only record what would run.
+#
+#   tests/installer.sh            all cases
+#   tests/installer.sh -v         also print each case's output
+#
+# Linux only (the PATH sandbox links /usr/bin). Needs a usable /dev/kvm, because
+# the installer checks it for real.
+# shellcheck disable=SC2016 # for the whole file: stub bodies expand when the stub runs
+set -uo pipefail
+
+REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+VERBOSE=0
+[ "${1:-}" = -v ] && VERBOSE=1
+PASS=0 FAIL=0
+
+[ "$(uname -s)" = Linux ] || { echo "installer test: Linux only, skipped"; exit 0; }
+[ -r /dev/kvm ] && [ -w /dev/kvm ] || { echo "installer test: /dev/kvm not usable, skipped"; exit 0; }
+
+WORK=$(mktemp -d)
+SERVER_PID=""
+# Stops the test's HTTP server and removes the sandbox.
+cleanup() {
+  if [ -n "$SERVER_PID" ]; then kill "$SERVER_PID" 2>/dev/null; fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+# A local HTTP server that answers 404 for everything: stands in for a mirror
+# that no longer has the package versions of an outdated database.
+mkdir -p "$WORK/www"
+python3 -I -u -m http.server --bind 127.0.0.1 --directory "$WORK/www" 0 >"$WORK/www.log" 2>&1 &
+SERVER_PID=$!
+PORT=""
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  PORT=$(sed -n 's/.*port \([0-9][0-9]*\).*/\1/p' "$WORK/www.log" | head -n1)
+  [ -n "$PORT" ] && break
+  sleep 0.3
+done
+[ -n "$PORT" ] || { echo "installer test: could not start the local HTTP server"; exit 1; }
+
+# run_case <name> <tools to hide, comma-separated> <stubbed package managers> [options]
+# options: root (id -u reports 0), stale (pacman -Sp names a URL that 404s),
+#          offline (pacman -Sp names an unreachable URL)
+run_case() {
+  local name=$1 hide=",$2," pms=",$3," opts=" ${4:-} " d f b
+  d="$WORK/$name"
+  mkdir -p "$d/bin" "$d/home"
+  for f in /usr/bin/*; do
+    b=${f##*/}
+    case $hide in *",$b,"*) continue ;; esac
+    case $b in sudo|apt-get|dnf|zypper|pacman|limactl|herdr-app|python|qemu-*) continue ;; esac
+    ln -s "$f" "$d/bin/$b"
+  done
+  # rm first: never write through a link to a real binary
+  stub() { rm -f "$d/bin/$1"; printf '#!/bin/sh\n%s\n' "$2" >"$d/bin/$1"; chmod +x "$d/bin/$1"; }
+  # "Installs" the tools a package provides into the sandbox, so later checks see them.
+  stub fake-install "for p in \"\$@\"; do case \$p in
+      openssh*) ln -sf /usr/bin/ssh '$d/bin/ssh' ;;
+      python*) ln -sf /usr/bin/python3 '$d/bin/python3' ;;
+      gawk) ln -sf /usr/bin/gawk '$d/bin/awk' ;;
+    esac; done"
+  stub limactl 'echo "limactl version 2.3.0"'
+  stub herdr-app 'echo "herdr-app 0.0-test"'
+  stub "qemu-system-$(uname -m)" 'echo "QEMU emulator version 11"'
+  stub qemu-img 'echo "qemu-img version 11"'
+  case $hide in *,sudo,*) ;; *) stub sudo "echo \"sudo \$*\" >> '$d/calls'; '$d/bin/fake-install' \"\$@\"" ;; esac
+  local url=""
+  case $opts in
+    *" stale "*) url="http://127.0.0.1:$PORT/pkg-1.0-1-x86_64.pkg.tar.zst" ;;
+    *" offline "*) url="http://127.0.0.1:9/pkg-1.0-1-x86_64.pkg.tar.zst" ;;
+  esac
+  local m
+  for m in apt-get dnf zypper pacman; do
+    case $pms in *",$m,"*) ;; *) continue ;; esac
+    if [ "$m" = pacman ]; then
+      stub pacman "if [ \"\$1\" = -Sp ]; then ${url:+echo $url;} exit 0; fi; echo \"direct pacman \$*\" >> '$d/calls'"
+    else
+      stub "$m" "echo \"direct $m \$*\" >> '$d/calls'; '$d/bin/fake-install' \"\$@\""
+    fi
+  done
+  case $opts in *" root "*) stub id '[ "$1" = -u ] && echo 0 || exec /usr/bin/id "$@"' ;; esac
+  HOME="$d/home" PATH="$d/bin" OMARIG_YES=1 /usr/bin/bash "$REPO_ROOT/host/install.sh" >"$d/out" 2>&1
+  echo "exit=$?" >>"$d/out"
+  touch "$d/calls"
+  CASE_DIR=$d
+  [ "$VERBOSE" = 1 ] && { echo "--- $name"; cat "$d/out" "$d/calls"; }
+}
+
+# expect <description> <file: out|calls> <grep -E pattern>
+expect() {
+  if grep -qE -- "$3" "$CASE_DIR/$2"; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"
+  else FAIL=$((FAIL + 1)); printf '  FAIL  %s (no match for /%s/ in %s)\n' "$1" "$3" "$2"; fi
+}
+# expect_not <description> <file> <pattern>
+expect_not() {
+  if grep -qE -- "$3" "$CASE_DIR/$2"; then FAIL=$((FAIL + 1)); printf '  FAIL  %s (unexpected /%s/ in %s)\n' "$1" "$3" "$2"
+  else PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; fi
+}
+
+echo "Package managers"
+run_case arch ssh,python3 pacman
+expect "pacman: ssh via openssh" calls '^sudo pacman -S --needed --noconfirm openssh$'
+expect "pacman: python3 via python" calls '^sudo pacman -S --needed --noconfirm python$'
+run_case debian ssh,python3 apt-get
+expect "apt: refreshes the index first" calls '^sudo apt-get update -q$'
+expect "apt: ssh via openssh-client" calls '^sudo apt-get install -y openssh-client$'
+expect "apt: python3" calls '^sudo apt-get install -y python3$'
+run_case fedora ssh,python3,pacman dnf
+expect "dnf: ssh via openssh-clients" calls '^sudo dnf install -y openssh-clients$'
+expect "dnf: python3" calls '^sudo dnf install -y python3$'
+run_case suse ssh,python3,pacman zypper
+expect "zypper: ssh via openssh-clients" calls '^sudo zypper --non-interactive install openssh-clients$'
+expect "zypper: python3" calls '^sudo zypper --non-interactive install python3$'
+
+echo "Nothing missing"
+run_case complete - pacman
+expect "finishes" out '^exit=0$'
+expect_not "installs nothing" calls '.'
+expect "python3 found" out '==> Python 3'
+
+echo "Failure paths"
+run_case stale ssh pacman stale
+expect "outdated pacman database: clear instruction" out 'package database .* is older than the mirror'
+expect "outdated pacman database: names the fix" out "omarchy-update|sudo pacman -Syu"
+expect_not "outdated pacman database: pacman is not run" calls 'pacman -S '
+expect "outdated pacman database: stops" out '^exit=1$'
+run_case offline ssh pacman offline
+expect "unreachable mirror: clear instruction" out 'mirror is not reachable'
+expect_not "unreachable mirror: pacman is not run" calls 'pacman -S '
+run_case nopm ssh,pacman -
+expect "no package manager: lists packages per distribution" out 'Debian/Ubuntu: openssh-client \| Arch: openssh'
+expect "no package manager: stops" out '^exit=1$'
+run_case root ssh,sudo apt-get root
+expect "root without sudo: runs the package manager directly" calls '^direct apt-get install -y openssh-client$'
+run_case nosudo ssh,sudo apt-get
+expect "user without sudo: prints the root command" out 'sudo missing. Run as root: apt-get install -y openssh-client'
+expect "user without sudo: stops" out '^exit=1$'
+run_case nopython python3 pacman stale
+expect "python3 missing, install impossible: warns, doesn't stop" out "python3 still missing"
+expect "python3 missing, install impossible: finishes" out '^exit=0$'
+
+echo
+echo "installer: $PASS ok, $FAIL failed"
+[ "$FAIL" = 0 ]

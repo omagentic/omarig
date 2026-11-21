@@ -1,0 +1,1102 @@
+#!/usr/bin/env bash
+# omarig – run OpenRig isolated in a Lima VM. Help: omarig --help
+# Checks switched off for the whole file:
+#   SC2016 ($ in single quotes): those commands are expanded inside the VM, not here.
+#   SC2088 (~ in quotes): ~ in messages is meant literally.
+# shellcheck disable=SC2016,SC2088
+set -euo pipefail
+
+self=$0
+while [ -L "$self" ]; do
+  t=$(readlink "$self")
+  case $t in /*) self=$t ;; *) self="$(dirname "$self")/$t" ;; esac
+done
+REPO_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
+# shellcheck source=../lib/common.sh
+. "$REPO_ROOT/lib/common.sh"
+
+RIGS_DEV_REPO=".local/state/omarig/rigs-dev.git"   # bare repo in the VM, relative to the VM home
+# Request file of the web UI's open buttons in the VM (bridge_run)
+BRIDGE_QUEUE='~/.local/state/omarig/open-requests'
+FAILS=0
+
+# Dispatches the command line to the cmd_* functions.
+main() {
+  local cmd=${1:-}
+  [ $# -gt 0 ] && shift
+  case $cmd in
+    ""|-h|--help|help) usage; exit 0 ;;
+    setup) cmd_setup "$@"; exit 0 ;;
+    self-update) cmd_self_update "$@" ;;
+    update|destroy) die "'omarig $cmd' is now 'omarig self-$cmd'" ;;
+  esac
+  load_config
+  command -v limactl >/dev/null 2>&1 || export PATH="$HOME/.local/bin:$PATH"
+  command -v limactl >/dev/null 2>&1 || die "limactl missing. Run first: omarig setup"
+  case $cmd in
+    up) cmd_up ;;
+    down) cmd_down ;;
+    status) cmd_status ;;
+    shell) cmd_shell "$@" ;;
+    rig) cmd_rig "$@" ;;
+    attach) cmd_attach "$@" ;;
+    dashboard) [ $# -eq 0 ] || die "Usage: omarig dashboard"; cmd_attach operator-human@kernel ;;
+    logs) cmd_logs "$@" ;;
+    editor) cmd_editor "$@" ;;
+    login) cmd_login "$@" ;;
+    git-token) cmd_git_token "$@" ;;
+    forge-login) cmd_forge_login "$@" ;;
+    rigs) cmd_rigs "$@" ;;
+    ui) cmd_ui ;;
+    open) cmd_open "$@" ;;
+    bridge) cmd_bridge "$@" ;;
+    doctor) cmd_doctor ;;
+    self-destroy) cmd_self_destroy ;;
+    ssh-config) echo "$SSH_CONF" ;;
+    *) usage >&2; die "unknown command: $cmd" ;;
+  esac
+}
+
+# Prints the help text.
+usage() {
+  cat <<EOF
+omarig – OpenRig isolated in a Lima VM ($REPO_ROOT)
+
+Usage: omarig <command> [options]
+
+Setup
+  setup [--yes]      Install host tools, create or update the VM, provision it.
+                     Safe to run any number of times.
+
+VM
+  up                 Start the VM (the OpenRig daemon starts automatically)
+  down               Stop the VM (daemon and seats are stopped)
+  status             State of VM, daemon and rigs
+  shell [command…]   Shell in the VM as the agent user, or run a command line
+  shell --admin [command…]
+                     Admin shell with sudo (Lima's default user), for maintenance
+  editor [vscode|zed] [dir]
+                     Open a VM directory in VS Code or Zed over SSH (default ~/work;
+                     a relative dir is taken below ~/work)
+
+OpenRig (inside the VM)
+  rig <args…>        Run OpenRig's rig CLI in the VM, e.g. omarig rig ps --nodes,
+                     omarig rig send <seat@rig> "…", omarig rig capture <seat@rig>
+  attach <seat@rig> [--read-only]
+                     Attach this terminal to a seat (leave with Ctrl-b, then d)
+  dashboard          Attach to OpenRig's dashboard (seat operator-human@kernel)
+  logs [-n N] [-f] [--journal]
+                     Daemon log (~/.openrig/daemon.log), or its systemd journal
+  ui                 Open the OpenRig web UI in the browser (http://127.0.0.1:UI_HOST_PORT)
+
+Signing in to Claude Code (inside the VM)
+  login              Interactive: claude auth login inside the VM
+  login --token      Transfer a token from 'claude setup-token' into the VM
+  login --status     Show the sign-in state
+
+The agents' own git account (see docs/agent-identity.md)
+  forge-login github|gitlab [host]
+                     Sign in gh/glab inside the VM with a token of the agents' git account
+                     (host defaults to github.com / gitlab.com)
+  forge-login --status
+                     Show which account gh/glab use per host
+  git-token <host>   Store HTTPS git access (user + token) in the VM, for other hosts
+
+Team rigs
+  rigs pull          Clone/update the team rigs repo in the VM from its remote
+  rigs push [path]   Transfer a local clone of the team rigs repo (default:
+                     RIGS_LOCAL_PATH) via git over SSH to ~/rigs in the VM. No mount.
+  rigs up [--example]
+                     Clone project repos and start the rigs from rigs.yaml. Without a
+                     team rigs repo, offers omarig's example team (--example: directly)
+
+Seats in herdr-app
+  open <rig> [--read-only] [--panes]
+                     Open all seats of a rig in the herdr space "omarig:<rig>",
+                     one tab per seat ("<seat>@<rig>", each name cut to 8
+                     characters; a non-default VM_NAME is appended in brackets).
+                     Reuses the space and live tabs on every call. --panes: all
+                     seats side by side in one tab. Without herdr-app, prints the
+                     attach commands instead.
+  open <seat@rig> [--read-only]
+                     Open (or show) one seat in its rig's space
+  bridge [start|stop|status]
+                     Make the web UI's open buttons (per seat, and "Open in terminal"
+                     with herdr or cmux) open seats here as with omarig open.
+                     Started by setup, up and login when the OPEN_IN app is installed.
+
+Checks
+  doctor             Check everything (host, isolation, daemon, sign-in, rigs)
+  ssh-config         Print the path of the SSH config for lima-<vm>
+
+omarig itself
+  self-update [--yes]
+                     Update omarig (git pull --ff-only in its repo), then run setup:
+                     host tools, VM provisioning and the Claude Code skill.
+  self-destroy       Delete the VM (after confirmation). Unpushed work is lost.
+
+See README.md (cheatsheet) and SETUP.md.
+EOF
+}
+
+# Installs the host tools, creates or updates the VM and provisions it.
+cmd_setup() {
+  local inst_args=""
+  for a in "$@"; do
+    case $a in --yes) OMARIG_YES=1; inst_args="--yes" ;; *) die "unknown option: $a" ;; esac
+  done
+  export OMARIG_YES=${OMARIG_YES:-0}
+  if [ ! -f "$REPO_ROOT/config.env" ]; then
+    cp "$REPO_ROOT/config.example.env" "$REPO_ROOT/config.env"
+    info "Created $REPO_ROOT/config.env from the example. Its defaults work for a first run;"
+    info "set RIGS_REPO_URL and the git identity of the agents' git account there later."
+  fi
+  # Everything that can stop setup is checked before host/install.sh installs anything.
+  load_config
+  check_vm_size
+  claim_vm_name
+  check_ui_port
+  warn_pin_overrides
+  check_image
+  # shellcheck disable=SC2086 # unquoted on purpose: $inst_args is empty or --yes
+  "$REPO_ROOT/host/install.sh" $inst_args
+  export PATH="$HOME/.local/bin:$PATH"
+  render_lima_yaml
+  write_ssh_conf
+  link_vm_command
+  local st
+  st=$(vm_status)
+  if [ -z "$st" ]; then
+    info "Creating VM $VM_NAME ($(vm_type), $VM_CPUS CPUs, $VM_MEMORY RAM, $VM_DISK disk)"
+    limactl create --tty=false --name "$VM_NAME" "$RENDERED_YAML"
+    applied_state > "$STATE_DIR/$VM_NAME.applied"
+  else
+    info "VM $VM_NAME exists (status: $st)"
+    apply_vm_config
+  fi
+  [ "$(vm_status)" = Running ] || limactl start --tty=false "$VM_NAME"
+  provision
+  bridge_start
+  cat <<EOF
+
+Done. Try it first, no git account needed:
+  omarig login                  sign in to Claude Code inside the VM
+  omarig rigs up --example      start the example team
+  omarig open example-team      its seats as tabs in herdr-app
+
+For your own team (guide: docs/agent-identity.md):
+  1. Create an additional git account for the agents (e.g. a second GitHub user)
+     and give it access to your team's repos only. Not your own account: every
+     agent can use what the VM has.
+  2. Add the VM's SSH key (above) to that account.
+  3. omarig forge-login github   (or gitlab) with a token of that account
+  4. omarig rigs pull && omarig rigs up
+  5. omarig doctor
+EOF
+}
+
+# Pulls the latest omarig and runs setup with the new code.
+cmd_self_update() {
+  git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1 \
+    || die "$REPO_ROOT is not a git checkout; update it the way you installed it, then run omarig setup"
+  local before after
+  before=$(git -C "$REPO_ROOT" rev-parse HEAD)
+  info "Updating omarig in $REPO_ROOT (git pull --ff-only)"
+  git -C "$REPO_ROOT" pull --ff-only \
+    || die "git pull failed (local commits or changes in $REPO_ROOT?). Resolve it, then run omarig self-update again"
+  after=$(git -C "$REPO_ROOT" rev-parse HEAD)
+  if [ "$before" = "$after" ]; then info "omarig is up to date ($(git -C "$REPO_ROOT" describe --always))"
+  else info "omarig updated: $(git -C "$REPO_ROOT" log --oneline "$before..$after" | wc -l | tr -d ' ') new commit(s)"; fi
+  # The new code runs setup (this process still has the old script loaded).
+  exec "$REPO_ROOT/bin/omarig" setup "$@"
+}
+
+# Starts the VM and waits for the OpenRig daemon.
+cmd_up() {
+  case "$(vm_status)" in
+    Running) info "VM $VM_NAME is already running" ;;
+    "") die "VM $VM_NAME does not exist. Run first: omarig setup" ;;
+    *) limactl start --tty=false "$VM_NAME" ;;
+  esac
+  info "Waiting for the OpenRig daemon"
+  local i
+  for i in $(seq 1 60); do
+    if vm_ssh "systemctl --user is-active --quiet openrig-daemon && $VM_DAEMON_CHECK"; then
+      info "Daemon is running"
+      bridge_start
+      return 0
+    fi
+    [ "$i" = 60 ] || sleep 5
+  done
+  die "Daemon not ready. Check: omarig shell journalctl --user -u openrig-daemon"
+}
+
+# Stops the bridge and the VM.
+cmd_down() {
+  bridge_stop
+  case "$(vm_status)" in
+    Running) limactl stop "$VM_NAME" ;;
+    "") die "VM $VM_NAME does not exist" ;;
+    *) info "VM $VM_NAME is already stopped" ;;
+  esac
+  # Close a ControlMaster connection that may be left over.
+  ssh -F "$SSH_CONF" -O exit "$SSH_ALIAS" >/dev/null 2>&1 || true
+}
+
+# Shows the VM, the daemon and the rigs.
+cmd_status() {
+  limactl list "$VM_NAME" 2>/dev/null || die "VM $VM_NAME does not exist"
+  [ "$(vm_status)" = Running ] || return 0
+  echo
+  vm_ssh 'rig status 2>&1 | head -n 20; echo; rig ps'
+}
+
+# Opens a shell in the VM as the agent user (or the admin with --admin), or runs a command there.
+cmd_shell() {
+  if [ "${1:-}" = --admin ]; then
+    shift
+    require_running
+    warn "Admin shell with sudo (Lima's default user). Seats never run as this user."
+    exec limactl shell "$VM_NAME" "$@"
+  fi
+  require_running
+  if [ $# -eq 0 ]; then vm_ssh_t; else vm_ssh_t "$@"; fi
+}
+
+# Runs OpenRig's rig CLI in the VM with the arguments unchanged.
+cmd_rig() {
+  require_running
+  [ $# -gt 0 ] || set -- --help
+  vm_exec rig "$@"
+}
+
+# Attaches this terminal to a seat in the VM.
+cmd_attach() {
+  local seat="" ro=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -r|--read-only) ro=--read-only ;;
+      -*) die "unknown option: $1" ;;
+      *) [ -z "$seat" ] || die "Usage: omarig attach <seat@rig> [--read-only]"; seat=$1 ;;
+    esac
+    shift
+  done
+  valid_seat "$seat" || die "Usage: omarig attach <seat@rig> [--read-only]  (seats: omarig rig ps --nodes --rig <rig>)"
+  require_running
+  info "Leave without stopping the seat: Ctrl-b, then d"
+  # shellcheck disable=SC2086 # unquoted on purpose: $ro is empty or --read-only
+  vm_exec rig terminal attach "$seat" $ro
+}
+
+# Shows the daemon log or its systemd journal.
+cmd_logs() {
+  local n=100 follow="" journal=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      -f|--follow) follow=-f ;;
+      -n) [ $# -ge 2 ] || die "-n needs a number"; n=$2; shift ;;
+      --journal) journal=1 ;;
+      *) die "Usage: omarig logs [-n N] [-f] [--journal]" ;;
+    esac
+    shift
+  done
+  case $n in ''|*[!0-9]*) die "-n needs a number" ;; esac
+  require_running
+  # shellcheck disable=SC2086 # unquoted on purpose: $follow is empty or -f
+  if [ "$journal" = 1 ]; then vm_exec journalctl --user -u openrig-daemon -n "$n" $follow --no-pager
+  else vm_exec tail -n "$n" $follow .openrig/daemon.log; fi
+}
+
+# Opens a VM directory in VS Code or Zed over SSH.
+cmd_editor() {
+  local app=${1:-vscode} dir=${2:-/home/$AGENT_USER/work}
+  case $dir in /*) ;; *) dir="/home/$AGENT_USER/work/$dir" ;; esac
+  ssh -G "$SSH_ALIAS" 2>/dev/null | grep -qi "^hostname 127.0.0.1" \
+    || die "the editor resolves $SSH_ALIAS through ~/.ssh/config: add the include (SETUP.md), e.g. by running omarig setup"
+  require_running
+  case $app in
+    vscode|code)
+      command -v code >/dev/null 2>&1 || die "VS Code's 'code' command is missing (VS Code: Shell Command: Install 'code' command in PATH)"
+      info "VS Code needs the Remote - SSH extension (ms-vscode-remote.remote-ssh)"
+      code --remote "ssh-remote+$SSH_ALIAS" "$dir" ;;
+    zed)
+      command -v zed >/dev/null 2>&1 || die "Zed's 'zed' command is missing (Zed: cli: install)"
+      zed "ssh://$SSH_ALIAS$dir" ;;
+    *) die "Usage: omarig editor [vscode|zed] [dir]" ;;
+  esac
+}
+
+# Signs Claude Code in the VM in, interactively or with a token, and restarts the daemon.
+cmd_login() {
+  require_running
+  if [ "${1:-}" = --token ]; then
+    if command -v claude >/dev/null 2>&1; then
+      info "On the host: claude setup-token (browser sign-in, then the token is shown)"
+      claude setup-token || die "claude setup-token failed"
+    else
+      info "claude is not installed on the host; running setup-token inside the VM"
+      vm_ssh_t claude setup-token || die "claude setup-token failed"
+    fi
+    local token
+    printf 'Paste the token (input hidden): '
+    read -rs token
+    echo
+    [ -n "$token" ] || die "No token entered"
+    printf '%s\n' "$token" | vm_ssh 'omarig-vm login-token'
+    token=""
+    warn "Seats that are already running keep their environment until their next launch (see README)."
+  elif [ "${1:-}" = --status ]; then
+    vm_ssh 'claude auth status'
+    return
+  elif [ -z "${1:-}" ]; then
+    info "Interactive sign-in inside the VM. Open the URL in your host browser and paste the code here."
+    vm_ssh_t claude auth login
+    vm_ssh 'claude auth status' || true
+  else
+    die "unknown option: $1"
+  fi
+  # The daemon (and with it the kernel seats) starts only after sign-in, so
+  # seats don't come up at a login prompt.
+  info "(Re)starting the OpenRig daemon"
+  vm_ssh 'systemctl --user restart openrig-daemon'
+  bridge_start
+  info "Check with: omarig doctor"
+}
+
+# Stores HTTPS git credentials for one host in the VM.
+cmd_git_token() {
+  require_running
+  local host=${1:-}
+  [ -n "$host" ] || die "Usage: omarig git-token <host>  (e.g. github.com)"
+  case $host in *[!A-Za-z0-9.-]*) die "invalid host" ;; esac
+  local user token
+  printf 'Username: '; read -r user
+  printf 'Token (hidden): '; read -rs token; echo
+  [ -n "$user" ] && [ -n "$token" ] || die "Username and token are required"
+  printf 'protocol=https\nhost=%s\nusername=%s\npassword=%s\n\n' "$host" "$user" "$token" \
+    | vm_ssh 'umask 077; git config --global credential.helper store && git credential approve && chmod 600 ~/.git-credentials'
+  token=""
+  info "HTTPS access for $host stored in the VM (~/.git-credentials, 0600)"
+}
+
+# Signs gh or glab in the VM in with the machine account's token.
+cmd_forge_login() {
+  require_running
+  local forge=${1:-} host=${2:-}
+  if [ "$forge" = --status ]; then vm_ssh 'omarig-vm forge-status'; return; fi
+  case $forge in
+    github) host=${host:-github.com} ;;
+    gitlab) host=${host:-gitlab.com} ;;
+    *) die "Usage: omarig forge-login github|gitlab [host] | --status" ;;
+  esac
+  case $host in *[!A-Za-z0-9.:-]*) die "invalid host" ;; esac
+  warn "Use a token of the agents' own git account, never of your personal account (docs/agent-identity.md)."
+  local token
+  printf 'Token for %s (input hidden): ' "$host"
+  read -rs token
+  echo
+  [ -n "$token" ] || die "No token entered"
+  printf '%s\n' "$token" | vm_ssh "omarig-vm forge-login $forge $host"
+  token=""
+}
+
+# Dispatches rigs pull, push and up.
+cmd_rigs() {
+  require_running
+  case "${1:-}" in
+    pull) vm_ssh 'omarig-vm rigs-pull' ;;
+    push) shift; cmd_rigs_push "$@" ;;
+    up) shift; cmd_rigs_up "$@" ;;
+    *) die "Usage: omarig rigs pull|push [path]|up [--example]" ;;
+  esac
+}
+
+# Opens the OpenRig web UI in the host's browser.
+cmd_ui() {
+  require_running
+  [ "$UI_PORT_FORWARD" = on ] || die "UI_PORT_FORWARD=off. Alternative: ssh -L $UI_HOST_PORT:127.0.0.1:$UI_PORT $SSH_ALIAS"
+  local url="http://127.0.0.1:$UI_HOST_PORT"
+  curl -fsS -o /dev/null --max-time 5 "$url" || die "$url is not responding (check the daemon: omarig doctor)"
+  info "Opening $url"
+  if [ "$(host_os)" = macos ]; then open "$url"
+  elif command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 &
+  else info "xdg-open not found (package xdg-utils); open the URL in your browser"; fi
+}
+
+# Opens a rig's seats (or one seat) on the host: herdr-app tabs, cmux, or attach commands.
+cmd_open() {
+  require_running
+  local target="" ro="" panes=0 a
+  for a in "$@"; do
+    case $a in
+      --read-only) ro=1 ;;
+      --panes) panes=1 ;;
+      -*) die "unknown option: $a" ;;
+      *) target=$a ;;
+    esac
+  done
+  [ -n "$target" ] || { vm_ssh 'rig ps'; die "Usage: omarig open <rig>|<seat@rig> [--read-only] [--panes]"; }
+  case $target in *[!A-Za-z0-9@._-]*) die "invalid rig or seat name: $target" ;; esac
+
+  local rig seats
+  case $target in
+    *@*) rig=${target#*@}; seats=$target ;;
+    *) rig=$target
+       seats=$(vm_ssh "rig ps --nodes --rig '$rig' --json --fields canonicalSessionName" 2>/dev/null \
+         | vm_ssh "python3 -c 'import json,sys
+for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionName\"])'" 2>/dev/null || true)
+       [ -n "$seats" ] || die "no seats found for rig '$rig' (omarig status)" ;;
+  esac
+
+  if [ "$OPEN_IN" = cmux ] && command -v cmux >/dev/null 2>&1; then
+    have_python3 || die "$PYTHON3_HINT"
+    # shellcheck disable=SC2086 # one argument per seat; seat names are validated, without spaces
+    cmux_open "$rig" "$ro" $seats
+    return 0
+  fi
+  if [ "$OPEN_IN" = cmux ] || ! command -v herdr-app >/dev/null 2>&1; then
+    info "$(open_in_cmd) not found. Open each seat in a terminal of your choice:"
+    printf '%s\n' "$seats" | while IFS= read -r seat; do
+      printf '  omarig attach %s%s\n' "$seat" "${ro:+ --read-only}"
+    done
+    return 0
+  fi
+  have_python3 || die "$PYTHON3_HINT"
+
+  # One space per rig, one tab per seat, reused on every call. They are found by
+  # the ids in herdr-<vm>.json; names are labels only: at most 8 characters per
+  # team and seat, the VM name only for a non-default VM_NAME (short_name, name_suffix).
+  local sf space_name state space focus_tab="" rig_label
+  sf=$(herdr_state_file)
+  rig_label=$(short_name "$rig" head)
+  space_name="omarig:$rig$(name_suffix)"
+  space=$(kv_state "$sf" get "space:$rig")
+  state=""
+  [ -z "$space" ] || state=$(herdr_state "$space")
+  printf '%s\n' "$state" | grep -q '^space ' || space=""
+
+  # new_terminal <key> <label> <seat> [split]: creates the space, a tab or a pane for one seat
+  new_terminal() {
+    local argv out tab=""
+    argv=$(attach_argv "$3" "$ro")
+    if [ "${4:-}" = split ]; then
+      herdr-app "do" pane.split "{\"direction\":\"right\",\"argv\":$argv}" >/dev/null
+      return
+    elif [ -z "$space" ]; then
+      out=$(herdr-app "do" space.new "{\"name\":$(json_str "$space_name"),\"tab\":$(json_str "$2"),\"argv\":$argv}")
+      space=$(printf '%s' "$out" | tr -d '\n ' | sed -n 's/.*"space":"\([^"]*\)".*/\1/p')
+      [ -n "$space" ] || die "herdr-app did not return a space: $out"
+      kv_state "$sf" set "space:$rig" "$space"
+    else
+      out=$(herdr-app "do" tab.new "{\"name\":$(json_str "$2"),\"space\":$(json_str "$space"),\"focus\":false,\"argv\":$argv}")
+    fi
+    tab=$(printf '%s' "$out" | tr -d '\n ' | sed -n 's/.*"tab":"\([^"]*\)".*/\1/p')
+    [ -n "$tab" ] || die "herdr-app did not return a tab: $out"
+    kv_state "$sf" set "tab:$1" "$tab"
+    [ -n "$focus_tab" ] || focus_tab=$tab
+  }
+
+  # reuse_or_replace <key>: 0 if the seat's tab is live (remembered for focus), else closes a dead one
+  reuse_or_replace() {
+    local tab live
+    tab=$(kv_state "$sf" get "tab:$1")
+    [ -n "$tab" ] || return 1
+    live=$(printf '%s\n' "$state" | awk -v t="$tab" '$1 == "tab" && $2 == t {print $3; exit}')
+    if [ "$live" = 1 ]; then
+      [ -n "$focus_tab" ] || focus_tab=$tab
+      info "already open: $1"
+      return 0
+    fi
+    [ -z "$live" ] || herdr-app "do" tab.close "{\"id\":$(json_str "$tab"),\"confirmed\":true}" >/dev/null 2>&1 || true
+    return 1
+  }
+
+  local seat key label first=1
+  if [ "$panes" = 1 ]; then
+    key="all@$rig${ro:+:ro}"
+    label="all@$rig_label$(name_suffix "$ro")"
+    if ! reuse_or_replace "$key"; then
+      for seat in $seats; do
+        if [ "$first" = 1 ]; then
+          new_terminal "$key" "$label" "$seat"
+          herdr-app "do" tab.select "{\"id\":$(json_str "$focus_tab")}" >/dev/null
+        else new_terminal "$key" "$label" "$seat" split; fi
+        first=0
+        info "opened $seat${ro:+ (read-only)}"
+      done
+    fi
+  else
+    for seat in $seats; do
+      key="$seat${ro:+:ro}"
+      reuse_or_replace "$key" && continue
+      label="$(short_name "${seat%@*}" mid)@$rig_label$(name_suffix "$ro")"
+      new_terminal "$key" "$label" "$seat"
+      info "opened $seat${ro:+ (read-only)} as '$label'"
+    done
+  fi
+  # Show the rig's space and the requested (or first) tab.
+  [ -z "$space" ] || herdr-app "do" space.select "{\"id\":$(json_str "$space")}" >/dev/null 2>&1 || true
+  [ -z "$focus_tab" ] || herdr-app "do" tab.select "{\"id\":$(json_str "$focus_tab")}" >/dev/null 2>&1 || true
+  info "herdr space '$space_name'. Leave a seat without stopping it: Ctrl-b, then d."
+}
+
+# Starts, stops or shows the bridge for the web UI's open buttons.
+cmd_bridge() {
+  case ${1:-status} in
+    start) require_running; bridge_start ;;
+    stop) bridge_stop ;;
+    run) bridge_run ;;
+    status)
+      local pid
+      if pid=$(bridge_pid); then info "bridge is running (pid $pid), log: $(bridge_log_file)"
+      else info "bridge is not running (omarig bridge start)"; return 1; fi ;;
+    *) die "Usage: omarig bridge [start|stop|status|run]" ;;
+  esac
+}
+
+# Checks host, isolation, daemon, sign-in, machine account and rigs, and counts failures.
+cmd_doctor() {
+  echo "Host"
+  local lv
+  if command -v limactl >/dev/null 2>&1; then
+    lv=$(limactl --version | awk '{print $3}')
+    if version_ge "$lv" "$LIMA_MIN_VERSION"; then ok "Lima $lv"; else bad "Lima $lv < $LIMA_MIN_VERSION"; fi
+  else bad "limactl missing (omarig setup)"; fi
+  if command -v herdr-app >/dev/null 2>&1; then ok "$(herdr-app --version | head -n1)"; else hint "herdr-app not installed (optional)"; fi
+  if command -v "$(open_in_cmd)" >/dev/null 2>&1; then
+    if have_python3; then ok "$(python3 --version 2>&1) (omarig open, bridge)"
+    else bad "python3 missing: omarig open and the bridge need it (host/install.sh)"; fi
+  fi
+  if [ -f "$SSH_CONF" ]; then ok "SSH config $SSH_CONF"; else bad "SSH config missing (omarig setup)"; fi
+  if ssh -G "$SSH_ALIAS" 2>/dev/null | grep -qi "^hostname 127.0.0.1"; then ok "ssh $SSH_ALIAS (include in ~/.ssh/config)"
+  else hint "ssh $SSH_ALIAS not directly usable (include missing in ~/.ssh/config, see SETUP.md)"; fi
+
+  echo "VM"
+  local st
+  st=$(vm_status)
+  if [ "$st" = Running ]; then ok "VM $VM_NAME is running"; else bad "VM $VM_NAME: ${st:-does not exist}"; summary; return; fi
+  local cfg
+  cfg=$(limactl list --format '{{.VMType}} {{.CPUs}} {{.Memory}}' "$VM_NAME")
+  ok "type/CPUs/RAM: $cfg"
+
+  echo "Isolation"
+  local mounts
+  mounts=$(vm_ssh "awk '\$3 ~ /^(9p|virtiofs|fuse.sshfs|sshfs|nfs|cifs)\$/ {print \$2\" \"\$3\" \"\$4}' /proc/mounts")
+  if [ -z "$mounts" ]; then ok "no host mounts in the VM (9p/virtiofs/sshfs/nfs/cifs)"; else bad "unexpected mounts: $mounts"; fi
+  local mcfg
+  mcfg=$(limactl list --format '{{json .Config.Mounts}}' "$VM_NAME")
+  case $mcfg in null|'[]') ok "Lima config has no mounts" ;; *) bad "Lima config contains mounts: $mcfg (omarig setup)" ;; esac
+  if vm_ssh "test ! -e /Users && test ! -e '$HOME'"; then
+    ok "neither /Users nor the host home $HOME exists in the VM"
+  else bad "host home path exists in the VM"; fi
+  local who groups
+  who=$(vm_ssh 'id -un' 2>/dev/null || true)
+  groups=$(vm_ssh 'id -nG' 2>/dev/null || true)
+  if [ "$who" = "$AGENT_USER" ] && ! vm_ssh 'sudo -n true' >/dev/null 2>&1 \
+     && ! printf ' %s ' "$groups" | grep -qE ' (sudo|admin|wheel|lxd|docker|incus) '; then
+    ok "seats run as '$AGENT_USER' without sudo or admin groups"
+  else bad "agent user '${who:-?}' has privileges (groups: $groups) or ssh does not log in as $AGENT_USER"; fi
+  if vm_ssh 'ssh-add -l >/dev/null 2>&1; test $? -eq 2'; then ok "no SSH agent in the VM"
+  else bad "SSH agent reachable in the VM"; fi
+  if vm_admin sudo nft list table inet omarig 2>/dev/null | grep -q "ip daddr 192.168.5.2"; then
+    ok "firewall blocks the host loopback (host.lima.internal)"
+  else bad "firewall rule for the host loopback missing (omarig setup)"; fi
+  # Lima listens on the host's 127.0.0.1:UI_HOST_PORT once the daemon runs: a known open port.
+  case $(host_port_owner "$UI_HOST_PORT") in
+    limactl*|ssh*)
+    if vm_ssh "timeout 3 bash -c '</dev/tcp/192.168.5.2/$UI_HOST_PORT' 2>/dev/null"; then
+      bad "VM reaches the host's localhost (192.168.5.2:$UI_HOST_PORT)"
+    else ok "VM cannot reach the host's localhost (tested 192.168.5.2:$UI_HOST_PORT)"; fi ;;
+    *) hint "connection test to the host's localhost needs the forwarded UI port (daemon running, UI on)" ;;
+  esac
+  local pf
+  pf=$(limactl list --format '{{json .Config.PortForwards}}' "$VM_NAME")
+  if [ "$UI_PORT_FORWARD" = on ]; then
+    if printf '%s' "$pf" | grep -q "\"hostPort\":$UI_HOST_PORT" && [ "$(printf '%s' "$pf" | grep -o '"ignore":true' | wc -l | tr -d ' ')" = 2 ]; then
+      ok "only VM port $UI_PORT forwarded (to host port $UI_HOST_PORT)"
+    else bad "unexpected port rules: $pf"; fi
+  else
+    if ! printf '%s' "$pf" | grep -q '"guestPort"' && [ "$(printf '%s' "$pf" | grep -o '"ignore":true' | wc -l | tr -d ' ')" = 2 ]; then
+      ok "no port forwarding"
+    else bad "unexpected port rules: $pf"; fi
+  fi
+
+  echo "OpenRig"
+  if vm_ssh 'command -v rig >/dev/null && command -v claude >/dev/null && command -v sqlite3 >/dev/null'; then
+    ok "rig, claude, sqlite3 in PATH without a login shell ($(vm_ssh 'rig --version'))"
+  else bad "rig/claude/sqlite3 not in the PATH of a non-login shell"; fi
+  if vm_ssh 'systemctl --user is-enabled --quiet openrig-daemon'; then ok "systemd unit openrig-daemon enabled"
+  else bad "systemd unit openrig-daemon not enabled"; fi
+  local daemon=0
+  if vm_ssh "$VM_DAEMON_CHECK"; then ok "daemon is running"; daemon=1
+  elif ! vm_ssh 'claude auth status' >/dev/null 2>&1 && ! vm_ssh 'test -s ~/.config/omarig/claude.env'; then
+    hint "daemon not started yet: it starts after 'omarig login'"
+  else bad "daemon is not running (logs: omarig shell journalctl --user -u openrig-daemon)"; fi
+  if vm_ssh 'command -v gh >/dev/null && command -v glab >/dev/null'; then ok "gh and glab installed"
+  else bad "gh/glab missing (omarig setup)"; fi
+  if vm_ssh 'systemctl --user is-active --quiet herdr-server && systemctl --user is-active --quiet omarig-herdr-watch'; then
+    ok "Herdr server and watcher running (web UI \"Open in herdr\" → omarig bridge)"
+  else bad "Herdr server or omarig-herdr-watch not running in the VM (omarig setup)"; fi
+  if [ "$OPEN_IN" = herdr ]; then
+    if vm_ssh 'head -c 20 "$(npm root -g)"/@openrig/cli/ui/dist/assets/index-*.js | grep -q omarig-ui-labels'; then
+      ok "web UI buttons labelled \"Open in herdr\""
+    else hint "web UI buttons still say \"Open in cmux\" (omarig setup; after an OpenRig update the labels may no longer match)"; fi
+  fi
+  if [ "$UI_PORT_FORWARD" = on ] && [ "$daemon" = 0 ]; then
+    hint "web UI is checked once the daemon runs"
+  elif [ "$UI_PORT_FORWARD" = on ]; then
+    local owner
+    owner=$(host_port_owner "$UI_HOST_PORT")
+    case $owner in
+      limactl*|ssh*) ok "host port $UI_HOST_PORT is forwarded by Lima ($owner)" ;;
+      "") bad "nothing listens on host port $UI_HOST_PORT (is it blocked? omarig setup)" ;;
+      *) bad "host port $UI_HOST_PORT is taken by another process ($owner); set UI_HOST_PORT in config.env" ;;
+    esac
+    if curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:$UI_HOST_PORT"; then ok "web UI http://127.0.0.1:$UI_HOST_PORT"
+    else bad "web UI http://127.0.0.1:$UI_HOST_PORT is not responding"; fi
+  fi
+
+  echo "Sign-in"
+  local out
+  if out=$(vm_ssh 'omarig-vm auth-check' 2>&1); then ok "${out#ok: }"; else bad "Claude Code: $out (omarig login)"; fi
+
+  echo "Agents' git account"
+  local who
+  who=$(vm_ssh 'omarig-vm forge-status' 2>/dev/null || true)
+  if [ -n "$who" ]; then
+    while IFS= read -r l; do
+      case $l in *"NOT signed in"*) bad "$l" ;; *) ok "$l" ;; esac
+    done <<<"$who"
+  else hint "no forge login yet (omarig forge-login github|gitlab, see docs/agent-identity.md)"; fi
+
+  echo "Rigs"
+  local rigs
+  if rigs=$(vm_ssh "rig ps --json" 2>/dev/null); then
+    printf '%s' "$rigs" | vm_ssh "python3 -c 'import json,sys
+for r in json.load(sys.stdin): print(\"  \", r[\"name\"], r[\"status\"], str(r.get(\"runningCount\"))+\"/\"+str(r.get(\"nodeCount\")), \"seats running\")'"
+  elif [ "${daemon:-0}" = 0 ]; then hint "no rigs yet (daemon not running)"
+  else bad "rig ps --json failed"; fi
+  summary
+}
+
+# Deletes the VM after listing unpushed work and asking for its name.
+cmd_self_destroy() {
+  [ -n "$(vm_status)" ] || die "VM $VM_NAME does not exist"
+  if [ "$(vm_status)" = Running ]; then
+    info "Looking for unpushed work in ~/work and ~/rigs inside the VM"
+    vm_ssh 'for d in ~/work/* ~/rigs; do [ -d "$d/.git" ] || continue
+      s=$(git -C "$d" status --porcelain | head -n 1)
+      u=$(git -C "$d" log --branches --not --remotes --oneline 2>/dev/null | head -n 1)
+      if [ -n "$s$u" ]; then echo "  NOT SAVED: $d"; fi; done' </dev/null || true
+  fi
+  warn "VM $VM_NAME will be deleted with all its data: ~/.openrig (rigs, transcripts, queue),"
+  warn "~/work (all unpushed commits and changes) and the sign-in."
+  printf 'Type the VM name to confirm (%s): ' "$VM_NAME"
+  local a=""
+  read -r a || true
+  [ "$a" = "$VM_NAME" ] || die "Aborted"
+  bridge_stop
+  ssh -F "$SSH_CONF" -O exit "$SSH_ALIAS" >/dev/null 2>&1 || true
+  limactl delete --force "$VM_NAME"
+  rm -f "$STATE_DIR/$VM_NAME.applied"
+  info "VM deleted. The SSH config $SSH_CONF is kept for a later setup."
+}
+
+# Copies the provisioning files into the VM and runs the system and user provisioning.
+# A7 (docs/security.md#attack-patterns): the files are root-owned there and replaced on every
+# setup, so agents can't plant code that setup runs as root.
+provision() {
+  require_running
+  info "Copying provisioning scripts into the VM"
+  # A fixed temp dir under .state: emptied on every run, so a failed run leaves nothing behind.
+  local tmp="$STATE_DIR/provision.tmp"
+  rm -rf "$tmp" && mkdir -p "$tmp"
+  cp "$REPO_ROOT"/vm/* "$tmp/"
+  # omarig's example team, for `omarig rigs up` without a team rigs repo of your own.
+  cp -R "$REPO_ROOT/templates/team-rigs" "$tmp/example"
+  write_vm_env > "$tmp/vm.env"
+  # No file sharing: transfer via tar over SSH. COPYFILE_DISABLE: no ._ files (macOS).
+  # Root-owned under /opt, so the agent user can read but not change them. Unpacked
+  # next to it and swapped in with mv: a broken transfer leaves the old files in place
+  # (the systemd units point there).
+  COPYFILE_DISABLE=1 tar -C "$tmp" -cf - . | vm_admin sudo sh -c "set -e; rm -rf $VM_DIR.new $VM_DIR.old; mkdir -p $VM_DIR.new
+    tar -xf - --no-same-owner -C $VM_DIR.new
+    chmod -R a+rX,go-w $VM_DIR.new
+    chmod 755 $VM_DIR.new/*.sh $VM_DIR.new/omarig-vm $VM_DIR.new/omarig-cmux $VM_DIR.new/omarig-herdr-watch
+    if [ -e $VM_DIR ]; then mv $VM_DIR $VM_DIR.old; fi
+    mv $VM_DIR.new $VM_DIR
+    rm -rf $VM_DIR.old"
+  rm -rf "$tmp"
+  info "System provisioning (as admin)"
+  vm_admin sudo bash "$VM_DIR/provision-system.sh"
+  info "User provisioning (as $AGENT_USER)"
+  vm_ssh "bash $VM_DIR/provision-user.sh"
+}
+
+# check_image: before a VM is created, the pinned Ubuntu image is still on
+# cloud-images.ubuntu.com. Dated release folders are removed after some months;
+# Lima would otherwise fail mid-download with its own error.
+check_image() {
+  [ -z "$(vm_status)" ] || return 0
+  local a url code
+  case $(uname -m) in x86_64|amd64) a=amd64 ;; *) a=arm64 ;; esac
+  url=$(sed -n "s/^- location: \"\(https:.*-$a\.img\)\"$/\1/p" "$REPO_ROOT/lima/omarig.yaml.tmpl" | head -n 1)
+  [ -n "$url" ] || return 0
+  code=$(curl -sIL -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 "$url" 2>/dev/null || true)
+  case $code in
+    200) ;;
+    404|410) die "the pinned Ubuntu image is no longer on cloud-images.ubuntu.com ($url). Update omarig (omarig self-update), then run omarig setup again." ;;
+    *) die "cloud-images.ubuntu.com is not reachable (HTTP ${code:-none}). Creating the VM downloads the Ubuntu image from there: check the network, then run omarig setup again." ;;
+  esac
+}
+
+# Prints the VM settings that apply_vm_config compares (cpus, memory, port forwards).
+applied_state() {
+  printf '%s|%s|[]|%s' "$VM_CPUS" "$VM_MEMORY" "$(port_forwards_json)"
+}
+
+# Brings an existing VM's Lima config in line with config.env.
+apply_vm_config() {
+  # Bring an existing VM in line with config.env (cpus, memory, portForwards) and
+  # always reset mounts to [] (A1, docs/security.md#attack-patterns). The last applied state is kept in .state/<vm>.applied.
+  local applied="$STATE_DIR/$VM_NAME.applied" want expr
+  want=$(applied_state)
+  if [ -f "$applied" ] && [ "$(cat "$applied")" = "$want" ]; then
+    info "VM configuration unchanged"
+    return
+  fi
+  info "Bringing the VM configuration in line with config.env (cpus, memory, mounts, portForwards)"
+  if [ "$(vm_status)" = Running ]; then
+    confirm "This requires restarting VM $VM_NAME. Seats are stopped and restored on start. Restart now?" \
+      || die "Aborted. The change will be applied on the next 'omarig setup'."
+    limactl stop "$VM_NAME"
+  fi
+  expr=".cpus = $VM_CPUS | .memory = \"$VM_MEMORY\" | .mounts = [] | .portForwards = $(port_forwards_json)"
+  limactl edit --tty=false "$VM_NAME" --set "$expr"
+  printf '%s' "$want" > "$applied"
+}
+
+# Starts the bridge in the background unless it runs or the OPEN_IN app is missing.
+bridge_start() {
+  command -v "$(open_in_cmd)" >/dev/null 2>&1 || return 0
+  if ! have_python3; then
+    warn "bridge not started: $PYTHON3_HINT. Until then the web UI's open buttons do nothing."
+    return 0
+  fi
+  local pid
+  if pid=$(bridge_pid); then info "bridge is running (pid $pid)"; return 0; fi
+  mkdir -p "$(bridge_state_dir)"
+  nohup "$REPO_ROOT/bin/omarig" bridge run >>"$(bridge_log_file)" 2>&1 </dev/null &
+  echo $! > "$(bridge_pid_file)"
+  info "bridge started: OpenRig's open buttons open seats in $(open_in_cmd) (log: $(bridge_log_file))"
+}
+
+# Stops the bridge and its child processes.
+bridge_stop() {
+  local pid
+  if pid=$(bridge_pid); then
+    kill_tree "$pid"
+    info "bridge stopped"
+  fi
+  rm -f "$(bridge_pid_file)"
+}
+
+# vm_exec <command> [args…]: runs one command in the VM as the agent user, every
+# argument quoted for the remote bash (ssh joins arguments into one string). A
+# TTY only when this terminal is interactive, so output can be piped on the host.
+vm_exec() {
+  local cmd="" a
+  for a in "$@"; do cmd="$cmd $(printf '%q' "$a")"; done
+  if [ -t 0 ] && [ -t 1 ]; then vm_ssh_t "${cmd# }"; else vm_ssh "${cmd# }"; fi
+}
+
+# Succeeds if the argument looks like <member>@<rig>.
+valid_seat() {
+  printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$'
+}
+
+# Pushes a local clone of the team rigs repo into the VM over git and SSH.
+cmd_rigs_push() {
+  local src=${1:-$RIGS_LOCAL_PATH}
+  [ -n "$src" ] || die "Usage: omarig rigs push <path>  (or set RIGS_LOCAL_PATH in config.env)"
+  git -C "$src" rev-parse --git-dir >/dev/null 2>&1 || die "$src is not a git repo"
+  src=$(cd "$src" && pwd -P)
+  # State including uncommitted changes to tracked files, without changing the
+  # clone: `git stash create` only creates a commit object.
+  local rev untracked
+  rev=$(git -C "$src" stash create)
+  rev=${rev:-$(git -C "$src" rev-parse HEAD)}
+  untracked=$(git -C "$src" ls-files --others --exclude-standard | head -n 5)
+  [ -z "$untracked" ] || warn "Untracked files are not transferred (git add them first): $(printf '%s' "$untracked" | tr '\n' ' ')"
+  info "Transferring $src ($(git -C "$src" rev-parse --short "$rev")) via git over SSH into the VM"
+  vm_ssh "test -d ~/$RIGS_DEV_REPO || git init -q --bare ~/$RIGS_DEV_REPO"
+  GIT_SSH_COMMAND="ssh -F '$SSH_CONF'" git -C "$src" push -q --force \
+    "$SSH_ALIAS:$RIGS_DEV_REPO" "$rev:refs/heads/dev"
+  vm_ssh "omarig-vm rigs-pull --from ~/$RIGS_DEV_REPO"
+}
+
+# rigs up: the team's rigs, or omarig's example team while there is no team rigs repo yet.
+cmd_rigs_up() {
+  local example=0
+  case "${1:-}" in
+    --example) example=1 ;;
+    "") ;;
+    *) die "Usage: omarig rigs up [--example]" ;;
+  esac
+  if [ "$example" = 0 ] && ! vm_ssh 'test -f ~/rigs/rigs.yaml'; then
+    [ -z "$RIGS_REPO_URL" ] || die "Your team rigs repo isn't in the VM yet. Fetch it first: omarig rigs pull"
+    info "No team rigs repo is set up yet (RIGS_REPO_URL in $CONFIG_FILE)."
+    confirm "Start omarig's example team instead (a lead, specification, implementation and review, in an empty project inside the VM)?" y \
+      || die "Deploy your own team as described in the README (Quick start, step 3), or start the example team with: omarig rigs up --example"
+    example=1
+  fi
+  if [ "$example" = 1 ]; then
+    vm_ssh 'omarig-vm rigs-up --example'
+    info "Open it with: omarig open example-team"
+  else
+    vm_ssh 'omarig-vm rigs-up'
+  fi
+}
+
+# Opens seats in cmux: one workspace per rig, one surface per seat, reused when still there.
+# Uses only the cmux commands OpenRig's own cmux adapter uses (tested against cmux 0.63/0.64).
+cmux_open() {
+  local rig=$1 ro=$2 ws out seat key surf first="" attach
+  shift 2
+  ws=$(cmux_state get "workspace:$rig")
+  if [ -n "$ws" ] && ! cmux list-workspaces --json 2>/dev/null | grep -qF "\"$ws\""; then ws=""; fi
+  if [ -z "$ws" ]; then
+    out=$(cmux rpc workspace.create "{\"title\":$(json_str "omarig:$rig$(name_suffix)")}") || die "cmux: creating a workspace failed"
+    ws=$(cmux_ref workspace "$out")
+    [ -n "$ws" ] || die "cmux did not return a workspace: $out"
+    cmux_state set "workspace:$rig" "$ws"
+    # A new workspace comes with one empty surface: use it for the first seat.
+    first=$(cmux_ref surface "$(cmux list-panels --workspace "$ws" --json 2>/dev/null || true)")
+  fi
+  for seat in "$@"; do
+    key="$seat${ro:+:ro}"
+    surf=$(cmux_state get "surface:$key")
+    if [ -n "$surf" ] && cmux focus-panel --panel "$surf" --workspace "$ws" >/dev/null 2>&1; then
+      info "already open: $key"
+      continue
+    fi
+    if [ -n "$first" ]; then surf=$first first=""
+    else
+      out=$(cmux new-surface --type terminal --workspace "$ws" --json) || die "cmux: creating a surface failed"
+      surf=$(cmux_ref surface "$out")
+      [ -n "$surf" ] || die "cmux did not return a surface: $out"
+    fi
+    attach="ssh -F '$SSH_CONF' -t $SSH_ALIAS rig terminal attach $seat${ro:+ --read-only}"
+    cmux send --surface "$surf" --workspace "$ws" "$attach
+" >/dev/null || die "cmux: sending the attach command failed"
+    cmux focus-panel --panel "$surf" --workspace "$ws" >/dev/null 2>&1 || true
+    cmux_state set "surface:$key" "$surf"
+    info "opened $seat${ro:+ (read-only)} in cmux (workspace omarig:$rig$(name_suffix))"
+  done
+}
+
+# Prints the host app that OPEN_IN names (herdr-app or cmux).
+open_in_cmd() { if [ "$OPEN_IN" = cmux ]; then echo cmux; else echo herdr-app; fi; }
+
+# Prints the file with this VM's herdr-app space and tab ids.
+herdr_state_file() { echo "$(bridge_state_dir)/herdr-$VM_NAME.json"; }
+
+# kv_state <file> get <key> | set <key> <value>: a small JSON object on the host
+kv_state() {
+  python3 -c '
+import json, os, sys
+path, op, key = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    data = json.load(open(path))
+except (OSError, ValueError):
+    data = {}
+if op == "get":
+    print(data.get(key, ""))
+else:
+    data[key] = sys.argv[4]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    json.dump(data, open(path, "w"))
+' "$@"
+}
+
+# Current herdr state of one space (by id), as lines "space <id>" and "tab <id> <live 0|1>".
+# Live means the attach still runs: when it ends, herdr-app leaves a host shell in the tab.
+herdr_state() {
+  local ls_json
+  ls_json=$(herdr-app ls 2>/dev/null) || return 0
+  python3 -c '
+import json, subprocess, sys
+sid, ls_json = sys.argv[1], sys.argv[2]
+def attached(term):
+    try:
+        t = json.loads(subprocess.run(["hc", "get", term], capture_output=True, text=True).stdout)
+    except (OSError, ValueError):
+        return False
+    fg = " ".join((t.get("foreground") or {}).get("argv") or [])
+    return t.get("state") == "live" and "terminal attach" in fg
+for sp in json.loads(ls_json).get("spaces", []):
+    if sp.get("id") != sid:
+        continue
+    print("space", sp["id"])
+    for tab in sp.get("tabs", []):
+        terms = [t.get("terminal") for t in tab.get("terminals", [])]
+        print("tab", tab["id"], int(bool(terms) and all(attached(t) for t in terms)))
+    break
+' "$1" "$ls_json"
+}
+
+# argv (JSON array) that attaches to a seat over SSH. -F keeps it working
+# without the include in ~/.ssh/config. When the attach ends (detach, VM stopped),
+# herdr-app leaves a host shell in the tab: reset the modes the seat turned on (mouse,
+# bracketed paste, alternate screen), or every click lands in that shell as text.
+attach_argv() {
+  local cmd=omarig script
+  [ "$VM_NAME" = omarig ] || cmd="omarig-$VM_NAME"
+  # $5 (--read-only) is passed only when set: herdr-app drops empty arguments.
+  script='ssh -F "$1" -t "$2" rig terminal attach "$3" ${5:+"$5"}; printf "\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[?1049l\033[?25h"; echo "$3 is no longer attached here. Open it again: $4 open $3"'
+  printf '["sh","-c",%s,"sh",%s,%s,%s,%s%s]' "$(json_str "$script")" "$(json_str "$SSH_CONF")" \
+    "$(json_str "$SSH_ALIAS")" "$(json_str "$1")" "$(json_str "$cmd")" "${2:+,\"--read-only\"}"
+}
+
+# Prints its argument as a JSON string literal.
+json_str() {
+  # JSON string literal for herdr-app arguments.
+  local v=${1//\\/\\\\}
+  v=${v//\"/\\\"}
+  printf '"%s"' "$v"
+}
+
+# Follows the VM's request file over SSH and opens each valid request with omarig open.
+# A8, A9 (docs/security.md#attack-patterns): agents can write that file, so only the strict
+# format, only seats `rig ps` lists, never a shell, at most 30 opens a minute.
+bridge_run() {
+  command -v "$(open_in_cmd)" >/dev/null 2>&1 || die "$(open_in_cmd) is not installed (OPEN_IN=$OPEN_IN); the bridge opens seats there"
+  have_python3 || die "$PYTHON3_HINT"
+  local line seat rig mode last="" last_at=0 window_start=0 count=0 now
+  while :; do
+    vm_ssh "mkdir -p ~/.local/state/omarig && touch $BRIDGE_QUEUE && exec tail -n 0 -F $BRIDGE_QUEUE" </dev/null 2>/dev/null \
+    | while IFS= read -r line; do
+        now=$(date +%s)
+        # Strict format; anything else is ignored.
+        if [ "${#line}" -gt 200 ] || ! printf '%s\n' "$line" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]* (rw|ro)$'; then
+          echo "$(date '+%F %T') ignored malformed request"
+          continue
+        fi
+        # The same request again within 3 s (one click, several calls) opens once.
+        if [ "$line" = "$last" ] && [ $((now - last_at)) -lt 3 ]; then continue; fi
+        last=$line last_at=$now
+        # At most 30 opens per minute.
+        if [ $((now - window_start)) -ge 60 ]; then window_start=$now count=0; fi
+        count=$((count + 1))
+        if [ "$count" -gt 30 ]; then echo "$(date '+%F %T') rate limit, ignored: $line"; continue; fi
+        seat=${line% *} mode=${line##* } rig=${seat#*@}
+        if ! vm_ssh "rig ps --nodes --rig '$rig' --json --fields canonicalSessionName" </dev/null 2>/dev/null \
+             | python3 -c 'import json,sys
+sys.exit(0 if sys.argv[1] in {e.get("canonicalSessionName") for e in json.load(sys.stdin).get("entries", [])} else 1)' "$seat"; then
+          echo "$(date '+%F %T') unknown seat, ignored: $seat"
+          continue
+        fi
+        echo "$(date '+%F %T') open $seat ($mode)"
+        if [ "$mode" = ro ]; then "$REPO_ROOT/bin/omarig" open "$seat" --read-only </dev/null
+        else "$REPO_ROOT/bin/omarig" open "$seat" </dev/null; fi
+      done
+    # VM stopped or connection lost: try again.
+    sleep 5
+  done
+}
+
+# Prints the bridge's pid if it runs.
+bridge_pid() {
+  local pid
+  pid=$(cat "$(bridge_pid_file)" 2>/dev/null) || return 1
+  case $pid in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 1
+  # After a reboot the pid may belong to another process: only this bridge counts.
+  ps -o command= -p "$pid" 2>/dev/null | grep -q 'omarig bridge run' || return 1
+  echo "$pid"
+}
+
+# Prints the bridge's log file.
+bridge_log_file() { echo "$(bridge_state_dir)/bridge-$VM_NAME.log"; }
+
+# Prints a passed doctor check.
+ok() { printf '  ok    %s\n' "$*"; }
+
+# Prints a failed doctor check and counts it.
+bad() { printf '  FAIL  %s\n' "$*"; FAILS=$((FAILS + 1)); }
+
+# Prints a doctor note that is not a failure.
+hint() { printf '  note  %s\n' "$*"; }
+
+# Prints doctor's result and exits 1 if a check failed.
+summary() {
+  echo
+  if [ "$FAILS" -eq 0 ]; then echo "doctor: all good"; else echo "doctor: $FAILS failed"; exit 1; fi
+}
+
+# Prints vm.env: the settings provisioning reads in the VM.
+write_vm_env() {
+  cat <<EOF
+# Generated by omarig setup – do not edit by hand.
+NODE_VERSION='$NODE_VERSION'
+OPENRIG_VERSION='$OPENRIG_VERSION'
+MISE_VERSION='$MISE_VERSION'
+GH_VERSION='$GH_VERSION'
+GLAB_VERSION='$GLAB_VERSION'
+TASK_VERSION='$TASK_VERSION'
+HERDR_VERSION='$HERDR_VERSION'
+GIT_USER_NAME='$GIT_USER_NAME'
+GIT_USER_EMAIL='$GIT_USER_EMAIL'
+RIGS_REPO_URL='$RIGS_REPO_URL'
+RIGS_REPO_REF='$RIGS_REPO_REF'
+UI_PORT_FORWARD='$UI_PORT_FORWARD'
+AGENT_USER='$AGENT_USER'
+VM_EXTRA_PACKAGES='$VM_EXTRA_PACKAGES'
+OPEN_IN='$OPEN_IN'
+EOF
+}
+
+# Prints omarig's state directory on the host.
+bridge_state_dir() { echo "${XDG_STATE_HOME:-$HOME/.local/state}/omarig"; }
+
+# Prints the bridge's pid file.
+bridge_pid_file() { echo "$(bridge_state_dir)/bridge-$VM_NAME.pid"; }
+
+# kill_tree <pid>: the process and all its descendants (pgrep -P works on Linux and macOS).
+kill_tree() {
+  local child
+  for child in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$child"; done
+  kill "$1" 2>/dev/null || true
+}
+
+# Reads or writes one cmux handle in this VM's cmux state file.
+cmux_state() { kv_state "$(cmux_state_file)" "$@"; }
+
+# cmux_ref <workspace|surface> <reply>: the handle in a cmux reply, read like OpenRig does
+cmux_ref() {
+  python3 -c '
+import json, re, sys
+kind, raw = sys.argv[1], sys.argv[2]
+keys = {"workspace": ["workspace_ref", "workspace_id", "ref", "id"],
+        "surface": ["created_surface_ref", "created_surface_id", "surface_ref", "surface_id", "ref", "id"]}[kind]
+try:
+    data = json.loads(raw)
+except ValueError:
+    data = raw
+if isinstance(data, dict):
+    rows = data.get("surfaces") or data.get("panels") or data.get("pane_surfaces")
+    if isinstance(rows, list) and rows:
+        data = rows[0]
+    for k in keys:
+        if isinstance(data.get(k), str) and data[k].strip():
+            print(data[k].strip()); break
+else:
+    m = re.search(kind + r":\S+", str(data))
+    print(m.group(0) if m else "")
+' "$1" "$2"
+}
+
+# Prints the file with this VM's cmux workspace and surface handles.
+cmux_state_file() { echo "$(bridge_state_dir)/cmux-$VM_NAME.json"; }
+
+main "$@"

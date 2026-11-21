@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""cmux stand-in for OpenRig inside the VM (installed as ~/.local/bin/cmux).
+
+OpenRig's web UI opens terminals through the cmux CLI: "Open in cmux" per seat
+and "Open in terminal" per rig (provider cmux). The VM has no display, so this
+stand-in answers those calls and records which seat should open as a single
+line ("<seat> rw" or "<seat> ro") in ~/.local/state/omarig/open-requests.
+
+The host reads that file over its own SSH connection (`omarig bridge`), checks
+every seat against `rig ps` and opens it with `omarig open`. Nothing here can
+reach the host: the VM only writes a file, and the host decides what to do.
+
+Only the commands OpenRig 0.7.x uses are implemented (adapters/cmux-transport.js).
+"""
+import fcntl
+import json
+import os
+import re
+import sys
+import time
+
+STATE = os.path.expanduser("~/.local/state/omarig")
+REQUESTS = os.path.join(STATE, "open-requests")
+MAX_REQUESTS_BYTES = 64 * 1024
+SURFACES = os.path.join(STATE, "cmux-surfaces.json")
+DEBUG = os.path.join(STATE, "cmux-calls.log")
+
+# `tmux ... attach -t <session>` (seat button) or a tile command from a terminal
+# view; both name the seat as <member>@<rig>.
+SEAT_RE = re.compile(r"(?<![\w.@-])([A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*)")
+READ_ONLY_RE = re.compile(r"(^|[\s'\"])(-r|--read-only)([\s'\"]|$)")
+# OpenRig focuses a surface right after sending to it; that is not a new request.
+FOCUS_AFTER_SEND_S = 3
+MAX_SURFACES = 500
+
+HELP = """cmux stand-in (omarig)
+
+Commands:
+  capabilities
+  current-workspace
+  list-workspaces
+  list-panels
+  new-surface
+  focus-panel
+  send
+  rpc
+"""
+
+
+def load():
+    try:
+        with open(SURFACES) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {"next": 1, "workspaces": {"workspace:omarig": "omarig"}, "surfaces": {}}
+
+
+def save(state):
+    surfaces = state["surfaces"]
+    for ref in list(surfaces)[:max(0, len(surfaces) - MAX_SURFACES)]:
+        del surfaces[ref]
+    tmp = SURFACES + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(state, f)
+    os.replace(tmp, SURFACES)
+
+
+def new_ref(state, kind, workspace):
+    ref = f"{kind}:{state['next']}"
+    state["next"] += 1
+    if kind == "surface":
+        state["surfaces"][ref] = {"workspace": workspace, "seat": None, "ro": False}
+    return ref
+
+
+def request(seat, ro):
+    # Nobody empties the file when the host's bridge isn't running: keep it small.
+    # (`tail -F` on the host follows a truncated file.)
+    try:
+        if os.path.getsize(REQUESTS) > MAX_REQUESTS_BYTES:
+            open(REQUESTS, "w").close()
+    except OSError:
+        pass
+    with open(REQUESTS, "a") as f:
+        f.write(f"{seat} {'ro' if ro else 'rw'}\n")
+
+
+def opt(args, name):
+    if name in args:
+        i = args.index(name)
+        if i + 1 < len(args):
+            return args[i + 1]
+    return None
+
+
+def surfaces_of(state, workspace):
+    return [{"ref": ref, "title": s.get("seat") or "", "type": "terminal"}
+            for ref, s in state["surfaces"].items() if workspace in (None, s["workspace"])]
+
+
+def main(argv):
+    os.makedirs(STATE, exist_ok=True)
+    if os.environ.get("OMARIG_CMUX_DEBUG") or os.path.exists(DEBUG + ".on"):
+        with open(DEBUG, "a") as f:
+            f.write(json.dumps(argv) + "\n")
+    if not argv or argv[0] in ("--help", "-h", "help"):
+        print(HELP)
+        return 0
+
+    lock = open(SURFACES + ".lock", "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    state = load()
+    cmd, args = argv[0], argv[1:]
+    out = None
+
+    if cmd == "capabilities":
+        out = ["omarig-bridge"]
+    elif cmd == "current-workspace":
+        out = {"workspace_id": "workspace:omarig"}
+    elif cmd == "list-workspaces":
+        out = {"workspaces": [{"ref": r, "name": n} for r, n in state["workspaces"].items()]}
+    elif cmd == "list-panels":
+        out = {"surfaces": surfaces_of(state, opt(args, "--workspace"))}
+    elif cmd == "new-surface":
+        out = {"created_surface_ref": new_ref(state, "surface", opt(args, "--workspace") or "workspace:omarig")}
+    elif cmd == "focus-panel":
+        s = state["surfaces"].get(opt(args, "--panel") or "")
+        if s is None:
+            print("unknown panel", file=sys.stderr)
+            return 1
+        if s.get("seat") and time.time() - s.get("sent", 0) > FOCUS_AFTER_SEND_S:
+            request(s["seat"], s.get("ro", False))
+    elif cmd == "send":
+        ref = opt(args, "--surface") or ""
+        s = state["surfaces"].get(ref)
+        if s is None:
+            print("unknown surface", file=sys.stderr)
+            return 1
+        text = args[-1] if args else ""
+        m = SEAT_RE.search(text)
+        if m:
+            s["seat"] = m.group(1)
+            s["ro"] = bool(READ_ONLY_RE.search(text))
+            s["sent"] = time.time()
+            request(s["seat"], s["ro"])
+    elif cmd == "rpc" and args:
+        method = args[0]
+        params = json.loads(args[1]) if len(args) > 1 else {}
+        if method == "workspace.list":
+            out = {"workspaces": [{"ref": r, "name": n} for r, n in state["workspaces"].items()]}
+        elif method == "workspace.create":
+            ws = new_ref(state, "workspace", None)
+            state["workspaces"][ws] = params.get("title") or ws
+            new_ref(state, "surface", ws)
+            out = {"workspace_ref": ws}
+        elif method == "workspace.close":
+            ws = params.get("workspace_id")
+            state["workspaces"].pop(ws, None)
+            state["surfaces"] = {r: s for r, s in state["surfaces"].items() if s["workspace"] != ws}
+            out = {}
+        elif method == "workspace.equalize_splits":
+            out = {"equalized": True}
+        elif method == "surface.split":
+            parent = state["surfaces"].get(params.get("surface_id") or "", {})
+            out = {"created_surface_ref": new_ref(state, "surface", parent.get("workspace") or params.get("workspace_id") or "workspace:omarig")}
+        elif method == "pane.surfaces":
+            out = {"surfaces": surfaces_of(state, params.get("workspace_id"))}
+        else:
+            print(f"unsupported rpc method: {method}", file=sys.stderr)
+            return 1
+    else:
+        print(f"unsupported command: {cmd}", file=sys.stderr)
+        return 1
+
+    save(state)
+    if out is not None:
+        print(json.dumps(out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

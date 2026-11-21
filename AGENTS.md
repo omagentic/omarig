@@ -1,0 +1,162 @@
+# AGENTS.md
+
+omarig runs OpenRig agent teams in an isolated Lima VM and operates them from the host with one
+`omarig` command. It is the shared foundation (isolation, reproducible VM, herdr-app integration);
+teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.md`, `docs/`.
+
+## Map
+
+| Path | What |
+|---|---|
+| `bin/omarig` | Host CLI (bash). All commands live here as `cmd_*` functions, dispatch at the bottom |
+| `lib/common.sh` | Shared host helpers: config loading and validation, Lima/SSH helpers, pins |
+| `install.sh` | One-line installer (`curl … \| bash`): clones to `~/.local/share/omarig`, runs `host/install.sh` |
+| `host/install.sh` | Host dependencies (Lima, QEMU, herdr-app, SSH include, Claude Code skill) |
+| `lima/omarig.yaml.tmpl` | Lima template, rendered to `.state/<vm>.yaml` |
+| `vm/provision-system.sh` | Runs as root in the VM: packages, `agent` user, firewall |
+| `vm/provision-user.sh` | Runs as `agent`: mise, Node, OpenRig, Claude Code, Herdr, units, UI labels |
+| `vm/omarig-vm` | VM-side helper (Python): rigs pull/up, logins, `ui-labels` |
+| `vm/omarig-cmux`, `vm/omarig-herdr-watch` | Record web UI open requests for `omarig bridge` |
+| `vm/*.service`, `vm/omarig-firewall.nft` | systemd user/system units and the nftables rule |
+| `templates/team-rigs/` | Template for a team's own rigs repo |
+| `skills/omarig/` | Claude Code skill for omarig users (config, commands, migrating OpenRig rigs); keep it in sync with CLI and config changes |
+| `tests/smoke.sh` | Smoke test: shellcheck, template variants, installer test, VM checks |
+| `tests/installer.sh` | `host/install.sh` against stubbed package managers in a sandbox HOME: every distro family and the failure paths |
+| `tests/vm-helper.sh` | `vm/omarig-vm` against stubbed rig/mise: rigs.yaml validation, tools, example team |
+| `tests/lint-scripts.py` | Conventions shellcheck doesn't check: a comment above every function, reasons on `shellcheck disable`, reading order from `main` |
+| `tests/cli.sh` | `bin/omarig` from a repo copy against stubbed ssh/limactl/herdr-app: argument pass-through, setup checks, tab names and reuse |
+| `config.example.env` | All settings with defaults; the user's copy `config.env` is git-ignored |
+| `versions.env` | Pinned versions of what runs in the VM (OpenRig, Node, mise, gh, glab, task, Herdr); `config.env` may override |
+| `CONTRIBUTING.md` | For human contributors: setup, short DoD, where help is needed; keep it in line with this file |
+| `REVIEW.md` | What a code reviewer checks; keep it in line with the hard rules and the DoD here |
+
+## Commands
+
+```bash
+tests/smoke.sh                       # static checks; VM checks too if the VM runs
+tests/smoke.sh --herdr --restart     # full run incl. herdr-app paths and down/up (needs a set-up VM)
+tests/installer.sh [-v]              # installer on apt/pacman/dnf/zypper + failure paths, no host changes
+tests/cli.sh [-v]                    # CLI against stubs: pass-through, setup checks, herdr-app tabs
+tests/vm-helper.sh [-v]              # VM helper against stubs: rigs.yaml, tools, example team
+tests/lint-scripts.py bin/omarig …   # comments, shellcheck reasons, reading order (smoke runs it for all scripts)
+host/install.sh --dev                # installs shellcheck (static release, no sudo)
+shellcheck -x -P lib bin/omarig      # single file (smoke runs it for all scripts)
+bin/omarig setup                     # idempotent: re-provisions the VM after changes in vm/ or lib/
+bin/omarig doctor                    # every isolation and health check; must stay green
+```
+
+After changing anything under `vm/`, run `bin/omarig setup` to deploy it, then `doctor` and the
+smoke test. There is no build step.
+
+## Hard rules
+
+- **Never weaken isolation:** no mounts, no `base:` template, no agent/X11 forwarding, no extra
+  port forwards, no host socket forwarded into the VM (`ssh -R`). Everything between host and VM
+  goes over host-initiated SSH (git, tar stream, stdin). Rationale: `docs/security.md`.
+- **Anything the host reads from the VM is untrusted.** Validate strictly, never pass it to a
+  shell (see `bridge_run` in `bin/omarig`). Every such path has a row in `docs/security.md` →
+  "Attack patterns".
+- **Agents in the VM have no root.** Never add sudo to `agent`; system needs go into
+  `provision-system.sh` or `VM_EXTRA_PACKAGES`.
+- **Pin versions** (`versions.env`; Lima and image digest in `lib/common.sh` and the template); only Claude Code
+  tracks latest. Downloads omarig adds itself are checksum-verified (Lima, Herdr logo; mise
+  verifies gh, glab and Herdr).
+- **No secrets and no personal data** in the repo. Credentials reach the VM only via SSH stdin.
+- **Never change existing host state without asking:** `~/.openrig`, running rigs, `~/.ssh/config`
+  (only the one include line, with backup), herdr-app spaces, an installed Herdr.
+- **Don't guess install paths or interfaces.** Use official docs or OpenRig's/Herdr's own source
+  and cite it.
+- **Nothing from the development machine.** Docs, examples, tests, comments and code contain
+  nothing that belongs to the machine or setup omarig is developed on, and code doesn't assume
+  it: no IP addresses, host names, user names, home paths, network layout, installed tools,
+  local team, rig or project names. Examples use placeholders (`my-team`, `<org>/<repo>`),
+  `example.com`/`example.invalid` and the documentation address ranges (`192.0.2.0/24`,
+  `198.51.100.0/24`, `2001:db8::/32`). Fixed values of a documented interface are fine, with
+  the source next to them, e.g. Lima's user-mode network, where the host is `192.168.5.2` on
+  every machine ([Lima docs](https://lima-vm.io/docs/config/network/user/)). Something you
+  measured on your machine goes in as a result ("the LAN gateway answered"), not as an address.
+
+## Conventions
+
+- Everything in the repo is English: docs, CLI output, comments, commit messages.
+- Bash must run on bash 3.2 (macOS): no associative arrays, no `${var,,}`, no `mapfile`.
+  shellcheck must pass; file-level directives go before the first command.
+- VM-side helpers are Python 3 (stdlib, plus PyYAML in `omarig-vm`).
+- Scripts read top-down: `main` first, then the functions it calls in call order, then the
+  functions those call (level by level), so a reader goes from the overview into the details.
+  The last line is `main "$@"`. One file per script; `lib/common.sh` holds what several share.
+  No comments that mark the levels. `tests/lint-scripts.py` checks the order.
+- Every function starts with a one-sentence comment that says what it does. Other comments only
+  where code can't say why, and short; none that retell the next line.
+- Every `# shellcheck disable=` says why on the same line:
+  `# shellcheck disable=SC2086 # unquoted on purpose: $ro is empty or --read-only`.
+- Every script is idempotent; rerunning `setup` must be safe and quick.
+- Setup and updates stay as simple and fast as possible (Omarchy's attitude): few steps, no
+  questions without a good default, and every new dependency is also judged by its download size
+  and the server it comes from. Name the size in the PR when a change adds downloads.
+- Every technology choice is justified in `docs/decisions.md`; add a section when you add one.
+- New or changed commands or settings also go into `skills/omarig/` (`references/commands.md`,
+  the apply table in `SKILL.md`).
+- User-visible behavior changes go into `README.md` (cheatsheet, configuration table, test
+  status) and, where relevant, `SETUP.md` and `docs/security.md`.
+- The README's "Next steps" lists features for users only, not tests or chores. A finished item
+  leaves it in the same commit; a new one goes in after the user agreed to it.
+- New features (also ones a review suggests) are not built right away: propose them for "Next
+  steps"; the maintainer prioritizes and schedules them. Bugs in existing behavior and doc fixes
+  are fixed directly. If it's unclear which side something is on, ask.
+- Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/):
+  `<type>(<scope>): <description>`, the description in the imperative, lowercase, no period.
+  - Types: `feat` (new user-facing behavior), `fix`, `docs`, `test`, `refactor`, `perf`, `build`
+    (installer, pins, dependencies), `ci`, `chore`.
+  - Scopes (optional): `cli`, `installer`, `vm`, `bridge`, `rigs`, `open`, `skill`, `docs`, `tests`.
+  - Breaking changes (renamed commands or settings, changed defaults): `!` after the type or scope
+    and a `BREAKING CHANGE:` footer that says what users have to do.
+  - The body explains why; it ends with the `Tested:` section (Definition of Done). A security
+    change names the attack pattern (its ID from `docs/security.md`), the measure and the test.
+  - One logical change per commit. No AI attribution trailers.
+- Plans and drafts stay out of the repo (local `.plans/`, listed in `.git/info/exclude`).
+
+## Definition of Done
+
+A change is done when every point that applies holds. The commit body ends with a `Tested:` section
+that says what ran, where (OS, real or stubbed) and the result; anything not run says so.
+
+1. **Static checks:** `tests/smoke.sh` is green, which includes shellcheck and `tests/installer.sh`.
+   Quote its `smoke: N ok, M failed` line. `tests/installer.sh`, `tests/cli.sh` and `tests/vm-helper.sh` are part of it.
+2. **Real run on the primary platform.** Omarchy (Arch, x86_64) is the reference. Every changed
+   command or script has run for real there at least once, not only against stubs. If you can't
+   run it yourself (sudo, an interactive prompt, a VM you don't have), ask the user to run it with
+   `! <command>` and read the output. The change isn't done before that.
+3. **VM changes** (`vm/`, provisioning, firewall, template): `omarig setup` twice (the second run
+   is quick and changes nothing), `omarig doctor` green, `tests/smoke.sh --herdr --restart`.
+4. **Failure paths, caught before acting.** Every predictable failure the user has to fix on their
+   own system (missing tool, outdated package database, no network, no sudo, missing permission,
+   missing `~/.ssh/config` include) is detected before omarig runs anything, and ends with one short
+   message that names the fix. Raw error output from package managers, curl, ssh or Lima is never
+   the first thing the user sees. Each such path has a case in `tests/installer.sh` (installer) or
+   `tests/cli.sh` (CLI).
+5. **Other platforms:** Debian/Ubuntu, Fedora/RHEL and openSUSE are covered by `tests/installer.sh`;
+   macOS needs a real run. What hasn't run for real is listed as untested in the README's test
+   status.
+6. **Docs in the same commit:** `omarig --help`, the README cheatsheet (columns Purpose | Command |
+   Description), configuration table and test status (with date), `SETUP.md` and
+   `docs/security.md` where relevant, `skills/omarig/`, `docs/decisions.md` for new technology.
+   A security change updates its row in `docs/security.md` → "Attack patterns" (attack pattern,
+   measure and why, where, how checked, status), and the code names the row's ID in a comment.
+7. **Hard rules untouched:** isolation checks in `omarig doctor` still green.
+
+## Before you change…
+
+- **the host ↔ VM boundary, firewall or provisioning:** read `docs/dev/gotchas.md` first; a wrong
+  firewall rule locks out SSH (recovery is described there).
+- **the web UI integration** (`omarig-cmux`, `omarig-herdr-watch`, `omarig bridge`, `ui-labels`):
+  it depends on OpenRig internals. Read `docs/dev/internals.md`.
+- **an OpenRig, Herdr or Lima version:** follow the upgrade checklist in `docs/dev/testing.md`.
+
+## More
+
+- `docs/dev/internals.md`: how provisioning, the bridge and the OpenRig integration work; state
+  files and paths.
+- `docs/dev/gotchas.md`: verified pitfalls with OpenRig, Lima, Herdr, SSH and bash.
+- `docs/dev/testing.md`: what to test and how, including the web UI paths without a browser.
+- `docs/security.md`, `docs/decisions.md`, `docs/agent-identity.md`: user-facing rationale.

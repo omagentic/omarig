@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 460" width="1000" height="460" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">
+  <title>omarig architecture: host, isolated Lima VM, git host</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#ffb020"/>
+    </marker>
+    <marker id="arrow-grey" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#8a8a8a"/>
+    </marker>
+  </defs>
+  <rect width="1000" height="460" fill="#141414"/>
+
+  <!-- Host -->
+  <rect x="20" y="40" width="250" height="380" rx="10" fill="#1d1d1d" stroke="#5a5a5a" stroke-width="2"/>
+  <text x="40" y="70" fill="#e8e8e8" font-size="17" font-weight="bold">Your computer</text>
+  <g fill="#e8e8e8">
+    <rect x="40" y="90" width="210" height="44" rx="6" fill="#262626" stroke="#ffb020"/>
+    <text x="54" y="117">omarig  (one command)</text>
+    <rect x="40" y="146" width="210" height="44" rx="6" fill="#262626" stroke="#5a5a5a"/>
+    <text x="54" y="173">herdr-app: agent tabs</text>
+    <rect x="40" y="202" width="210" height="44" rx="6" fill="#262626" stroke="#5a5a5a"/>
+    <text x="54" y="229">browser: web UI</text>
+  </g>
+  <rect x="40" y="300" width="210" height="96" rx="6" fill="#1d1d1d" stroke="#5a5a5a" stroke-dasharray="5 4"/>
+  <text x="54" y="326" fill="#9a9a9a">your files, SSH keys,</text>
+  <text x="54" y="346" fill="#9a9a9a">tokens, localhost</text>
+  <text x="54" y="372" fill="#9a9a9a">services</text>
+
+  <!-- VM -->
+  <rect x="380" y="40" width="330" height="380" rx="10" fill="#1d1d1d" stroke="#ffb020" stroke-width="3"/>
+  <text x="400" y="70" fill="#ffb020" font-size="17" font-weight="bold">Lima VM: the boundary</text>
+  <text x="400" y="92" fill="#9a9a9a" font-size="12">agents run here, without root</text>
+  <rect x="400" y="106" width="290" height="160" rx="6" fill="#262626" stroke="#5a5a5a"/>
+  <text x="414" y="130" fill="#e8e8e8">OpenRig: teams of agents</text>
+  <g fill="#cfcfcf" font-size="13">
+    <text x="424" y="156">orch-lead</text><text x="540" y="156" fill="#9a9a9a">you talk to it</text>
+    <text x="424" y="178">spec-req</text><text x="540" y="178" fill="#9a9a9a">specification</text>
+    <text x="424" y="200">dev-impl</text><text x="540" y="200" fill="#9a9a9a">implementation</text>
+    <text x="424" y="222">dev-review</text><text x="540" y="222" fill="#9a9a9a">review</text>
+  </g>
+  <text x="414" y="252" fill="#9a9a9a" font-size="12">Claude Code in every seat</text>
+  <rect x="400" y="280" width="140" height="56" rx="6" fill="#262626" stroke="#5a5a5a"/>
+  <text x="414" y="304" fill="#e8e8e8">~/work</text>
+  <text x="414" y="324" fill="#9a9a9a" font-size="12">project repos</text>
+  <rect x="550" y="280" width="140" height="56" rx="6" fill="#262626" stroke="#5a5a5a"/>
+  <text x="564" y="304" fill="#e8e8e8">firewall</text>
+  <text x="564" y="324" fill="#9a9a9a" font-size="12">no way back</text>
+  <text x="400" y="372" fill="#9a9a9a" font-size="12">no mounts · no SSH agent · one port</text>
+  <text x="400" y="392" fill="#9a9a9a" font-size="12">checked by omarig doctor</text>
+
+  <!-- Outside -->
+  <rect x="820" y="90" width="160" height="80" rx="10" fill="#1d1d1d" stroke="#5a5a5a" stroke-width="2"/>
+  <text x="836" y="120" fill="#e8e8e8">git host</text>
+  <text x="836" y="142" fill="#9a9a9a" font-size="12">the agents' own</text>
+  <text x="836" y="158" fill="#9a9a9a" font-size="12">account</text>
+  <rect x="820" y="210" width="160" height="80" rx="10" fill="#1d1d1d" stroke="#5a5a5a" stroke-width="2"/>
+  <text x="836" y="240" fill="#e8e8e8">Claude API,</text>
+  <text x="836" y="260" fill="#e8e8e8">registries</text>
+
+  <!-- Host → VM: SSH -->
+  <line x1="252" y1="112" x2="378" y2="112" stroke="#ffb020" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="270" y="102" fill="#ffb020" font-size="12">SSH</text>
+  <line x1="252" y1="168" x2="378" y2="168" stroke="#ffb020" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="270" y="158" fill="#ffb020" font-size="12">attach</text>
+  <!-- VM → host: the one forwarded port -->
+  <line x1="378" y1="224" x2="252" y2="224" stroke="#ffb020" stroke-width="2.5" marker-end="url(#arrow)"/>
+  <text x="270" y="214" fill="#ffb020" font-size="12">one port</text>
+  <!-- VM → host data: blocked -->
+  <line x1="378" y1="348" x2="256" y2="348" stroke="#8a8a8a" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow-grey)"/>
+  <g stroke="#e05050" stroke-width="3">
+    <line x1="305" y1="336" x2="329" y2="360"/>
+    <line x1="329" y1="336" x2="305" y2="360"/>
+  </g>
+  <text x="272" y="384" fill="#e05050" font-size="12">no access</text>
+
+  <!-- VM → outside -->
+  <line x1="712" y1="130" x2="818" y2="130" stroke="#8a8a8a" stroke-width="2" marker-end="url(#arrow-grey)"/>
+  <text x="724" y="120" fill="#9a9a9a" font-size="12">git, PRs</text>
+  <line x1="712" y1="250" x2="818" y2="250" stroke="#8a8a8a" stroke-width="2" marker-end="url(#arrow-grey)"/>
+  <text x="724" y="240" fill="#9a9a9a" font-size="12">HTTPS</text>
+</svg>

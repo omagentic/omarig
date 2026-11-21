@@ -1,0 +1,508 @@
+#!/usr/bin/env python3
+"""VM-side helper of omarig.
+
+Called by the host wrapper `bin/omarig` over SSH; after provisioning it lives
+in the VM as ~/.local/bin/omarig-vm.
+
+  omarig-vm rigs-pull                Clone/update the team rigs repo from its remote
+  omarig-vm rigs-pull --from <bare>  Check out the state from `omarig rigs push` (branch dev)
+  omarig-vm rigs-up [--example]      Clone project repos, start the rigs from rigs.yaml
+                                     (--example: omarig's example team, shipped with setup)
+  omarig-vm rigs-root                Path of the active team rigs directory
+  omarig-vm login-token              Token from stdin to ~/.config/omarig/claude.env
+  omarig-vm auth-check               Check the Claude sign-in with `claude -p`
+  omarig-vm forge-login <github|gitlab> <host>
+                                     Sign gh/glab in with a token from stdin
+  omarig-vm forge-status             Show which account gh/glab use per host
+  omarig-vm ui-labels <herdr|cmux> [logo.svg]
+                                     Label the web UI's cmux buttons after OPEN_IN
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+import yaml
+
+HOME = os.path.expanduser("~")
+CFG_DIR = os.path.join(HOME, ".config", "omarig")
+VM_ENV = os.path.join(os.path.dirname(os.path.realpath(__file__)), "vm.env")
+CLAUDE_ENV = os.path.join(CFG_DIR, "claude.env")
+FORGES = os.path.join(CFG_DIR, "forges")  # lines "<forge> <host>" signed in via forge-login
+RIGS_CLONE = os.path.join(HOME, "rigs")
+WORK = os.path.join(HOME, "work")
+STAGING = os.path.join(HOME, ".local", "state", "omarig", "rigs")
+# omarig's example team (templates/team-rigs), copied next to this file by `omarig setup`.
+# Root-owned and read-only for agents; separate from ~/rigs, so it never gets in the way
+# of a team's own rigs repo.
+EXAMPLE = os.path.join(os.path.dirname(os.path.realpath(__file__)), "example")
+# A13 (docs/security.md#attack-patterns): names and tools from rigs.yaml only pass these patterns and go
+# to commands as argument lists, never through a shell.
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+# A mise tool with a fixed version: <tool>@<version>, the tool optionally with a backend
+# (github:owner/repo, cargo:name, …). Passed to mise as one argument, never to a shell.
+TOOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]*@[A-Za-z0-9][A-Za-z0-9._+-]*$")
+# Backends that install without mise's checksum verification, or build and run scripts.
+UNVERIFIED_BACKENDS = ("github:", "ubi:", "npm:", "cargo:", "go:", "pipx:", "gem:", "http:")
+POLICIES = {"builtin:locked", "builtin:standard", "builtin:open", "builtin:yolo", "builtin:auto", "none"}
+
+
+def say(msg):
+    print(msg, flush=True)
+
+
+def die(msg, code=1):
+    print(f"omarig-vm: {msg}", file=sys.stderr, flush=True)
+    sys.exit(code)
+
+
+def run(cmd, check=True, capture=False, **kw):
+    say("   $ " + " ".join(cmd))
+    res = subprocess.run(cmd, text=True, capture_output=capture, **kw)
+    if check and res.returncode != 0:
+        if capture:
+            sys.stderr.write(res.stdout or "")
+            sys.stderr.write(res.stderr or "")
+        die(f"command failed ({res.returncode}): {' '.join(cmd)}")
+    return res
+
+
+def load_vm_env():
+    env = {}
+    if os.path.exists(VM_ENV):
+        with open(VM_ENV) as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                env[k] = v.strip().strip('"').strip("'")
+    return env
+
+
+def rigs_root():
+    return RIGS_CLONE
+
+
+def require_clean(root):
+    dirty = run(["git", "-C", root, "status", "--porcelain"], capture=True).stdout.strip()
+    if dirty:
+        die(f"{root} has local changes. Commit or discard them first, then run again.")
+
+
+def checkout_pushed(root, bare):
+    """Fetch the state from `omarig rigs push` (branch dev in the bare repo) into ~/rigs."""
+    if not os.path.isdir(os.path.join(root, ".git")):
+        if os.path.isdir(root) and os.listdir(root):
+            die(f"{root} exists but is not a git clone. Please check and empty it.")
+        say(f"==> Cloning {bare} (dev) into {root}")
+        run(["git", "clone", "-q", "--no-checkout", bare, root])
+        run(["git", "-C", root, "remote", "rename", "origin", "host"])
+    else:
+        require_clean(root)
+        remotes = run(["git", "-C", root, "remote"], capture=True).stdout.split()
+        if "host" not in remotes:
+            run(["git", "-C", root, "remote", "add", "host", bare])
+    run(["git", "-C", root, "fetch", "-q", "--force", "host", "+refs/heads/dev:refs/remotes/host/dev"])
+    # Detached: the next `rigs pull` returns to the remote state.
+    run(["git", "-C", root, "checkout", "-q", "--detach", "refs/remotes/host/dev"])
+    say("==> Host state checked out (no mount). Back to the remote: omarig rigs pull")
+
+
+# ── rigs-pull ───────────────────────────────────────────────────────────────
+def cmd_rigs_pull(args=()):
+    if len(args) == 2 and args[0] == "--from":
+        root = RIGS_CLONE
+        checkout_pushed(root, args[1])
+    elif args:
+        die("usage: omarig-vm rigs-pull [--from <bare-repo>]")
+    else:
+        env = load_vm_env()
+        url, ref = env.get("RIGS_REPO_URL", ""), env.get("RIGS_REPO_REF", "") or "main"
+        if not url:
+            die("RIGS_REPO_URL is not set (config.env, then `omarig setup`).")
+        root = RIGS_CLONE
+        if not os.path.isdir(os.path.join(root, ".git")):
+            if os.path.isdir(root) and os.listdir(root):
+                die(f"{root} exists but is not a git clone. Please check and empty it.")
+            say(f"==> Cloning {url} ({ref}) into {root}")
+            run(["git", "clone", "--branch", ref, url, root])
+        else:
+            if "origin" not in run(["git", "-C", root, "remote"], capture=True).stdout.split():
+                run(["git", "-C", root, "remote", "add", "origin", url])  # so far only filled via rigs push
+            cur = run(["git", "-C", root, "remote", "get-url", "origin"], capture=True).stdout.strip()
+            if cur != url:
+                say(f"==> origin changed: {cur} → {url}")
+                run(["git", "-C", root, "remote", "set-url", "origin", url])
+            require_clean(root)
+            say(f"==> Updating {root} to {ref}")
+            run(["git", "-C", root, "fetch", "--prune", "origin"])
+            run(["git", "-C", root, "checkout", "-q", ref])
+            # Branch: fast-forward to origin; tag/commit: stays checked out.
+            is_branch = run(["git", "-C", root, "show-ref", "--verify", "--quiet", f"refs/remotes/origin/{ref}"],
+                            check=False).returncode == 0
+            if is_branch:
+                run(["git", "-C", root, "merge", "--ff-only", f"origin/{ref}"])
+    hook = os.path.join(root, "hooks", "post-pull.sh")
+    if os.path.isfile(hook):
+        say("==> hooks/post-pull.sh")
+        run(["bash", hook], cwd=root, env=dict(os.environ, OMARIG_RIGS_ROOT=root))
+    load_manifest(root)  # validate early (rigs-pull)
+    say(f"==> Team rigs ready: {root}")
+
+
+# ── Manifest ────────────────────────────────────────────────────────────────
+def load_manifest(root):
+    path = os.path.join(root, "rigs.yaml")
+    if not os.path.isfile(path):
+        die(f"{path} missing. Run `omarig rigs pull` first.")
+    with open(path) as fh:
+        data = yaml.safe_load(fh) or {}
+    if data.get("version") != 1:
+        die("rigs.yaml: `version: 1` expected.")
+    repos, rigs, tools = data.get("repos") or [], data.get("rigs") or [], data.get("tools") or []
+    for t in tools:
+        t = str(t)
+        if not TOOL_RE.match(t):
+            die(f"rigs.yaml: tools: `{t}` must be <tool>@<version> with a fixed version, e.g. go@1.23.4")
+        if t.rsplit("@", 1)[1] in ("latest", "lts", "stable"):
+            die(f"rigs.yaml: tools: `{t}` needs a fixed version instead of "
+                f"`{t.rsplit('@', 1)[1]}` (list them: mise ls-remote {t.rsplit('@', 1)[0]})")
+    seen = set()
+    for r in repos:
+        if not NAME_RE.match(str(r.get("name", ""))):
+            die(f"rigs.yaml: a repo needs a `name` ([A-Za-z0-9._-]): {r}")
+        if r["name"] in seen:
+            die(f"rigs.yaml: duplicate repo name: {r['name']}")
+        seen.add(r["name"])
+    seen = set()
+    for r in rigs:
+        name, spec = str(r.get("name", "")), str(r.get("spec", ""))
+        if not NAME_RE.match(name) or not spec:
+            die(f"rigs.yaml: a rig needs `name` and `spec`: {r}")
+        if name == "kernel":
+            die("rigs.yaml: `kernel` is created by `rig start` itself and does not belong in the team repo.")
+        if os.path.isabs(spec) or ".." in spec.split("/"):
+            die(f"rigs.yaml: `spec` must be a relative path inside the repo: {spec}")
+        if not os.path.isfile(os.path.join(root, spec)):
+            die(f"rigs.yaml: spec not found: {spec}")
+        pol = r.get("permission_policy")
+        if pol is not None and pol not in POLICIES:
+            die(f"rigs.yaml: unknown permission_policy {pol!r}, allowed: {', '.join(sorted(POLICIES))}")
+        if name in seen:
+            die(f"rigs.yaml: duplicate rig name: {name}")
+        seen.add(name)
+    return repos, rigs, [str(t) for t in tools]
+
+
+def install_tools(tools):
+    """Tools from rigs.yaml for the agent user, via mise (no root). Installed versions stay;
+    removing an entry doesn't uninstall it."""
+    if not tools:
+        return
+    for t in tools:
+        if t.startswith(UNVERIFIED_BACKENDS):
+            say(f"Note: {t} comes from a backend without mise's checksum verification")
+    say(f"==> Tools from rigs.yaml: {' '.join(tools)}")
+    run(["mise", "use", "-g", "--yes"] + tools)
+    run(["mise", "reshim"])
+
+
+# ── rigs-up ─────────────────────────────────────────────────────────────────
+def clone_repos(repos):
+    os.makedirs(WORK, exist_ok=True)
+    for r in repos:
+        dest = os.path.join(WORK, r["name"])
+        if os.path.isdir(os.path.join(dest, ".git")):
+            # Never overwrite ongoing team work: existing clones are left untouched.
+            say(f"==> ~/work/{r['name']} present (unchanged)")
+            continue
+        if not r.get("url"):
+            # No remote: an empty local repo, e.g. for the example team. Work stays in the VM
+            # until a remote is added (git remote add origin …).
+            say(f"==> ~/work/{r['name']}: no url in rigs.yaml, creating an empty local repo")
+            run(["git", "init", "-q", "-b", str(r.get("ref") or "main"), dest])
+            continue
+        cmd = ["git", "clone"]
+        if r.get("ref"):
+            cmd += ["--branch", str(r["ref"])]
+        say(f"==> Cloning {r['url']} into ~/work/{r['name']}")
+        run(cmd + [r["url"], dest])
+
+
+def rig_states():
+    res = run(["rig", "ps", "--json"], capture=True)
+    try:
+        rows = json.loads(res.stdout or "[]")
+    except ValueError:
+        die("rig ps --json returned no JSON. Is the daemon running? (omarig doctor)")
+    out = {}
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict):
+            out[row.get("name") or row.get("rigName")] = row
+    return out
+
+
+def stage(root, rig):
+    """Copy of the team repo per rig, with permission_policy applied to it.
+
+    The spec file in the repo stays unchanged. Relative paths (agent_ref local:,
+    culture_file) keep working because the whole repo is copied.
+    """
+    dest = os.path.join(STAGING, rig["name"])
+    if os.path.isdir(dest):
+        shutil.rmtree(dest)
+    shutil.copytree(root, dest, ignore=shutil.ignore_patterns(".git"), symlinks=True)
+    spec = os.path.join(dest, rig["spec"])
+    pol = rig.get("permission_policy")
+    if pol:
+        with open(spec) as fh:
+            data = yaml.safe_load(fh)
+        data["permission_policy"] = pol
+        with open(spec, "w") as fh:
+            yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True)
+    return spec
+
+
+def cmd_rigs_up(args=()):
+    if list(args) == ["--example"]:
+        root = EXAMPLE
+        if not os.path.isfile(os.path.join(root, "rigs.yaml")):
+            die("omarig's example team is missing in the VM. Run `omarig setup` on the host.")
+    elif args:
+        die("usage: omarig-vm rigs-up [--example]")
+    else:
+        root = rigs_root()
+    repos, rigs, tools = load_manifest(root)
+    install_tools(tools)
+    clone_repos(repos)
+    states = rig_states()
+    if "kernel" not in states:
+        say("Note: kernel rig not found. Is the daemon running? (`omarig doctor`)")
+    failed = []
+    for rig in rigs:
+        name = rig["name"]
+        st = states.get(name)
+        if st and (st.get("status") == "running" or (st.get("runningCount") or 0) > 0):
+            say(f"==> {name}: already running, skipped")
+            continue
+        if st:
+            say(f"==> {name}: exists (status {st.get('status')}), restoring with conversations")
+            res = run(["rig", "up", name, "--existing", "--yes"], check=False)
+        else:
+            say(f"==> {name}: launching from {rig['spec']}")
+            spec = stage(root, rig)
+            run(["rig", "spec", "validate", spec])
+            run(["rig", "requirements", spec])
+            run(["rig", "up", spec, "--name", name, "--plan", "--yes"])
+            res = run(["rig", "up", spec, "--name", name, "--yes"], check=False)
+        if res.returncode != 0:
+            failed.append(name)
+    if failed:
+        die(f"not fully started: {', '.join(failed)}. Details: rig ps --nodes --rig <name>")
+    say("==> All rigs from rigs.yaml are running.")
+
+
+# ── Sign-in ─────────────────────────────────────────────────────────────────
+def cmd_login_token():
+    token = sys.stdin.read().strip()
+    if not re.match(r"^[A-Za-z0-9._\-]{20,}$", token):
+        die("no valid token received on stdin.")
+    os.makedirs(CFG_DIR, mode=0o700, exist_ok=True)
+    fd = os.open(CLAUDE_ENV + ".new", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(f"CLAUDE_CODE_OAUTH_TOKEN={token}\n")
+    os.replace(CLAUDE_ENV + ".new", CLAUDE_ENV)
+    say(f"==> Token stored: {CLAUDE_ENV} (0600)")
+
+
+def cmd_auth_check():
+    env = dict(os.environ)
+    if os.path.exists(CLAUDE_ENV):
+        with open(CLAUDE_ENV) as fh:
+            for line in fh:
+                if line.startswith("CLAUDE_CODE_OAUTH_TOKEN="):
+                    env["CLAUDE_CODE_OAUTH_TOKEN"] = line.split("=", 1)[1].strip()
+    tmp = os.path.join(HOME, ".cache", "omarig", "auth-check")
+    os.makedirs(tmp, exist_ok=True)
+    try:
+        res = subprocess.run(["claude", "-p", "Reply with only: pong", "--max-turns", "1"],
+                             cwd=tmp, env=env, text=True, capture_output=True, timeout=120)
+    except subprocess.TimeoutExpired:
+        die("claude -p: timed out")
+    out = (res.stdout or "").strip()
+    if res.returncode != 0 or "pong" not in out.lower():
+        die(f"claude -p failed (exit {res.returncode}): {(out or res.stderr or '').strip()[:300]}")
+    source = "token (claude.env)" if "CLAUDE_CODE_OAUTH_TOKEN" in env else "sign-in (claude auth login)"
+    say(f"ok: Claude Code responds ({source})")
+
+
+# ── Machine account (gh / glab) ─────────────────────────────────────────────
+HOST_RE = re.compile(r"^[A-Za-z0-9.-]+(:[0-9]+)?$")
+
+
+def forge_user(forge, host):
+    """Login name gh/glab are signed in with for host, or None."""
+    if forge == "github":
+        cmd = ["gh", "api", "--hostname", host, "user", "--jq", ".login"]
+    else:
+        cmd = ["glab", "api", "--hostname", host, "user"]
+    try:
+        # A timeout, so `omarig doctor` doesn't hang when the git host doesn't answer.
+        res = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        return None
+    if res.returncode != 0:
+        return None
+    out = res.stdout.strip()
+    if forge == "gitlab":
+        try:
+            out = json.loads(out).get("username", "")
+        except ValueError:
+            return None
+    return out or None
+
+
+def cmd_forge_login(args):
+    if len(args) != 2 or args[0] not in ("github", "gitlab") or not HOST_RE.match(args[1]):
+        die("usage: omarig-vm forge-login <github|gitlab> <host>  (token on stdin)")
+    forge, host = args
+    token = sys.stdin.read().strip()
+    if not re.match(r"^[A-Za-z0-9._\-]{20,}$", token):
+        die("no valid token received on stdin.")
+    if forge == "github":
+        cmd = ["gh", "auth", "login", "--hostname", host, "--git-protocol", "ssh", "--with-token"]
+    else:
+        cmd = ["glab", "auth", "login", "--hostname", host, "--git-protocol", "ssh", "--stdin"]
+    say("   $ " + " ".join(cmd))
+    res = subprocess.run(cmd, input=token + "\n", text=True, capture_output=True)
+    if res.returncode != 0:
+        die(f"{cmd[0]} auth login failed: {(res.stderr or res.stdout).strip()[:300]}")
+    user = forge_user(forge, host)
+    if not user:
+        die(f"signed in, but {cmd[0]} cannot read the account on {host}. Check the token's permissions.")
+    os.makedirs(CFG_DIR, mode=0o700, exist_ok=True)
+    entries = set()
+    if os.path.exists(FORGES):
+        with open(FORGES) as fh:
+            entries = {line.strip() for line in fh if line.strip()}
+    entries.add(f"{forge} {host}")
+    with open(FORGES, "w") as fh:
+        fh.write("\n".join(sorted(entries)) + "\n")
+    say(f"==> {cmd[0]} on {host} signed in as: {user}")
+    say("    This must be the agents' own git account, not your personal account.")
+
+
+def cmd_forge_status():
+    if not os.path.exists(FORGES):
+        return
+    with open(FORGES) as fh:
+        for line in fh:
+            # A12 (docs/security.md#attack-patterns): agents can write this file. Skip lines that aren't
+            # "<forge> <host>" instead of crashing (and with it `omarig doctor`).
+            parts = line.split()
+            if len(parts) != 2 or parts[0] not in ("github", "gitlab") or not HOST_RE.match(parts[1]):
+                continue
+            forge, host = parts
+            user = forge_user(forge, host)
+            tool = "gh" if forge == "github" else "glab"
+            print(f"{tool} {host}: {user}" if user else f"{tool} {host}: NOT signed in (token expired?)")
+
+
+# ── Web UI labels ──────────────────────────────────────────────────────────
+# The web UI's per-seat button says "Open in cmux", but in omarig it opens the
+# seat on the host in whatever OPEN_IN names. With OPEN_IN=herdr the built UI
+# bundle gets "herdr" labels and the Herdr logo instead of cmux's. The original
+# bundle is kept next to it and is always the source, so switching back works
+# and an OpenRig update (a new bundle without the marker) is picked up again.
+UI_MARKER = "/*omarig-ui-labels*/"
+UI_TEXTS = [
+    ('"Open in cmux"', '"Open in herdr"'),
+    ('"Opening in cmux"', '"Opening in herdr"'),
+    ("} in cmux`", "} in herdr`"),
+    ("} in cmux failed", "} in herdr failed"),
+    ('actionLabel:"Open in CMUX"', 'actionLabel:"Open in herdr"'),
+    ('"Open CMUX"', '"Open in herdr"'),
+    # Tool name, used as the icon's tooltip and for screen readers
+    ('cmux:{id:"cmux",label:"CMUX",shortLabel:"CMUX"', 'cmux:{id:"cmux",label:"herdr",shortLabel:"herdr"'),
+    ('className:"sr-only",children:"CMUX"', 'className:"sr-only",children:"herdr"'),
+]
+# The tool-icon component: `X==="cmux"?J.jsx(Icon,{className:C,title:T,decorative:D})`
+UI_ICON_RE = re.compile(r'(\w)==="cmux"\?(\w+)\.jsx\(([$\w]+),\{className:(\w+),title:(\w+),decorative:(\w+)\}\)')
+
+
+def cmd_ui_labels(args):
+    import base64
+    import glob
+    if not args or args[0] not in ("herdr", "cmux"):
+        die("usage: omarig-vm ui-labels <herdr|cmux> [logo.svg]")
+    target, logo = args[0], (args[1] if len(args) > 1 else "")
+    root = subprocess.run(["npm", "root", "-g"], capture_output=True, text=True, check=True).stdout.strip()
+    bundles = glob.glob(os.path.join(root, "@openrig", "cli", "ui", "dist", "assets", "index-*.js"))
+    if not bundles:
+        die("web UI bundle not found")
+    for path in bundles:
+        orig = path + ".omarig-orig"
+        with open(path, encoding="utf-8") as f:
+            current = f.read()
+        if not current.startswith(UI_MARKER):
+            shutil.copyfile(path, orig)
+            source = current
+        else:
+            with open(orig, encoding="utf-8") as f:
+                source = f.read()
+        if target == "cmux":
+            out, notes = source, []
+        else:
+            out, notes = source, []
+            for old, new in UI_TEXTS:
+                n = out.count(old)
+                out = out.replace(old, new)
+                if n == 0:
+                    notes.append(f"text {old} not found")
+            if logo:
+                with open(logo, "rb") as f:
+                    src = "data:image/svg+xml;base64," + base64.b64encode(f.read()).decode()
+                out, n = UI_ICON_RE.subn(
+                    lambda m: f'{m[1]}==="cmux"?{m[2]}.jsx("img",{{src:"{src}",className:{m[4]},alt:{m[5]},title:{m[5]}}})',
+                    out)
+                if n == 0:
+                    notes.append("cmux icon not found")
+            out = UI_MARKER + out
+        if out != current:
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(out)
+            os.replace(tmp, path)
+        for note in notes:
+            print(f"note: web UI labels: {note} (OpenRig changed its UI; buttons keep their own labels)")
+    print(f"web UI buttons labelled for {target}")
+
+
+def main():
+    cmds = {
+        "rigs-pull": cmd_rigs_pull,
+        "rigs-up": cmd_rigs_up,
+        "rigs-root": lambda args: print(rigs_root()),
+        "login-token": cmd_login_token,
+        "auth-check": cmd_auth_check,
+        "forge-login": cmd_forge_login,
+        "forge-status": cmd_forge_status,
+        "ui-labels": cmd_ui_labels,
+    }
+    if len(sys.argv) < 2 or sys.argv[1] not in cmds:
+        print(__doc__)
+        sys.exit(2)
+    name, args = sys.argv[1], sys.argv[2:]
+    if name in ("rigs-pull", "rigs-up", "rigs-root", "forge-login", "ui-labels"):
+        cmds[name](args)
+    elif args:
+        die(f"{name}: no arguments expected")
+    else:
+        cmds[name]()
+
+
+if __name__ == "__main__":
+    main()

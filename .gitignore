@@ -1,0 +1,6 @@
+# Local configuration (may contain paths and names)
+config.env
+
+# Generated files (rendered Lima template, SSH config, test artifacts)
+.state/
+__pycache__/

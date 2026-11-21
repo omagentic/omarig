@@ -1,0 +1,78 @@
+# Reviewing a change to omarig
+
+For code reviewers, human or agent. It checks a change against the rules in
+[AGENTS.md](AGENTS.md); where they differ, AGENTS.md wins. Report each finding with file and line,
+what goes wrong in which situation, and how sure you are (verified, or only read).
+
+## 1. Security (hard rules, always blocking)
+
+The attack patterns omarig handles, and why each measure is built the way it is, are listed in
+[docs/security.md, "Attack patterns"](docs/security.md#attack-patterns). Check against it:
+
+- A change that adds, changes or removes a security measure updates its row there (attack
+  pattern, measure and why, where, checked by, status), and the code names the row's ID in a
+  comment (`# A8: …`). Missing either is a finding.
+- A new way for the host to read something from the VM, or for the VM to reach something outside,
+  needs a row, even if the status is "none yet".
+- A change that weakens or removes a measure without the row saying why is a finding.
+- The commit body names the attack pattern, the measure and the test.
+
+Isolation rules:
+
+- No mount, no `base:` template, no agent or X11 forwarding, no extra port forward, no host socket
+  in the VM (`ssh -R`). Everything between host and VM goes over host-initiated SSH.
+- Everything the host reads from the VM (command output, files, seat and rig names) is untrusted:
+  validated strictly before use, never passed to a shell, never expanded unquoted, and bounded in
+  size where the VM controls it.
+- The `agent` user gets no sudo and no admin group.
+- `omarig doctor` stays green and still checks what the change touches.
+
+## 2. Nothing from the development machine
+
+The change contains nothing that belongs to the machine or setup it was made on, in docs,
+examples, tests, comments or code, and the code doesn't assume it:
+
+- no IP addresses, host names, user names, home paths (`/home/<name>`, `/Users/<name>`), network
+  layout or installed tools of that machine;
+- no team, rig, project or organisation names from a real setup;
+- examples use placeholders, `example.com`/`example.invalid` and the documentation ranges
+  (`192.0.2.0/24`, `198.51.100.0/24`, `2001:db8::/32`).
+
+A fixed value of a documented interface is fine when its source is cited next to it (Lima's
+`192.168.5.2` is the host on every machine). An address without such a source is a finding.
+
+## 3. Secrets and host state
+
+- No secrets or personal data in the repo, including tests and examples. Credentials reach the VM
+  only over SSH stdin.
+- Existing host state (`~/.openrig`, running rigs, `~/.ssh/config`, herdr-app spaces, an installed
+  Herdr) changes only after asking.
+
+## 4. Robustness
+
+- Pinned versions; downloads omarig adds itself are checksum-verified.
+- Scripts stay idempotent: a second `omarig setup` is quick and changes nothing.
+- Bash runs on 3.2 (no associative arrays, `${var,,}`, `mapfile`); shellcheck passes.
+- Reading order: `main` first, new functions placed at the level where they are first called.
+  Every function has a one-sentence comment on what it does; other comments are short and say
+  why. Every `shellcheck disable` names its reason on the same line. `tests/lint-scripts.py`
+  (part of `tests/smoke.sh`) checks all three.
+- A failure the user has to fix on their own system is caught before omarig acts and ends with one
+  message that names the fix. Raw output of package managers, curl, ssh or Lima is a finding.
+
+## 5. Definition of Done and docs
+
+- The commit's `Tested:` section says what ran where (real or stubbed) and what didn't run. Every
+  changed command ran for real on the primary platform (Omarchy) at least once.
+- New failure paths have a test case (`tests/installer.sh`, `tests/cli.sh`, `tests/vm-helper.sh`).
+- Docs changed in the same commit: `omarig --help`, README (cheatsheet with Purpose | Command |
+  Description, configuration, test status), `SETUP.md`, `docs/security.md`, `skills/omarig/`,
+  `docs/decisions.md` for new technology. Docs that contradict the code are a finding.
+- New features go to the README's "Next steps" as a proposal, not into the code: the maintainer
+  decides what comes next. Bugs in existing behavior are fixed directly. The roadmap lists user features only.
+
+## 6. Commits
+
+Conventional Commits (`<type>(<scope>): <description>`), one logical change per commit, a body
+that explains why, `!` and a `BREAKING CHANGE:` footer for renamed commands or settings and
+changed defaults, no AI attribution trailers.

@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Turns workspaces OpenRig opens in the VM's Herdr server into host tab requests.
+
+The web UI's "Open in herdr" (and `rig terminal open --provider herdr`) opens a
+workspace in the headless Herdr server inside the VM, where nobody can see it.
+This watcher reads each new workspace's panes, takes the seat from the pane's
+command (OpenRig's tile names it) and appends "<seat> rw|ro" to
+~/.local/state/omarig/open-requests, the same file the cmux stand-in writes.
+`omarig bridge` on the host turns those lines into herdr-app tabs.
+
+The workspace is closed afterwards, so the next click creates a new one (Herdr
+would otherwise only select the existing workspace). Seats are not affected:
+closing a pane only ends its tmux client.
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+STATE = os.path.expanduser("~/.local/state/omarig")
+REQUESTS = os.path.join(STATE, "open-requests")
+MAX_REQUESTS_BYTES = 64 * 1024
+SEAT_RE = re.compile(r"(?<![\w.@-])([A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*)")
+TILE_RE = re.compile(r"'openrig-tile' '([^']+)'")
+READ_ONLY_RE = re.compile(r"(^|[\s'\"])(-r|--read-only)([\s'\"]|$)")
+POLL_S = 1
+SETTLE_S = 1      # let OpenRig finish laying out the workspace
+GIVE_UP_S = 10    # panes without a recognisable seat
+CLOSE_AFTER_S = 5 # OpenRig checks its panes right after opening them
+
+
+def herdr(*args):
+    out = subprocess.run(["herdr", *args], capture_output=True, text=True, timeout=10)
+    if out.returncode != 0:
+        raise RuntimeError(out.stderr.strip() or f"herdr {' '.join(args)} failed")
+    return json.loads(out.stdout)["result"]
+
+
+SHELLS = {"bash", "sh", "dash", "zsh", "fish"}
+
+
+def seat_of(pane_id):
+    """(seat, read_only) of the pane's OpenRig tile, "shell" for an empty pane, or None."""
+    info = herdr("pane", "process-info", "--pane", pane_id)["process_info"]
+    procs = info.get("foreground_processes", [])
+    # OpenRig pads its grid with plain shell panes: nothing to wait for there.
+    if procs and all(p.get("name") in SHELLS and len(p.get("argv", [])) <= 2 for p in procs):
+        return "shell"
+    for proc in procs:
+        cmd = proc.get("cmdline") or " ".join(proc.get("argv", []))
+        m = TILE_RE.search(cmd) or SEAT_RE.search(cmd)
+        if m and SEAT_RE.fullmatch(m.group(1)):
+            return m.group(1), bool(READ_ONLY_RE.search(cmd))
+    return None
+
+
+def request(lines):
+    os.makedirs(STATE, exist_ok=True)
+    # Nobody empties the file when the host's bridge isn't running: keep it small.
+    # (`tail -F` on the host follows a truncated file.)
+    try:
+        if os.path.getsize(REQUESTS) > MAX_REQUESTS_BYTES:
+            open(REQUESTS, "w").close()
+    except OSError:
+        pass
+    with open(REQUESTS, "a") as f:
+        for seat, ro in lines:
+            f.write(f"{seat} {'ro' if ro else 'rw'}\n")
+
+
+def main():
+    seen = {}  # workspace_id -> {"first": t, "done": t or None}
+    while True:
+        now = time.time()
+        try:
+            workspaces = herdr("workspace", "list")["workspaces"]
+            panes = herdr("pane", "list")["panes"]
+        except Exception as e:  # server restarting: try again
+            print(f"herdr not reachable: {e}", file=sys.stderr)
+            time.sleep(5)
+            continue
+        current = {w["workspace_id"] for w in workspaces}
+        for ws in current:
+            st = seen.setdefault(ws, {"first": now, "done": None})
+            if st["done"] is not None:
+                if now - st["done"] >= CLOSE_AFTER_S:
+                    try:
+                        herdr("workspace", "close", ws)
+                    except Exception as e:
+                        print(f"close {ws}: {e}", file=sys.stderr)
+                    seen.pop(ws, None)
+                continue
+            if now - st["first"] < SETTLE_S:
+                continue
+            found, missing = [], 0
+            for p in panes:
+                if p.get("workspace_id") != ws:
+                    continue
+                try:
+                    s = seat_of(p["pane_id"])
+                except Exception:
+                    s = None
+                if s == "shell":
+                    continue
+                if s:
+                    found.append(s)
+                else:
+                    missing += 1
+            if found and (missing == 0 or now - st["first"] >= GIVE_UP_S):
+                request(found)
+                print(f"workspace {ws}: {', '.join(s for s, _ in found)}", flush=True)
+                st["done"] = now
+            elif not found and now - st["first"] >= GIVE_UP_S:
+                st["done"] = float("inf")  # not an OpenRig workspace: leave it alone
+        for ws in list(seen):
+            if ws not in current:
+                seen.pop(ws)
+        time.sleep(POLL_S)
+
+
+if __name__ == "__main__":
+    main()

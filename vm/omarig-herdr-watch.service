@@ -1,0 +1,13 @@
+[Unit]
+Description=omarig: turn OpenRig's Herdr workspaces into host tab requests
+Requires=herdr-server.service
+After=herdr-server.service
+
+[Service]
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/opt/omarig/vm/omarig-herdr-watch
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

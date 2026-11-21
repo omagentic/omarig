@@ -1,0 +1,531 @@
+# Design decisions
+
+omarig is opinionated: it fixes the environment so that teams can focus on how they work. Every
+fixed choice below follows from one goal:
+
+> **Agent teams work unsupervised for hours without damaging the host or getting stuck on their
+> environment, and every team gets the same, reproducible setup.**
+
+That goal yields five criteria, which each decision below refers to:
+
+| Criterion | Meaning |
+|---|---|
+| **Isolation** | Designed so that nothing an agent does reaches the host beyond what is explicitly allowed |
+| **Autonomy** | Agents don't get blocked by missing tools, prompts or broken sessions |
+| **Same on Linux and macOS** | One setup, one command set, one documentation |
+| **Reproducible** | Pinned versions, idempotent provisioning, disposable VMs |
+| **Simple and fast** | Setup and updates take few steps and little time, also on a slow connection: small downloads, good defaults, quick reruns |
+
+Each section lists the choice, why it was made, the alternatives considered, and the trade-off
+accepted. What is *not* fixed (team structure, harness per seat, permissions, front end) is listed
+in the [README](../README.md#the-idea).
+
+---
+
+## Contents
+
+- [Orchestration: OpenRig](#orchestration-openrig)
+- [Isolation layer: a full VM, not a container](#isolation-layer-a-full-vm-not-a-container)
+- [VM manager: Lima](#vm-manager-lima)
+- [Servers and cloud: a remote target, not Lima (planned)](#servers-and-cloud-a-remote-target-not-lima-planned)
+- [Containers in the VM: rootless and opt-in (planned)](#containers-in-the-vm-rootless-and-opt-in-planned)
+- [Hypervisor: QEMU/KVM on Linux, vz on macOS](#hypervisor-qemukvm-on-linux-vz-on-macos)
+- [Guest OS: Ubuntu 24.04 LTS, not a lighter distro](#guest-os-ubuntu-2404-lts-not-a-lighter-distro)
+- [Data exchange: git over SSH only](#data-exchange-git-over-ssh-only)
+- [Seats without root: an unprivileged agent user](#seats-without-root-an-unprivileged-agent-user)
+- [Agent identity: a machine account, not your account](#agent-identity-a-machine-account-not-your-account)
+- [Access: SSH with ControlMaster](#access-ssh-with-controlmaster)
+- [Autostart: systemd user unit with linger](#autostart-systemd-user-unit-with-linger)
+- [Node.js version management: mise](#nodejs-version-management-mise)
+- [Default harness: Claude Code](#default-harness-claude-code)
+- [Host front end: herdr-app (optional)](#host-front-end-herdr-app-optional)
+- [Web UI open buttons: a cmux stand-in, a Herdr watcher and a host-side bridge](#web-ui-open-buttons-a-cmux-stand-in-a-herdr-watcher-and-a-host-side-bridge)
+- [Host tooling: Bash, compatible with bash 3.2](#host-tooling-bash-compatible-with-bash-32)
+- [VM helper: Python 3 + PyYAML](#vm-helper-python-3--pyyaml)
+- [Firewall in the VM: nftables](#firewall-in-the-vm-nftables)
+- [Task runner in the baseline: task and make](#task-runner-in-the-baseline-task-and-make)
+- [Claude Code skill for the host](#claude-code-skill-for-the-host)
+- [Install and update: a one-line installer and git pull](#install-and-update-a-one-line-installer-and-git-pull)
+- [Versions: pin the infrastructure, keep the harness current](#versions-pin-the-infrastructure-keep-the-harness-current)
+- [Dependencies omarig inherits](#dependencies-omarig-inherits)
+
+---
+
+## Orchestration: OpenRig
+
+**Why**
+- **Persistent seats instead of throwaway sessions.** A seat has a name, a role and an address. It
+  survives restarts with its conversation, and `rig start --last` brings the whole team back.
+- **Durable coordination.** Work is handed over through a queue that survives processes. Transcripts
+  and snapshots make unattended work traceable afterwards.
+- **Teams as files.** Rig specs describe a team declaratively. That's what makes a team rigs repo
+  possible: versioned, reviewable and shareable across teams.
+- **Terminal-native.** Seats are tmux sessions. Everything works over plain SSH, which fits a
+  headless VM.
+- **Harness-agnostic.** Seats can run Claude Code, Codex or pi. That's why the harness can stay
+  open while the orchestration is fixed.
+
+**Alternatives considered**
+- *Hand-written tmux scripts.* No queue, no restore, no shareable spec format.
+- *Sub-agents inside a single harness session.* These are ephemeral, end with the session, and are
+  tied to one harness.
+
+**Trade-off:** OpenRig is young and still changes quickly. omarig pins its version and upgrades
+deliberately.
+
+## Isolation layer: a full VM, not a container
+
+**Why**
+- **Its own kernel.** A VM is a much harder boundary than namespaces on a shared kernel.
+- **Agents can do real work.** Agents install toolchains, run builds and services, and change
+  their environment. Inside a VM that is harmless to the host, and omarig can still keep
+  them away from root (see [Seats without root](#seats-without-root-an-unprivileged-agent-user)).
+  Inside a container, comparable freedom needs privileges or nesting, which weaken the boundary.
+- **No mounts by default.** Dev container workflows are built around mounting the project folder.
+  That is exactly what omarig rules out.
+
+**Alternatives considered**
+- *Docker or dev containers.* Shared kernel, and mounts are the default workflow.
+- *Running agents directly on the host with sandbox settings.* That depends on every harness
+  enforcing its sandbox correctly, and agents still see your home directory.
+
+**Trade-off:** a VM uses more memory and disk than a container (see the
+[Guest OS](#guest-os-ubuntu-2404-lts-not-a-lighter-distro) section for numbers).
+
+## VM manager: Lima
+
+**Why**
+- **Same on Linux and macOS.** It uses the same CLI and the same YAML on both, and picks the native
+  hypervisor on each.
+- **Declarative and scriptable.** A single YAML file defines the VM. `limactl edit --set` changes
+  existing VMs without interaction, which keeps `omarig setup` idempotent.
+- **SSH built in.** Lima generates a per-instance key and an `ssh.config`. omarig builds the
+  `lima-<vm>` alias on top of it.
+- **Fine-grained control over what is shared.** Mounts and port forwards are explicit lists, and
+  both can be emptied completely. Agent forwarding and the copying of host public keys can be
+  switched off.
+- **Maintained under the CNCF,** with official release tarballs and checksums. On Linux, omarig
+  installs it without root.
+
+**Alternatives considered**
+- *Multipass.* Cross-platform, but on Linux it is distributed only as a snap and centers on Ubuntu
+  images.
+- *Vagrant.* Heavier, and depends on provider plugins.
+- *libvirt/virt-manager.* Linux only.
+- *UTM or Parallels.* macOS only and GUI-oriented.
+
+**Trade-off:** Lima's defaults are built for convenience (home mount, forwarding every localhost
+port). omarig has to switch them off explicitly, and `omarig doctor` checks that they stay off.
+
+## Servers and cloud: a remote target, not Lima (planned)
+
+**Status:** decided direction, not implemented yet (see the README's
+[next steps](../README.md#next-steps)).
+
+**Context:** omarig runs the VM on the machine you work on. Companies will also want agent teams on
+on-prem servers or cloud instances (EC2 and similar), operated remotely.
+
+**Decision:** Lima stays the backend for workstations. For servers and the cloud, omarig gets a
+second target: an existing Ubuntu 24.04 machine that omarig reaches over SSH. The company provides
+that machine with its own platform (VMware, Proxmox, Hyper-V, EC2 via Terraform, …); omarig
+provisions it with the same scripts and operates it with the same commands.
+
+**Why**
+- **Lima is built for workstations, not for server operations.** It has no central management, no
+  integration with backup tools, monitoring, high availability or multi-user access control. A Lima
+  VM on a server is a one-off outside the operations team's tooling. QEMU/KVM is not the issue:
+  Proxmox, OpenStack and RHEL virtualization build on it too.
+- **The platform already is the isolation boundary.** On EC2 the instance is the VM, and on-prem
+  the hypervisor's VM is. A Lima VM inside it would duplicate the boundary and needs nested
+  virtualization, which depends on the provider and instance type.
+- **Operations come from the platform:** backups (VM backups, EBS snapshots, AMIs), monitoring,
+  patching, network policies and audit work the way the company already runs them.
+- **Little new code.** `vm/provision-system.sh` and `vm/provision-user.sh` are plain Ubuntu scripts;
+  the `agent` user without sudo, the firewall, git as the only interface, `omarig rig`, `attach` and
+  the bridge work over SSH the same way.
+
+**What changes for a remote target**
+- `setup` provisions over SSH instead of creating a VM; `up`, `down` and `self-destroy` either map
+  to the platform or are not offered.
+- `doctor` replaces the Lima-specific checks (mounts, Lima config, the host-loopback rule) with
+  checks that fit a remote machine (no inbound ports except SSH, the agent user's privileges).
+- The web UI goes through an SSH tunnel instead of a Lima port forward.
+
+**Backups:** by design little is at stake. Code leaves the VM through git, and the VM is meant to be
+disposable. The state worth keeping is `~/.openrig` (database, transcripts, queue, snapshots). A
+small `omarig backup` that streams it to the host over SSH would cover both targets, independent of
+the platform.
+
+**Alternatives considered**
+- *Lima on the server.* Works technically, but stays outside the company's backup, monitoring and
+  access tooling, and needs nested virtualization in the cloud.
+- *A backend per hypervisor (vSphere API, Proxmox API, AWS API).* Every platform would need its own
+  code and credentials in omarig. Creating machines is better left to the tools companies already
+  use (Terraform, Ansible, their VM templates).
+
+**Trade-off:** with a remote target, part of the isolation is no longer under omarig's control: the
+platform decides about network, snapshots and who has admin access. `doctor` can check the
+machine, not the platform around it.
+
+## Containers in the VM: rootless and opt-in (planned)
+
+**Status:** decided direction, not implemented yet. Which runtime (rootless Docker or Podman with
+a `docker`-compatible CLI and Compose) is decided after a test in the VM: it has to install from
+pinned versions, run as `agent` under systemd with linger, and stay within a reasonable download.
+
+**Why containers at all:** many projects bring their services (databases, queues, whole
+development stacks) as `docker compose` files. Without a runtime, agents can't start them.
+
+**Why rootless only:** a `docker` group or a root daemon gives every member root in the VM, which
+would undo [seats without root](#seats-without-root-an-unprivileged-agent-user): agents could remove
+the firewall. A root daemon also writes its own firewall rules for container traffic, past the rule
+that blocks the host's loopback. A rootless runtime runs as `agent`; its network traffic leaves
+through the agent's own processes and stays under the existing rule.
+
+**Why opt-in:** most teams don't need it, and it adds packages to the first setup (see the
+criterion *Simple and fast*). A setting in `config.env` switches it on; `omarig doctor` then checks
+that it runs rootless.
+
+**Trade-off:** rootless containers can't bind ports below 1024 and some images that expect root
+features don't run; projects with such images need adjustments.
+
+## Hypervisor: QEMU/KVM on Linux, vz on macOS
+
+**Why**
+- These are the native, hardware-accelerated drivers on each OS.
+- `vz` (Apple Virtualization.framework) runs the native architecture on Apple Silicon and is faster
+  than QEMU there.
+
+**Trade-off:** two drivers means two code paths. Only Linux is tested so far (see the macOS
+checklist in the [README](../README.md#test-status)).
+
+## Guest OS: Ubuntu 24.04 LTS, not a lighter distro
+
+A minimal distribution such as Alpine looks attractive for a VM. omarig still uses Ubuntu 24.04 LTS
+(glibc). The deciding factor is compatibility with the tooling that agents use and install, not
+image size.
+
+**Image size matters for the first setup, little after that.** Download sizes (amd64, measured 2026-11-20):
+
+| Image | Download |
+|---|---|
+| Ubuntu 24.04 server cloud image (used) | 621 MB (release-20261017) |
+| Ubuntu 24.04 minimal cloud image | 248 MB |
+| Debian 13 genericcloud | 328 MB |
+| Alpine 3.24 cloudinit | 150 MB |
+
+- **Download:** Lima downloads the image once and caches it. That one download is the largest
+  part of the first `omarig setup` and slow on a weak connection; the Ubuntu *minimal* image keeps
+  the glibc compatibility below at 40 % of the size, and is planned (README, next steps).
+- **Disk:** the VM disk is a sparse qcow2 file that only grows with use. A single project's
+  `node_modules` or Maven repository quickly outgrows the whole difference between images.
+- **Memory:** Ubuntu idles at roughly 200–300 MB more RAM than Alpine. One Claude Code seat alone
+  uses 0.5–1 GB, and the VM has 12 GiB.
+- **Boot time:** the VM runs permanently, so a few seconds of boot time are irrelevant.
+
+**Compatibility matters a lot, because autonomous teams install their own tooling.**
+
+| Need | Ubuntu (glibc) | Alpine (musl) |
+|---|---|---|
+| Claude Code (native binary) | works out of the box | needs `libgcc`, `libstdc++`, a system `ripgrep` and `USE_BUILTIN_RIPGREP=0` (per Claude Code's docs) |
+| Node.js for OpenRig, pinned via mise | official binaries | nodejs.org publishes no official musl builds |
+| Native npm modules (e.g. SQLite bindings) | prebuilt binaries available | often need compiling |
+| Python packages | manylinux wheels, near-complete coverage | musllinux wheels with noticeably less coverage, often need compiling |
+| Browser tests (Playwright) | officially supported | not supported |
+| Packages agents install themselves (JDK, build tools, browsers …) | `apt install …` works as written in docs and in the agents' training data | agents hit differing package names, musl quirks and missing binaries more often |
+
+An agent team working unsupervised for hours is blocked by every one of these gaps (criterion
+**Autonomy**).
+
+**Stability of the VM layer itself**
+- Ubuntu is Lima's default template and therefore the most exercised path, on both QEMU (Linux)
+  and `vz` (macOS).
+- Ubuntu publishes official cloud images for amd64 and arm64 with checksums. omarig can therefore
+  pin the image by digest for both host architectures.
+- As an LTS release, 24.04 gets security updates until 2029, so the pinned base doesn't need to
+  change for a long time.
+
+**Security is not a reason to choose a smaller distro.**
+- The isolation boundary is the hypervisor, plus an unprivileged agent user inside the VM
+  (see [security.md](security.md)).
+- Fewer preinstalled packages shrink the attack surface *inside* the VM, but they don't change that
+  boundary.
+
+**Alternatives considered**
+- *Debian 13* is equally compatible. It is not Lima's default path, though, and offers no advantage
+  that would justify the switch.
+- *The Ubuntu minimal cloud image* has the same apt ecosystem at less than half the download size.
+  It's a candidate once cloud-init, the Lima guest agent and `vz` on macOS have been verified with
+  it ([next steps](../README.md#next-steps)).
+
+## Data exchange: git over SSH only
+
+**Why**
+- **Explicit and reviewable.** Every transfer is a commit with author, diff and history. For work
+  nobody watched live, that's where a human reviews it.
+- **No mounts needed.** See [security.md](security.md#1-no-file-sharing-without-exceptions) for why
+  even read-only mounts are ruled out.
+- **The host initiates every connection.** The VM never holds credentials for the host.
+- **The VM's SSH key belongs to the agents' machine account,** which only has access to the
+  team's repos. A leaked key exposes only what that account can reach.
+
+**Alternatives considered**
+- *Mounts*, even read-only. They expose everything in the folder and add attack surface.
+- *SSH agent forwarding.* Your personal keys would be usable from the VM.
+- *scp/rsync.* No history, nothing to review.
+
+**Trade-off:** only committed state (or tracked changes, with `rigs push`) can be transferred.
+Teams have to work with git discipline. omarig makes that a feature rather than a cost.
+
+## Seats without root: an unprivileged agent user
+
+**Why**
+- **Controls inside the VM only hold if agents can't undo them.** With sudo, any agent could
+  remove the firewall against the host's localhost, change the provisioning or reconfigure the
+  system. Without it, these stay in the hands of whoever administers the VM.
+- **Smaller blast radius inside the VM.** A misbehaving agent can damage its own home and
+  workspaces, not the system.
+- **It costs little autonomy.** Toolchains come from mise, libraries from npm, pip or cargo, all in
+  the agent's home without root. System packages a team needs are declared once in
+  `VM_EXTRA_PACKAGES`, which also makes them reproducible.
+
+**How**
+- Lima's default user keeps sudo and is only used for provisioning (`limactl shell`).
+- The `agent` user runs the daemon and all seats. `ssh lima-<vm>` logs in as `agent`, so the
+  cheatsheet, herdr tabs and editors work unchanged.
+- Provisioning files are root-owned under `/opt/omarig`.
+
+**Alternatives considered**
+- *Seats with sudo (the Lima default).* Every control inside the VM becomes a suggestion.
+- *Sudo for selected commands (e.g. `apt`).* `apt` can run arbitrary scripts as root, so this is
+  root in practice.
+
+**Trade-off:** agents can't install system packages on their own. A team that needs one adds it to
+`VM_EXTRA_PACKAGES` and runs `omarig setup`.
+
+## Agent identity: a machine account, not your account
+
+**Why**
+- **Agents need more than git.** They pull, push branches and open pull/merge requests. Deploy keys
+  only allow git, and on GitHub a deploy key works for a single repo only.
+- **Least privilege.** A machine account gets the *Write*/*Developer* role on the team's repos and a
+  fine-grained token with an expiry date. Your personal account typically reaches far more.
+- **Meaningful review.** Pull requests are authored by the machine account, so a human can approve
+  them, and branch protection keeps `main` in human hands. GitHub doesn't let you approve your own
+  pull request.
+- **Traceable and revocable.** Agent work is recognizable as such. Revoking it doesn't touch your
+  own access.
+- **Allowed.** GitHub's Terms of Service permit one free machine account in addition to your
+  personal account. GitLab offers service accounts and access tokens with bot users.
+
+**Alternatives considered**
+- *Your personal SSH key or token in the VM.* Far too broad, and every agent action would look like
+  yours.
+- *Deploy keys only.* No pull requests or API access, and on GitHub only one repo per key.
+- *A GitHub App.* Finer permissions and short-lived tokens, but tokens have to be minted
+  continuously. Planned as an option for organizations with many teams.
+
+**Tools:** `gh` and `glab`, pinned and installed via mise, signed in with `omarig forge-login`.
+
+## Access: SSH with ControlMaster
+
+**Why**
+- SSH is what Lima provides, and it is what VS Code, Zed and herdr-app tabs use anyway. There's no
+  extra agent or daemon in the VM.
+- `ControlMaster` with `ControlPersist 10m` reuses one connection. That keeps the many short
+  commands from `omarig doctor` and from herdr tabs fast.
+- omarig's own SSH config is placed in front of Lima's and repeats `ForwardAgent no`, because ssh
+  uses the first value it finds.
+
+## Autostart: systemd user unit with linger
+
+**Why**
+- OpenRig's daemon ships without a service unit. A systemd user unit runs `rig start --last` at
+  boot, which restores the last running rigs.
+- Linger starts the unit without anyone logging in, so the team is back after a VM restart even if
+  nobody connects.
+- It runs as the normal user, the same user that owns the seats.
+
+**Alternatives considered**
+- *`@reboot` cron or a login-shell hook.* No dependency ordering, no restart handling, and no
+  `journalctl`.
+
+## Node.js version management: mise
+
+**Why**
+- **Exact pinning.** `NODE_VERSION=24.22.3`, not just a major version.
+- **Shims.** `rig` is on the PATH without a login shell. That's required for `ssh lima-omarig rig …`
+  and for the systemd unit.
+- It installs as a single binary at a pinned version, without root.
+
+**Alternatives considered**
+- *Ubuntu's `nodejs` package.* Fixed to the distro version (Node 18 on 24.04), far behind the pinned
+  version.
+- *NodeSource apt repo.* Pins only the major version.
+- *nvm.* A shell function that only works in interactive shells, which breaks non-login SSH and
+  systemd.
+
+## Default harness: Claude Code
+
+**Why**
+- It is the harness this setup is built and tested with, and the one used by the team template.
+- It is installed with the official native installer, without Node and without root.
+
+**What stays open:** OpenRig also supports Codex and pi. A team picks the harness per seat in its
+rig spec. omarig doesn't preinstall the others yet
+([next steps](../README.md#next-steps)).
+
+## Host front end: herdr-app (optional)
+
+**Why**
+- OpenRig integrates with herdr. Each seat can live in its own tab, attached over SSH.
+- It is a desktop app, so non-terminal users get a visible team without learning tmux.
+
+**What stays open:** it is optional. The same `ssh -t lima-omarig rig terminal attach …` works in
+any terminal, and VS Code or Zed work over Remote-SSH. `host/install.sh` installs herdr-app only if
+it is missing and never updates an existing installation.
+
+## Web UI open buttons: a cmux stand-in, a Herdr watcher and a host-side bridge
+
+OpenRig's web UI opens terminals on the daemon's machine: "Open in cmux" per seat (cmux only),
+"Open in terminal" per rig (Herdr or cmux). Its herdr-app integration explicitly requires
+herdr-app on the daemon's machine, writing mods and layouts into the app's folder. In omarig the
+daemon is in the VM and herdr-app is on the host, so none of that works out of the box.
+
+**Chosen:** two VM-side adapters that only record which seat to open, plus `omarig bridge` on
+the host.
+- The cmux stand-in answers the few cmux commands OpenRig 0.7 uses and records `<seat> rw|ro` in
+  a file in the VM.
+- For Herdr, the VM runs a real, headless Herdr server, OpenRig's supported target. A watcher reads
+  the seat from each new workspace's pane commands, records it the same way and closes the
+  workspace. Nobody looks at that server; it only receives.
+- The bridge follows that file over the host's own SSH connection. It accepts a line only in that
+  exact format, only for a seat that `rig ps` lists, at most 30 per minute, and then runs
+  `omarig open`. The command it runs is fixed; the VM only chooses which existing seat.
+- Both buttons give native herdr-app tabs, the same as `omarig open`.
+
+**Rejected:**
+- *Forwarding the host's herdr-app or cmux socket into the VM* (`ssh -R`): the VM could then run
+  programs on the host. That breaks the core boundary.
+- *Showing the VM's Herdr server with `herdr --remote` in a herdr-app tab* (OpenRig's documented
+  route for headless servers): it works, but shows Herdr's own interface inside a tab instead of
+  native herdr-app tabs.
+- *herdr-app machines (`hc machine add`):* herdr-app talks to herdr-core, and OpenRig's herdr-app
+  integration still requires the app on the daemon's machine.
+
+**Labels:** with `OPEN_IN=herdr`, omarig rewrites the per-seat button's texts and icon in OpenRig's
+built web UI (text replacement on the bundle, original kept and restored with `OPEN_IN=cmux`). It
+changes third-party code, but only display strings and one icon, and a mismatch after an OpenRig
+update only means the old labels stay.
+
+**On the host,** the bridge opens seats in herdr-app by default, or in cmux on macOS
+(`OPEN_IN=cmux`). The cmux path uses the same cmux commands as OpenRig's own cmux adapter, but it
+has not been tested against a real cmux yet.
+
+**Trade-off:** the cmux stand-in imitates an interface OpenRig doesn't promise to keep, and the
+Herdr watcher relies on the seat name in OpenRig's pane command. If an OpenRig
+upgrade changes it, the buttons stop opening tabs (OpenRig reports an error); `omarig open` keeps
+working. The request file is a new, narrow channel from the VM to the host: a compromised agent
+can make the host open tabs for existing seats, nothing more.
+
+## Host tooling: Bash, compatible with bash 3.2
+
+**Why**
+- Bash is present on every Linux and macOS host without installing anything. macOS ships bash 3.2,
+  so the scripts avoid newer features (associative arrays, `mapfile`, `readlink -f`, GNU-only
+  `sed -i`).
+- The host side only orchestrates (`limactl`, `ssh`, `git`). That doesn't justify a compiled binary
+  with its own release pipeline.
+
+**Alternatives considered**
+- *Python on the host.* It isn't reliably present on macOS without the Xcode command line tools.
+- *A Go binary.* It would need a build and release process and signing on macOS.
+
+**Trade-off:** shell code needs discipline. `tests/smoke.sh` therefore runs shellcheck on every
+script.
+
+## VM helper: Python 3 + PyYAML
+
+**Why**
+- `rigs.yaml` and rig specs are YAML. Parsing and editing them in Bash would be fragile.
+- Python 3 is part of the Ubuntu base image, and PyYAML comes from apt. No extra runtime, no
+  pip.
+- It runs only inside the VM, so host requirements stay minimal.
+
+## Firewall in the VM: nftables
+
+**Why**
+- Lima's user-mode network makes the host's `127.0.0.1` reachable from the VM as `192.168.5.2`
+  ([security.md](security.md#4-no-path-back-to-the-hosts-localhost)). One rule in the VM closes
+  that path without changing the host.
+- nftables is Ubuntu 24.04's packet filter; `nft -f` loads a whole table atomically, and
+  `nft list table inet omarig` makes the rule easy to check (`omarig doctor`).
+- A root-owned systemd unit loads it before the network comes up. Agents have no root, so they
+  can't remove it.
+
+**Alternatives considered**
+- *Lima's `hostLoopback: false`.* Only supported with `vmType: vz`, so not on Linux/QEMU
+  ([Lima docs](https://lima-vm.io/docs/config/network/user/)).
+- *A firewall on the host.* Would change host state and differs per OS (nftables, pf).
+- *ufw.* A wrapper around the same netfilter with less control over the exact rule.
+
+**What stays open:** private networks outside the host's loopback are still reachable
+([known limits](security.md#known-limits)).
+
+## Task runner in the baseline: task and make
+
+**Why**
+- Many projects describe their builds in a `Makefile` or a `Taskfile.yml`. Agents need the runner
+  for the first command in a fresh clone, before any project tooling is installed.
+- `make` comes with `build-essential`, which the VM has anyway. `task` is a single binary, pinned
+  via mise like gh and glab, a few MB.
+
+**Alternatives considered**
+- *Leaving runners to each project's `tools:`.* Works, but almost every team would add the same
+  entry; the baseline stays small either way.
+
+## Claude Code skill for the host
+
+**Why**
+- Many omarig users already work in Claude Code on the host. The skill
+  (`skills/omarig/`) lets them say "start the team" or "install Java in the VM" and get the
+  right `omarig` commands, config changes and checks, instead of reading the cheatsheet.
+- It is plain Markdown in the repo: reviewed and versioned like the code.
+
+**Trade-off:** the host's Claude Code follows the skill with the user's rights on the host, so
+the skill is as trusted as omarig's code. `host/install.sh` installs it after asking, and every
+`setup` (so every `self-update`) replaces an unchanged omarig-installed copy with the checkout's
+version without asking again. A copy you changed is left alone.
+
+## Install and update: a one-line installer and git pull
+
+**Why**
+- `curl … | bash` is the shortest path for a new user. `install.sh` does nothing but clone the
+  repo and run `host/install.sh`; everything it runs is in the clone and can be read first.
+- An update is `git pull --ff-only` in that clone, then `omarig setup`. No package format, no
+  release server, and local changes are never overwritten.
+
+**Trade-off:** both follow the `main` branch (or `OMARIG_REF`) of the GitHub repo without
+verifying a signature. Whoever can push to `main` can run code on every host that updates.
+
+## Versions: pin the infrastructure, keep the harness current
+
+| What | Policy | Why |
+|---|---|---|
+| Lima (2.3.0), Ubuntu image (digest), Node, mise, OpenRig | pinned | Reproducible: every team gets the same environment, and problems can be reproduced |
+| Claude Code | latest | The harness follows the model and the API. Fixes there matter more than reproducibility |
+| shellcheck (0.11.0, `--dev` only) | pinned, official static release | Same version for every contributor on every OS, no sudo. The package-manager route was dropped: on Arch it pulls in ~200 MiB of Haskell libraries and fails on an outdated package database, RHEL needs EPEL, Debian ships old versions |
+
+Upgrades are deliberate: omarig changes a pin in `versions.env` (or `lib/common.sh` and the
+template) after the checklist in `docs/dev/testing.md`, and `omarig self-update` brings it to
+every host. The pins are not part of `config.env`: a copy there would never change again.
+
+## Dependencies omarig inherits
+
+These are not omarig's choices but requirements of OpenRig, listed for completeness:
+
+| Dependency | Required by |
+|---|---|
+| tmux | OpenRig runs every seat as a tmux session |
+| SQLite ≥ 3.33 | OpenRig's state database |
+| Node.js | OpenRig is an npm package |

@@ -1,0 +1,39 @@
+# omarig commands by class
+
+`omarig --help` is the authoritative list; this table adds what each command touches and how to
+handle it on the user's behalf.
+
+| Command | Class | What it does / touches |
+|---|---|---|
+| `omarig status` | read-only | VM state, daemon, `rig ps` |
+| `omarig doctor` | read-only | every host, isolation, daemon, sign-in, machine-account and rigs check; `FAIL` lines name the fix |
+| `omarig bridge status` | read-only | whether the web UI → host tab bridge runs, log path |
+| `omarig ssh-config` | read-only | path of the SSH config for `lima-<vm>` |
+| `omarig login --status` | read-only | `claude auth status` in the VM |
+| `omarig forge-login --status` | read-only | which account gh/glab use per host |
+| `omarig logs [-n N] [-f] [--journal]` | read-only | daemon log `~/.openrig/daemon.log`, or the unit's journal; `-f` follows (don't use `-f` from your own shell) |
+| `omarig rig <args>` | depends on `<args>` | OpenRig's `rig` CLI in the VM, arguments passed on unchanged and quoted (e.g. `omarig rig ps --nodes --rig <rig>`, `omarig rig capture <seat@rig>`; `rig send` and `rig down` change state) |
+| `omarig shell <cmd>` | depends on `<cmd>` | runs the command line in the VM's shell as `agent` (e.g. `omarig shell 'ls ~/work'`) |
+| `omarig shell --admin [cmd]` | depends on `<cmd>`, root | Lima's default user with sudo, for maintenance only; never for things seats need |
+| `omarig attach <seat@rig> [--read-only]` | interactive | attaches the terminal to a seat; the user runs it (`! omarig attach …`) |
+| `omarig dashboard` | interactive | attaches to `operator-human@kernel` (OpenRig's dashboard) |
+| `omarig editor [vscode\|zed] [dir]` | changes state (UI only) | opens `~/work` or `~/work/<dir>` in VS Code (Remote-SSH) or Zed; needs the `~/.ssh/config` include |
+| `omarig up` | changes state | starts the VM; the daemon and rigs come back; starts the bridge |
+| `omarig down` | changes state | stops the VM, all seats stop (work in files stays) |
+| `omarig setup` | changes state, may prompt | installs host tools, creates/updates and provisions the VM; idempotent. Prompts (sudo, `~/.ssh/config`, VM restart for size/port changes) need the user's terminal |
+| `omarig self-update` | changes state, may prompt | `git pull --ff-only` in the omarig repo, then `omarig setup` (starts a stopped VM, refreshes this skill) |
+| `omarig rigs pull` | changes state | VM fetches the team rigs repo (`RIGS_REPO_URL@RIGS_REPO_REF`) into `~/rigs` |
+| `omarig rigs push [path]` | changes state | pushes a host clone (default `RIGS_LOCAL_PATH`, incl. uncommitted changes to tracked files) into the VM's `~/rigs` |
+| `omarig rigs up [--example]` | changes state | installs `tools:` from `rigs.yaml` (mise), clones project repos, starts new rigs, restores existing ones. Without a team rigs repo it offers omarig's example team (`--example`: directly) |
+| `omarig open <rig>\|<seat@rig> [--read-only] [--panes]` | changes state (UI only) | opens seats as tabs in herdr-app (or cmux with `OPEN_IN=cmux`) |
+| `omarig bridge start\|stop` | changes state | the host process that turns web UI open buttons into tabs |
+| `omarig ui` | changes state (UI only) | opens the web UI in the browser |
+| `omarig login` | interactive | `claude auth login` in the VM: the user opens a URL and pastes a code |
+| `omarig login --token` | interactive | reads a Claude token, hidden input |
+| `omarig forge-login github\|gitlab [host]` | interactive | reads the machine account's token |
+| `omarig git-token <host>` | interactive | reads user and token for HTTPS git |
+| `omarig self-destroy` | interactive, destructive | deletes the VM and everything in it after typing its name. Never suggest it as a fix without saying what is lost (`~/work` unpushed commits, `~/.openrig`, sign-ins) |
+
+Use `omarig rig …` for OpenRig's own CLI rather than `ssh lima-<vm> rig …`, so the user sees one
+entry command. `omarig update` and `omarig destroy` were renamed to `self-update` and
+`self-destroy`; the old names only print that hint.

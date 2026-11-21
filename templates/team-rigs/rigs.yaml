@@ -1,0 +1,32 @@
+# Manifest of the team rigs repo (read by `omarig rigs up` inside the VM).
+version: 1
+
+# Project repos the seats work on. Cloned to ~/work/<name> inside the VM with the
+# VM's SSH key, i.e. the agents' machine account. Existing clones are never overwritten.
+# Without `url`, omarig creates an empty local repo instead (that's how the example team
+# runs without a git account); add a remote later with `git remote add origin …`.
+repos:
+  - name: example-project
+    # url: git@github.com:YOUR-ORG/your-project.git
+    ref: main                       # optional: branch or tag (for a new local repo: its branch)
+
+# Tools all seats need, installed by `omarig rigs up` for the agent user with mise (no root).
+# Anything mise can install: its registry (go, rust, java, ruby, terraform, kubectl, …) or a
+# backend (github:owner/repo, cargo:, go:, npm:, pipx:). Always with a fixed version; list them
+# with `omarig shell mise ls-remote <tool>`. System packages that need root go into
+# VM_EXTRA_PACKAGES in omarig's config.env instead.
+# Examples for widespread languages that aren't preinstalled (versions current as of 2026-11):
+# tools:
+#   - java@temurin-25.0.5.1+2.0.LTS   # Java 25 LTS (Eclipse Temurin)
+#   - go@1.27.4
+#   - rust@1.100.0
+#   - dotnet@10.0.404                 # .NET 10 LTS (C#, F#)
+#   - ruby@4.0.10
+
+# Rigs in start order. The kernel rig does NOT belong here (`rig start` creates it).
+rigs:
+  - name: example-team              # rig name; seats are called <pod>-<member>@example-team
+    spec: rigs/example-team/rig.yaml
+    # optional: builtin:locked | builtin:standard | builtin:open | builtin:auto | builtin:yolo | none
+    # Replaces the spec's permission_policy on first launch (the file in the repo stays unchanged).
+    permission_policy: builtin:auto

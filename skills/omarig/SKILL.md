@@ -1,0 +1,94 @@
+---
+name: omarig
+description: Use when the user mentions omarig, wants to configure, start, stop, check or troubleshoot their omarig VM, asks which omarig settings or commands exist, wants seats or rigs opened in herdr-app or cmux from omarig, wants a language or tool installed in the VM for the agents (e.g. "install Go in my omarig VM"), or wants to move an existing OpenRig setup (rigs on the host, ~/.openrig) into an omarig team rigs repository.
+---
+
+# omarig
+
+omarig runs OpenRig agent teams in an isolated Lima VM; the user operates it from the host with
+the `omarig` command. You act for the user: answer, change configuration, run commands, migrate
+rigs. Reply in the user's language.
+
+## Locate omarig first
+
+```bash
+OMARIG_BIN=$(command -v omarig)                       # missing → not installed (see README quick start)
+OMARIG_ROOT=$(cd "$(dirname "$(readlink -f "$OMARIG_BIN")")/.." && pwd)
+test -f "$OMARIG_ROOT/lib/common.sh"                  # else: ask the user where their omarig clone is
+ls ~/.config/omarig/vms/ 2>/dev/null                  # every VM and (as file content) its checkout
+```
+
+**Several VMs:** each VM has its own checkout and `config.env`. The VM named `omarig` uses the
+`omarig` command, any other VM `<vm>` the command `omarig-<vm>`. When a request concerns "the VM"
+and more than one is listed, ask which one before reading or changing anything.
+
+Sources of truth, read them instead of answering from memory:
+
+| Question | Read |
+|---|---|
+| Which settings exist, defaults, meaning | `$OMARIG_ROOT/config.example.env` (commented) and the "Configuration" table in `$OMARIG_ROOT/README.md` |
+| The user's current settings | `$OMARIG_ROOT/config.env` (git-ignored, may not exist yet) |
+| Which commands and options exist | `omarig --help`, the "Cheatsheet" in `README.md` |
+| Security model, why something isn't allowed | `$OMARIG_ROOT/docs/security.md` |
+| Team rigs repo format | "Team rigs repo" in `README.md`, template `$OMARIG_ROOT/templates/team-rigs/` |
+
+## Running commands: show, then run
+
+Every time you use an omarig command, put the exact command in your reply as a code block, so the
+user learns it. Then act according to its class in [references/commands.md](references/commands.md):
+
+- **Read-only** (`status`, `doctor`, `bridge status`, `ssh-config`, `shell <read-only command>`): run it.
+- **Changes state** (`up`, `down`, `setup`, `rigs pull|push|up`, `open`, `bridge start|stop`, `ui`):
+  run it when the user asked for that outcome; otherwise show it and ask.
+- **Interactive** (`login`, `login --token`, `forge-login`, `git-token`, `self-destroy`): never run it
+  yourself, they read secrets or confirmations from a terminal. Tell the user to type it with the
+  `!` prefix, e.g. `! omarig login`, so it runs in their terminal session.
+
+Report what the command printed; when it fails, run `omarig doctor` and read its output before
+guessing.
+
+## Changing configuration
+
+1. If `config.env` is missing: `cp config.example.env config.env` in `$OMARIG_ROOT`.
+2. Edit only the variables asked for, in place, keeping comments. Values are validated by
+   `load_config` in `lib/common.sh`; check the allowed values there or in `config.example.env`.
+3. Never write secrets into `config.env` (tokens go in through `omarig login --token`,
+   `forge-login`, `git-token`).
+4. Apply it, and show the command:
+
+| Changed | Apply with |
+|---|---|
+| `VM_CPUS`, `VM_MEMORY`, `UI_PORT_FORWARD`, `UI_HOST_PORT` | `omarig setup` (asks before restarting the VM: interactive, the user runs it) |
+| versions, `VM_EXTRA_PACKAGES`, `GIT_USER_*`, `OPEN_IN` | `omarig setup` |
+| `RIGS_REPO_URL`, `RIGS_REPO_REF` | `omarig setup`, then `omarig rigs pull` |
+| `RIGS_LOCAL_PATH` | nothing; used by the next `omarig rigs push` |
+| `VM_DISK`, `VM_NAME` | only for a new VM; explain and don't apply silently. A second VM means a second checkout with its own `VM_NAME` and `UI_HOST_PORT`; its command is `omarig-<vm>` |
+
+Settings that would weaken isolation (mounts, more port forwards, agent forwarding) don't exist on
+purpose. Explain why from `docs/security.md` instead of working around it.
+
+## Installing tools for the agents
+
+Languages and CLIs the agents need go into the team rigs repo (`rigs.yaml`, `tools:`), installed
+by `omarig rigs up` with mise; system packages that need root go into `VM_EXTRA_PACKAGES`. Follow
+[references/tools.md](references/tools.md): pick the VM, find its team rigs repo, choose a fixed
+version, edit, apply.
+
+## Moving an existing OpenRig setup into omarig
+
+The user's rigs move into **their own** team rigs repo (not into omarig, no fork); omarig reads it
+via `RIGS_REPO_URL` (git remote) or `RIGS_LOCAL_PATH` + `omarig rigs push`. Follow
+[references/migrate-openrig.md](references/migrate-openrig.md) step by step; it lists the spec
+fields that must be rewritten for the VM.
+
+## Common mistakes
+
+- Running `omarig setup` or `self-destroy` through your own shell when it needs a prompt answered: the
+  prompt can't be answered there. Hand interactive commands to the user with `!`.
+- Editing `config.example.env` instead of `config.env`.
+- Changing a version in `versions.env` for one user: that file is omarig's. To try another version,
+  set the same variable in `config.env` (and remove it later, or `setup` keeps warning).
+- Copying `~/.openrig` (database, transcripts, accounts, secrets) into the VM or a repo. Only specs,
+  agents, culture and context files move.
+- Modifying anything under `~/.openrig` on the host, or starting/stopping the host's OpenRig daemon
+  without asking.

@@ -1,0 +1,12 @@
+[Unit]
+Description=Herdr server (headless, target of OpenRig's "Open in herdr")
+Documentation=https://herdr.dev
+
+[Service]
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/share/mise/shims/herdr server
+ExecStop=%h/.local/share/mise/shims/herdr server stop
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
