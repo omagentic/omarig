@@ -1,0 +1,979 @@
+# omarig
+
+**An opinionated setup for autonomous agent teams.**
+
+omarig runs [OpenRig](https://openrig.dev), which gives you teams of coding agents, each in its own
+terminal, inside an isolated Lima VM. You operate it from the host with
+[herdr-app](https://herdr.dev) and the `omarig` command.
+
+One command, `omarig setup`, sets up the whole stack, fully integrated:
+
+- **OpenRig isolated in a VM:** designed so that agents can't reach your files, keys or the
+  services on your computer ([security model](docs/security.md)).
+- **herdr-app on the host:** every agent in its own tab, opened with `omarig open`.
+- **Comes with a web UI** that visualizes your teams and opens any agent in herdr-app with one
+  click.
+- **And more:** sign-in to Claude Code, a separate git account for the agents, your team's rigs
+  from its own repo, and `omarig doctor`, which checks the isolation and everything else.
+
+Supported: **Linux and macOS**. Which distributions are tested and which only by design:
+[platforms](#platforms). macOS hasn't had a real test run yet.
+Windows is not supported yet ([what it would take](#windows)).
+
+omarig is a foundation for a consistent setup across development teams. It solves the
+groundwork, such as isolating agents from the host and integrating with herdr. The detailed
+decisions stay with each team: what their agent team looks like, which harness it uses, and which
+permissions it gets.
+
+> Name and attitude are inspired by [Omarchy](https://omarchy.org): *omakase*, the chef picks the
+> menu. **omarig** = omakase + rig. It is part of **[omagentic](https://github.com/omagentic)**
+> (omakase + agentic), an umbrella for opinionated setups for agent teams.
+> omarig is **not an official Omarchy project** and is not affiliated with Omarchy or its authors.
+
+![How omarig is built: your computer, the Lima VM with the agents as the boundary, and the git host and Claude API outside](docs/images/architecture.svg)
+
+*The VM is the boundary: your computer reaches in over SSH, one port comes back for the web UI,
+the agents reach their own git account and the internet.*
+
+Open a team in herdr-app from your terminal:
+
+```bash
+omarig open example-team
+```
+
+![herdr-app after omarig open example-team: one space for the team, one tab per agent](docs/images/herdr-app-team-tabs.png)
+
+*One herdr-app space per team, one tab per agent, here the lead.*
+
+Or from the web UI in your browser:
+
+![OpenRig's web UI with the example team: the "Open in herdr" button on a seat opens that agent in herdr-app on your host](docs/images/web-ui-open-in-herdr.png)
+
+*The web UI (OpenRig's, set up by omarig) shows the example team's pods and agents; the button on
+each agent opens it in herdr-app on your host.*
+
+---
+
+## Contents
+
+1. [The idea: opinionated where it matters, open where it fits](#the-idea)
+2. [Quick start](#quick-start)
+3. [What omarig configures for you](#what-omarig-configures-for-you)
+4. [Architecture](#architecture)
+5. [Technology under the hood](#technology-under-the-hood)
+6. [What the setup provides, and why it matters for autonomous teams](#what-the-setup-provides)
+7. [Configuration](#configuration)
+8. [Signing in to Claude Code](#signing-in-to-claude-code)
+9. [Team rigs repo: versioning and checkout](#team-rigs-repo)
+10. [Cheatsheet](#cheatsheet)
+11. [Troubleshooting](#troubleshooting)
+12. [Test status](#test-status)
+13. [Next steps](#next-steps)
+14. [Currently not supported](#currently-not-supported)
+15. [Contributing](#contributing)
+16. [License](#license)
+
+Further documents:
+- [docs/decisions.md](docs/decisions.md): why each technology was chosen, and what it was chosen over
+- [docs/security.md](docs/security.md): security model
+- [docs/agent-identity.md](docs/agent-identity.md): a machine account for your agents (best practices and setup guide)
+- [SETUP.md](SETUP.md): host dependencies
+- [CONTRIBUTING.md](CONTRIBUTING.md): how to contribute, and where help is needed
+- [AGENTS.md](AGENTS.md) and [docs/dev/](docs/dev/): for contributors and coding agents (internals, gotchas, testing)
+
+---
+
+## The idea
+
+Autonomous agent teams work for hours without supervision, with broad permissions, in real
+repositories. Whether that goes well depends less on any single prompt than on the environment the
+agents run in. So omarig fixes the environment and leaves the way of working open. Every fixed
+choice is justified in [docs/decisions.md](docs/decisions.md).
+
+**Fixed (omarig's opinion):**
+
+| What | Decision |
+|---|---|
+| Orchestration | **OpenRig**: rigs, pods, seats, queue, transcripts, restore |
+| Runtime environment | **Lima VM** with Ubuntu 24.04 LTS, one VM per machine |
+| Isolation | no file sharing (no mounts at all), no SSH agent forwarding, a single forwarded port (switchable) |
+| Moving code | **git** only, over SSH, always initiated by the host or against the git remote |
+| Operation | one `omarig` command for everything: lifecycle, setup, seats (`omarig rig …` passes OpenRig's CLI through) |
+| Versions | pinned: Lima, Ubuntu image, Node, OpenRig. Claude Code tracks the latest release |
+| Configuration | a single `config.env` file, without secrets |
+
+**Open (up to each team):**
+
+| What | Where it is defined |
+|---|---|
+| Team structure: which rigs, pods, roles and edges | team rigs repo (`rigs.yaml`, `rigs/<name>/rig.yaml`) |
+| Harness per seat (`runtime: claude-code`, `codex`, `pi` …) | rig spec. Only Claude Code is preinstalled, see [next steps](#next-steps) |
+| Culture, role descriptions, context packs | team rigs repo (`CULTURE.md`, `agents/`, `context/`) |
+| Seat permissions (`permission_policy`) | `rigs.yaml` or rig spec |
+| Project repos the teams work on | `rigs.yaml` (`repos:`) |
+| VM size | `config.env` |
+| Front end on the host | herdr-app, any terminal, VS Code or Zed via Remote-SSH |
+
+---
+
+## Quick start
+
+### 1. Set up omarig
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/omagentic/omarig/main/install.sh | bash   # installs omarig and the tools it needs on this computer
+omarig setup     # creates the VM your agents run in (the first time takes a few minutes)
+omarig login     # signs the agents in to Claude Code: you confirm in your browser
+```
+
+### 2. Deploy an example team
+
+```bash
+omarig rigs up              # starts omarig's example team: lead, specification, implementation, review
+omarig open example-team    # shows each agent in its own tab
+```
+
+As long as you haven't set up a team of your own, `omarig rigs up` offers this example team. It
+works in an empty project inside the VM, so it needs no git account. Give tasks to the lead in
+its tab (`orch-lead`): it has `spec-req` write a specification, `dev-impl` implement it and
+`dev-review` review it, then reports back. How the team is built and how to extend it:
+[team structure](templates/team-rigs/README.md#team-structure). Leave a tab with `Ctrl-b`, then `d`, and the agent keeps working.
+
+### 3. Deploy your own team
+
+1. **Give the agents their own git account** (a machine account) with access to the repos they
+   should work on, never your personal account. The [agent identity guide](docs/agent-identity.md)
+   walks you through it for GitHub and GitLab.
+2. **Create your team rigs repo** from [`templates/team-rigs`](templates/team-rigs): which agents
+   your team has, their roles, and the project repos they work on
+   ([more](#team-rigs-repo)).
+3. **Tell omarig about both** in `config.env` in the omarig folder
+   (`~/.local/share/omarig/config.env`): `RIGS_REPO_URL` (your team rigs repo) and
+   `GIT_USER_NAME` / `GIT_USER_EMAIL` (the machine account, for the agents' commits).
+4. **Start it:**
+
+   ```bash
+   omarig setup                # applies config.env and prints the VM's SSH key: add it to the machine account
+   omarig forge-login github   # gives the agents the machine account's token (GitLab: gitlab)
+   omarig rigs pull            # fetches your team rigs repo into the VM
+   omarig rigs up              # starts your team
+   ```
+
+The example team keeps running until you stop it: `omarig rig down example-team`.
+
+### Details
+
+The installer clones omarig to `~/.local/share/omarig` (or `OMARIG_DIR`), creates `config.env`
+from the example and installs the host dependencies, the `omarig` command and, after asking, the
+Claude Code skill. It doesn't create the VM. Read it first if you like:
+[`install.sh`](install.sh). Options: `OMARIG_DIR`, `OMARIG_REF` (branch or tag),
+`OMARIG_REPO` (git URL, e.g. a fork), `OMARIG_YES=1`. Running it again updates the clone, like `omarig self-update`.
+
+Prefer git? `git clone https://github.com/omagentic/omarig.git && cd omarig && bin/omarig setup`
+works the same; `setup` creates `config.env`, and config and state stay in that clone.
+
+You can run `omarig setup` as often as you like. [SETUP.md](SETUP.md) lists which host dependencies
+are installed and what changes on the host.
+
+### Let Claude Code do it
+
+`omarig setup` offers once to install the Claude Code skill **omarig** (`skills/omarig`), as a
+copy in `~/.claude/skills/omarig`. Every later `omarig setup` or `omarig self-update` refreshes that
+copy; a copy you changed by hand is only replaced after asking, and a different skill with the same
+name is never touched. In any Claude Code session you can then ask, for example:
+
+- "Which omarig settings are there for the VM size?" → answers from `config.example.env`
+- "Give the omarig VM 8 CPUs" → edits `config.env` and tells you to run `omarig setup`
+- "Is my omarig healthy?" → shows and runs `omarig doctor`
+- "Move my OpenRig rig `my-team` into an omarig rigs repo" → builds your own team rigs repo from
+  `~/.openrig` (read-only), rewrites host paths for the VM, and hooks it in via `config.env`
+
+It always shows the omarig commands it uses, so you can run them yourself next time. Commands
+that ask for input (`login`, `forge-login`, `git-token`, `self-destroy`) it leaves to you.
+
+---
+
+## What omarig configures for you
+
+Installing OpenRig is one command. Running it well for autonomous teams takes a number of
+settings that are easy to miss. omarig sets them, and `omarig doctor` checks them.
+
+| What | OpenRig by itself | With omarig |
+|---|---|---|
+| Web UI | ships disabled (`ui.enabled`); you only learn that when the URL answers 404 | enabled, forwarded to the host on a port that doesn't clash with an OpenRig daemon on the host (`UI_HOST_PORT`), checked by `doctor` |
+| Surviving restarts | `rig daemon` has no service unit; after a reboot nothing runs until someone starts it | systemd user unit with linger runs `rig start --last` at boot and restores the last running rigs with their conversations |
+| Start order | the kernel boots right away and its seats wait at a login prompt if Claude isn't signed in | the daemon starts after `omarig login` |
+| Token for seats | a token in a rig spec's `env:` ends up in the database, snapshots and exports | the token goes into a 0600 file loaded by the daemon unit, plus OpenRig's `provider_auth_env_allowlist`, the path OpenRig intends |
+| `rig` over SSH | a non-login SSH command doesn't find `rig` or `claude` | PATH set for non-interactive shells, so `ssh lima-omarig rig ps` and herdr tabs just work |
+| Node version | requires Node 22 or 24; other versions break the SQLite binding | Node pinned via mise; OpenRig's own install check is allowed to run (npm blocks install scripts by default) |
+| Seat permissions | set per spec | `permission_policy` from `rigs.yaml` is applied to a working copy of the spec; the repo stays unchanged |
+| Restoring rigs | `rig up <spec>` for an existing name archives the old rig | `omarig rigs up` restores existing rigs with `--existing` and only launches new ones from their spec |
+| Isolation | runs wherever you install it, with your user's rights | VM without mounts, firewall against the host's localhost, agents without root, their own git identity |
+
+---
+
+## Architecture
+
+```
+Host (Linux or macOS)                        Lima VM "omarig" (Ubuntu 24.04)
+─────────────────────                        ───────────────────────────────
+herdr-app (tabs) ─── ssh -t ──────────────▶  tmux seats (one Claude Code per seat)
+omarig bridge ◀──── ssh tail (host-started) ─ "open <seat>" requests: cmux stand-in, Herdr watcher
+omarig (wrapper) ─── ssh ─────────────────▶  OpenRig daemon (rig, 127.0.0.1:7433)
+host rigs clone ──── git push over ssh ───▶  ~/rigs      team rigs repo (from remote or host)
+browser ─── 127.0.0.1:17433 (optional) ──▶  OpenRig web UI (port 7433)
+                                             ~/.openrig  DB, transcripts, queue
+                                             ~/work      project repo clones
+             no file sharing, no agent forwarding, only SSH + git
+```
+
+There are two separately versioned repos:
+
+1. **omarig** (this repo, the shared foundation): VM, provisioning, host tools, docs.
+2. **Team rigs repo** (one per team): rig specs, culture, agent roles, context packs and the list of
+   project repos. A template lives in [`templates/team-rigs/`](templates/team-rigs/).
+
+```
+bin/omarig                 host command (bash, compatible with macOS bash 3.2)
+host/install.sh            host dependencies (Lima, QEMU, herdr-app, SSH alias)
+lib/common.sh              shared functions, rendering of the Lima template
+lima/omarig.yaml.tmpl      VM definition (isolation, image pin, port rules)
+vm/provision-system.sh     system packages, agent user, firewall (as root)
+vm/provision-user.sh       as the agent user: mise, Node, OpenRig, Claude Code, gh, glab, git, SSH key, systemd unit
+vm/omarig-firewall.*       nftables rule against the host's loopback, loaded at boot
+vm/openrig-daemon.service  autostart of the OpenRig daemon (systemd user unit)
+vm/omarig-vm               helper inside the VM: rigs pull/up, token, auth check
+templates/team-rigs/       template for a team rigs repo
+docs/security.md           security model
+docs/decisions.md          design decisions
+docs/agent-identity.md     machine account for agents: best practices and setup
+tests/smoke.sh             acceptance test
+```
+
+---
+
+## Technology under the hood
+
+**What you work with**
+
+| Technology | Where | What for | Why this one |
+|---|---|---|---|
+| **herdr-app** | host | Desktop app with tabs. `omarig open` puts a team into its own space with one tab per seat; the web UI's open buttons do the same through `omarig bridge` | OpenRig integrates with herdr; optional ([more](docs/decisions.md#host-front-end-herdr-app-optional)) |
+| **OpenRig** (`rig`, npm `@openrig/cli`) | VM | Orchestrates the agent teams: starts rigs from specs, seats in tmux, a queue for tasks, transcripts, snapshots, restore after restarts, dashboard and web UI | Persistent seats, durable queue, teams as versionable specs, harness-agnostic ([more](docs/decisions.md#orchestration-openrig)) |
+| **Claude Code** | VM | The harness the seats' agents work in (the only one omarig preinstalls) | Built and tested with it; other harnesses stay possible per seat ([more](docs/decisions.md#default-harness-claude-code)) |
+| **Lima** | host | Creates and controls the VM. Same usage on Linux and macOS, SSH access built in | Same CLI and YAML on both OSes, mounts and ports fully controllable; a VM instead of a container for a real kernel boundary ([more](docs/decisions.md#vm-manager-lima)) |
+
+**Under the hood**, roughly by how much the architecture depends on it
+
+| Technology | Where | What for | Why this one |
+|---|---|---|---|
+| **QEMU + KVM** | host, Linux | Hardware-accelerated virtualization on Linux (Lima driver `qemu`) | Native accelerated driver on Linux ([more](docs/decisions.md#hypervisor-qemukvm-on-linux-vz-on-macos)) |
+| **Apple Virtualization.framework** | host, macOS | Virtualization on macOS (Lima driver `vz`), native architecture including Apple Silicon | Native and faster than QEMU on Apple Silicon ([more](docs/decisions.md#hypervisor-qemukvm-on-linux-vz-on-macos)) |
+| **SSH** (ControlMaster) | host ↔ VM | Every access: shell, commands, attaching to seats, provisioning, `rigs push`. Connections are reused | Built into Lima, used by editors anyway, no extra daemon ([more](docs/decisions.md#access-ssh-with-controlmaster)) |
+| **nftables** | VM | Firewall rule that blocks the VM's path to the host's localhost | Ubuntu's packet filter, loads atomically, root-owned so agents can't drop it ([more](docs/decisions.md#firewall-in-the-vm-nftables)) |
+| **git** + the VM's own SSH key | VM | The only way code gets into and out of the VM | Explicit, reviewable transfers, no mounts ([more](docs/decisions.md#data-exchange-git-over-ssh-only)) |
+| **Machine account** + **gh** / **glab** | VM | Agents push branches and open pull/merge requests under their own identity | Own, smaller permissions than yours; reviewable and revocable ([more](docs/decisions.md#agent-identity-a-machine-account-not-your-account)) |
+| **Ubuntu 24.04 LTS** (cloud image) | VM | Guest OS. Long-term support, image pinned by digest | glibc compatibility for everything agents install, Lima's default path; image size barely matters ([more](docs/decisions.md#guest-os-ubuntu-2404-lts-not-a-lighter-distro)) |
+| **systemd** (user unit + linger) | VM | Starts the OpenRig daemon when the VM boots and restores the rigs that were running last | Teams come back after a reboot without anyone logging in ([more](docs/decisions.md#autostart-systemd-user-unit-with-linger)) |
+| **tmux** | VM | Terminal sessions of the seats. They keep running when nobody is watching | Required by OpenRig ([more](docs/decisions.md#dependencies-omarig-inherits)) |
+| **Bash** (3.2-compatible) | host | `omarig`, `install.sh`, tests | Present on every Linux and macOS host without installing anything ([more](docs/decisions.md#host-tooling-bash-compatible-with-bash-32)) |
+| **Node.js** | VM | Runtime for OpenRig | Required by OpenRig ([more](docs/decisions.md#dependencies-omarig-inherits)) |
+| **mise** | VM | Installs the pinned Node, gh, glab, task and Herdr, and a team's `tools:`, and creates shims so `rig` is found without a login shell | Exact pins and shims for non-login SSH and systemd, unlike apt or nvm ([more](docs/decisions.md#nodejs-version-management-mise)) |
+| **Python 3 + PyYAML** | VM | `omarig-vm`: reads `rigs.yaml`, clones repos, starts rigs | Robust YAML handling, already in the base image ([more](docs/decisions.md#vm-helper-python-3--pyyaml)) |
+| **Python 3** | host | `omarig open` and `omarig bridge`: reads herdr-app's and cmux's JSON state | Preinstalled almost everywhere; only needed with herdr-app or cmux ([SETUP.md](SETUP.md#overview)) |
+| **make** + **task** | VM | Build runners for a project's `Makefile` or `Taskfile.yml`, ready before any project tooling | Almost every project uses one; `make` comes with the C toolchain, `task` is one small binary ([more](docs/decisions.md#task-runner-in-the-baseline-task-and-make)) |
+| **SQLite** | VM | OpenRig's state (`~/.openrig/openrig.sqlite`) | Required by OpenRig ([more](docs/decisions.md#dependencies-omarig-inherits)) |
+
+---
+
+## What the setup provides
+
+With autonomous teams, no human sits next to every command. Any agent can run code, install
+packages and delete files. It can also follow a manipulated instruction hidden in an issue, a
+dependency or a web page. So the key question isn't just whether the agent does the right thing.
+It is also: **what is the worst that can happen when it doesn't?** The properties below limit that
+damage and keep teams productive. The full security model, including its known limits, is in
+[docs/security.md](docs/security.md).
+
+> These are design properties of the setup, not a security guarantee. omarig is provided as is,
+> without warranty of any kind (see [LICENSE](LICENSE)); its known limits are described in
+> [docs/security.md](docs/security.md).
+
+### Isolation: the blast radius is designed to end at the VM
+- **No file sharing.** The setup mounts no host folder, not even read-only, so an agent in the VM
+  has no path to your home directory, dotfiles, browser profiles or other projects. Team rigs and
+  code get into the VM via git over SSH instead.
+- **No SSH agent forwarding.** Your SSH agent is not forwarded, so your personal SSH keys are not
+  available in the VM, not even while you are connected.
+- **Agents have their own identity.** The VM's SSH key and token belong to a machine account
+  with access to selected repos only, never to your personal account. Protect `main` with branch
+  protection, so it stays in human hands. See the [agent identity guide](docs/agent-identity.md).
+- **No way back to the host's localhost.** A firewall rule in the VM refuses connections to the
+  host's loopback (`host.lima.internal`); `omarig doctor` tests it with a real connection attempt.
+- **Agents run without root.** Daemon and seats run as the VM user `agent`, without sudo, so the
+  firewall and the system configuration are outside their permissions. Changing them would take
+  breaking out of these restrictions, not just a mistake.
+- **Ports are closed.** The setup forwards no port from the VM except the web UI on
+  `127.0.0.1:17433`, which can be switched off. What an agent starts in the VM is not forwarded to
+  the host.
+- **Why it matters:** autonomous agents often run with generous permissions (`builtin:auto`,
+  `yolo`), because constant confirmation prompts defeat autonomy. The VM is then meant to be where
+  a mistake stops.
+
+### git is the only interface: traceable and reviewable
+- What leaves the VM is a commit, with author, diff and history. There is no silent file exchange.
+- **Why it matters:** for work nobody watched live, the commit is where a human reviews. Review, CI
+  and reverting work as usual.
+
+### Durability: teams survive restarts
+- The OpenRig daemon starts with the VM. `rig start --last` restores the rigs that were running last,
+  with their conversations. Queue, transcripts and snapshots persist in `~/.openrig`.
+- Seats run in tmux. Closing a tab doesn't stop an agent.
+- **Why it matters:** autonomous work takes hours. A closed laptop lid or a host reboot must not cost
+  a whole team its context.
+
+### Reproducibility: the same environment for every team
+- Lima, the Ubuntu image, Node and OpenRig are pinned. Provisioning is idempotent, and
+  `omarig setup` brings an existing VM in line with `config.env`.
+- **Why it matters:** when one team reports a problem, others should be able to reproduce it. Rig
+  specs from a team rigs repo then behave the same everywhere.
+
+### Disposability: when in doubt, rebuild
+- `omarig self-destroy && omarig setup` gives you a clean environment. Before deleting,
+  `self-destroy` lists unpushed work.
+- **Why it matters:** an agent can also bend an environment without breaking it, for example with
+  globally installed packages or changed configuration. Rebuilding is then cheaper than cleaning up.
+
+### No secrets in the repo
+- `config.env` contains no secrets. Credentials only live in the VM: the Claude login or token,
+  the machine account's token and the VM's SSH key (all files with mode 0600).
+- **Why it matters:** the repo is shared. And anything written in a rig spec ends up in snapshots
+  and exports.
+
+### What omarig deliberately does **not** limit
+- **Outbound network stays open.** Seats need the Claude API, git hosts and package registries. A
+  compromised agent can therefore send out data it sees *inside the VM*: code in `~/work`, the
+  machine account's SSH key and token, the Claude token. That's one more reason to give the machine
+  account only the rights it needs. *Optional extension:* an egress filter in the VM, such as nftables with an allowlist or an
+  outbound proxy with a domain list. It isn't included because the required destinations vary a lot
+  between teams.
+- **Agents can't install system packages themselves.** They run without sudo; declare system
+  packages in `VM_EXTRA_PACKAGES`. User-level tools (mise, npm, pip, cargo) work without root.
+- **All seats share one Claude account** and its usage limits.
+
+---
+
+## Configuration
+
+Copy `config.example.env` to `config.env`. `config.env` is listed in `.gitignore`.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `VM_NAME` | `omarig` | Name of the VM; SSH alias `lima-<VM_NAME>`. A second VM needs its own checkout, its own name and its own `UI_HOST_PORT` (cheatsheet, "A second VM") |
+| `VM_CPUS` / `VM_MEMORY` / `VM_DISK` | `4` / `12GiB` / `60GiB` | Size. 12 GiB because each seat runs roughly one Claude Code process. `VM_DISK` applies only when the VM is created; the disk image grows on the host as the VM fills it, up to that size |
+| `RIGS_REPO_URL` / `RIGS_REPO_REF` | – / `main` | Team rigs repo, cloned with the VM's SSH key (machine account). The ref can be a branch, tag or commit |
+| `RIGS_LOCAL_PATH` | empty | Optional: your host clone of the team rigs repo, the default source for `omarig rigs push` |
+| `VM_EXTRA_PACKAGES` | empty | Extra apt packages for the VM. Agents run without sudo and can't install them themselves |
+| `GIT_USER_NAME` / `GIT_USER_EMAIL` | – | Identity for commits made inside the VM: the machine account, never you |
+| `OPENRIG_VERSION` / `NODE_VERSION` / `MISE_VERSION` / `GH_VERSION` / `GLAB_VERSION` / `HERDR_VERSION` / `TASK_VERSION` | pinned in [`versions.env`](versions.env) | Versions inside the VM. They come with omarig, so `omarig self-update` brings new ones. A line in `config.env` overrides a pin (e.g. to try a release); `setup` then names the override |
+| `UI_PORT_FORWARD` | `on` | `on` = OpenRig web UI enabled and reachable on the host; `off` = UI disabled, no port forwarding at all |
+| `UI_HOST_PORT` | `17433` | Host port for the web UI. Not 7433, so it doesn't clash with an OpenRig daemon running on the host |
+| `OPEN_IN` | `herdr` | Where `omarig open` and the web UI's open buttons open seats on the host: `herdr` (herdr-app), or `cmux` (macOS, not yet fully covered, see [cmux on macOS](#opening-seats-in-cmux-on-macos-open_incmux-not-yet-fully-covered)) |
+
+`omarig setup` applies changes to CPUs, memory or ports and asks before restarting the VM.
+
+---
+
+## Signing in to Claude Code
+
+- **Default:** `omarig login` runs `claude auth login` inside the VM. You open the URL it shows in
+  the browser on your host and paste the code into the terminal. The credentials stay in the VM.
+- **Alternative:** `omarig login --token` runs `claude setup-token` on the host, or inside the VM if
+  Claude Code isn't installed on the host. You paste the token it shows. It is sent over SSH stdin
+  and stored in `~/.config/omarig/claude.env` (0600) inside the VM. It reaches the seats the way
+  OpenRig intends:
+  - The daemon unit loads the file as an `EnvironmentFile`.
+  - `rig config set recovery.provider_auth_env_allowlist CLAUDE_CODE_OAUTH_TOKEN` allows the daemon
+    to pass the value on to seats.
+  - So the token is **not** in a rig spec's `env:`. OpenRig explicitly warns against that, because
+    spec values end up in the database, snapshots and exports.
+  - Seats that are already running get the token at their next launch.
+- **Check:** `omarig doctor` runs `claude -p` with a test question inside the VM.
+- All seats share the account and its usage limits.
+
+---
+
+## Team rigs repo
+
+Each team defines its rigs in **its own git repo** and versions it like code: branches, pull
+requests, tags. omarig only defines the contract and gets the repo into the VM. It never does this
+with a mount, always with git.
+
+### Contract
+
+Template: [`templates/team-rigs/`](templates/team-rigs/).
+
+```
+rigs.yaml              manifest: project repos, tools, and rigs (order, name, spec, permission_policy)
+rigs/<name>/rig.yaml   rig spec in the format of `rig export` / `rig up` (RigSpec 0.2)
+rigs/<name>/CULTURE.md
+agents/<role>/         agent specs (agent.yaml + guidance/), referenced via agent_ref: local:…
+context/               optional context packs
+hooks/post-pull.sh     optional, runs inside the VM after every pull or push
+README.md
+```
+
+### Tools for the agents
+
+The VM comes with git, Node, Python 3 (with `venv` and `pip`), a C toolchain with `make`,
+[Task](https://taskfile.dev) for `Taskfile.yml`, tmux, sqlite3, jq, ripgrep, gh, glab and mise. Anything else the seats need goes into `rigs.yaml` under `tools:`;
+`omarig rigs up` installs it for the agent user with [mise](https://mise.jdx.dev), without root:
+
+```yaml
+tools:
+  - java@temurin-25.0.5.1+2.0.LTS
+  - go@1.27.4
+  - github:some-org/some-cli@v2.1.0   # any tool with GitHub releases
+```
+
+- **Any tool mise can install:** its registry (languages, cloud and infrastructure CLIs, …) or a
+  backend (`github:`, `cargo:`, `go:`, `npm:`, `pipx:`). omarig keeps no list of its own.
+- **Always a fixed version**, like every other pin in omarig; `latest` is refused. List versions with
+  `omarig shell mise ls-remote <tool>`.
+- **Backends without mise's checksum verification** (`github:`, `npm:`, `cargo:`, …) work, and
+  `rigs up` prints a note for them.
+- Tools apply to every VM that runs this team rigs repo. Removing an entry doesn't uninstall the tool.
+- System packages that need root go into `VM_EXTRA_PACKAGES` in omarig's `config.env` instead.
+- **Docker and Docker Compose** are planned as an opt-in setting in `config.env`, rootless only
+  ([next steps](#next-steps)).
+- With the Claude Code skill, "install Go in my omarig VM" picks a version and adds the entry.
+
+### Getting the repo into the VM
+
+| Situation | Command | What happens |
+|---|---|---|
+| Normal operation | `omarig rigs pull` | The VM clones or updates `RIGS_REPO_URL` at `RIGS_REPO_REF` into `~/rigs`, using its own SSH key (machine account). A tag or commit as ref pins a version |
+| Trying out changes before pushing them | `omarig rigs push [path]` | Your host clone (default `RIGS_LOCAL_PATH`) is pushed over SSH into a bare repo in the VM and checked out to `~/rigs`. Uncommitted changes to tracked files are included, untracked files are not. Your host clone stays untouched |
+| Back to the remote state | `omarig rigs pull` | Leaves the pushed state and checks out `RIGS_REPO_REF` again |
+
+Both commands abort if `~/rigs` has local changes. Then they run `hooks/post-pull.sh` and validate
+`rigs.yaml`.
+
+### Typical workflow
+
+1. **Create the repo** from `templates/team-rigs/` in your git host. Give the agents' machine
+   account **read** access to it (it doesn't need to change it).
+2. Set `RIGS_REPO_URL` (and optionally `RIGS_REPO_REF`, e.g. a release tag) in `config.env`, then
+   run `omarig setup`.
+3. **Change rigs on the host:** edit your local clone, then run
+   `omarig rigs push && omarig rigs up`. Iterate until it works.
+4. **Share the change:** commit, push, open a pull request. After the merge, run `omarig rigs pull`.
+5. **Changes made inside the VM** (e.g. a rig exported with `rig export` into `~/rigs`): commit them
+   in the VM, then fetch them on the host with `git fetch lima-omarig:rigs`. The VM doesn't need
+   write access to the remote for that.
+
+### Starting rigs: `omarig rigs up`
+
+1. Clones the project repos from `rigs.yaml` into `~/work/<name>`. Existing clones are left
+   untouched so no team work is overwritten.
+2. Processes the rigs in the listed order:
+   - A rig that is **running** is skipped.
+   - A rig that **exists but is stopped** is restored with its conversations via
+     `rig up <name> --existing`.
+   - A **new** rig is first checked with `rig spec validate`, `rig requirements` and
+     `rig up --plan`, then started with `rig up`.
+
+Notes:
+- `permission_policy` from `rigs.yaml` is applied on first launch to a working copy of the spec
+  (`~/.local/state/omarig/rigs/<name>/`). The file in the repo stays unchanged.
+- The spec sets the seats' working directories (`cwd: "~/work/<repo>"`). OpenRig expands `~` itself.
+- The **kernel rig** is created by `rig start` itself. It does not belong in the team repo.
+- `rigs up` never replaces an existing rig. Spec changes therefore only affect rigs that are started
+  for the first time (see [next steps](#next-steps)).
+
+---
+
+## Cheatsheet
+
+> **Test status:** tested for real on Linux (Arch/Omarchy, x86_64, Lima 2.3.0/QEMU, OpenRig
+> 0.7.13) on 2026-11-20, except for the commands listed as untested under
+> [test status](#test-status). macOS is untested.
+
+Everything runs through the `omarig` command. Every table has the same columns: what you want
+to do, the command, and what it does (including what runs underneath, for transparency).
+`<seat@rig>` is a seat's session name, e.g. `orch-lead@example-team` (`omarig rig ps --nodes --rig
+<rig>` lists them).
+
+### omarig itself
+| Purpose | Command | Description |
+|---|---|---|
+| set up or re-provision | `omarig setup` | installs host tools, creates or updates the VM and provisions it. Idempotent, safe to run any time |
+| update omarig | `omarig self-update` | `git pull --ff-only` in the omarig repo, then `omarig setup` (also refreshes the Claude Code skill; starts the VM if it's stopped) |
+| delete the VM | `omarig self-destroy` | lists unpushed work in the VM, asks you to type the VM name, then deletes the VM with everything in it |
+
+### A second VM
+Each omarig checkout runs one VM. For a second one, use a second checkout with its own
+`config.env`:
+
+| Purpose | Command | Description |
+|---|---|---|
+| second checkout | `OMARIG_DIR=~/.local/share/omarig-b bash install.sh` | or a `git clone` anywhere; creates its own `config.env` |
+| configure it | `VM_NAME=omarig-b`, `UI_HOST_PORT=17434` in its `config.env` | `setup` stops early if the name belongs to another checkout or the port is taken, and names a free port |
+| create it | `~/.local/share/omarig-b/bin/omarig setup` | also creates the command `omarig-b` in `~/.local/bin` (`omarig` stays the first VM's) |
+| use it | `omarig-b status`, `omarig-b open example-team`, … | every command, for that VM. Its herdr spaces and tabs carry ` (omarig-b)` |
+
+### Controlling the VM
+| Purpose | Command | Description |
+|---|---|---|
+| start | `omarig up` | starts the VM; daemon and rigs come back, the bridge starts |
+| stop | `omarig down` | stops the VM and with it all seats; work in files stays |
+| state | `omarig status` | VM state, `rig status` and `rig ps` |
+| check everything | `omarig doctor` | host, isolation, daemon, sign-in, machine account and rigs; `FAIL` lines name the fix |
+
+### Getting into the VM
+| Purpose | Command | Description |
+|---|---|---|
+| shell | `omarig shell` | login shell as the agent user (no sudo), over `ssh lima-omarig` |
+| one command line | `omarig shell 'ls ~/work'` | runs the command line in the VM's shell (pipes and `~` are evaluated there) |
+| admin shell | `omarig shell --admin` | Lima's default user with sudo (`limactl shell omarig`), for maintenance only |
+| VS Code | `omarig editor [dir]` | opens `~/work` (or `~/work/<dir>`) via Remote-SSH; needs the Remote - SSH extension and the `code` command |
+| Zed | `omarig editor zed [dir]` | opens the directory via `zed ssh://lima-omarig/…` |
+
+### Viewing rigs and seats
+| Purpose | Command | Description |
+|---|---|---|
+| all rigs | `omarig rig ps` | `omarig rig <args>` runs OpenRig's `rig` in the VM; arguments are passed on unchanged |
+| daemon, kernel, state | `omarig rig status` | |
+| a rig's seats | `omarig rig ps --nodes --rig example-team` | with session names |
+| session names only | `omarig rig ps --nodes --rig example-team --json --fields canonicalSessionName` | JSON on stdout, pipeable on the host (`… \| jq`) |
+
+### Opening the dashboard
+| Purpose | Command | Description |
+|---|---|---|
+| dashboard in this terminal | `omarig dashboard` | attaches to the kernel seat `operator-human@kernel`, which runs OpenRig's shared dashboard |
+| dashboard as a separate process | `omarig rig tui` | |
+| web UI | `omarig ui` | opens http://127.0.0.1:17433 in the browser |
+
+### Opening teams and seats in herdr-app
+| Purpose | Command | Description |
+|---|---|---|
+| a whole team | `omarig open example-team` | herdr space `omarig:example-team` with one tab per seat (`dev-impl@example…`, see tab names below), each running `rig terminal attach <seat>` over SSH. Running again reuses the space and its live tabs, and replaces tabs whose terminal has ended |
+| a team side by side | `omarig open example-team --panes` | all seats in one tab `all@example…` (`herdr-app do pane.split`) |
+| one seat | `omarig open orch-lead@example-team` | shows that seat's tab in the team's space, or opens it |
+| watch only | `omarig open … --read-only` | watch without typing (`rig terminal attach --read-only`); its own tabs with the suffix `(ro)` |
+| one seat in this terminal | `omarig attach orch-lead@example-team [--read-only]` | no herdr-app needed |
+
+**Tab names** stay short so several tabs fit: the seat and the team name are cut to 8
+characters each. Team names keep their start (`example-team` → `example…`), seat names their start
+and their last 2 characters, so numbered seats stay apart (`reviewer-a` → `revie…-a`). A VM with a
+non-default `VM_NAME` is appended in brackets, to the space too: `dev-impl@example… (omarig-b)`,
+`omarig:example-team (omarig-b)`; read-only tabs add `ro`: `… (ro)` or `… (ro, omarig-b)`. omarig
+finds its spaces and tabs by herdr's ids (`~/.local/state/omarig/herdr-<vm>.json`), not by name,
+so renaming a tab by hand doesn't break anything.
+
+- **Leave a seat without stopping it:** tmux detach with `Ctrl-b`, then `d`. Closing the tab or
+  space doesn't stop the seat either.
+- **Without herdr-app** (e.g. on an Intel Mac), `omarig open <rig>` prints the `omarig attach …`
+  command for each seat; they work in any terminal.
+- ⚠️ **Don't use `rig terminal open` without `--window` inside the VM.** It creates "rig views" in
+  herdr-app and switches the layout to "rig".
+
+The web UI's open buttons open seats on the host exactly like `omarig open`: as herdr-app tabs, or
+in cmux with `OPEN_IN=cmux`:
+
+| Purpose | Command (in the web UI) | Description |
+|---|---|---|
+| one seat | **Open in herdr** on a seat (OpenRig's "Open in cmux", relabelled, see below) | the seat's tab in `omarig:<rig>` is opened or shown |
+| a whole team | **Open in terminal** on the rig page (Topology → rig, top right; needs a window at least 1024 px wide), then **Open in herdr** or **Open N in cmux** | one tab per seat in `omarig:<rig>` |
+| a seat in the browser | **Show terminal** on a seat | stays in the browser (OpenRig's own terminal view) |
+
+The seat `operator-human@kernel` is not an agent: it's the terminal that runs OpenRig's shared
+dashboard, so its tab shows the dashboard.
+
+How it works: inside the VM, both of OpenRig's terminal providers lead to one file,
+`~/.local/state/omarig/open-requests`, with one `<seat> rw|ro` line per seat:
+- **cmux:** a cmux stand-in (`vm/omarig-cmux`) answers OpenRig's cmux calls and writes the line.
+- **Herdr:** a headless Herdr server (`herdr-server.service`, pinned via `HERDR_VERSION`) receives
+  the workspace. A watcher (`omarig-herdr-watch.service`) reads the seat from each pane's command,
+  writes the line and closes the workspace, so the next click opens again.
+
+`omarig bridge` on the host follows that file over its own SSH connection, accepts only seats that
+`rig ps` lists, and runs `omarig open <seat>`.
+
+| Purpose | Command | Description |
+|---|---|---|
+| state | `omarig bridge status` | is it running, where is its log (`~/.local/state/omarig/bridge-<vm>.log`) |
+| start, stop | `omarig bridge start` / `stop` | started by `setup`, `up` and `login` when the app named in `OPEN_IN` is installed, stopped by `down` |
+
+The bridge is not supported by OpenRig: it imitates the cmux commands OpenRig 0.7 uses. Check it
+after OpenRig upgrades (`tests/smoke.sh --herdr`).
+
+**Labels and icon.** OpenRig's per-seat button is a cmux button. With `OPEN_IN=herdr`, `omarig
+setup` rewrites its labels in OpenRig's built web UI to "Open in herdr" and shows the Herdr logo
+instead of cmux's (from the pinned Herdr release, Apache-2.0, checksum-pinned). With `OPEN_IN=cmux`
+the original UI is restored. The original bundle is kept as `index-*.js.omarig-orig`; an OpenRig
+update brings a new bundle, which the next `omarig setup` labels again. If OpenRig changes the texts,
+the buttons keep their own labels and `omarig doctor` shows a note. Reload the browser page after
+changing `OPEN_IN`. The provider names in the "Open in terminal" dialog (herdr, cmux) stay as they
+are: both open seats in the app named in `OPEN_IN`.
+
+**What "cmux" means here.** [cmux](https://cmux.io) is a macOS terminal app for coding agents and
+an alternative to herdr-app. OpenRig's "Open in cmux" runs the `cmux` command on the daemon's
+machine. In omarig that's the Linux VM without a display, where no real cmux can run, so the
+`cmux` there is always omarig's stand-in. Which app the seats then open in on the host is decided
+by `OPEN_IN`, not by the button's label.
+
+### Opening seats in cmux on macOS (`OPEN_IN=cmux`, not yet fully covered)
+On a Mac you can use cmux on the host instead of herdr-app. Set `OPEN_IN=cmux` in `config.env`, then
+`omarig open` and the web UI's buttons (through the bridge) open seats in cmux:
+
+| | herdr-app (`OPEN_IN=herdr`, default) | cmux (`OPEN_IN=cmux`) |
+|---|---|---|
+| Platforms | Linux, macOS (Apple Silicon) | macOS only |
+| Per rig | space `omarig:<rig>` (+ ` (<vm>)` for a non-default `VM_NAME`) | workspace `omarig:<rig>` (+ ` (<vm>)`) |
+| Per seat | tab `<seat>@<rig>`, each cut to 8 characters | surface (tab); its title comes from the terminal, not from omarig |
+| Running again | reuses live tabs, replaces ended ones | focuses the seat's surface if cmux still knows it, else opens a new one; a surface whose SSH session ended is not detected |
+| `--panes` | all seats side by side | not supported, opens tabs |
+| Installed by `host/install.sh` | yes, if missing | no, install it yourself from https://cmux.io |
+| Tested | yes (Linux) | **no**: only against a stand-in on Linux |
+
+How it works: omarig uses only the cmux commands OpenRig's own cmux adapter uses (`rpc
+workspace.create`, `list-workspaces`, `list-panels`, `new-surface`, `send`, `focus-panel`), and
+types `ssh -F … -t lima-<vm> rig terminal attach <seat>` into the new surface. The workspace and
+surface handles are kept in `~/.local/state/omarig/cmux-<vm>.json`. Nothing about the isolation
+changes: the host connects to the VM, never the other way round.
+
+Not yet covered: a test with a real cmux, tab names, detecting ended sessions, and `--panes`. If
+something doesn't work, `OPEN_IN=herdr` (or the plain `ssh -t … rig terminal attach` commands
+that `omarig open` prints when the app is missing) keeps working.
+
+### Working with seats
+| Purpose | Command | Description |
+|---|---|---|
+| work in a seat | `omarig attach orch-lead@example-team` | this terminal; leave without stopping the seat with `Ctrl-b`, then `d` |
+| send a message | `omarig rig send orch-lead@example-team "Please …"` | |
+| read the transcript | `omarig rig transcript orch-lead@example-team --tail 100` | |
+| capture the screen | `omarig rig capture orch-lead@example-team --lines 40` | |
+| view the queue | `omarig rig queue list -A` | |
+| set the permission mode | `omarig rig seat set-permissions orch-lead@example-team --mode auto --operator <name> --reason "…"` | applies from the seat's next launch |
+
+### Rigs
+| Purpose | Command | Description |
+|---|---|---|
+| fetch the team rigs repo | `omarig rigs pull` | the VM clones or updates `RIGS_REPO_URL@RIGS_REPO_REF` into `~/rigs` |
+| test local rig changes | `omarig rigs push [path]` | pushes a host clone (incl. uncommitted changes) over SSH into a bare repo in the VM, then pulls it into `~/rigs`. No mount |
+| start the rigs | `omarig rigs up` | clones the project repos from `rigs.yaml`, starts new rigs, restores existing ones |
+| stop a rig | `omarig rig down example-team` | |
+| snapshot | `omarig rig snapshot example-team` | list them with `omarig rig snapshot list example-team` |
+| restore | `omarig rig up example-team --existing` | or a specific snapshot: `omarig rig restore <snapshotId> --rig example-team` |
+
+### Code in and out, without file sharing
+Teams work in clones under `~/work` inside the VM, on branches, and push to the remote. **Anything
+that should leave the VM must be committed.**
+
+| Purpose | Command | Description |
+|---|---|---|
+| fetch unpushed team work to the host | `git remote add vm lima-omarig:work/<repo>`, then `git fetch vm` | plain git in your host clone: the VM is an SSH git remote (needs the include line, see SETUP.md). git is deliberately the only way code leaves the VM |
+| see what a team changed | `omarig shell 'git -C ~/work/<repo> log --oneline -10'` | |
+
+### Agents' machine account
+| Purpose | Command | Description |
+|---|---|---|
+| sign in gh | `omarig forge-login github [host]` | reads the machine account's token (hidden) and runs `gh auth login --with-token` in the VM |
+| sign in glab | `omarig forge-login gitlab [host]` | same for `glab auth login --stdin` |
+| which account? | `omarig forge-login --status` | the account gh/glab use per host |
+| other git hosts over HTTPS | `omarig git-token <host>` | stores user and token in the VM's `~/.git-credentials` (0600) |
+| try it | `omarig shell gh pr list --repo <org>/<repo>` | or `omarig shell glab mr list --repo <group>/<project>` |
+
+### Signing in to Claude Code
+| Purpose | Command | Description |
+|---|---|---|
+| interactive sign-in | `omarig login` | `claude auth login` in the VM: open the URL on the host, paste the code |
+| long-lived token | `omarig login --token` | `claude setup-token` (on the host if installed, else in the VM), then the token goes into the VM via stdin |
+| status | `omarig login --status` | `claude auth status` in the VM |
+| renew the token | `omarig login --token` | run it again |
+
+### Logs and debugging
+| Purpose | Command | Description |
+|---|---|---|
+| check everything | `omarig doctor` | |
+| daemon log | `omarig logs [-n N] [-f]` | `~/.openrig/daemon.log` in the VM; `-f` follows it |
+| systemd unit | `omarig logs --journal` | `journalctl --user -u openrig-daemon` |
+| OpenRig's own view | `omarig rig daemon logs` | |
+| daemon dead? | `omarig rig crash-cart` | |
+| smoke test | `tests/smoke.sh [--herdr] [--restart]` | for contributors, from the omarig repo |
+
+---
+
+## Troubleshooting
+
+**KVM permissions (Linux):** no access to `/dev/kvm`
+Run `sudo usermod -aG kvm $USER`, then log out and back in. Check with `ls -l /dev/kvm` and `id`.
+
+**Arch: pacman fails with 404.** The package database is outdated, and Arch doesn't support partial
+upgrades. First run `sudo pacman -Syu` (Omarchy: `omarchy-update`), then `omarig setup` again.
+
+**macOS: vz and Rosetta.** omarig uses `vz` with the native architecture (arm64 on Apple Silicon)
+and needs macOS 13.5 or newer. Rosetta isn't used. If you need x86 binaries in the VM, you can add
+`vmOpts.vz.rosetta.enabled: true`. If the installation hangs, `softwareupdate --install-rosetta`
+helps.
+
+**SSH hangs (ControlMaster):**
+`ssh -F ~/.config/omarig/ssh/omarig.conf -O exit lima-omarig` ends the master connection. If needed,
+delete the file `~/.ssh/omarig-cm-*`. `omarig down` cleans up the connection itself.
+
+**Lima reports a changed host key:** since Lima 2.3, the key is pinned in
+`~/.lima/omarig/ssh.known_hosts`. After a deliberate rebuild, delete the file and restart the VM.
+
+**Daemon doesn't start:**
+`omarig shell systemctl --user status openrig-daemon`, `omarig logs --journal`,
+`omarig rig crash-cart`. Then `omarig shell systemctl --user restart openrig-daemon`.
+
+**`omarig rigs pull/push` aborts with "local changes":** someone changed `~/rigs` inside the VM.
+Commit and fetch the change to the host (`git fetch lima-omarig:rigs`), or discard it with
+`omarig shell git -C rigs checkout -- .`.
+
+**Sign-in expired:** seats stop at a login prompt, and `omarig doctor` reports `claude -p` as
+failed. Fix: run `omarig login` or `omarig login --token`, then restart the affected rigs with
+`omarig rig down <rig>` and `omarig rig up <rig> --existing`.
+
+**Ubuntu image no longer available:** dated folders on cloud-images.ubuntu.com disappear after a few
+months; `omarig setup` checks this before it creates a VM. Update omarig first (`omarig self-update`).
+If the pin is still the old one, enter the latest `release-YYYYMMDD` folder and the digests from its `SHA256SUMS` in
+`lima/omarig.yaml.tmpl`. This only affects new VMs.
+
+---
+
+## Test status
+
+### Platforms
+
+| Platform | Status |
+|---|---|
+| **Arch Linux / Omarchy** (pacman), x86_64 | **tested**: the whole flow, see below |
+| Debian, Ubuntu and derivatives (apt) | untested; installer package names verified |
+| Fedora, RHEL and rebuilds (dnf) | untested; installer package names verified |
+| openSUSE (zypper) | untested; installer package names not verified |
+| Linux on aarch64 (any distribution) | untested |
+| macOS on Apple Silicon | untested, checklist below |
+| macOS on Intel | untested; herdr-app is not available there |
+| Windows | not supported ([what it would take](#windows)) |
+| other Linux distributions (Alpine, NixOS, Gentoo, Void, …) | not supported by the installer: install the host dependencies yourself ([SETUP.md](SETUP.md#supported-linux-distributions)) |
+
+### Details
+
+**Tested on Linux (Arch/Omarchy, x86_64, Lima 2.3.0 with QEMU 11.1, OpenRig 0.7.13), 2026-11-20:**
+- `host/install.sh --dev`: QEMU and shellcheck via pacman, SSH include with backup; Lima and
+  herdr-app detected and left unchanged
+- `omarig setup`:
+  - first run 2:13 min
+  - repeated runs about 12 s, without side effects
+  - applying config changes (host port) with a VM restart
+- `omarig doctor`: all checks green, including isolation:
+  - no mounts
+  - no SSH agent
+  - only the UI port forwarded
+  - the host-loopback firewall, tested with a real connection attempt
+- `omarig login` (interactive), `up`, `down`, `status`, `shell`, `ui` (URL check), `ssh-config`
+- `omarig self-destroy` (then still named `destroy`): aborts on a wrong name, deletes on the right one; then a fresh `setup` (1:17 min)
+- Agents without root: as `agent`, `sudo`, `nft`, `apt-get`, writing to `/opt/omarig` and reading
+  the admin's home all fail; the firewall stays in place
+- Team rigs flow:
+  - `rigs pull` from a git remote (a bare repo inside the VM, pushed from the host over SSH)
+  - `rigs push` from a host clone with uncommitted changes, then `rigs pull` back to the remote
+  - `rigs up` for a new rig and repeated (running rigs are skipped)
+- Restore: after `omarig down && omarig up`, kernel and example team are running again
+- Web UI buttons via the bridge: **Open in cmux** per seat (new tab, and showing the existing tab
+  on a second click) and **Open in terminal** with provider cmux and herdr (one tab per seat,
+  repeated clicks open again), triggered through the daemon's HTTP API and clicked in the browser;
+  malformed lines, unknown seats and a request file over 64 KiB are handled
+- Web UI labels with `OPEN_IN=herdr`: "Open in herdr" and the Herdr logo on the seat button,
+  restoring the original bundle with `OPEN_IN=cmux`
+- herdr-app: `omarig open <rig>` (space `omarig:<rig>`, tabs `<seat>@<rig>`), repeated calls reuse space and live tabs, a dead tab is replaced, `--panes`, a single seat, `--read-only`, and the fallback without herdr-app
+- Code out: `git fetch` from `lima-omarig:work/<repo>` on the host
+- `tests/smoke.sh --herdr --restart`: 34 ok, 0 failed; `tests/smoke.sh --herdr` on the final
+  state: 30 ok, 0 failed
+
+**Tested on Omarchy (x86_64), 2026-11-21:**
+- outdated package database (last synced 2026-08-25, mirror `stable-mirror.omarchy.org`):
+  `host/install.sh` detects it against the real mirror before running pacman and asks for
+  `omarchy-update`; a package still on the mirror passes the check
+- `host/install.sh --dev` on the real host: shellcheck 0.11.0 as a static release (download,
+  checksum, `~/.local/bin`; a second run keeps it), python3 detected, SSH include and Claude Code
+  skill accepted with Enter (`[Y/n]`), `~/.ssh/config` backed up
+- `tests/installer.sh`: 25 ok, 0 failed; `tests/smoke.sh` without a VM: 21 ok, 0 failed
+
+**Tested on Omarchy (x86_64, Lima 2.3.0, QEMU 11.1, OpenRig 0.7.13), fresh VM, 2026-11-21:**
+- `omarig setup` without `config.env`: created it from the example, then the VM. On a slow
+  connection (40–120 kB/s) the first run took more than 2.5 hours, nearly all of it downloads.
+  Second run deployed the changes; a run with nothing to change takes about 2 s
+- versions from `versions.env` (`task` 3.54.0 and GNU Make 4.3 in the VM)
+- `omarig login` (interactive), then `omarig doctor`: all good
+- `omarig rigs up --example`: the example team starts; its project without a URL becomes an empty
+  local repo
+- `omarig open example-team`: space `omarig:example-team` with one tab per seat
+  (`orch-…ad@example…`, `spec-req@example…`, `dev-impl@example…`, `dev-r…ew@example…`); a second
+  call reuses them. After a VM restart the tabs are back at a host shell: the next `omarig open`
+  replaces them, and new tabs switch mouse reporting off when the attach ends, so clicks no longer
+  show up as text
+- `omarig rigs up --example` with the four-seat example team in three pods (`orch`, `spec`,
+  `dev`); the web UI's "Open in herdr" opens all four without waiting for OpenRig's empty
+  padding pane
+- the bridge recognizes a pid file that points to another process as "not running"
+- web UI: requests with a foreign `Host` or `Origin` header get 403 from OpenRig
+  ([A20](docs/security.md#attack-patterns))
+- from inside the VM, the host's LAN gateway answers like it does for the host
+  ([known limit 2](docs/security.md#known-limits))
+- `tests/smoke.sh --herdr --restart`: 45 ok, 0 failed (incl. `tests/cli.sh` 33 ok,
+  `tests/vm-helper.sh` 20 ok, `tests/installer.sh` 25 ok)
+
+**Untested on Linux:**
+- the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
+  quoting, seat validation, TTY detection): `attach`, `dashboard`, `editor`, `shell --admin`,
+  `login --status`, `forge-login --status`, and the renamed `self-update` (`omarig rig ps`,
+  `rig capture` and `logs` ran for real on 2026-11-21)
+- `host/install.sh` on Debian/Ubuntu (apt), Fedora/RHEL (dnf) and openSUSE (zypper): installing
+  missing basic tools, QEMU and python3 (only Arch is tested, see [SETUP.md](SETUP.md#supported-linux-distributions))
+- `omarig login --token`
+- `omarig forge-login` and pull requests by an agent with a real machine account (only tested
+  with stubbed `gh`/`glab`)
+- `omarig git-token`
+- several VMs on one host (one checkout per VM): only the `setup` checks and tab names are tested,
+  with stubs; two real VMs side by side are untested
+
+**Untested: macOS.** Checklist for the first run:
+- [ ] `host/install.sh` on Apple Silicon and Intel: Homebrew present, `brew install lima`, note about `~/.local/bin` in PATH
+- [ ] `host/install.sh --dev`: shellcheck from the darwin release (aarch64 and x86_64)
+- [ ] python3: with the Xcode command line tools present, no `brew install python3` prompt; `omarig doctor` shows python3 when herdr-app is installed
+- [ ] herdr-app installer on Apple Silicon; on Intel only the warning appears
+- [ ] `omarig setup`: VM with `vmType: vz`, arm64 image, `limactl create` without prompts
+- [ ] bash 3.2: `bin/omarig --help`, `setup`, `doctor` without syntax errors
+- [ ] `tar` (bsdtar) with `COPYFILE_DISABLE=1`: no `._*` files in `/opt/omarig/vm`
+- [ ] ControlPath length (`~/.ssh/omarig-cm-%C`) below the macOS limit of 104 characters
+- [ ] `omarig doctor`: isolation checks (`/Users` absent in the VM, no virtiofs mounts)
+- [ ] `omarig rigs push` from a host clone
+- [ ] `tests/smoke.sh` green
+- [ ] `OPEN_IN=cmux` with a real cmux: `omarig open <rig>` and `<seat@rig>`, running again, the web
+  UI's buttons through the bridge, and what happens after a surface's SSH session ended
+
+---
+
+## Next steps
+
+Features omarig works on next, in order. Ideas and requests are welcome as
+[issues](https://github.com/omagentic/omarig/issues); how to help is in
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+**Now**
+- **Several VMs on one host:** each VM gets its own command (`omarig-<vm>`), its herdr spaces and
+  tabs are labelled with the VM name, and `setup` refuses a VM name or web UI port that is already
+  taken ([A second VM](#a-second-vm)).
+
+**Next**
+1. **A faster, smaller first setup:** the first `omarig setup` downloads about 700 MB today, most
+   of it the Ubuntu image, and on a slow connection that takes long. Planned: the Ubuntu minimal
+   cloud image (248 instead of 621 MB), a nearby apt mirror instead of the central one, and `setup`
+   saying up front what it downloads and how big it is, with visible progress. Later runs are
+   already quick (about 12 s), because the image is cached and provisioning skips what's in place.
+2. **Docker and Docker Compose on request:** a setting in `config.env` that adds a container
+   runtime with `docker` and `docker compose` for projects that bring their services as containers.
+   Rootless only, running as the agent user: membership in a `docker` group would give agents root
+   in the VM and a way around the firewall. Off by default, because most teams don't need it and it
+   adds to the first setup's download.
+3. **Spec changes for running rigs:** `omarig rigs up` picks up a changed rig spec instead of only
+   restoring the rig as it was. Today that takes `omarig rig down <rig>` and a fresh start.
+4. **`omarig backup`:** OpenRig's state (`~/.openrig`: database, transcripts, queue, snapshots)
+   to the host, and back into a fresh VM. Code needs no backup of its own, it leaves the VM
+   through git.
+5. **Keep OpenRig's `CLAUDE.md` out of commits:** OpenRig creates an untracked `CLAUDE.md` in a
+   seat's working directory; omarig adds it to `.git/info/exclude` when it clones project repos.
+6. **More harnesses preinstalled:** Codex and pi next to Claude Code, each with its own sign-in.
+   OpenRig already supports them per seat; today a team has to install them itself.
+7. **Optional egress filter:** an allowlist for outbound connections per team (nftables or an
+   outbound proxy), for teams that want to limit where a compromised agent can send data.
+8. **No access to private networks:** the VM no longer reaches the host's LAN, VPNs or link-local
+   addresses, only the internet. A setting lists exceptions (e.g. an internal git server), and
+   `omarig doctor` checks the rule.
+9. **A stricter host ↔ VM boundary:** `omarig open` accepts only valid seat names from the VM;
+   the bridge reads requests with a fixed size limit, counts every request toward its rate limit
+   and keeps its log small; `status`, `doctor` and `logs` drop escape sequences from VM output.
+10. **Verified updates:** `omarig self-update` shows what changes before it applies it, Lima's
+    checksum and the git hosts' SSH keys ship with omarig, and releases come as signed tags.
+11. **Disk space under control:** a size limit for the VM's journal, disk usage in
+    `omarig doctor`, and a warning before creating a VM when the host lacks space for `VM_DISK`.
+12. **A warning at sign-in:** `omarig login` says that every agent can use the sign-in and
+    recommends a Claude account meant for the agents.
+13. **Nothing running for a switched-off web UI:** with `UI_PORT_FORWARD=off`, the VM also stops
+    the Herdr server and its watcher, which only serve the web UI's open buttons (about 47 MB
+    RAM), and `omarig doctor` checks them according to the setting.
+
+**Later**
+- **Servers and the cloud:** a remote target, where omarig provisions and operates an existing
+  Ubuntu 24.04 machine over SSH (an on-prem VM, an EC2 instance) instead of a Lima VM, so
+  backups, monitoring and access control come from the company's platform
+  ([decision](docs/decisions.md#servers-and-cloud-a-remote-target-not-lima-planned)).
+- **Several people on one agent machine**, each with their own access.
+- **Secrets from a central store** (a company's secret manager) instead of entering them with
+  `omarig login` and `forge-login`.
+- **Image updates with one command** instead of editing the image pin by hand.
+
+---
+
+## Currently not supported
+
+### Windows
+
+omarig doesn't run on Windows today. The VM layer could work through WSL2, but omarig's host side
+(a bash CLI, herdr-app tabs, the bridge) is built for Linux and macOS. This is what Windows support
+would take. The candidates are starting points to evaluate, none of them is tested.
+
+**1. The VM.** Agents must keep running in a VM without mounts, exactly as on Linux and macOS.
+
+| Candidate | How | Trade-off |
+|---|---|---|
+| **omarig inside WSL2, Lima + QEMU in it** | Ubuntu in WSL2 acts as the Linux host; Lima creates the agent VM inside it | Works with the existing code if WSL2 offers nested virtualization (`/dev/kvm`); costs CPU and disk speed, and WSL2 plus the agent VM need a lot of RAM (about 32 GB in the machine) |
+| **A Hyper-V VM as a remote target** | omarig provisions an Ubuntu VM in Hyper-V over SSH ([remote target](docs/decisions.md#servers-and-cloud-a-remote-target-not-lima-planned)) | No nested virtualization; needs the remote target first |
+| **A WSL2 distribution as the agent VM** | the remote target pointed at a dedicated WSL2 distribution | Light, but WSL2 mounts the Windows drives and runs Windows programs by default: automount and interop have to be switched off (`wsl.conf`) and checked by `omarig doctor`, otherwise the isolation is gone |
+
+**2. The front end instead of herdr-app.** herdr-app is available for Linux and macOS only.
+`omarig open` and the web UI's open buttons need an app that can open named tabs from the command
+line, and ideally list and focus existing ones (to reuse a seat's tab).
+
+| Candidate | Why | To verify |
+|---|---|---|
+| **WezTerm** | terminal with a CLI for tabs and panes. It also runs on Linux and macOS, so an `OPEN_IN=wezterm` option would work on every platform, not only on Windows | listing tabs, setting titles and focusing a tab from the CLI |
+| **Windows Terminal** | preinstalled on Windows 11, `wt` opens named tabs | it can open tabs but not list or focus existing ones, so every `omarig open` would add tabs |
+
+**3. The host side.** The `omarig` CLI is bash and needs ssh, git, curl and python3. The
+simplest path is running it inside WSL2 (candidate 1), where it works unchanged; a native Windows
+port (PowerShell) would duplicate the CLI. With a front end on the Windows side, the bridge has to
+start it from WSL2.
+
+**What would have to be true for "supported":** one of the VM candidates passes `omarig doctor`'s
+isolation checks, a front end opens and reuses seat tabs, the installer handles WSL2 (or detects
+what's missing before acting), and the whole flow has run for real on Windows 11.
+
+---
+
+## Contributing
+
+omarig is developed and tested mainly on Omarchy. Contributions that help most:
+
+- **Test runs** on other Linux distributions and on macOS: a report of what worked and what
+  didn't is as valuable as code ([platforms](#platforms)).
+- **Pull requests with bug fixes and more stability**, e.g. tests.
+- **Pull requests for compatibility** with other operating systems.
+- **Pull requests for the docs and the Claude Code skill**, so that omarig's commands and settings
+  are easy to find.
+- **Issues** with feature requests and ideas for better usability.
+- **Long-term contributors** who want to take omarig further, or improve support for macOS,
+  Windows and more Linux distributions.
+
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up a development checkout, what a change
+needs before it is done, and where help is needed most. Coding agents read [AGENTS.md](AGENTS.md).
+
+---
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,283 @@
+# Security model
+
+omarig runs autonomous agent teams. Nobody watches every command, agents run with broad permissions,
+and they read untrusted input all day: issues, dependencies, web pages, tool output. So the question
+is not only *"will the agent do the right thing?"* but *"what is the worst that can happen when it
+doesn't?"*
+
+omarig's answer: **the blast radius is designed to end at the VM**. This document describes how
+that boundary is built, how it is checked, and where it is weaker than you might assume.
+
+> This describes the design of the setup, not a security guarantee. omarig is provided as is,
+> without warranty of any kind (see [LICENSE](../LICENSE)).
+
+---
+
+## Threat model
+
+| Threat | Example |
+|---|---|
+| Honest mistakes | `rm -rf` in the wrong directory, a broken global config, a runaway build |
+| Prompt injection | An issue, README or web page tells the agent to send secrets somewhere or to run a script |
+| Compromised dependencies | A package's install script runs with the agent's permissions |
+| Misbehaving team | A seat changes its own environment, tooling or credentials in unexpected ways |
+
+**In scope:** protecting the host (your home directory, SSH keys, browser profiles, other projects,
+host services) from anything that runs inside the VM.
+
+**Out of scope:** escapes from the hypervisor itself (QEMU/KVM, Apple Virtualization.framework).
+Keep your host OS and QEMU up to date.
+
+## Attack patterns
+
+What an attacker can try, inside the VM (a prompt-injected agent, a compromised dependency) or
+at its edges (an omarig update, a web page in your browser), and what omarig does about it. Each row names the measure, why it is built that way, where it lives
+and how it is checked. Code that implements a measure refers to its ID (`A1` …) in a comment.
+Changing or removing a measure means updating its row in the same commit ([AGENTS.md](../AGENTS.md)).
+
+| ID | Attack pattern | Measure, and why this one | Where | Checked by | Status |
+|---|---|---|---|---|---|
+| A1 | Read or change host files through a shared folder | No mounts at all, not even read-only: a mount exposes everything in it, and 9p/virtiofs add attack surface ([1.](#1-no-file-sharing-without-exceptions)) | `lima/omarig.yaml.tmpl`, `apply_vm_config` | `doctor` (Lima config, `/proc/mounts`), `tests/smoke.sh` | in place |
+| A2 | Use your SSH keys through a forwarded agent, or log in with your public keys | `forwardAgent: false`, `loadDotSSHPubKeys: false`, and `ForwardAgent no` before Lima's own SSH config, because ssh takes the first value ([2.](#2-no-credentials-flow-from-the-host-into-the-vm)) | template, `write_ssh_conf` | `doctor` (SSH agent), `tests/smoke.sh` | in place |
+| A3 | Reach services on the host's localhost (`192.168.5.2` in Lima's network) | nftables rule in the VM, loaded before the network as root, so agents can't drop it ([4.](#4-no-path-back-to-the-hosts-localhost)) | `vm/omarig-firewall.nft` | `doctor` (rule and a real connection attempt) | in place |
+| A4 | Reach the host's LAN, VPNs or link-local addresses (router, NAS, cloud metadata) | none yet | – | – | [known limit 2](#known-limits), [planned](../README.md#next-steps) |
+| A5 | Offer a service to the host or its network, or get one forwarded | Lima's forwards switched off with two `ignore` rules; only the web UI, on the host's `127.0.0.1` ([3.](#3-one-port-bound-to-localhost-switchable)) | `port_forwards_json` | `doctor` (port rules, port owner), `tests/smoke.sh` | in place |
+| A6 | Become root and switch the controls off (firewall, provisioning) | Seats run as `agent` without sudo or admin groups ([5.](#5-agents-run-without-root)) | `vm/provision-system.sh` | `doctor` (agent user) | in place; a kernel exploit is out of reach of this ([known limit 4](#known-limits)) |
+| A7 | Change the provisioning scripts so the next `omarig setup` runs them as root | Scripts live root-owned under `/opt/omarig`, replaced from the host on every setup | `provision` in `bin/omarig` | – | in place |
+| A8 | Make the host run commands through the web UI's open buttons (a seat name with shell syntax in the request file) | The bridge accepts only `<member>@<rig> rw\|ro`, only seats `rig ps` lists, never passes them to a shell ([known limit 5](#known-limits)) | `bridge_run` | `tests/smoke.sh --herdr` (valid path only) | in place; no test with hostile input yet |
+| A9 | Flood the bridge: endless lines, very long lines, a growing host log | Rate limit for valid requests | `bridge_run` | – | partly: [known limit 5](#known-limits), [planned](../README.md#next-steps) |
+| A10 | Return crafted seat names to `omarig open <rig>`, which uses them on the host | none yet | `cmd_open` | – | [planned](../README.md#next-steps) |
+| A11 | Send terminal escape sequences in output that `status`, `doctor` or `logs` print on the host (clipboard, window title) | none yet | – | – | [planned](../README.md#next-steps) |
+| A12 | Break `omarig doctor` by writing a malformed `~/.config/omarig/forges` | Lines that aren't `<forge> <host>` are skipped, so the checks still run | `cmd_forge_status` in `vm/omarig-vm` | `tests/vm-helper.sh` | in place |
+| A13 | Run commands through `rigs.yaml` (tool, repo or rig names with shell syntax) | Strict patterns (`TOOL_RE`, `NAME_RE`) and argument lists, never a shell | `load_manifest` in `vm/omarig-vm` | `tests/vm-helper.sh` | in place |
+| A14 | Leak the Claude token through a rig spec, the database or exports | The token reaches seats only through OpenRig's `provider_auth_env_allowlist`, never through a spec's `env:` | `vm/provision-user.sh` | – | in place |
+| A15 | Misuse the git credentials in the VM | A machine account with access to selected repos only, fine-grained tokens, branch protection on `main` ([7.](#7-agents-have-their-own-identity-never-yours)) | [agent-identity.md](agent-identity.md) | `doctor` (which account) | in place, set up by you |
+| A16 | Misuse the Claude sign-in (every agent can read it) | An account meant for the agents ([agent-identity.md](agent-identity.md#claude-account)) | – | – | documented; a warning in `omarig login` is [planned](../README.md#next-steps) |
+| A17 | Send data out to the internet | none: seats need the Claude API, git hosts and registries | – | – | [known limit 3](#known-limits); an egress filter is [planned](../README.md#next-steps) |
+| A18 | Fill the disk (logs, builds) until the VM's databases break | The disk is capped at `VM_DISK` | template | – | partly: [planned](../README.md#next-steps) |
+| A19 | Ship hostile code through an omarig update (a push to `main`) | none: `self-update` follows `main` without a signature ([decision](decisions.md#install-and-update-a-one-line-installer-and-git-pull)) | – | – | [planned](../README.md#next-steps) |
+| A20 | Control the agents from a web page in your browser through the forwarded web UI (DNS rebinding, cross-site requests) | OpenRig's own: its API answers requests with a foreign `Host` or `Origin` header with 403; only the static page is served. omarig forwards the UI to `127.0.0.1` only (A5) | OpenRig | checked by hand with OpenRig 0.7.13 (2026-11-21); not in `doctor` | in place (OpenRig) |
+
+## Trust boundaries
+
+```
+ Host (trusted)                     │ hypervisor │  VM (untrusted)                     Internet
+ ───────────────                    │            │  ───────────────                    ────────
+ your home, SSH keys, browser       │            │  agents (user 'agent', no sudo),
+ omarig, herdr-app, editor ── SSH ──┼──────────▶ │  OpenRig, ~/work, ~/rigs,  ───────▶ Claude API,
+                                    │            │  SSH key, tokens                    git hosts,
+ 127.0.0.1:17433 ◀─ one port ───────┼─────────── │  OpenRig web UI                     registries
+```
+
+Everything inside the VM is treated as **readable and changeable by any agent**. That includes the
+VM's SSH key, the machine account's token, the Claude token and all code under `~/work`. The boundary that matters is the VM
+itself, not the controls inside it.
+
+---
+
+## Principles
+
+### 1. No file sharing, without exceptions
+
+The VM has **no mounts**. Not your home directory, not a project folder, and not read-only either.
+
+- `mounts: []` is hard-coded in [`lima/omarig.yaml.tmpl`](../lima/omarig.yaml.tmpl). It is not a
+  setting.
+- The template deliberately has no `base: template:…`. Lima's bundled templates mount your home
+  directory through `template:_default/mounts`.
+- `omarig setup` resets `mounts` to `[]` on existing VMs too, so a VM that was changed by hand gets
+  corrected.
+- `omarig doctor` checks both the Lima configuration and `/proc/mounts` inside the VM
+  (9p, virtiofs, sshfs, nfs, cifs).
+
+**Why not even read-only mounts?**
+- A read-only mount still *exposes* everything in that directory: `.env` files, tokens in
+  `.git/config`, files you forgot were there.
+- 9p and virtiofs add attack surface between the guest and the host.
+- "Just for development" exceptions tend to stay.
+- Git transfers are explicit, versioned and reviewable. A mount isn't any of those.
+
+**How each need is met without a mount:**
+
+| Need | Mechanism | Direction |
+|---|---|---|
+| Provisioning scripts | `tar` stream over SSH into `/opt/omarig/vm` | host → VM |
+| Team rigs repo | `omarig rigs pull`: the VM clones from the git remote with its own SSH key (machine account) | remote → VM |
+| Testing rig changes before pushing them | `omarig rigs push`: `git push` over SSH into a bare repo in the VM, then checkout to `~/rigs` | host → VM |
+| Project code in | The VM clones from the remote (`rigs.yaml` → `~/work/<name>`) | remote → VM |
+| Code out | The team pushes to the remote, or you run `git fetch` over SSH from the host | VM → remote, or host pulls from VM |
+| Claude token | SSH stdin → `~/.config/omarig/claude.env` (mode 0600) | host → VM |
+| HTTPS git token | SSH stdin → git credential store in the VM | host → VM |
+| Editing files | VS Code or Zed Remote-SSH: the editor runs a server in the VM, and files stay there | host → VM |
+| Web UI open buttons | `omarig bridge` reads seat names that the VM's cmux stand-in or Herdr watcher recorded, over the host's SSH connection, and runs `omarig open` | host reads from VM |
+
+Every connection is **initiated by the host**. The VM never gets credentials for the host.
+
+### 2. No credentials flow from the host into the VM
+
+- `forwardAgent: false`: your SSH agent is not forwarded, so your personal keys are not available
+  in the VM, not even while you are connected.
+- `forwardX11: false`.
+- `loadDotSSHPubKeys: false`: Lima doesn't copy your `~/.ssh/*.pub` into the VM. Only Lima's own
+  instance key can log in.
+- omarig's SSH config for `lima-<vm>` repeats `ForwardAgent no` and `ForwardX11 no` *before*
+  Lima's file, because ssh uses the first value it finds.
+
+### 3. One port, bound to localhost, switchable
+
+- Lima forwards every localhost port of the VM by default. omarig adds two `ignore` rules for
+  127.0.0.1 and for all other addresses, TCP and UDP.
+- The only exception is the OpenRig web UI (port 7433 in the VM) on host `127.0.0.1:17433`
+  (`UI_HOST_PORT`). omarig switches OpenRig's own `ui.enabled` on or off to match.
+- `UI_PORT_FORWARD=off` removes that exception too.
+- Whatever an agent starts in the VM (dev servers, databases, debug ports) is not reachable from
+  the host or the network.
+
+### 4. No path back to the host's localhost
+
+- In Lima's network, `192.168.5.2` inside the VM is the host's `127.0.0.1`. The address is the
+  same on every host: Lima hard-codes the network to `192.168.5.0/24`
+  ([Lima docs](https://lima-vm.io/docs/config/network/user/)).
+- omarig's nftables rule refuses new connections from the VM to it. Only replies and Lima's DNS
+  redirect pass.
+- The limits of this rule are listed under [Known limits](#known-limits).
+
+### 5. Agents run without root
+
+- The OpenRig daemon and all seats run as the VM user `agent`: no sudo, no admin groups.
+  `ssh lima-<vm>` logs in as that user.
+- Lima's default user keeps sudo and is used only for provisioning (`limactl shell <vm>`). Agents
+  can't read its home or reach it.
+- Provisioning files live root-owned under `/opt/omarig`. Agents can read but not change them.
+- So removing the firewall, changing system configuration or installing system packages is outside
+  the agents' permissions; it would take breaking out of these restrictions. System packages come
+  from `VM_EXTRA_PACKAGES`.
+
+### 6. Credentials inside the VM are minimal and revocable
+
+| Credential | Where | How to limit it |
+|---|---|---|
+| VM SSH key (`~/.ssh/id_ed25519`) | VM only | Added to the agents' **machine account**, never to a personal account. The account only has access to the team's repos. Remove the key there at any time |
+| Machine account token (gh/glab config) | VM only, 0600 | Fine-grained, selected repos only, contents + pull requests, with an expiry date. Revoke it at the machine account. See [agent-identity.md](agent-identity.md) |
+| Claude token | `~/.config/omarig/claude.env`, 0600 | Passed to seats through OpenRig's `provider_auth_env_allowlist`, never through a rig spec's `env:` (which ends up in the database, snapshots and exports). Revoke it in the Claude account |
+| HTTPS git token (optional) | `~/.git-credentials`, 0600 | Use fine-grained tokens with the shortest practical expiry |
+
+Assume a compromised agent can read all of these. Give them only the access a team needs.
+
+### 7. Agents have their own identity, never yours
+
+- Agents act through a dedicated **machine account** with access to selected repos only. Your
+  personal SSH keys and git tokens never enter the VM.
+- The **Claude sign-in** does enter the VM: seats need it. It belongs to whichever Claude account
+  you sign in with (`omarig login`, or `claude setup-token` on the host for `login --token`), and
+  every agent can read it. Use an account meant for the agents where you can
+  ([agent-identity.md](agent-identity.md#claude-account)).
+- **Branch protection is the real boundary:** the machine account may push branches and open
+  pull/merge requests, but may not push to or merge into `main`. A human approves every change.
+- A compromised VM costs you one revocable machine identity, not your personal account.
+- Setup and best practices: [agent-identity.md](agent-identity.md).
+
+### 8. Small attack surface
+
+- containerd/nerdctl are disabled (`containerd.system/user: false`).
+- Ubuntu 24.04 LTS cloud image, pinned by digest.
+- Pinned versions of Lima, Node, mise and OpenRig. Only Claude Code tracks the latest release.
+
+### 9. Disposable environment
+
+- `omarig self-destroy && omarig setup` rebuilds the VM from scratch.
+- Before deleting, `self-destroy` lists repos with uncommitted or unpushed work.
+- If you suspect a VM has been tampered with, rebuild it rather than clean it up, and rotate the
+  machine account's SSH key and token and the Claude token.
+
+### 10. No secrets in the repo
+
+`config.env` holds sizes, versions and URLs only. Credentials enter the VM through `omarig login` /
+`omarig git-token` over SSH stdin and never touch the repo.
+
+---
+
+## How it is verified
+
+`omarig doctor` checks these on every run:
+
+| Check | Fails when |
+|---|---|
+| Mounts in `/proc/mounts` | any 9p/virtiofs/sshfs/nfs/cifs mount exists |
+| Mounts in the Lima config | `mounts` is not empty |
+| Host home | `/Users` or your host `$HOME` path exists inside the VM |
+| Agent user | `ssh lima-<vm>` doesn't land as `agent`, or `agent` can use sudo or is in an admin group (sudo, admin, wheel, lxd, docker, incus) |
+| SSH agent | an agent socket is reachable inside the VM |
+| Host loopback firewall | the nftables rule is missing, or a known open host port (`UI_HOST_PORT`) is reachable from the VM via `192.168.5.2` |
+| Port rules | anything other than VM port 7433 → host `UI_HOST_PORT` (or nothing, with `off`) is forwarded, or the two ignore rules are missing |
+| Host port owner | the host port isn't held by Lima, e.g. because another process (such as an OpenRig daemon on the host) already uses it |
+
+`tests/smoke.sh` renders the Lima template in every variant. It checks for `mounts: []`,
+`forwardAgent: false`, disabled containerd and the port rules. It also checks that the scripts
+contain no mount definitions.
+
+---
+
+## Known limits
+
+These are real and not solved yet. Read them before you give an agent team broad permissions.
+
+1. **The firewall against the host's loopback can be removed by agents.**
+   - **The problem:** In Lima's default user-mode network, the host's `127.0.0.1` is reachable
+     from the guest as `192.168.5.2` (`host.lima.internal`), as
+     [documented by Lima](https://lima-vm.io/docs/config/network/user/). Without protection,
+     agents reach everything that listens on localhost on the host: dev servers, databases, admin
+     UIs, a host OpenRig daemon. This was verified on Linux/QEMU: from inside the VM,
+     `host.lima.internal:7433` answered with the host's own OpenRig daemon.
+   - **What omarig does:** an nftables rule (`omarig-firewall.service`, loaded at boot before the
+     network) refuses new connections from the VM to `192.168.5.2`.
+   - **What it lets through:** replies to connections from the host (SSH and port forwards also
+     arrive from `192.168.5.2`) and Lima's DNS redirect (`192.168.5.3` → resolver on the host).
+     `omarig doctor` checks the rule and tests an actual connection.
+   - **What's left:** seats run without root, so agents can't remove the rule. Only someone
+     with admin access to the VM (`limactl shell`, i.e. you on the host) can. The rule depends on
+     Lima's network layout (`192.168.5.2`/`.3`); `omarig doctor` tests it with a real connection
+     attempt, so a change in Lima would show up there.
+2. **Private networks are reachable.** Outbound connections leave through the host's network,
+   so the VM reaches what the host reaches on its LAN and VPNs: the router, a NAS, printers,
+   other machines, and services the host offers on its LAN address. The firewall blocks only the
+   host's loopback. Verified on Linux/QEMU: from inside the VM, the host's LAN gateway answered
+   like it does for the host.
+3. **Outbound internet is open.** Seats need the Claude API, git hosts and package registries. A
+   compromised agent can send out anything it can see *inside the VM*. An egress allowlist
+   (nftables or a filtering proxy) is a possible extension. It isn't included because the required
+   destinations vary a lot per team.
+4. **Agents can't install system packages themselves.** Seats run as `agent` without sudo. That
+   keeps the controls inside the VM (firewall, provisioning files) out of their reach, but agents
+   can't `apt install`. User-level tools still work (mise, npm, pip, cargo in the agent's home).
+   System packages a team needs go into `VM_EXTRA_PACKAGES` in `config.env`.
+   A kernel exploit inside the VM could still give an agent root there; the outer boundary
+   remains the hypervisor.
+5. **The VM can ask the host to open tabs.** `omarig bridge` acts on seat names from a file inside
+   the VM, which agents can write. It accepts only `<member>@<rig> rw|ro`, only seats `rig ps`
+   lists, at most 30 opens per minute, and always runs the same `omarig open`. Worst case, an
+   agent opens tabs for existing seats on your screen. The limit counts valid requests only:
+   every malformed line is ignored, but logged in `bridge-<vm>.log` on the host, and a line is read
+   whole before its length is checked. `omarig bridge stop` turns it off.
+6. **Seats share one Linux user and one Claude account.** Seats can read each other's working
+   directories and credentials, and they share the account's usage limits.
+7. **`omarig doctor` trusts part of the VM's answers.** The Lima configuration and the firewall
+   rules are read through Lima, but mounts, the agent user's groups, sudo and the SSH agent are
+   checked by commands inside the VM. A VM in which someone gained root can fake those answers;
+   `doctor` doesn't detect a compromised VM. Rebuild it instead ([9.](#9-disposable-environment)).
+8. **omarig assumes a single-user host.** The forwarded web UI on `127.0.0.1:UI_HOST_PORT` and
+   Lima's SSH port on `127.0.0.1` are reachable for every user and process on the host.
+
+---
+
+## Rules for contributors
+
+- Never add a mount, a `base:` template, agent forwarding or another port forward. Not optional,
+  not "dev only".
+- Never forward a host socket into the VM (`ssh -R`, e.g. for herdr-app or cmux). Whoever reaches
+  such a socket from the VM controls programs on the host.
+- Anything the host reads from the VM is untrusted input: validate it strictly, as `omarig bridge`
+  does, and never pass it to a shell.
+- Anything that must move between host and VM goes over SSH, initiated by the host: git, a tar
+  stream, or stdin.
+- If a feature seems to need a weaker boundary, open an issue to discuss alternatives first.

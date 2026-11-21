@@ -1,0 +1,191 @@
+# Agent identity: a machine account for your agents
+
+Agent teams need to do real git work: clone, pull, push branches, open pull or merge requests,
+comment on issues. They need an identity on GitHub or GitLab for that.
+
+**That identity must never be your personal account.** omarig gives agents their own account (a
+*machine account*), with its own, smaller permissions. This guide explains why, then sets it up
+step by step for GitHub and GitLab.
+
+---
+
+## Best practices
+
+1. **Never use your personal account for agents.** Don't put your SSH key or a personal token into
+   the VM.
+   - Your account can usually do far more than the agents need: other repos, admin settings, org
+     membership, deleting things.
+   - Every action would look like *you* did it.
+   - You can't approve your own pull request, so human review of agent work loses its meaning.
+2. **Create a separate machine account** for automation.
+   - GitHub's Terms of Service explicitly allow one free machine account in addition to your
+     personal account. A human registers it and is responsible for it.
+   - On GitLab, prefer GitLab's own machine identities (service accounts, project or group access
+     tokens). See [GitLab](#gitlab) for availability.
+3. **One machine account per team, or per VM.**
+   - Permissions then match exactly what that team works on.
+   - Revoking access affects one team only.
+4. **Least privilege.**
+   - Grant the account access only to the repos the team works on.
+   - Use the *Write* role (GitHub) or *Developer* role (GitLab). Never *Admin*, *Maintainer*,
+     *Owner* or org owner.
+5. **Short-lived, narrow tokens.**
+   - Fine-grained tokens limited to selected repos and the permissions below.
+   - Always set an expiry date. 90 days is a good default.
+   - Renew the token with `omarig forge-login` before it expires.
+6. **Protect the default branch.** This is the real boundary, not the token:
+   - the machine account may push branches and open pull/merge requests
+   - it may not push to `main`, merge, force-push, delete branches or change settings
+   - at least one approval by a human is required, ideally enforced via CODEOWNERS
+7. **Secure the account itself.**
+   - Use its own email address (e.g. a `+agents` alias of a team mailbox).
+   - Enable two-factor authentication and keep the recovery codes in your team's password manager.
+   - Only the VM's SSH key and the token live in the VM. The account's password and 2FA never do.
+8. **Make agent work recognizable.** Set `GIT_USER_NAME` and `GIT_USER_EMAIL` in `config.env` to the
+   machine account, so commits are attributed to it and not to you.
+9. **Revoke on suspicion.** If a VM may be compromised:
+   - remove its SSH key from the machine account and revoke the token
+   - rebuild the VM (`omarig self-destroy && omarig setup`)
+   - your personal account is not affected
+
+---
+
+## What goes where
+
+| Credential | Lives in | Used for | Set up with |
+|---|---|---|---|
+| The VM's SSH key (`~/.ssh/id_ed25519` in the VM) | VM only | git over SSH: clone, pull, push | added to the machine account's SSH keys |
+| Machine account token | VM only (gh/glab config, mode 0600) | pull/merge requests, issues, API via `gh` / `glab` | `omarig forge-login github\|gitlab` |
+| Machine account password, 2FA | your password manager | logging in to the web UI as the machine account | – |
+| Your personal account | your laptop only | reviewing and merging the agents' pull requests | – |
+
+---
+
+## GitHub
+
+### 1. Create the machine account
+
+1. Sign out of GitHub, or use a private browser window.
+2. Sign up with a dedicated email address. Choose a name that shows what it is, e.g.
+   `<org>-agents` or `<team>-bot`.
+3. Enable two-factor authentication (*Settings → Password and authentication*). Store the recovery
+   codes in your team's password manager.
+4. Note the account's noreply email (*Settings → Emails*, "Keep my email address private"). It has
+   the form `<id>+<login>@users.noreply.github.com`. Put it into `config.env` as `GIT_USER_EMAIL`,
+   and the account name as `GIT_USER_NAME`.
+
+### 2. Give it access to the right repos
+
+- **In an organization:** invite the machine account as a member, create a team (e.g. `agents`),
+  and give the team the *Write* role on the selected repos only.
+- **In a personal repo:** add it as a collaborator (*Settings → Collaborators*). Personal repos only
+  offer the write level.
+
+The organization must allow fine-grained personal access tokens for its repos (*Organization
+settings → Personal access tokens*). If token approval is required, an org owner has to approve the
+token from step 4.
+
+### 3. Add the VM's SSH key
+
+`omarig setup` prints the VM's public SSH key at the end. You can print it again with
+`omarig shell cat .ssh/id_ed25519.pub`.
+
+While logged in as the machine account: *Settings → SSH and GPG keys → New SSH key*, type
+*Authentication Key*. Give it a title that names the VM, e.g. `omarig@<team>-laptop`.
+
+### 4. Create a fine-grained token
+
+While logged in as the machine account: *Settings → Developer settings → Personal access tokens →
+Fine-grained tokens → Generate new token*.
+
+| Field | Value |
+|---|---|
+| Resource owner | the organization (or the machine account, for personal repos) |
+| Expiration | 90 days (or less) |
+| Repository access | *Only select repositories*: the team's project repos |
+| Contents | Read and write |
+| Pull requests | Read and write |
+| Issues | Read and write (optional, if agents work with issues) |
+| Metadata | Read-only (set automatically) |
+| Everything else | No access. In particular no *Administration*, *Workflows* or *Secrets* |
+
+Leaving out *Workflows* means agents can't change CI pipelines (`.github/workflows/`). That's
+intentional: CI often has access to deployment secrets.
+
+### 5. Sign in the VM
+
+```bash
+omarig forge-login github                 # github.com
+omarig forge-login github github.example.com   # GitHub Enterprise Server
+```
+
+Paste the token when prompted. The input is hidden, and the token travels over SSH stdin into the
+VM. omarig then shows which account `gh` is signed in as. That must be the machine account.
+
+### 6. Protect the default branch
+
+In each repo (or org-wide via *rulesets*), for `main`:
+- require a pull request before merging, with at least one approval
+- require review from code owners (with a `CODEOWNERS` file naming humans)
+- block force pushes and deletion
+- don't add the machine account to any bypass list
+
+---
+
+## GitLab
+
+GitLab has built-in machine identities. Which one is available depends on your instance and plan:
+
+| Option | What it is | Availability |
+|---|---|---|
+| **Group or project access token** | GitLab creates a bot user for the token automatically | GitLab Self-Managed: all tiers. GitLab.com: Premium/Ultimate |
+| **Service account** | a dedicated non-human account managed by a group owner | GitLab.com: created by top-level group owners. Check your plan |
+| **Separate user account** | a regular account used only for automation | check your instance's terms of use first. On self-managed instances, your admins decide |
+
+Check the [GitLab token overview](https://docs.gitlab.com/security/tokens/) for the current state of
+your instance.
+
+### Setup
+
+1. **Create the identity** using the best option from the table, with the *Developer* role on the
+   team's projects only.
+2. **SSH key:** add the VM's public key to the account (*Preferences → SSH keys*). Bot users of
+   access tokens can't hold SSH keys. In that case, set `RIGS_REPO_URL` and the project URLs in
+   `rigs.yaml` to HTTPS, and store the token for git with `omarig git-token <host>`.
+3. **Token:**
+   - Scopes `api` and `write_repository`, with an expiry date.
+   - For access tokens: role *Developer*.
+4. **Sign in the VM:**
+   ```bash
+   omarig forge-login gitlab                       # gitlab.com
+   omarig forge-login gitlab gitlab.example.com    # self-managed
+   ```
+5. **Protect the default branch** (*Settings → Repository → Protected branches*):
+   - allowed to merge: *Maintainers*
+   - allowed to push: *No one*
+   - code owner approval required
+   - in merge request approval settings, prevent approval by the author
+
+---
+
+## Claude account
+
+Claude Code in the VM signs in once (`omarig login`), and every seat uses that sign-in. Every agent
+can read it, so it should not be your personal Claude account if you can avoid it:
+
+- Use an account meant for the agents. If the VM is compromised, you revoke that one sign-in, and
+  the agents' usage doesn't eat into your own limits.
+- `omarig login` and `omarig login --token` both sign in through the browser. The account you
+  sign in with there is the one the agents use, so pick the agents' account in that step.
+- After a suspected compromise, revoke the token in the Claude account and sign in again.
+
+---
+
+## Check and maintain
+
+| Task | Command |
+|---|---|
+| Which account the VM uses | `omarig doctor` (section *Machine account*) or `omarig shell omarig-vm forge-status` |
+| Renew the token | create a new token, then run `omarig forge-login …` again, then revoke the old token |
+| Try it out | `omarig shell gh pr list --repo <org>/<repo>` or `glab mr list --repo <group>/<project>` |
+| Revoke access | remove the SSH key and revoke the token at the machine account; for a full reset rebuild the VM |

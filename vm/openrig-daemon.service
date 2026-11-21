@@ -1,0 +1,23 @@
+[Unit]
+Description=OpenRig daemon (rig start --last)
+Documentation=https://openrig.dev
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+# `rig start` starts the daemon detached and returns. The unit stays active
+# afterwards, and the daemon lives in its cgroup. OpenRig (>= 0.7.11) puts the
+# tmux seats into their own scope, so restarting the unit doesn't stop them.
+Type=oneshot
+RemainAfterExit=yes
+Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# Optional: token from `omarig login --token` (file 0600, inside the VM only).
+EnvironmentFile=-%h/.config/omarig/claude.env
+# "-": a partially failed restore (exit 1) must not take the daemon down
+# with the unit. Check the state afterwards with `rig status`.
+ExecStart=-%h/.local/share/mise/shims/rig start --last
+ExecStop=%h/.local/share/mise/shims/rig daemon stop
+TimeoutStartSec=600
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,14 @@
+[Unit]
+Description=omarig firewall: block the host loopback (host.lima.internal)
+DefaultDependencies=no
+Before=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/omarig/firewall.nft
+ExecStop=/usr/sbin/nft delete table inet omarig
+
+[Install]
+WantedBy=multi-user.target

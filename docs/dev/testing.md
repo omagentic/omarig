@@ -1,0 +1,99 @@
+# Testing
+
+## Automated
+
+```bash
+tests/smoke.sh                     # shellcheck, script conventions, template variants, stubbed tests, (VM checks if running)
+tests/smoke.sh --herdr             # + omarig open, web UI → bridge (cmux and herdr paths)
+tests/smoke.sh --herdr --restart   # + omarig down && omarig up, then all VM checks again
+```
+
+The VM checks expect a set-up VM: `omarig setup`, `omarig login`, `omarig rigs pull && omarig
+rigs up` with the example team (`templates/team-rigs`). `omarig doctor` is part of the run and
+must be green. Report the `smoke: N ok, M failed` line with every change.
+
+`tests/lint-scripts.py` checks what shellcheck doesn't: a comment above every function, a reason
+on every `shellcheck disable`, and the reading order (`main` first, then by call order, level by
+level). A function name that only appears in a string counts as a call.
+
+## Installer without touching the host
+
+```bash
+tests/installer.sh        # 25 cases, part of tests/smoke.sh
+tests/installer.sh -v     # with each case's output
+```
+
+It runs `host/install.sh` with a sandbox `HOME` and a `PATH` of links to `/usr/bin` in which
+tools can be hidden and `sudo`, `apt-get`, `pacman`, `dnf`, `zypper`, `limactl`, QEMU and herdr-app
+are stubs that only record what would run. An outdated pacman database is simulated with a local
+HTTP server that answers 404. New installer behavior, and every new failure path, gets a case
+there (Definition of Done in `AGENTS.md`). It complements, but doesn't replace, a real run on
+Omarchy.
+
+## CLI without a VM
+
+```bash
+tests/cli.sh [-v]         # part of tests/smoke.sh
+```
+
+Runs `bin/omarig` from a copy of the repo (own `config.env`, sandbox `HOME` and state dir) against
+stubs: `limactl` reports a running VM, `ssh` evaluates the remote string with a fake `rig`, so the
+test sees the exact argv the VM gets, and herdr-app/`hc` keep a small JSON state, so tab names,
+reuse and replacement of ended tabs are checked. `host/install.sh` in the copy is replaced by a stub
+that fails loudly: `setup`'s checks must stop before it. New commands and every new failure path
+of the CLI get a case there.
+
+## Manual checks that matter
+
+| Change | Check |
+|---|---|
+| Lima template, ports, firewall | `omarig doctor` (isolation section), plus from the VM: `timeout 3 bash -c '</dev/tcp/192.168.5.2/17433'` must fail |
+| Provisioning | `omarig setup` twice: the second run must be quick and change nothing |
+| `agent` privileges | as `agent`: `sudo -n true`, `nft list ruleset`, writing `/opt/omarig` must all fail |
+| `omarig open` | run twice: no duplicate tabs; close a tab's ssh, run again: the dead tab is replaced |
+| Bridge | `omarig bridge stop` leaves no `ssh … tail -F` process (`pgrep -af "tail -n 0 -F"`) |
+| `self-destroy` | wrong name aborts, right name deletes; a fresh `setup` works |
+
+## Web UI paths without a browser
+
+The UI only calls the daemon's HTTP API, reachable on the host at `127.0.0.1:$UI_HOST_PORT`:
+
+```bash
+rig_id=$(ssh lima-omarig rig ps --json | python3 -c 'import json,sys; print([r["rigId"] for r in json.load(sys.stdin) if r["name"]=="example-team"][0])')
+# per-seat "Open in cmux" / "Open in herdr"
+curl -s -X POST "http://127.0.0.1:17433/api/rigs/$rig_id/nodes/orch.lead/open-cmux" -H 'Content-Type: application/json' -d '{}'
+# rig-level "Open in terminal" with provider herdr or cmux
+curl -s -X POST http://127.0.0.1:17433/api/terminal/open -H 'Content-Type: application/json' -d '{"provider":"herdr","view":"rig:example-team"}'
+tail ~/.local/state/omarig/bridge-omarig.log
+```
+
+Untrusted input to the bridge: append lines to the VM's request file and check they are ignored:
+`echo 'evil$(id) rw' | ssh lima-omarig 'cat >> ~/.local/state/omarig/open-requests'`.
+
+## `OPEN_IN=cmux` without a Mac
+
+The cmux stand-in mimics cmux's replies, so it can stand in for cmux on the host to test
+`cmux_open` logic (not cmux itself). Use a scratch directory:
+
+```bash
+d=$(mktemp -d); mkdir -p "$d/bin" "$d/home"
+printf '#!/bin/sh\nHOME=%s/home OMARIG_CMUX_DEBUG=1 exec python3 -I %s/vm/omarig-cmux "$@"\n' "$d" "$PWD" > "$d/bin/cmux"
+chmod +x "$d/bin/cmux"
+XDG_STATE_HOME="$d/state" OPEN_IN=cmux PATH="$d/bin:$PATH" bin/omarig open example-team
+cat "$d/home/.local/state/omarig/cmux-calls.log"
+```
+
+## Upgrading OpenRig, Herdr or Lima
+
+1. Change the pin (`versions.env`; Lima and its checksums in `lib/common.sh`). To try a version
+   without changing the repo, set it in your `config.env`.
+2. `omarig setup`, `omarig doctor`. Check that the screenshots in `docs/images/` still match
+   OpenRig's web UI and herdr-app; retake them if not (example team only, nothing from your machine).
+3. Re-check the OpenRig internals listed in `docs/dev/internals.md`. In particular:
+   - the cmux transport still calls the same commands;
+   - the tile command still contains `'openrig-tile' '<seat>'`;
+   - `omarig-vm ui-labels` prints no `note:` lines;
+   - OpenRig's qualified Herdr version (`daemon/docs/reference/terminal-sessions.md`) matches
+     `HERDR_VERSION`.
+4. `tests/smoke.sh --herdr --restart`.
+5. Update the test status in `README.md`.

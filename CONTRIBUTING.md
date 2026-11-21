@@ -1,0 +1,89 @@
+# Contributing to omarig
+
+Thanks for helping. omarig is small and opinionated, so the most useful contributions are often
+not big features: a first real run on a platform nobody has tested, a bug report with the exact
+output, or a fix for a failure that showed you a raw error instead of a clear hint.
+
+What omarig works on next is in the README's [next steps](README.md#next-steps). Coding agents
+(Claude Code, Codex, …) follow [AGENTS.md](AGENTS.md); this file is the human-readable summary.
+
+## Where help is needed most
+
+| What | Why it helps | What it takes |
+|---|---|---|
+| **First run on macOS** (Apple Silicon, Intel) | macOS is supported by design but has never run for real | a Mac; the checklist in the README's [test status](README.md#test-status); report each item as it went |
+| **Real runs on Debian/Ubuntu, Fedora/RHEL, openSUSE** | the installer is tested there only against stubs | `host/install.sh`, `omarig setup`, `omarig doctor` on a fresh install; paste the output into an issue |
+| **cmux on a real Mac** (`OPEN_IN=cmux`) | only tested against a stand-in | cmux installed; `omarig open`, the web UI's open buttons, a second run |
+| **The agents' own git account with a real git host** | tested with stubbed `gh`/`glab` only | a test org or group with a separate account for the agents ([docs/agent-identity.md](docs/agent-identity.md)) |
+| **Windows: evaluate the candidates** | [what it would take](README.md#windows): nested virtualization in WSL2, a front end instead of herdr-app | a Windows 11 machine; try one VM or front-end candidate and report what works |
+| **Features from the [next steps](README.md#next-steps)** | the roadmap | open an issue first and say which one you take, so work doesn't overlap |
+| **Docs and the Claude Code skill** | omarig's commands and settings should be easy to find, in the README and through the skill (`skills/omarig/`) | a pull request; say what you looked for and didn't find |
+| **Long-term contributors** | omarig grows with people who stay: macOS, Windows and more Linux distributions need owners | open an issue and say what you'd like to take on |
+
+A test report is a contribution on its own. Open an issue with: platform and version, the command,
+its full output, and what you expected.
+
+## Development setup
+
+```bash
+git clone https://github.com/omagentic/omarig.git && cd omarig
+host/install.sh --dev        # host dependencies plus shellcheck (static release, no sudo)
+tests/smoke.sh               # static checks, installer and CLI tests; VM checks if a VM runs
+bin/omarig setup             # creates config.env from the example, then the VM
+```
+
+Run the checkout's `bin/omarig` directly while you work on it. `docs/dev/` explains the internals,
+known pitfalls and how to test each part, including the web UI without a browser.
+
+## Before you open a pull request
+
+A change is done when the [Definition of Done in AGENTS.md](AGENTS.md#definition-of-done) holds;
+reviewers check it with [REVIEW.md](REVIEW.md). In short:
+
+1. `tests/smoke.sh` is green (shellcheck, `tests/installer.sh`, `tests/cli.sh`).
+2. Every changed command has run for real at least once, on the platform you have. Say which one.
+3. Changes under `vm/` or to provisioning: `omarig setup` twice (the second run changes nothing),
+   `omarig doctor` green, `tests/smoke.sh --herdr --restart`.
+4. A failure the user has to fix on their own system is caught before omarig acts and ends with one
+   short message that names the fix, with a test case for it.
+5. Docs change in the same pull request: `omarig --help`, the README (cheatsheet, configuration,
+   test status), `SETUP.md`, `docs/security.md` where relevant, the Claude Code skill in
+   `skills/omarig/`, and `docs/decisions.md` for a new technology. A security change also updates
+   its row in [docs/security.md → Attack patterns](docs/security.md#attack-patterns): which attack
+   it addresses, and why the measure is built that way.
+
+## Conventions
+
+- Everything in the repo is English: docs, CLI output, comments, commit messages.
+- Bash runs on bash 3.2 (macOS): no associative arrays, no `${var,,}`, no `mapfile`.
+- Scripts read top-down: `main` first, then the functions in the order they are called, level by
+  level. Every function gets a one-sentence comment on what it does; other comments are short and
+  explain why. A `# shellcheck disable=` says why on the same line.
+- VM-side helpers are Python 3 (stdlib, plus PyYAML in `omarig-vm`).
+- Every script is idempotent; rerunning `setup` must be safe and quick.
+- Versions are pinned, downloads omarig adds itself are checksum-verified.
+- Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), e.g.
+  `feat(open): label herdr tabs with the VM name` or `fix(installer): detect an outdated pacman
+  database`. Types and scopes are listed in [AGENTS.md](AGENTS.md#conventions); breaking changes
+  get a `!` and a `BREAKING CHANGE:` footer.
+- Every commit has a body that explains why, and a `Tested:` section that says what
+  ran where (real or stubbed) and what didn't run.
+
+## What won't be merged
+
+- Anything that weakens the isolation: mounts, agent or X11 forwarding, extra port forwards, a host
+  socket in the VM, sudo for the `agent` user. The reasons are in [docs/security.md](docs/security.md).
+- Secrets or personal data in the repo, including in examples and tests.
+- Anything from your own machine or setup: IP addresses, host names, user names, home paths, your
+  team's or project's names. Use placeholders and the documentation address ranges
+  (`192.0.2.0/24`).
+- Changes to the user's existing host state without asking first (`~/.ssh/config`, `~/.openrig`,
+  running rigs, herdr-app spaces).
+
+If you are unsure whether an idea fits, open an issue before writing code. omarig's fixed choices
+are explained in [docs/decisions.md](docs/decisions.md); proposals to change one are welcome there
+too, with the trade-off spelled out.
+
+## License
+
+By contributing you agree that your contribution is licensed under the [MIT license](LICENSE).

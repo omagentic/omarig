@@ -1,0 +1,57 @@
+# RigSpec 0.2 (format of `rig export` / `rig up`, reference: rig-spec.md in the @openrig/cli package).
+version: "0.2"
+name: example-team
+summary: Example team from omarig – a lead, a specification step and development with review.
+culture_file: CULTURE.md
+
+# One pod per area. Seats are named <pod>-<member>@<rig>, e.g. orch-lead@example-team.
+pods:
+  - id: orch
+    label: Orchestration
+    members:
+      # The one the person talks to: takes tasks, steers the other pods, reports back.
+      - id: lead
+        agent_ref: "local:../../agents/lead"   # relative to this file
+        profile: default
+        runtime: claude-code
+        # Working directory: git clone from rigs.yaml (OpenRig expands `~` itself).
+        cwd: "~/work/example-project"
+
+  - id: spec
+    label: Specification
+    members:
+      - id: req
+        agent_ref: "local:../../agents/requirements"
+        profile: default
+        runtime: claude-code
+        cwd: "~/work/example-project"
+
+  - id: dev
+    label: Development
+    members:
+      - id: impl
+        agent_ref: "local:../../agents/implementer"
+        profile: default
+        runtime: claude-code
+        cwd: "~/work/example-project"
+      - id: review
+        agent_ref: "local:../../agents/reviewer"
+        profile: default
+        runtime: claude-code
+        cwd: "~/work/example-project"
+    edges:
+      # The reviewer sees the implementer's work but doesn't answer to it.
+      - kind: can_observe
+        from: review
+        to: impl
+
+edges:
+  - kind: delegates_to
+    from: orch.lead
+    to: spec.req
+  - kind: delegates_to
+    from: orch.lead
+    to: dev.impl
+  - kind: delegates_to
+    from: orch.lead
+    to: dev.review
