@@ -6,6 +6,9 @@ handle it on the user's behalf.
 | Command | Class | What it does / touches |
 |---|---|---|
 | `omarig status` | read-only | VM state, daemon, `rig ps` |
+| `omarig status --short` | read-only | one line of JSON: `{"vm":…,"state":"running\|stopped\|missing","rigs":<number or null>}` |
+| `omarig hotkey add\|remove`, `omarig bar-icon add\|remove`, `omarig desktop add\|remove` (both) | changes state (host desktop) | adds or removes the menu's hotkey or bar icon; detects the desktop, changes only what omarig added, and does nothing on an unsupported one. Run it when the user asked for it |
+| `omarig menu [--page <key>] [--popup]` | interactive | full-screen keyboard menu for the user: one key per command, pickers for teams and agents. Never run it yourself; tell the user to type `omarig menu` (on Omarchy `Super+Alt+O`) |
 | `omarig doctor` | read-only | every host, isolation, daemon, sign-in, machine-account and rigs check; `FAIL` lines name the fix |
 | `omarig bridge status` | read-only | whether the web UI → host tab bridge runs, log path |
 | `omarig ssh-config` | read-only | path of the SSH config for `lima-<vm>` |

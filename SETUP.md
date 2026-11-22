@@ -92,6 +92,7 @@ CI script. Only Arch (x86_64) is tested.
 | `~/Applications/Herdr.app`, `~/.local/bin/herdr-app` | herdr-app (macOS), only if not installed |
 | `~/.local/bin/omarig` | symlink to `bin/omarig` of this repo. A different existing entry is only replaced after a prompt |
 | `~/.claude/skills/omarig` | Claude Code skill, a copy of `skills/omarig` with a marker file `.omarig-skill` (version, hash). Installed after a prompt if `~/.claude` exists and nothing is there yet (a "no" is remembered in `~/.config/omarig/skill-declined`); refreshed by every setup, replaced after a prompt if changed by hand |
+| `~/.config/hypr/bindings.lua`, `~/.config/omarchy/plugins/omarig.bar` | Omarchy only, each after a prompt, see [below](#omarchy-hotkey-and-bar-icon) |
 | `~/.ssh/config` | after a prompt, **one** line at the very top: `Include ~/.config/omarig/ssh/*.conf`. Backup first as `~/.ssh/config.bak-omarig-<time>`; existing entries stay unchanged |
 
 `omarig setup` also creates:
@@ -149,3 +150,21 @@ curl -fsSL "https://github.com/lima-vm/lima/releases/download/${VERSION}/lima-${
 ```
 
 Arch Linux has no official `lima` package, only the AUR packages `lima` and `lima-bin`.
+
+## Omarchy: hotkey and bar icon
+
+`omarig setup` looks at the desktop it runs on. On Omarchy (the `omarchy` command and
+`~/.config/hypr/bindings.lua` exist) it offers two extras that open `omarig menu`; on any other
+system it skips them without a word. Each asks first (default yes), a "no" is remembered, and a
+second `setup` changes nothing that is already in place.
+
+| What | Where | Add or remove it on request |
+|---|---|---|
+| Hotkey `Super+Alt+O` (`OMARIG_MENU_KEY`) | a block marked `-- >>> omarig menu (<vm>)` at the end of `~/.config/hypr/bindings.lua`; the file is copied to `bindings.lua.omarig-backup-<time>` first, Hyprland is reloaded, and the copy is restored if `hyprctl configerrors` reports anything. A key that Omarchy already uses is left alone, with a message. | `omarig hotkey add` / `omarig hotkey remove` |
+| Bar icon: VM state and running rigs, a click opens the menu, a right click its VM page | `~/.config/omarchy/plugins/omarig.bar` (`omarig.bar-<vm>` for another VM), a copy of `host/omarchy/omarig-bar` with a marker file; updated by `setup` unless you changed it, and placed in the bar's right section only once | `omarig bar-icon add` / `omarig bar-icon remove` |
+
+`omarig desktop add` and `omarig desktop remove` do both in one go, and nothing else. All of them detect the desktop first, for adding and for removing, and stop with a message on
+one they don't support. `remove` takes out only what omarig added (a copy you changed is kept
+unless you confirm), restarts the Omarchy shell for the icon, and remembers it, so `setup`
+doesn't offer the extra again; `add` asks nothing and forgets that. The remembered "no" lives in
+`~/.config/omarig/menu-key-declined` and `bar-declined`. The commands run `host/desktop.sh`.

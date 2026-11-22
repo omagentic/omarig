@@ -56,6 +56,13 @@ Or from the web UI in your browser:
 *The web UI (OpenRig's, set up by omarig) shows the example team's pods and agents; the button on
 each agent opens it in herdr-app on your host.*
 
+Or run any command with one key from the keyboard menu:
+
+![omarig's keyboard menu in a floating window: Super+Alt+O or a click on the bar icon opens it, one key runs a command](docs/images/omarig-menu.png)
+
+*`omarig menu`, here opened with the hotkey on Omarchy: one key per command, with its CLI command
+next to it.*
+
 ---
 
 ## Contents
@@ -164,6 +171,16 @@ its tab (`orch-lead`): it has `spec-req` write a specification, `dev-impl` imple
    ```
 
 The example team keeps running until you stop it: `omarig rig down example-team`.
+
+### 4. Run commands with one key
+
+```bash
+omarig menu     # every command on one key; ? lists them
+```
+
+On Omarchy you can also open it with a hotkey (`Super+Alt+O`) or from a bar icon. Both are
+optional: `omarig setup` asks before adding either, and `omarig desktop add|remove` adds or removes
+them later (`omarig hotkey` and `omarig bar-icon` for one of them; [SETUP.md](SETUP.md#omarchy-hotkey-and-bar-icon)).
 
 ### Details
 
@@ -382,6 +399,7 @@ Copy `config.example.env` to `config.env`. `config.env` is listed in `.gitignore
 | `OPENRIG_VERSION` / `NODE_VERSION` / `MISE_VERSION` / `GH_VERSION` / `GLAB_VERSION` / `HERDR_VERSION` / `TASK_VERSION` | pinned in [`versions.env`](versions.env) | Versions inside the VM. They come with omarig, so `omarig self-update` brings new ones. A line in `config.env` overrides a pin (e.g. to try a release); `setup` then names the override |
 | `UI_PORT_FORWARD` | `on` | `on` = OpenRig web UI enabled and reachable on the host; `off` = UI disabled, no port forwarding at all |
 | `UI_HOST_PORT` | `17433` | Host port for the web UI. Not 7433, so it doesn't clash with an OpenRig daemon running on the host |
+| `OMARIG_MENU_KEY` | empty | Omarchy only: the Hyprland hotkey for `omarig menu`, written as in a Hyprland binding, with `+` between all keys. Empty means `SUPER + ALT + O` for the default VM; a second VM gets a hotkey only if you set one in its `config.env` |
 | `OPEN_IN` | `herdr` | Where `omarig open` and the web UI's open buttons open seats on the host: `herdr` (herdr-app), or `cmux` (macOS, not yet fully covered, see [cmux on macOS](#opening-seats-in-cmux-on-macos-open_incmux-not-yet-fully-covered)) |
 
 `omarig setup` applies changes to CPUs, memory or ports and asks before restarting the VM.
@@ -552,6 +570,12 @@ sign-in to Claude Code.
 
 ### 4. Work with teams
 
+**Every command on one key**
+
+| Command | Purpose / description |
+|---|---|
+| `omarig menu [--page <key>] [--popup]` | **Keyboard menu**<br>One key per command, without typing names: `o` then `1` opens your first team, `s` shows the status, `t`, `g`, `v`, `m` and `l` open pages for teams, sign-in, the VM, omarig itself, and logs. Commands that need a team or an agent show a numbered list (`]` and `[` turn the page, Backspace goes back); `?` lists all keys with their commands, `q` quits. `--page v` opens a page directly; `--popup` makes commands that need a terminal (`attach`, `shell`, `login`, …) open in a new terminal window (Omarchy). On Omarchy: `Super+Alt+O` in a floating window |
+
 **Open a team in herdr-app**
 
 | Command | Purpose / description |
@@ -567,6 +591,10 @@ sign-in to Claude Code.
 | Command | Purpose / description |
 |---|---|
 | `omarig status` | **VM, daemon and rigs at a glance**<br>VM state, `rig status` and `rig ps` |
+| `omarig hotkey add\|remove` | **Hotkey for the menu**<br>Adds or removes the key that opens the menu (`OMARIG_MENU_KEY`, default `Super+Alt+O`) on the desktop you run on; today Omarchy, elsewhere it says so and changes nothing. `remove` takes out only what omarig added and keeps `setup` from offering it again |
+| `omarig bar-icon add\|remove` | **Bar icon**<br>The same for the bar icon that shows the VM state and running rigs; a click opens the menu |
+| `omarig desktop add\|remove` | **Both in one go**<br>Hotkey and bar icon together, and nothing else |
+| `omarig status --short` | **One line of JSON**<br>`{"vm":"omarig","state":"running","rigs":2}` (`state` is `running`, `stopped` or `missing`; `rigs` is a number or `null`). Fast, never hangs: the bar icon on Omarchy reads it every 30 s |
 | `omarig rig ps` | **All rigs**<br>`omarig rig <args>` runs OpenRig's `rig` in the VM; arguments are passed on unchanged |
 | `omarig rig ps --nodes --rig example-team` | **A rig's seats**<br>With session names |
 | `omarig rig ps --nodes --rig example-team --json --fields canonicalSessionName` | **Session names only**<br>JSON on stdout, pipeable on the host (`… \| jq`) |
@@ -807,6 +835,24 @@ If the pin is still the old one, enter the latest `release-YYYYMMDD` folder and 
 - Code out: `git fetch` from `lima-omarig:work/<repo>` on the host
 - `tests/smoke.sh --herdr --restart`: 34 ok, 0 failed; `tests/smoke.sh --herdr` on the final
   state: 30 ok, 0 failed
+
+**Tested on Linux (Omarchy, x86_64, real VM), 2026-11-22: `omarig menu` and `status --short`:**
+- `omarig menu` against the running VM with keys from stdin and in a pseudo-terminal: main page
+  with the real rig count, the team picker with the real rigs (the kernel last), `s` (status), a
+  category page, Esc and an arrow key, `q` and the cursor restored
+- `omarig status --short` against the running VM
+- `omarchy plugin validate` accepts the bar plugin
+- With stubs (`tests/cli.sh`, `tests/desktop.sh`): the keys and pickers, names with shell syntax
+  dropped, `x` then `n` runs nothing, the menu without a VM, `status --short` for a stopped, missing
+  and hanging VM; the hotkey block added once with a backup, a taken key, Hyprland errors restoring
+  the file, a second VM; the bar plugin installed, up to date, changed by hand
+- On the running Omarchy desktop: `host/desktop.sh` added the hotkey `Super+Alt+O` (Hyprland accepted
+  it) and the bar icon; the hotkey and a click on the icon open the menu in a floating window
+  (a second press focuses it), and a command that needs a terminal (`attach`) opens in a new
+  terminal window while the menu closes. A first attempt with the key written `SUPER ALT + O` was
+  rejected by Hyprland and restored by the script
+- On the running Omarchy desktop: `omarig desktop remove` and `omarig desktop add` (and with stubs the single commands, also on a desktop without support)
+- Not yet run for real: `omarig setup` itself calling `host/desktop.sh`; the menu in macOS's bash 3.2
 
 **Tested on Omarchy (x86_64), 2026-11-21:**
 - outdated package database (last synced 2026-08-25, mirror `stable-mirror.omarchy.org`):

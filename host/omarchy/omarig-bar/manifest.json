@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "@@PLUGIN_ID@@",
+  "name": "omarig",
+  "version": "1.0.0",
+  "author": "omarig",
+  "description": "State of the omarig VM and its rigs; a click opens omarig's keyboard menu",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "omarig",
+    "description": "State of the omarig VM and its rigs; a click opens omarig's keyboard menu",
+    "category": "Info",
+    "allowMultiple": false
+  }
+}

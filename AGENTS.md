@@ -13,6 +13,8 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | `install.sh` | One-line installer (`curl … \| bash`): clones to `~/.local/share/omarig`, runs `host/install.sh` |
 | `host/install.sh` | Host dependencies (Lima, QEMU, herdr-app, SSH include, Claude Code skill) |
 | `lima/omarig.yaml.tmpl` | Lima template, rendered to `.state/<vm>.yaml` |
+| `host/desktop.sh` | Hotkey for `omarig menu` and bar icon: detects the desktop (today Omarchy), offers/adds/removes each; run by `setup` and by `omarig hotkey`/`bar-icon` |
+| `host/omarchy/omarig-bar/` | The Omarchy bar plugin (manifest and QML, placeholders filled in by `host/desktop.sh`) |
 | `vm/provision-system.sh` | Runs as root in the VM: packages, `agent` user, firewall |
 | `vm/provision-user.sh` | Runs as `agent`: mise, Node, OpenRig, Claude Code, Herdr, units, UI labels |
 | `vm/omarig-vm` | VM-side helper (Python): rigs pull/up, logins, `ui-labels` |
@@ -24,6 +26,7 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | `tests/installer.sh` | `host/install.sh` against stubbed package managers in a sandbox HOME: every distro family and the failure paths |
 | `tests/vm-helper.sh` | `vm/omarig-vm` against stubbed rig/mise: rigs.yaml validation, tools, example team |
 | `tests/lint-scripts.py` | Conventions shellcheck doesn't check: a comment above every function, reasons on `shellcheck disable`, reading order from `main` |
+| `tests/desktop.sh` | `host/desktop.sh` in a sandbox HOME against stubbed omarchy/hyprctl: hotkey block, taken key, Hyprland errors, bar plugin |
 | `tests/cli.sh` | `bin/omarig` from a repo copy against stubbed ssh/limactl/herdr-app: argument pass-through, setup checks, tab names and reuse |
 | `config.example.env` | All settings with defaults; the user's copy `config.env` is git-ignored |
 | `versions.env` | Pinned versions of what runs in the VM (OpenRig, Node, mise, gh, glab, task, Herdr); `config.env` may override |
@@ -36,7 +39,8 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 tests/smoke.sh                       # static checks; VM checks too if the VM runs
 tests/smoke.sh --herdr --restart     # full run incl. herdr-app paths and down/up (needs a set-up VM)
 tests/installer.sh [-v]              # installer on apt/pacman/dnf/zypper + failure paths, no host changes
-tests/cli.sh [-v]                    # CLI against stubs: pass-through, setup checks, herdr-app tabs
+tests/cli.sh [-v]                    # CLI against stubs: pass-through, setup checks, herdr-app tabs, keyboard menu
+tests/desktop.sh [-v]                # Omarchy hotkey and bar icon in a sandbox HOME, no host changes
 tests/vm-helper.sh [-v]              # VM helper against stubs: rigs.yaml, tools, example team
 tests/lint-scripts.py bin/omarig …   # comments, shellcheck reasons, reading order (smoke runs it for all scripts)
 host/install.sh --dev                # installs shellcheck (static release, no sudo)
@@ -124,7 +128,7 @@ A change is done when every point that applies holds. The commit body ends with 
 that says what ran, where (OS, real or stubbed) and the result; anything not run says so.
 
 1. **Static checks:** `tests/smoke.sh` is green, which includes shellcheck and `tests/installer.sh`.
-   Quote its `smoke: N ok, M failed` line. `tests/installer.sh`, `tests/cli.sh` and `tests/vm-helper.sh` are part of it.
+   Quote its `smoke: N ok, M failed` line. `tests/installer.sh`, `tests/cli.sh`, `tests/desktop.sh` and `tests/vm-helper.sh` are part of it.
 2. **Real run on the primary platform.** Omarchy (Arch, x86_64) is the reference. Every changed
    command or script has run for real there at least once, not only against stubs. If you can't
    run it yourself (sudo, an interactive prompt, a VM you don't have), ask the user to run it with

@@ -36,17 +36,22 @@ stub limactl 'case "$1" in
     case "$*" in
       *PortForwards*) echo "omarig [{\"guestPort\":7433,\"hostPort\":17433}]"
                       [ -z "${LIMA_OTHER:-}" ] || echo "${LIMA_OTHER% *} [{\"guestPort\":7433,\"hostPort\":${LIMA_OTHER#* }}]" ;;
-      *) echo Running ;;
+      *) echo "${LIMA_STATUS:-Running}" ;;
     esac ;;
   shell) echo "limactl $*" ;;
 esac'
 # ssh: -G answers like the include line is set; otherwise the remote string runs
 # in bash with fake rig/tail, so the test sees the exact argv the VM gets.
-stub ssh 'for a in "$@"; do [ "$a" = -G ] && { echo "hostname 127.0.0.1"; exit 0; }; done
+stub ssh '[ -z "${SSH_HANG:-}" ] || exec sleep 30
+for a in "$@"; do [ "$a" = -G ] && { echo "hostname 127.0.0.1"; exit 0; }; done
 while [ $# -gt 0 ]; do case $1 in -t) shift ;; -F) shift 2 ;; -O) exit 0 ;; lima-*) shift; break ;; *) shift ;; esac; done
-# Fake rig: prints its argv, and seats for `rig ps --nodes`.
+# Fake rig: prints its argv, seats for `rig ps --nodes`, and rigs for `rig ps --json`
+# (RIG_JSON replaces the list, to test names the VM must not be trusted with).
 rig() {
-  if [ "$1 $2" = "ps --nodes" ]; then
+  if [ "$1 $2" = "ps --json" ]; then
+    d="[{\"name\":\"example-team\",\"runningCount\":4,\"nodeCount\":4},{\"name\":\"my-team\",\"runningCount\":2,\"nodeCount\":6}]"
+    printf "%s\n" "${RIG_JSON:-$d}"
+  elif [ "$1 $2" = "ps --nodes" ]; then
     printf "{\"entries\":[{\"canonicalSessionName\":\"dev-lead@example-team\"},{\"canonicalSessionName\":\"reviewer-a@example-team\"},{\"canonicalSessionName\":\"reviewer-b@example-team\"}]}\n"
   else printf "argv:"; printf " <%s>" "$@"; echo; fi
 }
@@ -96,6 +101,8 @@ PY'
 
 export HERDR_STATE="$WORK/herdr.json" HERDR_LOG="$WORK/herdr.log"
 OUT="$WORK/out"
+export LAUNCH_LOG="$WORK/launch.log"
+export LAUNCH_LOG="$WORK/launch.log"
 # o <args…>: run omarig from the copy; output in $OUT
 o() {
   HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" PATH="$WORK/bin:/usr/bin:/bin" \
@@ -104,6 +111,8 @@ o() {
   [ "$VERBOSE" = 1 ] && { echo "--- omarig $*"; cat "$OUT"; }
   return 0
 }
+# m <keys>: omarig menu with these keys typed; output in $OUT
+m() { printf '%b' "$1" | o menu "${@:2}"; }
 # Passes if the output (or the given file) matches the pattern.
 expect() {
   if grep -qE -- "$2" "${3:-$OUT}"; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"
@@ -212,6 +221,87 @@ expect "other VM: tabs with the VM name at the end" '"tab":"dev-lead@example… 
 o open dev-lead@example-team --read-only
 expect "other VM, read-only: (ro, <vm>)" '"name":"dev-lead@example… \(ro, omarig-b\)"' "$HERDR_LOG"
 set_cfg VM_NAME omarig
+
+echo "menu"
+m 'q'
+expect "q quits with exit 0 and shows the main page" 'omarig · VM omarig · running · 2 rigs running'
+expect "main page: exit 0" 'exit=0'
+expect "main page: sections" 'Work with teams'
+m 's'
+expect "s runs omarig status" 'argv: <status>'
+m 'o1'
+expect "o, 1: opens the first rig" "herdr space 'omarig:example-team'"
+m 'o2'
+expect "o, 2: opens the second rig" "herdr space 'omarig:my-team'"
+m 'x1n'
+expect_not "x, 1, n: stops nothing" 'argv: <down>'
+m 'x1y'
+expect "x, 1, y: stops the rig" 'argv: <down> <example-team>'
+RIG_JSON='[{"name":"x;id@y"},{"name":"$(id)@y"},{"name":"good-a"},{"name":"good-b"}]' m 'o'
+expect "picker: valid names are listed" '1  good-a'
+expect_not "picker: no shell syntax in names" 'x;id|\$\(id\)'
+RIG_JSON='[{"name":"x;id@y"},{"name":"good-a"}]' m 'xy'
+expect "picker: one valid rig is used directly" 'argv: <down> <good-a>'
+m 'zz?'
+expect "unknown keys don't end the menu" 'All keys'
+m 'g\177s'
+expect "Backspace returns to the main page" 'argv: <status>'
+m 'g'
+expect "g opens the sign-in page" 'Sign in to Claude Code'
+expect "g page: h is an entry, so only Backspace goes back" 'GitHub account of the agents'
+m 'v?q'
+(printf 'g\033'; sleep 0.4; printf 's') | o menu
+[ "${BASH_VERSINFO[0]}" -lt 4 ] || expect "Esc alone returns to the main page" 'argv: <status>'
+m 'q' --page v
+expect "--page v: opens the VM page" 'Start the VM'
+m 'q' --page zz
+expect "--page with an unknown key: main page" 'Work with teams'
+LIMA_NONE=1 m 'q'
+expect "no VM: says how to set one up" 'No VM yet: press m, then s'
+expect_not "no VM: team commands are hidden" 'Open a team'
+LIMA_STATUS=Stopped m 'q'
+expect "VM stopped: says how to start it" 'press v, then u to start it'
+
+stub omarchy-launch-tui 'printf "launch-tui:" >>"$LAUNCH_LOG"; printf " <%s>" "$@" >>"$LAUNCH_LOG"; echo >>"$LAUNCH_LOG"'
+m 'a11' --popup
+sleep 1   # the launcher is started in the background
+expect "popup: attach opens in a new terminal" 'launch-tui:.*<attach> <dev-lead@example-team>' "$LAUNCH_LOG"
+expect_not "popup: not run in the menu's own window" 'argv: <terminal> <attach>'
+rm -f "$WORK/bin/omarchy-launch-tui"
+m 'a11'
+expect "no popup: attach runs in the menu's terminal" 'argv: <terminal> <attach> <dev-lead@example-team>'
+
+echo "hotkey and bar-icon"
+o hotkey
+expect "hotkey: usage without an action" 'Usage: omarig hotkey add\|remove'
+o bar-icon frob
+expect "bar-icon: usage with a wrong action" 'Usage: omarig bar-icon add\|remove'
+o hotkey add
+expect "hotkey add without a supported desktop: says so, changes nothing" 'no supported desktop found .*Nothing changed'
+o bar-icon remove
+expect "bar-icon remove without a supported desktop: says so" 'no supported desktop found'
+o desktop remove
+expect "desktop remove without a supported desktop: says so, once" 'no supported desktop found'
+o desktop
+expect "desktop: usage without an action" 'Usage: omarig desktop add\|remove'
+
+echo "status --short"
+o status --short
+expect "running VM: state and rig count" '^\{"vm":"omarig","state":"running","rigs":2\}$'
+LIMA_STATUS=Stopped o status --short
+expect "stopped VM" '^\{"vm":"omarig","state":"stopped","rigs":null\}$'
+LIMA_NONE=1 o status --short
+expect "no VM" '^\{"vm":"omarig","state":"missing","rigs":null\}$'
+RIG_JSON='garbage' o status --short
+expect "unreadable rig list: rigs null" '"state":"running","rigs":null'
+SSH_HANG=1 OMARIG_STATUS_TIMEOUT=1 o status --short
+expect "a hanging connection ends within the timeout" '"state":"running","rigs":null'
+mv "$WORK/bin/limactl" "$WORK/limactl.off"
+o status --short
+expect "no limactl: state missing" '"state":"missing","rigs":null'
+mv "$WORK/limactl.off" "$WORK/bin/limactl"
+o status --bogus
+expect "status: unknown option" 'Usage: omarig status \[--short\]'
 
 echo
 echo "cli: $PASS ok, $FAIL failed"

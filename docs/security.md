@@ -57,6 +57,8 @@ Changing or removing a measure means updating its row in the same commit ([AGENT
 | A18 | Fill the disk (logs, builds) until the VM's databases break | The disk is capped at `VM_DISK` | template | – | partly: [planned](../README.md#next-steps) |
 | A19 | Ship hostile code through an omarig update (a push to `main`) | none: `self-update` follows `main` without a signature ([decision](decisions.md#install-and-update-a-one-line-installer-and-git-pull)) | – | – | [planned](../README.md#next-steps) |
 | A20 | Control the agents from a web page in your browser through the forwarded web UI (DNS rebinding, cross-site requests) | OpenRig's own: its API answers requests with a foreign `Host` or `Origin` header with 403; only the static page is served. omarig forwards the UI to `127.0.0.1` only (A5) | OpenRig | checked by hand with OpenRig 0.7.13 (2026-11-21); not in `doctor` | in place (OpenRig) |
+| A21 | Return crafted rig or seat names to `omarig menu`'s pickers (shell syntax in a name) | Only plain names (`^[A-Za-z0-9][A-Za-z0-9._-]*$`, seats `<member>@<rig>`) are listed, the rest is dropped; the numbers are digits only; a name reaches `omarig` as one argument, never `eval` or a shell string | `menu_load_rigs`, `menu_load_seats`, `menu_run` | `tests/cli.sh` | in place |
+| A22 | Make the Omarchy bar icon show or run text the VM sends | `omarig status --short` prints only a state word, the VM name from `config.env` and a whole number parsed from at most four digits; the widget accepts nothing else | `status_probe`, `host/omarchy/omarig-bar/BarWidget.qml` | `tests/cli.sh` | in place |
 
 ## Trust boundaries
 
