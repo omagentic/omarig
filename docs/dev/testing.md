@@ -34,6 +34,7 @@ Omarchy.
 
 ```bash
 tests/cli.sh [-v]         # part of tests/smoke.sh
+tests/desktop.sh [-v]     # part of tests/smoke.sh
 ```
 
 Runs `bin/omarig` from a copy of the repo (own `config.env`, sandbox `HOME` and state dir) against

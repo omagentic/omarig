@@ -40,7 +40,7 @@ known pitfalls and how to test each part, including the web UI without a browser
 A change is done when the [Definition of Done in AGENTS.md](AGENTS.md#definition-of-done) holds;
 reviewers check it with [REVIEW.md](REVIEW.md). In short:
 
-1. `tests/smoke.sh` is green (shellcheck, `tests/installer.sh`, `tests/cli.sh`).
+1. `tests/smoke.sh` is green (shellcheck, `tests/installer.sh`, `tests/cli.sh`, `tests/desktop.sh`).
 2. Every changed command has run for real at least once, on the platform you have. Say which one.
 3. Changes under `vm/` or to provisioning: `omarig setup` twice (the second run changes nothing),
    `omarig doctor` green, `tests/smoke.sh --herdr --restart`.

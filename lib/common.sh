@@ -225,6 +225,7 @@ load_config() {
   UI_HOST_PORT=${UI_HOST_PORT:-17433}
   VM_EXTRA_PACKAGES=${VM_EXTRA_PACKAGES:-}
   OPEN_IN=${OPEN_IN:-herdr}
+  OMARIG_MENU_KEY=${OMARIG_MENU_KEY:-}   # empty: SUPER + ALT + O for the default VM, none for another
   for v in $PIN_VARS; do
     [ -n "${!v:-}" ] || die "$v is missing in $REPO_ROOT/versions.env (incomplete checkout? omarig self-update)"
   done
@@ -234,6 +235,7 @@ load_config() {
   case $UI_PORT_FORWARD in on|off) ;; *) die "UI_PORT_FORWARD must be on or off" ;; esac
   case $UI_HOST_PORT in *[!0-9]*|'') die "UI_HOST_PORT must be a number" ;; esac
   case $OPEN_IN in herdr|cmux) ;; *) die "OPEN_IN must be herdr or cmux" ;; esac
+  case $OMARIG_MENU_KEY in *[!A-Za-z0-9\ +]*) die "OMARIG_MENU_KEY may only contain letters, digits, spaces and + (e.g. SUPER + ALT + O)" ;; esac
   case $VM_EXTRA_PACKAGES in *[!a-z0-9.+\ -]*) die "VM_EXTRA_PACKAGES: only apt package names separated by spaces" ;; esac
   for v in GIT_USER_NAME GIT_USER_EMAIL RIGS_REPO_URL RIGS_REPO_REF RIGS_LOCAL_PATH; do
     case ${!v} in *\'*|*\"*|*'$'*|*'`'*) die "$v must not contain quotes, \$ or \`" ;; esac

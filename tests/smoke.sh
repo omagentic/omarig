@@ -90,7 +90,9 @@ check "host/install.sh on apt/pacman/dnf/zypper and its failure paths (details: 
 echo "VM helper (stubbed, no VM)"
 check "rigs.yaml validation, tools, example team (details: tests/vm-helper.sh)" "$REPO_ROOT/tests/vm-helper.sh"
 echo "CLI (stubbed, no VM)"
-check "pass-through, setup checks, herdr-app tabs (details: tests/cli.sh)" "$REPO_ROOT/tests/cli.sh"
+check "pass-through, setup checks, herdr-app tabs, keyboard menu, status --short (details: tests/cli.sh)" "$REPO_ROOT/tests/cli.sh"
+echo "Omarchy integration (stubbed, sandbox HOME)"
+check "hotkey and bar icon: added once, backup, taken key, Hyprland errors (details: tests/desktop.sh)" "$REPO_ROOT/tests/desktop.sh"
 
 # ── 3. Team template ─────────────────────────────────────────────────────────
 echo "Team rigs template"

@@ -40,7 +40,7 @@ user learns it. Then act according to its class in [references/commands.md](refe
 - **Read-only** (`status`, `doctor`, `bridge status`, `ssh-config`, `shell <read-only command>`): run it.
 - **Changes state** (`up`, `down`, `setup`, `rigs pull|push|up`, `open`, `bridge start|stop`, `ui`):
   run it when the user asked for that outcome; otherwise show it and ask.
-- **Interactive** (`login`, `login --token`, `forge-login`, `git-token`, `self-destroy`): never run it
+- **Interactive** (`menu`, `login`, `login --token`, `forge-login`, `git-token`, `self-destroy`): never run it
   yourself, they read secrets or confirmations from a terminal. Tell the user to type it with the
   `!` prefix, e.g. `! omarig login`, so it runs in their terminal session.
 
@@ -61,6 +61,7 @@ guessing.
 | `VM_CPUS`, `VM_MEMORY`, `UI_PORT_FORWARD`, `UI_HOST_PORT` | `omarig setup` (asks before restarting the VM: interactive, the user runs it) |
 | versions, `VM_EXTRA_PACKAGES`, `GIT_USER_*`, `OPEN_IN` | `omarig setup` |
 | `RIGS_REPO_URL`, `RIGS_REPO_REF` | `omarig setup`, then `omarig rigs pull` |
+| `OMARIG_MENU_KEY` | `omarig setup` (on Omarchy it asks before adding the hotkey; interactive, the user runs it); to take the hotkey or bar icon out: `omarig hotkey remove`, `omarig bar-icon remove` |
 | `RIGS_LOCAL_PATH` | nothing; used by the next `omarig rigs push` |
 | `VM_DISK`, `VM_NAME` | only for a new VM; explain and don't apply silently. A second VM means a second checkout with its own `VM_NAME` and `UI_HOST_PORT`; its command is `omarig-<vm>` |
 

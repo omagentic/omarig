@@ -47,6 +47,7 @@ in the [README](../README.md#the-idea).
 - [Claude Code skill for the host](#claude-code-skill-for-the-host)
 - [Install and update: a one-line installer and git pull](#install-and-update-a-one-line-installer-and-git-pull)
 - [Versions: pin the infrastructure, keep the harness current](#versions-pin-the-infrastructure-keep-the-harness-current)
+- [Keyboard menu: bash and one key press](#keyboard-menu-bash-and-one-key-press)
 - [Dependencies omarig inherits](#dependencies-omarig-inherits)
 
 ---
@@ -519,6 +520,34 @@ verifying a signature. Whoever can push to `main` can run code on every host tha
 Upgrades are deliberate: omarig changes a pin in `versions.env` (or `lib/common.sh` and the
 template) after the checklist in `docs/dev/testing.md`, and `omarig self-update` brings it to
 every host. The pins are not part of `config.env`: a copy there would never change again.
+
+## Keyboard menu: bash and one key press
+
+**Choice:** `omarig menu` is a text menu in `bin/omarig` that reads one key press (`read -rsn1`),
+with a table of entries as its only data. On Omarchy, `setup` can add a Hyprland hotkey and a bar
+plugin that open it in a floating terminal.
+
+**Why**
+- Every command should be one or two keys away from anywhere, without typing names or flags.
+  A menu that lists the command next to each key also teaches the CLI.
+- It adds no download and no dependency: bash 3.2 and `tput`, so it is the same on Linux and macOS.
+  The menu exists once; the hotkey and the bar icon only open it, so nothing is listed twice.
+- Omarchy's own mechanisms are used as documented there: `bindings.lua` for hotkeys, the shell's
+  plugin folder (`~/.config/omarchy/plugins`) with `omarchy plugin validate|enable` for the bar.
+
+**Alternatives considered**
+- *fzf, gum or dialog:* an extra dependency to install on every host, and they search or select
+  instead of one key per command.
+- *A command panel in the bar (QML):* a second menu that has to stay in sync; only worth it if the
+  terminal menu turns out too slow.
+- *An entry in Omarchy's search menu:* type, then Enter. It complements a one-key menu rather than
+  replacing it.
+
+**Trade-off:** the hotkey and the bar icon depend on Omarchy internals (Lua bindings, the plugin
+contract) that change between releases, so they are optional, validated after every change
+(`hyprctl configerrors`, `omarchy plugin validate`) and easy to remove ([SETUP.md](../SETUP.md#omarchy-hotkey-and-bar-icon)).
+On bash 3.2 (macOS) a lone Esc takes one second to register, because `read -t` accepts whole
+seconds only.
 
 ## Dependencies omarig inherits
 
