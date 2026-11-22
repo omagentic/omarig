@@ -104,7 +104,7 @@ The VM has **no mounts**. Not your home directory, not a project folder, and not
 | Provisioning scripts | `tar` stream over SSH into `/opt/omarig/vm` | host → VM |
 | Team rigs repo | `omarig rigs pull`: the VM clones from the git remote with its own SSH key (machine account) | remote → VM |
 | Testing rig changes before pushing them | `omarig rigs push`: `git push` over SSH into a bare repo in the VM, then checkout to `~/rigs` | host → VM |
-| Project code in | The VM clones from the remote (`rigs.yaml` → `~/work/<name>`) | remote → VM |
+| Project code in | The VM clones from the remote (`rigs.yaml` → `~/work/<name>`), or you `git push` a local repo over SSH into `~/work/<name>` | remote → VM, or host → VM |
 | Code out | The team pushes to the remote, or you run `git fetch` over SSH from the host | VM → remote, or host pulls from VM |
 | Claude token | SSH stdin → `~/.config/omarig/claude.env` (mode 0600) | host → VM |
 | HTTPS git token | SSH stdin → git credential store in the VM | host → VM |

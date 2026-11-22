@@ -114,6 +114,8 @@ smoke test. There is no build step.
   - The body explains why; it ends with the `Tested:` section (Definition of Done). A security
     change names the attack pattern (its ID from `docs/security.md`), the measure and the test.
   - One logical change per commit. No AI attribution trailers.
+- User docs speak to the reader: what to do and why it matters to them. No notes on why the docs
+  are ordered or worded a certain way; that goes into the commit message.
 - Plans and drafts stay out of the repo (local `.plans/`, listed in `.git/info/exclude`).
 
 ## Definition of Done
@@ -138,8 +140,9 @@ that says what ran, where (OS, real or stubbed) and the result; anything not run
 5. **Other platforms:** Debian/Ubuntu, Fedora/RHEL and openSUSE are covered by `tests/installer.sh`;
    macOS needs a real run. What hasn't run for real is listed as untested in the README's test
    status.
-6. **Docs in the same commit:** `omarig --help`, the README cheatsheet (columns Purpose | Command |
-   Description), configuration table and test status (with date), `SETUP.md` and
+6. **Docs in the same commit:** `omarig --help`, the README cheatsheet (in the order a user needs the
+   commands; columns Command | Purpose / description, the purpose in bold first, then `<br>` and the
+   description), configuration table and test status (with date), `SETUP.md` and
    `docs/security.md` where relevant, `skills/omarig/`, `docs/decisions.md` for new technology.
    A security change updates its row in `docs/security.md` → "Attack patterns" (attack pattern,
    measure and why, where, how checked, status), and the code names the row's ID in a comment.

@@ -65,9 +65,10 @@ A fixed value of a documented interface is fine when its source is cited next to
 - The commit's `Tested:` section says what ran where (real or stubbed) and what didn't run. Every
   changed command ran for real on the primary platform (Omarchy) at least once.
 - New failure paths have a test case (`tests/installer.sh`, `tests/cli.sh`, `tests/vm-helper.sh`).
-- Docs changed in the same commit: `omarig --help`, README (cheatsheet with Purpose | Command |
-  Description, configuration, test status), `SETUP.md`, `docs/security.md`, `skills/omarig/`,
-  `docs/decisions.md` for new technology. Docs that contradict the code are a finding.
+- Docs changed in the same commit: `omarig --help`, README (cheatsheet in the order a user needs the
+  commands, columns Command | Purpose / description; configuration, test status), `SETUP.md`, `docs/security.md`, `skills/omarig/`,
+  `docs/decisions.md` for new technology. Docs that contradict the code are a finding, and so are
+  notes about the docs themselves (why a section comes first) instead of help for the reader.
 - New features go to the README's "Next steps" as a proposal, not into the code: the maintainer
   decides what comes next. Bugs in existing behavior are fixed directly. The roadmap lists user features only.
 
