@@ -152,20 +152,28 @@ its tab (`orch-lead`): it has `spec-req` write a specification, `dev-impl` imple
 
 ### 3. Deploy your own team
 
-1. **Give the agents their own git account** (a machine account) with access to the repos they
-   should work on, never your personal account. The [agent identity guide](docs/agent-identity.md)
-   walks you through it for GitHub and GitLab.
-2. **Create your team rigs repo** from [`templates/team-rigs`](templates/team-rigs): which agents
+1. **Create your team rigs repo** from [`templates/team-rigs`](templates/team-rigs): which agents
    your team has, their roles, and the project repos they work on
-   ([more](#team-rigs-repo)).
-3. **Tell omarig about both** in `config.env` in the omarig folder
-   (`~/.local/share/omarig/config.env`): `RIGS_REPO_URL` (your team rigs repo) and
-   `GIT_USER_NAME` / `GIT_USER_EMAIL` (the machine account, for the agents' commits).
-4. **Start it:**
+   ([more](#team-rigs-repo)). Put its URL into `config.env` in the omarig folder
+   (`~/.local/share/omarig/config.env`) as `RIGS_REPO_URL`.
+2. **Give the agents their own GitHub account**, rather than your personal one:
 
    ```bash
-   omarig setup                # applies config.env and prints the VM's SSH key: add it to the machine account
-   omarig forge-login github   # gives the agents the machine account's token (GitLab: gitlab)
+   omarig git-setup github <org>/<repo>   # one or more repos of one organization
+   ```
+
+   It walks you through it and does the rest with `gh` on your computer (signed in as you):
+   the agents' account, the name and email on their commits (yours by default, with GitHub's
+   noreply address, or one you type), an invitation to your organization, write access to the
+   repos, a prefilled token form, git over HTTPS in the VM, and a protected default branch, so
+   the agents can open pull requests but not merge them. The repos must belong to an
+   organization (a free one is enough). A private repo can only be protected on a paid plan;
+   `git-setup` tells you when that's the case. Your own account works too, after a warning: the
+   agents could then merge. GitLab and other hosts, and what each step means:
+   [agent identity](docs/agent-identity.md).
+3. **Start it:**
+
+   ```bash
    omarig rigs pull            # fetches your team rigs repo into the VM
    omarig rigs up              # starts your team
    ```
@@ -210,7 +218,7 @@ name is never touched. In any Claude Code session you can then ask, for example:
   `~/.openrig` (read-only), rewrites host paths for the VM, and hooks it in via `config.env`
 
 It always shows the omarig commands it uses, so you can run them yourself next time. Commands
-that ask for input (`login`, `forge-login`, `git-token`, `self-destroy`) it leaves to you.
+that ask for input (`login`, `git-setup`, `forge-login`, `git-token`, `self-destroy`) it leaves to you.
 
 ---
 
@@ -246,10 +254,14 @@ sign-in to Claude Code.
 | `omarig login --token` | **Long-lived token, or renew it**<br>Runs `claude setup-token` (on your computer if Claude Code is installed there, otherwise in the VM), which shows a token after you sign in. Then asks you to paste it (input hidden), sends it over SSH stdin into the VM's `~/.config/omarig/claude.env` (0600) and restarts the OpenRig daemon |
 | `omarig login --status` | **Status**<br>Shows the output of `claude auth status` in the VM: signed in or not, and with which account |
 
-**The agents' own git account** (only needed for your own team, see [agent identity](docs/agent-identity.md))
+**The agents' own git account** (only needed for your own team, see [agent identity](docs/agent-identity.md)).
+A token is all the agents need: it covers git (clone, push) and pull requests, in the repos you
+select, until it expires. The VM's SSH key covers only git, in every repo of the account you add
+it to; you don't need it with a token.
 
 | Command | Purpose / description |
 |---|---|
+| `omarig git-setup github <org>/<repo> [<org>/<repo>…]` | **Set up the agents' GitHub account**<br>Uses `gh` on your computer, signed in as you, and asks before each step: the agents' account (your own works after a warning: they could then merge), the name and email on their commits (Enter takes yours with GitHub's noreply address), an invitation to the organization and write access to the repos, a prefilled token form (opened in your browser; you paste the token, input hidden, and approve it as the organization's owner), `gh` and git in the VM signed in with it, a push check from the VM, and a protected default branch. Without admin rights it does the rest and says what an admin has to do. Run it again to renew the token or add a repo |
 | `omarig forge-login github [host]` | **Sign in gh**<br>Asks you to paste a token of the agents' account (input hidden), sends it over SSH stdin into the VM and runs `gh auth login --with-token` there. Then shows which account `gh` is signed in as |
 | `omarig forge-login gitlab [host]` | **Sign in glab**<br>The same with `glab auth login --stdin` |
 | `omarig forge-login --status` | **Which account?**<br>Shows for each host which account `gh` or `glab` in the VM is signed in as, or that the token has expired |
@@ -558,9 +570,11 @@ damage and keep teams productive. The full security model, including its known l
   code get into the VM via git over SSH instead.
 - **No SSH agent forwarding.** Your SSH agent is not forwarded, so your personal SSH keys are not
   available in the VM, not even while you are connected.
-- **Agents have their own identity.** The VM's SSH key and token belong to a machine account
-  with access to selected repos only, never to your personal account. Protect `main` with branch
-  protection, so it stays in human hands. See the [agent identity guide](docs/agent-identity.md).
+- **Agents have their own identity.** Their git access (the VM's SSH key or token) belongs to a
+  machine account with access to selected repos only, never to your personal account. Their
+  commits may carry your name; pushing and pull requests are the machine account's. Protect
+  `main` with branch protection, so it stays in human hands (`omarig git-setup` sets it up on
+  GitHub). See the [agent identity guide](docs/agent-identity.md).
 - **No way back to the host's localhost.** A firewall rule in the VM refuses connections to the
   host's loopback (`host.lima.internal`); `omarig doctor` tests it with a real connection attempt.
 - **Agents run without root.** Daemon and seats run as the VM user `agent`, without sudo, so the
@@ -598,8 +612,9 @@ damage and keep teams productive. The full security model, including its known l
   globally installed packages or changed configuration. Rebuilding is then cheaper than cleaning up.
 
 ### No secrets in the repo
-- `config.env` contains no secrets. Credentials only live in the VM: the Claude login or token,
-  the machine account's token and the VM's SSH key (all files with mode 0600).
+- `config.env` contains no secrets. Credentials only live in the VM: the Claude sign-in or token,
+  the machine account's token, git credentials for other hosts and the VM's SSH key (all files
+  with mode 0600). They get there over SSH stdin, never through a file in the repo.
 - **Why it matters:** the repo is shared. And anything written in a rig spec ends up in snapshots
   and exports.
 
@@ -624,7 +639,7 @@ Copy `config.example.env` to `config.env`. `config.env` is listed in `.gitignore
 |---|---|---|
 | `VM_NAME` | `omarig` | Name of the VM; SSH alias `lima-<VM_NAME>`. A second VM needs its own checkout, its own name and its own `UI_HOST_PORT` (cheatsheet, "A second VM") |
 | `VM_CPUS` / `VM_MEMORY` / `VM_DISK` | `4` / `12GiB` / `60GiB` | Size. 12 GiB because each seat runs roughly one Claude Code process. `VM_DISK` applies only when the VM is created; the disk image grows on the host as the VM fills it, up to that size |
-| `RIGS_REPO_URL` / `RIGS_REPO_REF` | – / `main` | Team rigs repo, cloned with the VM's SSH key (machine account). The ref can be a branch, tag or commit |
+| `RIGS_REPO_URL` / `RIGS_REPO_REF` | – / `main` | Team rigs repo, cloned with the agents' git access (the VM's SSH key, or the token after `git-setup`). The ref can be a branch, tag or commit |
 | `RIGS_LOCAL_PATH` | empty | Optional: your host clone of the team rigs repo, the default source for `omarig rigs push` |
 | `VM_EXTRA_PACKAGES` | empty | Extra apt packages for the VM. Agents run without sudo and can't install them themselves |
 | `GIT_USER_NAME` / `GIT_USER_EMAIL` | – | Identity for commits made inside the VM: the machine account, never you |
@@ -706,7 +721,7 @@ tools:
 
 | Situation | Command | What happens |
 |---|---|---|
-| Normal operation | `omarig rigs pull` | The VM clones or updates `RIGS_REPO_URL` at `RIGS_REPO_REF` into `~/rigs`, using its own SSH key (machine account). A tag or commit as ref pins a version |
+| Normal operation | `omarig rigs pull` | The VM clones or updates `RIGS_REPO_URL` at `RIGS_REPO_REF` into `~/rigs`, using the agents' git access (machine account). A tag or commit as ref pins a version |
 | Trying out changes before pushing them | `omarig rigs push [path]` | Your host clone (default `RIGS_LOCAL_PATH`) is pushed over SSH into a bare repo in the VM and checked out to `~/rigs`. Uncommitted changes to tracked files are included, untracked files are not. Your host clone stays untouched |
 | Back to the remote state | `omarig rigs pull` | Leaves the pushed state and checks out `RIGS_REPO_REF` again |
 
@@ -801,6 +816,17 @@ If the pin is still the old one, enter the latest `release-YYYYMMDD` folder and 
 | macOS on Intel | untested; herdr-app is not available there |
 | Windows | not supported ([what it would take](#windows)) |
 | other Linux distributions (Alpine, NixOS, Gentoo, Void, …) | not supported by the installer: install the host dependencies yourself ([SETUP.md](SETUP.md#supported-linux-distributions)) |
+
+### Git hosts
+
+omarig works with every git host: what it needs is plain git. On top of that, some hosts have
+conveniences, and the others are [planned](#next-steps).
+
+| Git host | Clone and push from the VM | Pull/merge requests from the VM | Set up the agents' access |
+|---|---|---|---|
+| **GitHub** | yes | yes (`gh`) | `omarig git-setup github` (guided) or `forge-login github`; [guide](docs/agent-identity.md#github) |
+| **GitLab** | yes | yes (`glab`) | by hand: `forge-login gitlab`, SSH key or `git-token`; [guide](docs/agent-identity.md#gitlab) |
+| **Bitbucket, Gitea, Forgejo and others** | yes, with the VM's SSH key or `git-token <host>` | no CLI set up; agents would have to call the host's API | by hand: the VM's SSH key or `omarig git-token <host>` |
 
 ### Details
 
@@ -898,6 +924,8 @@ If the pin is still the old one, enter the latest `release-YYYYMMDD` folder and 
 - `omarig forge-login` and pull requests by an agent with a real machine account (only tested
   with stubbed `gh`/`glab`)
 - `omarig git-token`
+- `omarig git-setup` (only tested with stubbed `gh` on host and VM: checks before acting, commit
+  identity, invitation, token form, HTTPS setup, ruleset)
 - several VMs on one host (one checkout per VM): only the `setup` checks and tab names are tested,
   with stubs; two real VMs side by side are untested
 
@@ -963,7 +991,10 @@ Features omarig works on next, in order. Ideas and requests are welcome as
     `omarig doctor`, and a warning before creating a VM when the host lacks space for `VM_DISK`.
 12. **A warning at sign-in:** `omarig login` says that every agent can use the sign-in and
     recommends a Claude account meant for the agents.
-13. **Nothing running for a switched-off web UI:** with `UI_PORT_FORWARD=off`, the VM also stops
+13. **All git hosts set up the same way:** `omarig git-setup gitlab|bitbucket|gitea|forgejo …`
+    guides through the agents' access like it does for GitHub, and the VM gets the host's CLI
+    for pull/merge requests where one exists (e.g. `glab` for GitLab, `tea` for Gitea).
+14. **Nothing running for a switched-off web UI:** with `UI_PORT_FORWARD=off`, the VM also stops
     the Herdr server and its watcher, which only serve the web UI's open buttons (about 47 MB
     RAM), and `omarig doctor` checks them according to the setting.
 

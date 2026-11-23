@@ -32,9 +32,10 @@ handle it on the user's behalf.
 | `omarig bridge start\|stop` | changes state | the host process that turns web UI open buttons into tabs |
 | `omarig ui` | changes state (UI only) | opens the web UI in the browser |
 | `omarig login` | interactive | `claude auth login` in the VM: the user opens a URL and pastes a code |
-| `omarig login --token` | interactive | reads a Claude token, hidden input |
-| `omarig forge-login github\|gitlab [host]` | interactive | reads the machine account's token |
-| `omarig git-token <host>` | interactive | reads user and token for HTTPS git |
+| `omarig login --token` | interactive | asks the user to paste a Claude token (hidden input) and sends it into the VM |
+| `omarig git-setup github <owner>/<repo> […]` | interactive | GitHub: sets up the agents' account with `gh` on the host (the agents' account, own account after a warning; commit name and email, Enter takes the user's; organization membership and repo access, admin only where needed; token; git over HTTPS; ruleset); writes `GIT_USER_NAME`/`GIT_USER_EMAIL` in `config.env` after asking |
+| `omarig forge-login github\|gitlab [host]` | interactive | asks the user to paste the machine account's token (hidden input) and signs gh/glab in the VM in with it |
+| `omarig git-token <host>` | interactive | asks for user and token (hidden input) and stores them in the VM's git credential store |
 | `omarig self-destroy` | interactive, destructive | deletes the VM and everything in it after typing its name. Never suggest it as a fix without saying what is lost (`~/work` unpushed commits, `~/.openrig`, sign-ins) |
 
 Use `omarig rig …` for OpenRig's own CLI rather than `ssh lima-<vm> rig …`, so the user sees one

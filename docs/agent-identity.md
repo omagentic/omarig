@@ -32,7 +32,8 @@ step by step for GitHub and GitLab.
 5. **Short-lived, narrow tokens.**
    - Fine-grained tokens limited to selected repos and the permissions below.
    - Always set an expiry date. 90 days is a good default.
-   - Renew the token with `omarig forge-login` before it expires.
+   - Renew the token before it expires: `omarig git-setup github <org>/<repo>` again (GitHub) or
+     `omarig forge-login`.
 6. **Protect the default branch.** This is the real boundary, not the token:
    - the machine account may push branches and open pull/merge requests
    - it may not push to `main`, merge, force-push, delete branches or change settings
@@ -41,8 +42,11 @@ step by step for GitHub and GitLab.
    - Use its own email address (e.g. a `+agents` alias of a team mailbox).
    - Enable two-factor authentication and keep the recovery codes in your team's password manager.
    - Only the VM's SSH key and the token live in the VM. The account's password and 2FA never do.
-8. **Make agent work recognizable.** Set `GIT_USER_NAME` and `GIT_USER_EMAIL` in `config.env` to the
-   machine account, so commits are attributed to it and not to you.
+8. **Decide whose name is on the agents' commits.** The commit author is `GIT_USER_NAME` and
+   `GIT_USER_EMAIL` in `config.env`, independent of the account that pushes. `omarig git-setup`
+   offers your name and GitHub's noreply address: the commits count for your profile, your real
+   address stays private, and the pull requests still come from the machine account. To make
+   every agent commit stand out instead, set both to the machine account.
 9. **Revoke on suspicion.** If a VM may be compromised:
    - remove its SSH key from the machine account and revoke the token
    - rebuild the VM (`omarig self-destroy && omarig setup`)
@@ -52,16 +56,54 @@ step by step for GitHub and GitLab.
 
 ## What goes where
 
-| Credential | Lives in | Used for | Set up with |
+| Credential | Lives in | What the agents can do with it | Set up with |
 |---|---|---|---|
-| The VM's SSH key (`~/.ssh/id_ed25519` in the VM) | VM only | git over SSH: clone, pull, push | added to the machine account's SSH keys |
-| Machine account token | VM only (gh/glab config, mode 0600) | pull/merge requests, issues, API via `gh` / `glab` | `omarig forge-login github\|gitlab` |
-| Machine account password, 2FA | your password manager | logging in to the web UI as the machine account | – |
-| Your personal account | your laptop only | reviewing and merging the agents' pull requests | – |
+| Machine account token (fine-grained) | VM only (gh/glab config, mode 0600) | In the repos selected in the token, within its permissions and until it expires: clone, fetch and push over HTTPS, open and comment on pull/merge requests, read and write issues. Merging into the default branch only where no branch rule stops it. Nothing in other repos, no settings, no workflows | `omarig git-setup github`, `omarig forge-login github\|gitlab` |
+| The VM's SSH key (`~/.ssh/id_ed25519` in the VM) | VM only | Only git: clone, fetch and push, in **every** repo of the account you add it to, with no expiry. No pull requests, no API. Not needed when the token above is set up, because git uses the token; add it only for git servers that offer nothing but SSH, and then as a deploy key for one repo, not to an account | the machine account's SSH keys, or a repo's deploy keys |
+| Machine account password, 2FA | your password manager | nothing: they never enter the VM | – |
+| Your personal account | your laptop only | nothing: you review and merge the agents' pull requests with it | – |
+| Your own account's token (only if you choose it in `git-setup`) | VM only | everything you can do in the selected repos, including merging, and branch rules don't stop it, because your bypass is theirs too | `omarig git-setup github`, after a warning |
 
 ---
 
 ## GitHub
+
+### The quick way: `omarig git-setup github`
+
+```bash
+omarig git-setup github <org>/<repo> [<org>/<repo> …]
+```
+
+It needs `gh` on your computer, signed in as you (`gh auth login`; to invite the machine account
+into the organization also `gh auth refresh -h github.com -s admin:org`), and repos that belong
+to an organization (a free one is enough; see step 2 for why). Admin rights are needed only for
+inviting, giving write access and protecting the branch; without them, `git-setup` does the rest
+and says what an admin has to do. GitHub offers branch rules for private repos only on paid
+plans; without them the machine account could merge, and `git-setup` says so. It checks all of
+that before it changes anything, then:
+
+1. asks for the machine account's login; if you don't have one yet, it tells you how to create
+   it. If you enter your own account, it explains what the agents could then do and asks again
+2. asks for the name and email on the agents' commits: Enter takes your name and GitHub's
+   noreply address, or you type the agents' own (`config.env` and the VM)
+3. invites the machine account to the organization as a member and gives it write access to the
+   repos (membership is needed: a fine-grained token can only be made for an organization its
+   account belongs to), and warns if the organization's base permission lets members see every
+   repo
+4. shows a prefilled token form for the machine account, where you only pick the repos, and asks
+   you to paste the token (input hidden). By default an organization owner approves each such
+   token; `git-setup` shows the link
+5. signs `gh` and git in the VM in with it (git over HTTPS, also for `git@github.com:` URLs)
+6. checks from the VM that the agents can read and push, and offers a ruleset on the default
+   branch (step 6 below) in which only you may bypass; with your own account it offers none,
+   because your bypass would be the agents' too
+
+You need both accounts in your browser: add the machine account under your profile picture →
+*Add account*, then one click switches between them. At each step `git-setup` says which account
+to switch to and what to do, opens the page when you press Enter, and waits until the invitation
+is accepted. Each step asks before it changes something and is skipped when it's already done, so
+you can run it again to renew the token or add a repo. The steps below explain what it does, and how to do it
+by hand.
 
 ### 1. Create the machine account
 
@@ -70,16 +112,21 @@ step by step for GitHub and GitLab.
    `<org>-agents` or `<team>-bot`.
 3. Enable two-factor authentication (*Settings → Password and authentication*). Store the recovery
    codes in your team's password manager.
-4. Note the account's noreply email (*Settings → Emails*, "Keep my email address private"). It has
-   the form `<id>+<login>@users.noreply.github.com`. Put it into `config.env` as `GIT_USER_EMAIL`,
-   and the account name as `GIT_USER_NAME`.
+4. Only if the agents' commits should carry the machine account's name instead of yours: note
+   its noreply email (*Settings → Emails*, "Keep my email address private"), of the form
+   `<id>+<login>@users.noreply.github.com`, and put it into `config.env` as `GIT_USER_EMAIL`, the
+   account name as `GIT_USER_NAME`.
 
 ### 2. Give it access to the right repos
 
 - **In an organization:** invite the machine account as a member, create a team (e.g. `agents`),
-  and give the team the *Write* role on the selected repos only.
-- **In a personal repo:** add it as a collaborator (*Settings → Collaborators*). Personal repos only
-  offer the write level.
+  and give the team the *Write* role on the selected repos only. Membership is required: GitHub
+  offers an organization as a fine-grained token's resource owner only to its members, and a
+  collaborator of a single repo can't push with such a token. Set the organization's base
+  permission to *No permission* if members shouldn't see every repo.
+- **In a personal repo:** a fine-grained token only reaches repos of its resource owner, so the
+  machine account's token can't reach repos of your personal account. Move them into an
+  organization, or use a classic token (broader: it reaches every repo the account can see).
 
 The organization must allow fine-grained personal access tokens for its repos (*Organization
 settings → Personal access tokens*). If token approval is required, an org owner has to approve the
@@ -100,7 +147,7 @@ Fine-grained tokens → Generate new token*.
 
 | Field | Value |
 |---|---|
-| Resource owner | the organization (or the machine account, for personal repos) |
+| Resource owner | the organization that owns the repos |
 | Expiration | 90 days (or less) |
 | Repository access | *Only select repositories*: the team's project repos |
 | Contents | Read and write |
@@ -126,6 +173,9 @@ VM. omarig then shows which account `gh` is signed in as. That must be the machi
 
 In each repo (or org-wide via *rulesets*), for `main`:
 - require a pull request before merging, with at least one approval
+- require approval of the most recent push: otherwise the agents could push to someone else's
+  pull request and approve it themselves. If you push to a pull request yourself, you can't
+  approve it then; merge it with your bypass
 - require review from code owners (with a `CODEOWNERS` file naming humans)
 - block force pushes and deletion
 - don't add the machine account to any bypass list
@@ -186,6 +236,6 @@ can read it, so it should not be your personal Claude account if you can avoid i
 | Task | Command |
 |---|---|
 | Which account the VM uses | `omarig doctor` (section *Machine account*) or `omarig shell omarig-vm forge-status` |
-| Renew the token | create a new token, then run `omarig forge-login …` again, then revoke the old token |
+| Renew the token | GitHub: `omarig git-setup github <org>/<repo>` and say yes to replacing the token; otherwise create a new token and run `omarig forge-login …`; then revoke the old token |
 | Try it out | `omarig shell gh pr list --repo <org>/<repo>` or `glab mr list --repo <group>/<project>` |
 | Revoke access | remove the SSH key and revoke the token at the machine account; for a full reset rebuild the VM |

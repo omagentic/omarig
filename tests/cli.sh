@@ -55,8 +55,15 @@ rig() {
     printf "{\"entries\":[{\"canonicalSessionName\":\"dev-lead@example-team\"},{\"canonicalSessionName\":\"reviewer-a@example-team\"},{\"canonicalSessionName\":\"reviewer-b@example-team\"}]}\n"
   else printf "argv:"; printf " <%s>" "$@"; echo; fi
 }
-omarig-vm() { printf "omarig-vm:"; printf " <%s>" "$@"; echo; }
-export -f rig omarig-vm
+omarig-vm() {
+  # forge-login: the token arrives on stdin; afterwards gh in the VM is signed in as TOKEN_LOGIN.
+  if [ "$1" = forge-login ]; then read -r t; echo "$t" >"$GH_STATE/token"; echo "${TOKEN_LOGIN:-agents-bot}" >"$GH_STATE/vm_login"; fi
+  printf "omarig-vm:"; printf " <%s>" "$@"; echo
+}
+# git ls-remote stands for reaching GitHub from the VM (VM_NOREAD: it cannot).
+git() { if [ "$1" = ls-remote ]; then [ -z "${VM_NOREAD:-}" ]; else command git "$@"; fi; }
+export IN_VM=1
+export -f rig omarig-vm git
 exec bash -c "$*"'
 # herdr-app/hc: state in herdr.json; HERDR_DEAD=<tab id> marks a tab's terminal as ended.
 stub herdr-app 'exec python3 -I - "$@" <<"PY"
@@ -99,13 +106,54 @@ for sp in st["spaces"]:
             print(json.dumps({"state": state, "foreground": {"argv": fg}}))
 PY'
 
+# gh: on the host it answers as your account "me-user" (admin of my-org/*), in the VM (IN_VM)
+# as whatever forge-login signed in. Every host call goes to $GH_STATE/log.
+stub gh 'if [ -n "${IN_VM:-}" ]; then
+  case "$*" in
+    "api user --jq .login") cat "$GH_STATE/vm_login" 2>/dev/null ;;
+    "auth setup-git"*) echo "vm: $*" >>"$GH_STATE/log" ;;
+    *"--jq .permissions.push") echo "${VM_PUSH:-true}" ;;
+  esac
+  exit 0
+fi
+echo "$*" >>"$GH_STATE/log"
+case "$*" in
+  "api user --jq .login") [ -z "${GH_NOAUTH:-}" ] || exit 1; echo me-user ;;
+  "api -i user") echo "HTTP/2.0 200 OK"
+    if [ -n "${GH_NO_ADMIN_ORG:-}" ]; then echo "X-Oauth-Scopes: admin:org_hook, read:org, repo"
+    else echo "X-Oauth-Scopes: admin:org, repo"; fi ;;
+  "api user --jq .id") echo 42 ;;
+  "api user --jq "*) echo "42 me-user Me Person" ;;
+  *"--jq .permissions.admin") echo "${GH_ADMIN:-true}" ;;
+  "api users/my-org --jq .type") echo Organization ;;
+  "api users/me-user --jq .type"|"api users/agents-bot --jq .type") echo User ;;
+  "api users/"*) exit 1 ;;
+  *"/permission --jq .permission") echo "${GH_PERM:-none}" ;;
+  "api orgs/my-org/memberships/"*) if [ -n "${GH_MEMBER:-}" ]; then echo "$GH_MEMBER"; else cat "$GH_STATE/member" 2>/dev/null; fi ;;
+  "api -X PUT orgs/my-org/memberships/"*) echo active >"$GH_STATE/member"; echo "{}" ;;
+  "api orgs/my-org --jq .default_repository_permission") echo "${GH_BASE-none}" ;;
+  "api -X PUT repos/"*"/collaborators/"*) m=${GH_MEMBER:-$(cat "$GH_STATE/member" 2>/dev/null)}
+    if [ "$m" = active ]; then echo "HTTP/2.0 204 No Content"; else printf "HTTP/2.0 201 Created\n\n{}\n"; fi ;;
+  "api -X PUT "*) echo "{}" ;;
+  *"--jq .default_branch") echo main ;;
+  *"/rules/branches/"*) [ -z "${GH_FREE_PRIVATE:-}" ] || { echo "gh: Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)" >&2; exit 1; }
+    echo "${GH_RULES:-}" ;;
+  "api -X POST "*"/rulesets --input -") cat >"$GH_STATE/ruleset.json" ;;
+esac'
+# xdg-open: logs the URL instead of opening your browser.
+stub xdg-open 'echo "$1" >>"$GH_STATE/opened"'
+export GH_STATE="$WORK/gh"
+mkdir -p "$GH_STATE"
 export HERDR_STATE="$WORK/herdr.json" HERDR_LOG="$WORK/herdr.log"
 OUT="$WORK/out"
 export LAUNCH_LOG="$WORK/launch.log"
 export LAUNCH_LOG="$WORK/launch.log"
 # o <args…>: run omarig from the copy; output in $OUT
 o() {
-  HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" PATH="$WORK/bin:/usr/bin:/bin" \
+  # XDG_CONFIG_HOME and GIT_CONFIG_GLOBAL too: git config --global in the fake VM must never
+  # reach your own git config.
+  HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" XDG_CONFIG_HOME="$WORK/home/.config" \
+    GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" PATH="$WORK/bin:/usr/bin:/bin" \
     bash "$REPO/bin/omarig" "$@" >"$OUT" 2>&1
   echo "exit=$?" >>"$OUT"
   [ "$VERBOSE" = 1 ] && { echo "--- omarig $*"; cat "$OUT"; }
@@ -284,6 +332,132 @@ o desktop remove
 expect "desktop remove without a supported desktop: says so, once" 'no supported desktop found'
 o desktop
 expect "desktop: usage without an action" 'Usage: omarig desktop add\|remove'
+
+echo "git-setup"
+# g <input lines> <args…>: git-setup with these lines typed, yes to every question.
+# Lines in order: the agents' login, name, email, then one Enter per browser step, then the token.
+g() { printf '%b' "$1" | OMARIG_YES=1 o git-setup github "${@:2}"; }
+T=token-0123456789abcdefghij
+o git-setup
+expect "no git host: usage" 'Usage: omarig git-setup github <owner>/<repo>'
+LIMA_STATUS=Stopped o git-setup gitlab my-group/my-project
+expect "another git host: says it's GitHub only so far and where the manual way is, also with the VM stopped" 'supports only github so far.*docs/agent-identity\.md'
+o git-setup github
+expect "no repo: usage" 'Usage: omarig git-setup github <owner>/<repo>'
+o git-setup github 'my-org/x;id'
+expect "repo with shell syntax: refused" 'not a GitHub repo'
+GH_NOAUTH=1 g '' my-org/my-repo
+expect "gh on the host not signed in: names the fix" "isn't signed in to github.com. Run: gh auth login"
+GH_ADMIN=none g '' my-org/my-repo
+expect "repo you can't see: stops" "doesn't exist, or you \(me-user\) can't see it"
+g '' me-user/my-repo
+expect "repo of a personal account: says to use an organization" 'personal account\. The agents.* organization'
+: >"$GH_STATE/log"
+g '' my-org/a other-org/b
+expect "repos of two owners: stops" 'one owner'
+expect_not "repos of two owners: stops before asking GitHub" 'repos/my-org/a' "$GH_STATE/log"
+g '' My-Org/a my-org/b
+expect_not "owner names in another case: one owner" 'one owner'
+expect_not "nothing changed before a check failed" 'GIT_USER_NAME="Me Person"' "$REPO/config.env"
+printf 'me-user\n' | o git-setup github my-org/my-repo
+expect "recommends a dedicated account, explains the own-account option" 'We strongly recommend a dedicated GitHub account for the agents'
+expect "says what the agents can do with your own account" 'the agents then act as you: in the'
+expect "your own account: asks before continuing" 'me-user is your own account, so the agents will act as you'
+expect "your own account, not confirmed: stops" "Run git-setup again and enter the agents' account"
+
+GH_NO_ADMIN_ORG=1 g 'agents-bot\n\n\n' my-org/my-repo
+expect "gh without admin:org (admin:org_hook is not enough): names the one command that fixes it" 'Run: gh auth refresh -h github.com -s admin:org'
+expect_not "gh without admin:org: no invitation attempted" 'memberships/agents-bot -f role=member' "$GH_STATE/log"
+
+rm -f "$GH_STATE/log" "$GH_STATE/vm_login" "$GH_STATE/ruleset.json" "$GH_STATE/member" "$GH_STATE/opened"
+g "agents-bot\n\n\n\n\n\n$T\n" my-org/my-repo
+sleep 0.5   # open_url starts the browser in the background
+expect "commit name: yours by default, in config.env" '^GIT_USER_NAME="Me Person"$' "$REPO/config.env"
+expect "commit email: GitHub's noreply address" '^GIT_USER_EMAIL=42\+me-user@users\.noreply\.github\.com$' "$REPO/config.env"
+expect "commit identity reaches the VM's git" 'email = 42\+me-user@users\.noreply\.github\.com' "$WORK/home/.gitconfig"
+expect "says which browser opens" 'open GitHub pages in your default browser.*'
+expect "says how to add the agents' account" 'profile picture \(top right\) → "Add account"'
+expect "the agents' account is invited to the organization" 'api -X PUT orgs/my-org/memberships/agents-bot -f role=member' "$GH_STATE/log"
+expect "each browser step says which account to switch to" 'Switch to agents-bot \(profile picture, top right\), then: accept the invitation to my-org'
+expect "says what the token lets the agents do" 'The token lets the agents clone, push branches and open pull requests in my-org/my-repo for 90 days'
+expect "the approval is your own account's step" 'Switch to me-user \(your own account\) .*approve the token request'
+expect "the browser opens the organization invitation" '^https://github\.com/orgs/my-org/invitation$' "$GH_STATE/opened"
+expect "the browser opens the prefilled token form" 'personal-access-tokens/new\?.*target_name=my-org&expires_in=90&contents=write&pull_requests=write' "$GH_STATE/opened"
+expect "the browser opens the approval page" 'organizations/my-org/settings/personal-access-token-requests' "$GH_STATE/opened"
+expect "a member gets write access to the repo directly" 'api -X PUT repos/my-org/my-repo/collaborators/agents-bot -f permission=push' "$GH_STATE/log"
+expect_not "a member gets no second invitation to the repo" 'my-org/my-repo/invitations' "$GH_STATE/opened"
+expect "token reaches the VM on stdin" "^$T\$" "$GH_STATE/token"
+expect_not "token never in the output" 'token-0123456789'
+expect "git in the VM uses gh for github.com" 'vm: auth setup-git --hostname github.com' "$GH_STATE/log"
+expect "git@github.com URLs go over HTTPS" 'insteadOf = git@github.com:' "$WORK/home/.gitconfig"
+git config --file "$WORK/home/.gitconfig" --add url.https://github.com/.insteadOf gh:
+expect "the VM can read and push" 'my-org/my-repo: the agents can read and push'
+expect "ruleset: you may bypass" '"actor_id": 42, "actor_type": "User"' "$GH_STATE/ruleset.json"
+expect "ruleset: no deletion" '"type": "deletion"' "$GH_STATE/ruleset.json"
+expect "ruleset: no force-push" '"type": "non_fast_forward"' "$GH_STATE/ruleset.json"
+expect "ruleset: an approved pull request" '"type": "pull_request".*' "$GH_STATE/ruleset.json"
+expect "ruleset: approved by someone else than the last pusher" '"require_last_push_approval": true' "$GH_STATE/ruleset.json"
+expect "ends with exit 0" 'exit=0'
+
+TOKEN_LOGIN=someone-else g "agents-bot\n\n\n\n\n$T\n" my-org/my-repo
+expect "token of another account: stops and says whose" "belongs to 'someone-else', not agents-bot"
+rm -f "$GH_STATE/ruleset.json"
+echo agents-bot >"$GH_STATE/vm_login"
+GH_MEMBER=active GH_BASE=read GH_PERM="write" GH_RULES="deletion non_fast_forward pull_request" g "\nTeam Agent\n77+agents-bot@users.noreply.github.com\n\n\n$T\n" my-org/my-repo
+expect "VM's account is offered as the default" "account \[agents-bot\]"
+expect "the earlier name is the default" 'Name \[Me Person\]'
+expect "a name of your own: saved" '^GIT_USER_NAME="Team Agent"$' "$REPO/config.env"
+expect "an email of your own: saved" '^GIT_USER_EMAIL=77\+agents-bot@users\.noreply\.github\.com$' "$REPO/config.env"
+expect "write access already there: no invitation" 'my-org/my-repo: agents-bot can write'
+expect "already a member: says so" 'my-org: agents-bot is a member'
+expect "base permission read: warns that the agents see every repo" 'members get read access to every repo of my-org'
+git config --file "$WORK/home/.gitconfig" --get-all url.https://github.com/.insteadOf | grep -cx 'git@github.com:' >"$GH_STATE/count" || true
+expect "git-setup again: the insteadOf rules aren't added twice" '^1$' "$GH_STATE/count"
+expect "git-setup again: other insteadOf rules of the VM's git stay" 'insteadOf = gh:' "$WORK/home/.gitconfig"
+GH_MEMBER=active GH_BASE="" GH_PERM="write" GH_RULES="deletion non_fast_forward pull_request" g "\n\n\n\n\n$T\n" my-org/my-repo
+expect "base permission unreadable: says so instead of staying silent" "can't read the base permission"
+expect "already protected: says so" 'main is protected'
+[ ! -f "$GH_STATE/ruleset.json" ] && expect_not "already protected: no new ruleset" . /dev/null
+g 'agents-bot\nAgent "x"\n\n' my-org/my-repo
+expect "a name with a quote: refused" "can't contain"
+g 'agents-bot\n\nnot-an-email\n' my-org/my-repo
+expect "not an email: refused" 'not an email address: not-an-email'
+
+rm -f "$GH_STATE/ruleset.json"
+GH_FREE_PRIVATE=1 GH_PERM="write" g "\n\n\n\n\n$T\n" my-org/my-repo
+expect "private repo on a free plan: says the branch can't be protected and why it matters" "only on paid plans.*could merge into it"
+[ ! -f "$GH_STATE/ruleset.json" ] && expect_not "private repo on a free plan: no ruleset attempt" . /dev/null
+echo '$(id)' >"$GH_STATE/vm_login"
+GH_PERM="write" g "agents-bot\n\n\n\n\n$T\n" my-org/my-repo
+expect_not "a login from the VM with shell syntax isn't offered" 'account \['
+VM_NOREAD=1 GH_PERM="write" g "agents-bot\n\n\n\n\n$T\n" my-org/my-repo
+expect "VM can't read the repo: names the likely cause" "the VM can't read it yet"
+rm -f "$GH_STATE/member"
+GH_MEMBER=pending g "agents-bot\n\n\n\ns\n\n\n\n$T\n" my-org/my-repo
+expect "invitation not accepted yet: asks again, s skips" "Not accepted yet\. Press Enter once agents-bot has accepted"
+expect "skipped: says to run git-setup again" 'skipped; run git-setup again once agents-bot has accepted'
+
+echo "git-setup without admin rights, and with your own account"
+rm -f "$GH_STATE/ruleset.json" "$GH_STATE/member"
+GH_ADMIN=false g 'agents-bot\n\n\n' my-org/my-repo
+expect "not an admin: says what it can do" "You aren't an admin of every repo"
+expect "not an admin, agents' account not a member: names who has to invite it" 'An owner of my-org has to invite it'
+GH_ADMIN=false GH_MEMBER=active g 'agents-bot\n\n\n' my-org/my-repo
+expect "not an admin, no write access yet: names who has to give it" 'An admin of my-org/my-repo has to give it write access'
+GH_ADMIN=false GH_MEMBER=active GH_PERM="write" g "agents-bot\n\n\n\n$T\n" my-org/my-repo
+expect "not an admin: the approval is left to an owner" 'If my-org requires approval, an owner approves it'
+expect "not an admin: says who can protect the branch" 'An admin of my-org/my-repo can protect it'
+[ ! -f "$GH_STATE/ruleset.json" ] && expect_not "not an admin: no ruleset attempt" . /dev/null
+expect "not an admin: still ends with exit 0" 'exit=0'
+rm -f "$GH_STATE/log"
+TOKEN_LOGIN=me-user g "me-user\n\n\n\n$T\n" my-org/my-repo
+expect "your own account, confirmed: nothing to invite" 'your own account: nothing to invite'
+expect_not "your own account: no invitation" 'memberships/me-user' "$GH_STATE/log"
+expect "your own account: the token form is your own step" 'Switch to me-user \(your own account\) .*create the token'
+expect "your own account: says why no ruleset is offered" "no ruleset offered: with your own account"
+expect "your own account: ends with exit 0" 'exit=0'
+sed -i.bak '/^GIT_USER_NAME=/d; /^GIT_USER_EMAIL=/d' "$REPO/config.env"
+printf 'GIT_USER_NAME="omarig VM"\nGIT_USER_EMAIL=omarig@example.invalid\n' >>"$REPO/config.env"
 
 echo "status --short"
 o status --short

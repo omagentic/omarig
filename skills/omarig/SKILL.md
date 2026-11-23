@@ -40,7 +40,7 @@ user learns it. Then act according to its class in [references/commands.md](refe
 - **Read-only** (`status`, `doctor`, `bridge status`, `ssh-config`, `shell <read-only command>`): run it.
 - **Changes state** (`up`, `down`, `setup`, `rigs pull|push|up`, `open`, `bridge start|stop`, `ui`):
   run it when the user asked for that outcome; otherwise show it and ask.
-- **Interactive** (`menu`, `login`, `login --token`, `forge-login`, `git-token`, `self-destroy`): never run it
+- **Interactive** (`menu`, `login`, `login --token`, `git-setup`, `forge-login`, `git-token`, `self-destroy`): never run it
   yourself, they read secrets or confirmations from a terminal. Tell the user to type it with the
   `!` prefix, e.g. `! omarig login`, so it runs in their terminal session.
 
@@ -53,7 +53,7 @@ guessing.
 2. Edit only the variables asked for, in place, keeping comments. Values are validated by
    `load_config` in `lib/common.sh`; check the allowed values there or in `config.example.env`.
 3. Never write secrets into `config.env` (tokens go in through `omarig login --token`,
-   `forge-login`, `git-token`).
+   `git-setup`, `forge-login`, `git-token`).
 4. Apply it, and show the command:
 
 | Changed | Apply with |

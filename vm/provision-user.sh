@@ -188,8 +188,10 @@ fi
 
 echo "==> User provisioning done"
 echo
-echo "The VM's public SSH key. Add it to the separate git account for the agents"
-echo "(Settings → SSH keys), not to your own: every agent in the VM can use this key."
-echo "Guide: docs/agent-identity.md"
+echo "The VM's public SSH key. You don't need it if the agents get a token (GitHub:"
+echo "omarig git-setup github <org>/<repo>): the token covers git and pull requests, for the"
+echo "selected repos only. A key on an account reaches every repo of that account, without"
+echo "expiry and without pull requests. Use it only for git servers that offer nothing but SSH,"
+echo "as a deploy key for one repo. Guide: docs/agent-identity.md"
 echo
 cat "$key.pub"

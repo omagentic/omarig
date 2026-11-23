@@ -69,6 +69,7 @@ main() {
     login) cmd_login "$@" ;;
     git-token) cmd_git_token "$@" ;;
     forge-login) cmd_forge_login "$@" ;;
+    git-setup) cmd_git_setup "$@" ;;
     rigs) cmd_rigs "$@" ;;
     ui) cmd_ui ;;
     open) cmd_open "$@" ;;
@@ -131,6 +132,11 @@ Signing in to Claude Code (inside the VM)
   login --status     Show the sign-in state
 
 The agents' own git account (see docs/agent-identity.md)
+  git-setup github <owner>/<repo> [<owner>/<repo>…]
+                     Set up the agents' account step by step, using gh on this computer:
+                     your name on their commits, write access, a prefilled token form,
+                     git over HTTPS in the VM, a protected default branch. Other git
+                     hosts: docs/agent-identity.md
   forge-login github|gitlab [host]
                      Sign in gh/glab inside the VM with a token of the agents' git account
                      (host defaults to github.com / gitlab.com)
@@ -228,14 +234,11 @@ Done. Try it first, no git account needed:
   omarig rigs up --example      start the example team
   omarig open example-team      its seats as tabs in herdr-app
 
-For your own team (guide: docs/agent-identity.md):
-  1. Create an additional git account for the agents (e.g. a second GitHub user)
-     and give it access to your team's repos only. Not your own account: every
-     agent can use what the VM has.
-  2. Add the VM's SSH key (above) to that account.
-  3. omarig forge-login github   (or gitlab) with a token of that account
-  4. omarig rigs pull && omarig rigs up
-  5. omarig doctor
+For your own team:
+  1. omarig git-setup github <org>/<repo>   gives the agents their own GitHub account
+     for your repos, step by step (other git hosts: docs/agent-identity.md)
+  2. omarig rigs pull && omarig rigs up
+  3. omarig doctor
 EOF
 }
 
@@ -478,7 +481,7 @@ cmd_forge_login() {
     *) die "Usage: omarig forge-login github|gitlab [host] | --status" ;;
   esac
   case $host in *[!A-Za-z0-9.:-]*) die "invalid host" ;; esac
-  warn "Use a token of the agents' own git account, never of your personal account (docs/agent-identity.md)."
+  warn "Use a token of the agents' own git account. With your personal account's token the agents act as you, merging included (docs/agent-identity.md)."
   local token
   printf 'Token for %s (input hidden): ' "$host"
   read -rs token
@@ -486,6 +489,71 @@ cmd_forge_login() {
   [ -n "$token" ] || die "No token entered"
   printf '%s\n' "$token" | vm_ssh "omarig-vm forge-login $forge $host"
   token=""
+}
+
+# Sets up the agents' account on a git host for repos: the name on their commits, write access,
+# the token, git over HTTPS and a protected default branch. Today GitHub, with gh on this computer.
+cmd_git_setup() {
+  local forge=${1:-}
+  case $forge in
+    github) shift ;;
+    gitlab|bitbucket|gitea|forgejo)
+      die "git-setup supports only github so far. For $forge, set the agents' access up by hand: docs/agent-identity.md" ;;
+    *) die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]" ;;
+  esac
+  [ $# -gt 0 ] || die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]"
+  local repo me bot own=0
+  for repo in "$@"; do
+    valid_repo "$repo" || die "not a GitHub repo: $repo (expected <owner>/<repo>)"
+    # GitHub owner names are case-insensitive.
+    [ "$(lower "${repo%%/*}")" = "$(lower "${1%%/*}")" ] \
+      || die "All repos must belong to one owner (one token per owner); run git-setup once per owner"
+  done
+  require_running
+  command -v gh >/dev/null 2>&1 \
+    || die "git-setup uses gh on this computer, signed in as you. Install gh (https://cli.github.com), then: gh auth login"
+  # gh api, not gh auth status: that needs --active (gh 2.57+) to ignore other accounts.
+  me=$(gh api user --jq .login 2>/dev/null) || die "gh on this computer isn't signed in to github.com. Run: gh auth login"
+  GIT_SETUP_ADMIN=1
+  for repo in "$@"; do
+    case $(gh api "repos/$repo" --jq .permissions.admin 2>/dev/null) in
+      true) ;;
+      false) GIT_SETUP_ADMIN=0 ;;
+      *) die "$repo doesn't exist, or you ($me) can't see it" ;;
+    esac
+  done
+  # GitHub's fine-grained tokens reach only repos of the token's resource owner, so the
+  # agents' token can reach an organization's repos, not those of your personal account.
+  [ "$(gh api "users/${1%%/*}" --jq .type 2>/dev/null)" = Organization ] \
+    || die "${1%%/*} is a personal account. The agents' token can only reach repos of an organization: move the repos into one (free), then run git-setup again"
+  [ "$GIT_SETUP_ADMIN" = 1 ] \
+    || info "You aren't an admin of every repo: git-setup does what you may (name, token, check) and says what an admin has to do."
+  echo; info "1/5 The agents' GitHub account"
+  bot=$(git_setup_account "$me") || exit 1
+  [ "$(lower "$bot")" != "$(lower "$me")" ] || own=1
+  echo; info "2/5 The name on the agents' commits"
+  git_setup_identity
+  echo; info "3/5 Write access for $bot"
+  GIT_SETUP_INVITES=""
+  if [ "$own" = 1 ]; then
+    info "  your own account: nothing to invite"
+  else
+    git_setup_member "${1%%/*}" "$bot"
+    for repo in "$@"; do git_setup_access "$repo" "$bot"; done
+  fi
+  echo; info "4/5 The token of $bot"
+  git_setup_token "$me" "$bot" "$@"
+  echo; info "5/5 Check and protect"
+  for repo in "$@"; do
+    git_setup_check "$repo"
+    if [ "$own" = 1 ]; then
+      warn "  $repo: no ruleset offered: with your own account, your bypass would be the agents' too"
+    else
+      git_setup_protect "$repo"
+    fi
+  done
+  echo; info "Done. The agents clone, push branches and open pull requests in $* as $bot,"
+  info "with the name $GIT_USER_NAME on their commits. Check any time with: omarig doctor"
 }
 
 # Dispatches rigs pull, push and up.
@@ -506,12 +574,7 @@ cmd_ui() {
   local url="http://127.0.0.1:$UI_HOST_PORT"
   curl -fsS -o /dev/null --max-time 5 "$url" || die "$url is not responding (check the daemon: omarig doctor)"
   info "Opening $url"
-  if [ "$(host_os)" = macos ]; then open "$url"
-  elif command -v xdg-open >/dev/null 2>&1; then
-    # Own session, so closing the terminal that ran this (the menu's floating window) doesn't kill it.
-    if command -v setsid >/dev/null 2>&1; then setsid xdg-open "$url" >/dev/null 2>&1 </dev/null &
-    else xdg-open "$url" >/dev/null 2>&1 & fi
-  else info "xdg-open not found (package xdg-utils); open the URL in your browser"; fi
+  open_url "$url"
 }
 
 # Opens a rig's seats (or one seat) on the host: herdr-app tabs, cmux, or attach commands.
@@ -758,7 +821,7 @@ cmd_doctor() {
     while IFS= read -r l; do
       case $l in *"NOT signed in"*) bad "$l" ;; *) ok "$l" ;; esac
     done <<<"$who"
-  else hint "no forge login yet (omarig forge-login github|gitlab, see docs/agent-identity.md)"; fi
+  else hint "no forge login yet (GitHub: omarig git-setup github <org>/<repo>; other hosts: docs/agent-identity.md)"; fi
 
   echo "Rigs"
   local rigs
@@ -1022,6 +1085,239 @@ valid_seat() {
   printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$'
 }
 
+# Succeeds if the argument looks like <owner>/<repo> on GitHub.
+valid_repo() {
+  printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$'
+}
+
+# Prints its argument in lower case (bash 3.2 has no ${var,,}).
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# Asks for the agents' GitHub account and checks that it exists and isn't yours; prints its login.
+git_setup_account() {
+  local me=$1 cur bot
+  cur=$(vm_gh_login)
+  cat >&2 <<EOT
+  We strongly recommend a dedicated GitHub account for the agents, not your own. GitHub allows
+  one additional account for this kind of purpose (a machine account); create it at
+  https://github.com/signup, with two-factor authentication. With it, the agents can push
+  branches and open pull requests, but not merge them.
+  You can also continue with your own account. Be aware that the agents then act as you: in the
+  selected repos they can merge pull requests and delete branches, and branch rules can't stop
+  them, because your bypass is theirs too.
+
+  The next steps open GitHub pages in $(default_browser). With a dedicated account, keep both
+  accounts there: sign in with your own, then your profile picture (top right) → "Add account"
+  and sign in with the agents' account. Both stay signed in; the profile picture menu switches
+  between them.
+EOT
+  printf '  Login of the agents'"'"' account%s: ' "${cur:+ [$cur]}" >&2
+  read -r bot || bot=""
+  bot=${bot:-$cur}
+  valid_login "$bot" || { warn "not a GitHub login: '$bot'"; return 1; }
+  if [ "$(lower "$bot")" = "$(lower "$me")" ]; then
+    printf '  %s is your own account, so the agents will act as you (see above).\n' "$bot" >&2
+    confirm "  Continue with your own account?" n || { warn "Run git-setup again and enter the agents' account."; return 1; }
+  fi
+  [ "$(gh api "users/$bot" --jq .type 2>/dev/null)" = User ] || { warn "GitHub has no user $bot"; return 1; }
+  echo "$bot"
+}
+
+# Asks for the name and email on the agents' commits (yours by default, with GitHub's noreply
+# address) and sets them in config.env and the VM.
+git_setup_identity() {
+  local id login name def_name def_email n e
+  read -r id login name <<<"$(gh api user --jq '"\(.id) \(.login) \(.name // "")"')"
+  printf '%s' "$id" | grep -qE '^[0-9]+$' || die "gh returned no account id"
+  def_name=${name:-$login}
+  def_email="$id+$login@users.noreply.github.com"
+  # A choice from an earlier run stays the default; config.example.env's placeholder doesn't.
+  if [ -n "$GIT_USER_NAME" ] && [ "$GIT_USER_EMAIL" != omarig@example.invalid ]; then
+    def_name=$GIT_USER_NAME def_email=$GIT_USER_EMAIL
+  fi
+  cat >&2 <<EOT
+  The agents' commits carry this name and email; GitHub shows them under the account that owns
+  the email. Enter keeps it. For the agents' own name, type it and their account's noreply
+  address (<id>+<login>@users.noreply.github.com, under that account's Settings → Emails).
+EOT
+  printf '  Name [%s]: ' "$def_name" >&2
+  read -r n || n=""
+  n=${n:-$def_name}
+  printf '  Email [%s]: ' "$def_email" >&2
+  read -r e || e=""
+  e=${e:-$def_email}
+  # config.env is sourced by bash: refuse what would end the quotes or expand.
+  case "$n$e" in *[\"\\\$\`]*) die "Name and email can't contain \", \\, \$ or \`" ;; esac
+  printf '%s' "$e" | grep -qE '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' || die "not an email address: $e"
+  if [ "$GIT_USER_NAME" = "$n" ] && [ "$GIT_USER_EMAIL" = "$e" ]; then
+    info "  already set: $n <$e>"
+  else
+    set_config_value GIT_USER_NAME "\"$n\""
+    set_config_value GIT_USER_EMAIL "$e"
+    GIT_USER_NAME=$n GIT_USER_EMAIL=$e
+    info "  saved in $CONFIG_FILE: $n <$e>"
+  fi
+  printf '%s\n%s\n' "$GIT_USER_NAME" "$GIT_USER_EMAIL" \
+    | vm_ssh 'read -r n; read -r e; git config --global user.name "$n" && git config --global user.email "$e"'
+}
+
+# Makes the agents' account a member of the organization (after asking): GitHub offers an
+# organization as a fine-grained token's resource owner only to its members, and a collaborator
+# of a single repo can't push with such a token (docs.github.com, fine-grained token limitations).
+git_setup_member() {
+  local org=$1 bot=$2 state perm scopes
+  state=$(gh api "orgs/$org/memberships/$bot" --jq .state 2>/dev/null || true)
+  if [ "$state" = active ]; then
+    info "  $org: $bot is a member"
+  else
+    if [ "$state" != pending ]; then
+      [ "$GIT_SETUP_ADMIN" = 1 ] \
+        || die "$bot isn't a member of $org. An owner of $org has to invite it (Settings → People, or git-setup as owner); then run git-setup again"
+      # Inviting needs the admin:org scope, which gh's default login doesn't have.
+      # The scopes of the token gh uses now, as GitHub reports them on every API response.
+      scopes=$(gh api -i user 2>/dev/null || true)
+      grep -qiE '^x-oauth-scopes:.*admin:org([^_a-z]|$)' <<<"$scopes" \
+        || die "Inviting $bot to $org needs more rights for gh on this computer. Run: gh auth refresh -h github.com -s admin:org, then git-setup again"
+      if ! confirm "  Invite $bot to the organization $org as a member (needed for its token)?" y; then
+        warn "  $org: skipped; without membership the agents' token can't push to $org's repos"
+        return
+      fi
+      gh api -X PUT "orgs/$org/memberships/$bot" -f role=member >/dev/null 2>&1 \
+        || die "GitHub refused to invite $bot to $org: only owners of $org can invite members"
+      info "  $org: invitation sent"
+    fi
+    browser_step "$bot" "accept the invitation to $org" "https://github.com/orgs/$org/invitation"
+    wait_for_member "$org" "$bot"
+  fi
+  perm=$(gh api "orgs/$org" --jq .default_repository_permission 2>/dev/null || true)
+  case $perm in
+    none) ;;
+    "") warn "  $org: can't read the base permission of its members. If it isn't \"No permission\", the agents' account can read every repo of $org: https://github.com/organizations/$org/settings/member_privileges" ;;
+    *) warn "  $org: members get $perm access to every repo of $org, the agents' account too. If they shouldn't, set the base permission to \"No permission\": https://github.com/organizations/$org/settings/member_privileges" ;;
+  esac
+}
+
+# Gives the agents' account write access to a repo (after asking), unless it has it already.
+git_setup_access() {
+  local repo=$1 bot=$2 perm out
+  perm=$(gh api "repos/$repo/collaborators/$bot/permission" --jq .permission 2>/dev/null || true)
+  case $perm in
+    write) info "  $repo: $bot can write"; return ;;
+    admin) warn "  $repo: $bot is an admin; write is enough. Lower it at https://github.com/$repo/settings/access"; return ;;
+  esac
+  [ "$GIT_SETUP_ADMIN" = 1 ] \
+    || die "$bot can't write to $repo. An admin of $repo has to give it write access (Settings → Collaborators and teams); then run git-setup again"
+  if ! confirm "  Invite $bot to $repo with write access?" y; then
+    warn "  $repo: skipped; the agents can't push there"
+    return
+  fi
+  out=$(gh api -X PUT "repos/$repo/collaborators/$bot" -f permission=push -i 2>/dev/null) \
+    || die "GitHub refused to add $bot to $repo"
+  # 201: GitHub sent (or renewed) an invitation; 204: the access is there directly (a member).
+  case ${out%%$'\n'*} in
+    *" 201"*)
+      GIT_SETUP_INVITES="$GIT_SETUP_INVITES https://github.com/$repo/invitations"
+      info "  $repo: invitation sent" ;;
+    *) info "  $repo: $bot can write" ;;
+  esac
+}
+
+# Shows how to create the agents' token, reads it hidden and signs gh and git in the VM in with it.
+git_setup_token() {
+  local me=$1 bot=$2 owner=${3%%/*} url token who inv
+  shift 2
+  if [ "$(lower "$(vm_gh_login)")" = "$(lower "$bot")" ] && [ -z "$GIT_SETUP_INVITES" ] \
+    && ! confirm "  gh in the VM is already signed in as $bot. Replace its token?" n; then
+    git_setup_https
+    return
+  fi
+  for inv in $GIT_SETUP_INVITES; do browser_step "$bot" "accept the invitation" "$inv"; done
+  # A prefilled form (docs.github.com: "Pre-filling fine-grained personal access token
+  # details using URL parameters"); only the repo selection can't be prefilled.
+  url="https://github.com/settings/personal-access-tokens/new?name=omarig+$VM_NAME&description=omarig+VM+$VM_NAME&target_name=$owner&expires_in=90&contents=write&pull_requests=write"
+  {
+    echo "  The token lets the agents clone, push branches and open pull requests in $* for 90 days,"
+    echo "  nothing else (no settings, no workflows). Whether they can merge depends on step 5."
+  } >&2
+  if [ "$(lower "$bot")" = "$(lower "$me")" ]; then
+    browser_step "$me (your own account)" "create the token. Under \"Repository access\" choose \"Only select repositories\": $*. The rest is filled in. Generate the token and copy it" "$url"
+  else
+    browser_step "$bot" "create its token. Under \"Repository access\" choose \"Only select repositories\": $*. The rest is filled in. Generate the token and copy it" "$url"
+    if [ "$GIT_SETUP_ADMIN" = 1 ]; then
+      browser_step "$me (your own account)" "approve the token request of $bot ($owner asks its owners to approve members' tokens; if the list is empty, nothing is needed)" \
+        "https://github.com/organizations/$owner/settings/personal-access-token-requests"
+    else
+      info "  If $owner requires approval, an owner approves it at https://github.com/organizations/$owner/settings/personal-access-token-requests"
+    fi
+  fi
+  printf '  Paste the token (hidden): ' >&2
+  read -rs token || token=""
+  echo >&2
+  [ -n "$token" ] || die "No token entered"
+  printf '%s\n' "$token" | vm_ssh "omarig-vm forge-login github github.com" >/dev/null \
+    || die "gh in the VM didn't accept the token"
+  token=""
+  who=$(vm_gh_login)
+  [ "$(lower "$who")" = "$(lower "$bot")" ] \
+    || die "The token belongs to '${who:-an unknown account}', not $bot. Create it while signed in as $bot."
+  info "  gh in the VM signed in as $bot"
+  git_setup_https
+}
+
+# Checks from the VM that the agents can read and push to a repo.
+git_setup_check() {
+  local repo=$1
+  if ! vm_ssh "git ls-remote -q https://github.com/$repo HEAD" </dev/null >/dev/null 2>&1; then
+    warn "  $repo: the VM can't read it yet (an invitation not accepted, the token not approved yet, or the repo not selected in the token?)"
+  elif [ "$(vm_ssh "gh api repos/$repo --jq .permissions.push" </dev/null 2>/dev/null)" != true ]; then
+    warn "  $repo: readable, but not writable yet (accept the invitation, then run git-setup again)"
+  else
+    info "  $repo: the agents can read and push"
+  fi
+}
+
+# Offers a ruleset on the default branch: only reviewed pull requests, no force-push, no deletion.
+git_setup_protect() {
+  local repo=$1 branch types id
+  branch=$(gh api "repos/$repo" --jq .default_branch 2>/dev/null) || return 0
+  if ! types=" $(gh api "repos/$repo/rules/branches/$branch" --jq '[.[].type] | join(" ")' 2>&1) "; then
+    case $types in
+      *Upgrade*) warn "  $repo: GitHub offers branch rules for private repos only on paid plans, so $branch can't be protected: the agents' account could merge into it. Make the repo public or upgrade the plan, then run git-setup again." ;;
+      *) warn "  $repo: can't read the rules of $branch; check them at https://github.com/$repo/settings/rules" ;;
+    esac
+    return
+  fi
+  if [ "${types#* pull_request }" != "$types" ] && [ "${types#* non_fast_forward }" != "$types" ] \
+    && [ "${types#* deletion }" != "$types" ]; then
+    info "  $repo: $branch is protected"
+    return
+  fi
+  if [ "$GIT_SETUP_ADMIN" != 1 ]; then
+    warn "  $repo: $branch isn't protected, so the agents' account could merge into it. An admin of $repo can protect it (git-setup as admin, or https://github.com/$repo/settings/rules)"
+    return
+  fi
+  if ! confirm "  Protect $branch of $repo: changes only through a pull request approved by someone other than whoever pushed to it last (so the agents can't approve their own commits), no force-push, no deletion? You bypass these rules: if you push to a pull request yourself, merge it with your bypass." y; then
+    warn "  $repo: $branch stays unprotected; the agents' account could push or merge into it"
+    return
+  fi
+  id=$(gh api user --jq .id)
+  # A15 (docs/security.md#attack-patterns): the agents' account gets no bypass; only you do.
+  if gh api -X POST "repos/$repo/rulesets" --input - >/dev/null 2>&1 <<JSON
+{"name": "omarig: protect $branch", "target": "branch", "enforcement": "active",
+ "conditions": {"ref_name": {"include": ["~DEFAULT_BRANCH"], "exclude": []}},
+ "bypass_actors": [{"actor_id": $id, "actor_type": "User", "bypass_mode": "always"}],
+ "rules": [{"type": "deletion"}, {"type": "non_fast_forward"},
+  {"type": "pull_request", "parameters": {"required_approving_review_count": 1,
+   "dismiss_stale_reviews_on_push": true, "require_code_owner_review": false,
+   "require_last_push_approval": true, "required_review_thread_resolution": false}}]}
+JSON
+  then
+    info "  $repo: $branch protected (ruleset \"omarig: protect $branch\")"
+  else
+    warn "  $repo: GitHub refused the ruleset. Set it up at https://github.com/$repo/settings/rules"
+  fi
+}
+
 # Pushes a local clone of the team rigs repo into the VM over git and SSH.
 cmd_rigs_push() {
   local src=${1:-$RIGS_LOCAL_PATH}
@@ -1063,6 +1359,15 @@ cmd_rigs_up() {
   else
     vm_ssh 'omarig-vm rigs-up'
   fi
+}
+
+# Opens a URL in the host's default browser, in its own session (closing the terminal doesn't kill it).
+open_url() {
+  if [ "$(host_os)" = macos ]; then open "$1"
+  elif command -v xdg-open >/dev/null 2>&1; then
+    if command -v setsid >/dev/null 2>&1; then setsid xdg-open "$1" >/dev/null 2>&1 </dev/null &
+    else xdg-open "$1" >/dev/null 2>&1 & fi
+  else info "  xdg-open not found (package xdg-utils); open it yourself: $1"; fi
 }
 
 # Opens seats in cmux: one workspace per rig, one surface per seat, reused when still there.
@@ -1387,6 +1692,77 @@ menu_dispatch() {
     i=$((i + 1))
   done
   return 1
+}
+
+# Prints the login gh in the VM is signed in as, or nothing; validated, since it comes from the VM.
+# A23 (docs/security.md#attack-patterns)
+vm_gh_login() {
+  local l
+  l=$(vm_ssh 'gh api user --jq .login 2>/dev/null' </dev/null 2>/dev/null || true)
+  if valid_login "$l"; then echo "$l"; fi
+}
+
+# Prints the name of the browser open_url uses, for the instructions.
+default_browser() {
+  local b
+  [ "$(host_os)" = macos ] && { echo "your default browser"; return; }
+  b=$(xdg-settings get default-web-browser 2>/dev/null | sed 's/\.desktop$//')
+  case $b in
+    *[!A-Za-z0-9._-]*|"") echo "your default browser" ;;
+    *) echo "your default browser ($b)" ;;
+  esac
+}
+
+# Succeeds if the argument looks like a GitHub login.
+valid_login() {
+  printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'
+}
+
+# Sets KEY=VALUE in config.env: replaces the line or appends it.
+set_config_value() {
+  local key=$1 value=$2 tmp
+  tmp=$(mktemp)
+  if grep -q "^$key=" "$CONFIG_FILE"; then
+    awk -v k="$key" -v v="$value" 'index($0, k "=") == 1 { print k "=" v; next } { print }' "$CONFIG_FILE" >"$tmp"
+  else
+    cat "$CONFIG_FILE" >"$tmp"; printf '%s=%s\n' "$key" "$value" >>"$tmp"
+  fi
+  cat "$tmp" >"$CONFIG_FILE" && rm -f "$tmp"
+}
+
+# Tells which GitHub account to switch to and what to do there, then opens the page on Enter.
+browser_step() {
+  printf '\n  Switch to %s (profile picture, top right), then: %s.\n  Press Enter to open %s ' "$1" "$2" "$3" >&2
+  read -r _ || true
+  open_url "$3"
+}
+
+# Waits until the agents' account accepted the invitation to the organization (Enter checks again).
+wait_for_member() {
+  local org=$1 bot=$2 a n=0
+  while [ "$(gh api "orgs/$org/memberships/$bot" --jq .state 2>/dev/null)" != active ]; do
+    n=$((n + 1))
+    if [ "$n" -gt 5 ]; then
+      warn "  $org: $bot hasn't accepted yet; run git-setup again once it has"
+      return
+    fi
+    printf '  Not accepted yet. Press Enter once %s has accepted (s skips): ' "$bot" >&2
+    read -r a || a=s
+    [ "$a" != s ] || { warn "  $org: skipped; run git-setup again once $bot has accepted"; return; }
+  done
+  info "  $org: $bot is a member"
+}
+
+# Signs git in the VM in to github.com through gh, also for git@github.com URLs.
+git_setup_https() {
+  # Adds only what's missing and leaves other insteadOf rules of the VM's git alone.
+  vm_ssh 'gh auth setup-git --hostname github.com || exit 1
+    for v in git@github.com: ssh://git@github.com/; do
+      git config --global --get-all url.https://github.com/.insteadOf 2>/dev/null | grep -qxF "$v" ||
+        git config --global --add url.https://github.com/.insteadOf "$v" || exit 1
+    done' </dev/null \
+    || die "git in the VM couldn't be set up for github.com"
+  info "  git in the VM uses the token for github.com (also for git@github.com URLs)"
 }
 
 # Reads or writes one cmux handle in this VM's cmux state file.
