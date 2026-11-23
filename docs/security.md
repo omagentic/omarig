@@ -224,7 +224,7 @@ contain no mount definitions.
 
 These are real and not solved yet. Read them before you give an agent team broad permissions.
 
-1. **The firewall against the host's loopback can be removed by agents.**
+1. **Blocking the host's localhost works only as long as Lima keeps the host at `192.168.5.2`.**
    - **The problem:** In Lima's default user-mode network, the host's `127.0.0.1` is reachable
      from the guest as `192.168.5.2` (`host.lima.internal`), as
      [documented by Lima](https://lima-vm.io/docs/config/network/user/). Without protection,
@@ -236,10 +236,12 @@ These are real and not solved yet. Read them before you give an agent team broad
    - **What it lets through:** replies to connections from the host (SSH and port forwards also
      arrive from `192.168.5.2`) and Lima's DNS redirect (`192.168.5.3` → resolver on the host).
      `omarig doctor` checks the rule and tests an actual connection.
-   - **What's left:** seats run without root, so agents can't remove the rule. Only someone
-     with admin access to the VM (`limactl shell`, i.e. you on the host) can. The rule depends on
-     Lima's network layout (`192.168.5.2`/`.3`); `omarig doctor` tests it with a real connection
-     attempt, so a change in Lima would show up there.
+   - **Agents can't remove the rule:** seats run without root. Only someone with admin access to
+     the VM (`limactl shell`, i.e. you on the host) can.
+   - **What's left:** the rule blocks this one address. If a Lima version gave the host a
+     different address, the rule would no longer protect anything. You would notice:
+     `omarig doctor` doesn't only check that the rule exists, it tries a real connection to the
+     host and fails if one gets through.
 2. **Private networks are reachable.** Outbound connections leave through the host's network,
    so the VM reaches what the host reaches on its LAN and VPNs: the router, a NAS, printers,
    other machines, and services the host offers on its LAN address. The firewall blocks only the
