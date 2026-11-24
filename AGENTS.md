@@ -98,6 +98,12 @@ smoke test. There is no build step.
 - Setup and updates stay as simple and fast as possible (Omarchy's attitude): few steps, no
   questions without a good default, and every new dependency is also judged by its download size
   and the server it comes from. Name the size in the PR when a change adds downloads.
+- **Every git host is supported, not only GitHub:** GitHub, GitLab, Bitbucket, Gitea, Forgejo and
+  self-hosted ones. What omarig needs from a git host works over plain git (clone, fetch, push
+  over SSH or HTTPS). Conveniences for one host (pull requests from the VM, a guided setup) take
+  the host as an argument (`forge-login <forge>`, `git-setup <forge>`), say in their help and
+  docs which hosts they cover, and the missing hosts go into "Next steps" as a proposal. Keep the
+  table "Git hosts" in the README's test status current. Rationale: `docs/decisions.md`.
 - Every technology choice is justified in `docs/decisions.md`; add a section when you add one.
 - New or changed commands or settings also go into `skills/omarig/` (`references/commands.md`,
   the apply table in `SKILL.md`).

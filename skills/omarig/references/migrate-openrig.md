@@ -99,10 +99,10 @@ omarig rigs up            # clones project repos, starts the rigs
 omarig open <rig>         # seats as tabs on the host
 ```
 
-Project repos are cloned with the VM's SSH key: the agents' **machine account** needs access to
+Project repos are cloned with the agents' git access: their **machine account** needs access to
 them (`docs/agent-identity.md`). A clone failure in `rigs up` usually means it hasn't. A team that
 pushes branches and opens pull/merge requests needs write access (GitHub: Write; GitLab: Developer)
-and `! omarig forge-login github|gitlab`, not only read access.
+and `! omarig git-setup github <org>/<repo>` (GitHub) or `! omarig forge-login github|gitlab`, not only read access.
 
 There is no reliable check on the host: `rig spec validate` can't resolve the VM paths. Validation
 happens in the VM during `omarig rigs push` / `rigs up`; read their output.

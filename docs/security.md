@@ -38,7 +38,7 @@ Changing or removing a measure means updating its row in the same commit ([AGENT
 | ID | Attack pattern | Measure, and why this one | Where | Checked by | Status |
 |---|---|---|---|---|---|
 | A1 | Read or change host files through a shared folder | No mounts at all, not even read-only: a mount exposes everything in it, and 9p/virtiofs add attack surface ([1.](#1-no-file-sharing-without-exceptions)) | `lima/omarig.yaml.tmpl`, `apply_vm_config` | `doctor` (Lima config, `/proc/mounts`), `tests/smoke.sh` | in place |
-| A2 | Use your SSH keys through a forwarded agent, or log in with your public keys | `forwardAgent: false`, `loadDotSSHPubKeys: false`, and `ForwardAgent no` before Lima's own SSH config, because ssh takes the first value ([2.](#2-no-credentials-flow-from-the-host-into-the-vm)) | template, `write_ssh_conf` | `doctor` (SSH agent), `tests/smoke.sh` | in place |
+| A2 | Use your SSH keys through a forwarded agent, or log in with your public keys | `forwardAgent: false`, `loadDotSSHPubKeys: false`, and `ForwardAgent no` before Lima's own SSH config, because ssh takes the first value ([2.](#2-your-own-credentials-stay-on-the-host)) | template, `write_ssh_conf` | `doctor` (SSH agent), `tests/smoke.sh` | in place |
 | A3 | Reach services on the host's localhost (`192.168.5.2` in Lima's network) | nftables rule in the VM, loaded before the network as root, so agents can't drop it ([4.](#4-no-path-back-to-the-hosts-localhost)) | `vm/omarig-firewall.nft` | `doctor` (rule and a real connection attempt) | in place |
 | A4 | Reach the host's LAN, VPNs or link-local addresses (router, NAS, cloud metadata) | none yet | – | – | [known limit 2](#known-limits), [planned](../README.md#next-steps) |
 | A5 | Offer a service to the host or its network, or get one forwarded | Lima's forwards switched off with two `ignore` rules; only the web UI, on the host's `127.0.0.1` ([3.](#3-one-port-bound-to-localhost-switchable)) | `port_forwards_json` | `doctor` (port rules, port owner), `tests/smoke.sh` | in place |
@@ -51,7 +51,7 @@ Changing or removing a measure means updating its row in the same commit ([AGENT
 | A12 | Break `omarig doctor` by writing a malformed `~/.config/omarig/forges` | Lines that aren't `<forge> <host>` are skipped, so the checks still run | `cmd_forge_status` in `vm/omarig-vm` | `tests/vm-helper.sh` | in place |
 | A13 | Run commands through `rigs.yaml` (tool, repo or rig names with shell syntax) | Strict patterns (`TOOL_RE`, `NAME_RE`) and argument lists, never a shell | `load_manifest` in `vm/omarig-vm` | `tests/vm-helper.sh` | in place |
 | A14 | Leak the Claude token through a rig spec, the database or exports | The token reaches seats only through OpenRig's `provider_auth_env_allowlist`, never through a spec's `env:` | `vm/provision-user.sh` | – | in place |
-| A15 | Misuse the git credentials in the VM | A machine account with access to selected repos only, fine-grained tokens, branch protection on `main` ([7.](#7-agents-have-their-own-identity-never-yours)) | [agent-identity.md](agent-identity.md) | `doctor` (which account) | in place, set up by you |
+| A15 | Misuse the git credentials in the VM | A machine account with write access to selected repos only, a fine-grained token (Contents and Pull requests, 90 days), and a protected default branch: changes only through a pull request that someone other than its last pusher approved, no force-push, no deletion, and only you may bypass. A token alone can't stop a merge; the ruleset can ([7.](#7-agents-have-their-own-identity-never-yours)) | `cmd_git_setup` sets this up on GitHub; [agent-identity.md](agent-identity.md) | `doctor` (which account), `tests/cli.sh` (git-setup) | in place on GitHub with `git-setup`, except private repos on GitHub's free plans, which have no branch rules (`git-setup` warns: there the agents' account could merge); otherwise set up by you |
 | A16 | Misuse the Claude sign-in (every agent can read it) | An account meant for the agents ([agent-identity.md](agent-identity.md#claude-account)) | – | – | documented; a warning in `omarig login` is [planned](../README.md#next-steps) |
 | A17 | Send data out to the internet | none: seats need the Claude API, git hosts and registries | – | – | [known limit 3](#known-limits); an egress filter is [planned](../README.md#next-steps) |
 | A18 | Fill the disk (logs, builds) until the VM's databases break | The disk is capped at `VM_DISK` | template | – | partly: [planned](../README.md#next-steps) |
@@ -59,6 +59,7 @@ Changing or removing a measure means updating its row in the same commit ([AGENT
 | A20 | Control the agents from a web page in your browser through the forwarded web UI (DNS rebinding, cross-site requests) | OpenRig's own: its API answers requests with a foreign `Host` or `Origin` header with 403; only the static page is served. omarig forwards the UI to `127.0.0.1` only (A5) | OpenRig | checked by hand with OpenRig 0.7.13 (2026-11-21); not in `doctor` | in place (OpenRig) |
 | A21 | Return crafted rig or seat names to `omarig menu`'s pickers (shell syntax in a name) | Only plain names (`^[A-Za-z0-9][A-Za-z0-9._-]*$`, seats `<member>@<rig>`) are listed, the rest is dropped; the numbers are digits only; a name reaches `omarig` as one argument, never `eval` or a shell string | `menu_load_rigs`, `menu_load_seats`, `menu_run` | `tests/cli.sh` | in place |
 | A22 | Make the Omarchy bar icon show or run text the VM sends | `omarig status --short` prints only a state word, the VM name from `config.env` and a whole number parsed from at most four digits; the widget accepts nothing else | `status_probe`, `host/omarchy/omarig-bar/BarWidget.qml` | `tests/cli.sh` | in place |
+| A23 | Make `omarig git-setup` act on text the VM sends (a crafted login from a faked `gh`) | The VM's answers are only compared: the login gh reports must match GitHub's login pattern and the account you named, the push check must be exactly `true`. Repo names come from your command line and are validated before any call; your own `gh` token never leaves the host, and the agents' token reaches the VM only on SSH stdin | `vm_gh_login`, `git_setup_check`, `git_setup_token` | `tests/cli.sh` | in place |
 
 ## Trust boundaries
 
@@ -104,18 +105,23 @@ The VM has **no mounts**. Not your home directory, not a project folder, and not
 | Need | Mechanism | Direction |
 |---|---|---|
 | Provisioning scripts | `tar` stream over SSH into `/opt/omarig/vm` | host → VM |
-| Team rigs repo | `omarig rigs pull`: the VM clones from the git remote with its own SSH key (machine account) | remote → VM |
+| Team rigs repo | `omarig rigs pull`: the VM clones from the git remote with the agents' git access (the VM's SSH key, or the token after `git-setup`) | remote → VM |
 | Testing rig changes before pushing them | `omarig rigs push`: `git push` over SSH into a bare repo in the VM, then checkout to `~/rigs` | host → VM |
 | Project code in | The VM clones from the remote (`rigs.yaml` → `~/work/<name>`), or you `git push` a local repo over SSH into `~/work/<name>` | remote → VM, or host → VM |
 | Code out | The team pushes to the remote, or you run `git fetch` over SSH from the host | VM → remote, or host pulls from VM |
-| Claude token | SSH stdin → `~/.config/omarig/claude.env` (mode 0600) | host → VM |
-| HTTPS git token | SSH stdin → git credential store in the VM | host → VM |
+| Claude sign-in | `omarig login`: `claude auth login` runs in the VM, you paste the code from your browser; the credentials stay in `~/.claude/.credentials.json` (0600) in the VM | host → VM (the code you type) |
+| Claude token | `omarig login --token`: SSH stdin → `~/.config/omarig/claude.env` (0600) | host → VM |
+| The agents' git token | `omarig git-setup` or `forge-login`: SSH stdin → `gh`/`glab` config in the VM (0600) | host → VM |
+| HTTPS git token for other hosts | `omarig git-token`: SSH stdin → git credential store in the VM (`~/.git-credentials`, 0600) | host → VM |
 | Editing files | VS Code or Zed Remote-SSH: the editor runs a server in the VM, and files stay there | host → VM |
 | Web UI open buttons | `omarig bridge` reads seat names that the VM's cmux stand-in or Herdr watcher recorded, over the host's SSH connection, and runs `omarig open` | host reads from VM |
 
 Every connection is **initiated by the host**. The VM never gets credentials for the host.
 
-### 2. No credentials flow from the host into the VM
+### 2. Your own credentials stay on the host
+
+Credentials meant for the agents (the Claude sign-in, the agents' git token) do go into the VM,
+over SSH stdin ([1.](#1-no-file-sharing-without-exceptions)). Yours never do:
 
 - `forwardAgent: false`: your SSH agent is not forwarded, so your personal keys are not available
   in the VM, not even while you are connected.
@@ -157,12 +163,13 @@ Every connection is **initiated by the host**. The VM never gets credentials for
 
 ### 6. Credentials inside the VM are minimal and revocable
 
-| Credential | Where | How to limit it |
-|---|---|---|
-| VM SSH key (`~/.ssh/id_ed25519`) | VM only | Added to the agents' **machine account**, never to a personal account. The account only has access to the team's repos. Remove the key there at any time |
-| Machine account token (gh/glab config) | VM only, 0600 | Fine-grained, selected repos only, contents + pull requests, with an expiry date. Revoke it at the machine account. See [agent-identity.md](agent-identity.md) |
-| Claude token | `~/.config/omarig/claude.env`, 0600 | Passed to seats through OpenRig's `provider_auth_env_allowlist`, never through a rig spec's `env:` (which ends up in the database, snapshots and exports). Revoke it in the Claude account |
-| HTTPS git token (optional) | `~/.git-credentials`, 0600 | Use fine-grained tokens with the shortest practical expiry |
+| Credential | Where | What an agent can do with it | How to limit it |
+|---|---|---|---|
+| Machine account token (gh/glab config) | VM only, 0600 | clone, fetch and push over HTTPS, pull/merge requests and issues, in the selected repos until it expires; merging only where branch rules allow | Fine-grained, selected repos only, contents + pull requests, with an expiry date (`git-setup`: 90 days). Revoke it at the machine account. See [agent-identity.md](agent-identity.md) |
+| VM SSH key (`~/.ssh/id_ed25519`) | VM only | only git (clone, fetch, push), in every repo of the account it's added to, without expiry; no pull requests | Not needed with a token. Only for git servers that offer nothing but SSH, then as a deploy key for one repo. Never on a personal account |
+| Claude sign-in (`omarig login`) | `~/.claude/.credentials.json`, 0600 | run Claude Code on the account's usage | Sign in with an account meant for the agents. Revoke it in the Claude account |
+| Claude token (`omarig login --token`) | `~/.config/omarig/claude.env`, 0600 | the same | Passed to seats through OpenRig's `provider_auth_env_allowlist`, never through a rig spec's `env:` (which ends up in the database, snapshots and exports). Revoke it in the Claude account |
+| HTTPS git token for other hosts (optional) | `~/.git-credentials`, 0600 | whatever the token allows on that host | Use fine-grained tokens with the shortest practical expiry |
 
 Assume a compromised agent can read all of these. Give them only the access a team needs.
 
@@ -170,12 +177,17 @@ Assume a compromised agent can read all of these. Give them only the access a te
 
 - Agents act through a dedicated **machine account** with access to selected repos only. Your
   personal SSH keys and git tokens never enter the VM.
+- The **author name on their commits** is only a label (`GIT_USER_NAME`, `GIT_USER_EMAIL`).
+  `git-setup` offers your name and GitHub's noreply address; pushing, opening pull requests and
+  every permission still belong to the machine account.
 - The **Claude sign-in** does enter the VM: seats need it. It belongs to whichever Claude account
   you sign in with (`omarig login`, or `claude setup-token` on the host for `login --token`), and
   every agent can read it. Use an account meant for the agents where you can
   ([agent-identity.md](agent-identity.md#claude-account)).
 - **Branch protection is the real boundary:** the machine account may push branches and open
   pull/merge requests, but may not push to or merge into `main`. A human approves every change.
+  Without branch protection, write access includes merging. GitHub offers it for private repos
+  only on paid plans; `git-setup` says when a repo can't be protected.
 - A compromised VM costs you one revocable machine identity, not your personal account.
 - Setup and best practices: [agent-identity.md](agent-identity.md).
 
@@ -194,8 +206,9 @@ Assume a compromised agent can read all of these. Give them only the access a te
 
 ### 10. No secrets in the repo
 
-`config.env` holds sizes, versions and URLs only. Credentials enter the VM through `omarig login` /
-`omarig git-token` over SSH stdin and never touch the repo.
+`config.env` holds settings only (sizes, ports, URLs, the agents' commit name and email), no
+secrets, and is git-ignored. Credentials enter the VM over SSH stdin through `omarig login`,
+`git-setup`, `forge-login` and `git-token`, and never touch the repo.
 
 ---
 
@@ -224,7 +237,7 @@ contain no mount definitions.
 
 These are real and not solved yet. Read them before you give an agent team broad permissions.
 
-1. **The firewall against the host's loopback can be removed by agents.**
+1. **Blocking the host's localhost works only as long as Lima keeps the host at `192.168.5.2`.**
    - **The problem:** In Lima's default user-mode network, the host's `127.0.0.1` is reachable
      from the guest as `192.168.5.2` (`host.lima.internal`), as
      [documented by Lima](https://lima-vm.io/docs/config/network/user/). Without protection,
@@ -236,10 +249,12 @@ These are real and not solved yet. Read them before you give an agent team broad
    - **What it lets through:** replies to connections from the host (SSH and port forwards also
      arrive from `192.168.5.2`) and Lima's DNS redirect (`192.168.5.3` → resolver on the host).
      `omarig doctor` checks the rule and tests an actual connection.
-   - **What's left:** seats run without root, so agents can't remove the rule. Only someone
-     with admin access to the VM (`limactl shell`, i.e. you on the host) can. The rule depends on
-     Lima's network layout (`192.168.5.2`/`.3`); `omarig doctor` tests it with a real connection
-     attempt, so a change in Lima would show up there.
+   - **Agents can't remove the rule:** seats run without root. Only someone with admin access to
+     the VM (`limactl shell`, i.e. you on the host) can.
+   - **What's left:** the rule blocks this one address. If a Lima version gave the host a
+     different address, the rule would no longer protect anything. You would notice:
+     `omarig doctor` doesn't only check that the rule exists, it tries a real connection to the
+     host and fails if one gets through.
 2. **Private networks are reachable.** Outbound connections leave through the host's network,
    so the VM reaches what the host reaches on its LAN and VPNs: the router, a NAS, printers,
    other machines, and services the host offers on its LAN address. The firewall blocks only the

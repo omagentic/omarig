@@ -549,6 +549,52 @@ contract) that change between releases, so they are optional, validated after ev
 On bash 3.2 (macOS) a lone Esc takes one second to register, because `read -t` accepts whole
 seconds only.
 
+## Git hosts: plain git first, conveniences per host
+
+**Choice:** omarig needs only plain git from a git host: clone, fetch and push over SSH or HTTPS.
+Everything beyond that (pull requests from the VM, a guided setup of the agents' access) is a
+convenience for one host at a time, behind commands that take the host as an argument
+(`forge-login <forge>`, `git-setup <forge>`).
+
+**Why**
+- omarig is open source: its users are on GitHub, GitLab, Bitbucket, Gitea, Forgejo and their
+  own servers. Plain git works on all of them, so no team is left out.
+- Hosts differ in exactly the parts above plain git: their CLIs, token types and branch rules.
+  Taking the host as an argument keeps those differences in one place per host, and adding a host
+  doesn't rename a command.
+- The README's "Git hosts" table says which host has which convenience, so nobody finds out in
+  the middle of a setup.
+
+**Trade-off:** conveniences arrive host by host. GitHub came first because omarig itself lives
+there; the others are in "Next steps".
+
+## The agents' GitHub access: one token, git over HTTPS, set up from the host
+
+**Choice:** `omarig git-setup` uses `gh` on the host, signed in as you, for what needs your rights
+(inviting the agents' account, the ruleset, your name). The agents' account gets one fine-grained
+token, which `gh` in the VM also hands to git (`gh auth setup-git`); `git@github.com:` URLs are
+rewritten to HTTPS, so `rigs.yaml` works unchanged.
+
+**Why**
+- One credential for git and the API, limited to selected repos, with an expiry date. Renewing
+  or revoking it is one step.
+- No key to copy: a deploy key works for one repo only, and the VM's SSH key on the agents'
+  account would reach every repo that account can see.
+- Your `gh` login does the steps that need an admin, so you don't have to click through
+  settings pages; GitHub's prefilled token form leaves only the repo selection to you.
+- The agents' commits carry your name and GitHub's noreply address: they show up under your
+  profile, your real address stays private, and the pull requests still come from the agents'
+  account, so you can review and approve them.
+
+**Alternatives considered**
+- *Your own account with a narrow token:* nothing on GitHub separates you from the agents then;
+  they could merge.
+- *A GitHub App:* the cleanest identity, but it needs an app registration and short-lived tokens
+  that something in the VM must refresh.
+
+**Trade-off:** fine-grained tokens reach only repos of their resource owner, so the repos must
+belong to an organization, and repos of two owners need two runs. GitLab is still set up by hand.
+
 ## Dependencies omarig inherits
 
 These are not omarig's choices but requirements of OpenRig, listed for completeness:
