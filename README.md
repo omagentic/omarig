@@ -1,5 +1,9 @@
 # omarig
 
+> [!NOTE]
+> omarig is in early, heavy development. Things can still change between versions. Issues and
+> feedback are welcome.
+
 **An opinionated setup for autonomous agent teams.**
 
 omarig sets up an isolated VM and runs [OpenRig](https://openrig.dev) inside it. OpenRig gives you
