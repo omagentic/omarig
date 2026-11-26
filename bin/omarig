@@ -22,6 +22,9 @@ FAILS=0
 # Keys, name pattern and VM-side snippets of the menu and of status --short.
 KEY_BACK=back
 MENU_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+SECRET_NAME_RE='^[A-Z][A-Z0-9_]{0,63}$'   # A20, the same pattern as in vm/omarig-vm
+SECRET_LIST_MAX=1000                       # lines read from the VM for secret list and doctor
+SECRET_BYTES_MAX=262144                    # bytes read from the VM for secret list and doctor
 STATUS_TIMEOUT=${OMARIG_STATUS_TIMEOUT:-5}   # seconds for status --short (the bar icon) to reach the VM
 read -r -d '' MENU_COUNT_PY <<'PY' || true
 import json, sys
@@ -70,6 +73,7 @@ main() {
     git-token) cmd_git_token "$@" ;;
     forge-login) cmd_forge_login "$@" ;;
     git-setup) cmd_git_setup "$@" ;;
+    secret) cmd_secret "$@" ;;
     rigs) cmd_rigs "$@" ;;
     ui) cmd_ui ;;
     open) cmd_open "$@" ;;
@@ -143,6 +147,14 @@ The agents' own git account (see docs/agent-identity.md)
   forge-login --status
                      Show which account gh/glab use per host
   git-token <host>   Store HTTPS git access (user + token) in the VM, for other hosts
+
+Secrets for the agents (tokens for Jira, a registry, a monitoring service, …)
+  secret set <NAME>  Store a value in the VM: hidden prompt, or one line on stdin, sent over
+                     SSH stdin. NAME is A-Z, 0-9 and _. Seats read it in the VM with
+                     omarig-vm secret-get <NAME>
+  secret list        Names of the secrets in the VM (never their values)
+  secret remove <NAME>
+                     Delete a secret from the VM
 
 Team rigs
   rigs pull          Clone/update the team rigs repo in the VM from its remote
@@ -556,6 +568,23 @@ cmd_git_setup() {
   info "with the name $GIT_USER_NAME on their commits. Check any time with: omarig doctor"
 }
 
+# Dispatches secret set, list and remove; checks the arguments before anything reaches the VM.
+cmd_secret() {
+  local usage="Usage: omarig secret set <NAME> | list | remove <NAME>"
+  case ${1:-} in
+    set|remove)
+      [ $# -eq 2 ] || die "$usage"
+      valid_secret_name "$2" || die "a secret's name is A-Z, 0-9 and _, starts with a letter and has at most 64 characters" ;;
+    list) [ $# -eq 1 ] || die "$usage" ;;
+    *) die "$usage" ;;
+  esac
+  case $1 in
+    set) require_running; secret_set "$2" ;;
+    list) require_running; secret_list ;;
+    remove) require_running; secret_remove "$2" ;;
+  esac
+}
+
 # Dispatches rigs pull, push and up.
 cmd_rigs() {
   require_running
@@ -823,6 +852,9 @@ cmd_doctor() {
     done <<<"$who"
   else hint "no forge login yet (GitHub: omarig git-setup github <org>/<repo>; other hosts: docs/agent-identity.md)"; fi
 
+  echo "Secrets"
+  doctor_secrets
+
   echo "Rigs"
   local rigs
   if rigs=$(vm_ssh "rig ps --json" 2>/dev/null); then
@@ -1008,6 +1040,7 @@ g|s|Sign-in status|show||login --status
 g|h|GitHub account of the agents|take||forge-login github
 g|g|GitLab account of the agents|take||forge-login gitlab
 g|a|Which accounts|show||forge-login --status
+g|k|Secrets in the VM (names)|show||secret list
 v|u|Start the VM|show||up
 v|d|Stop the VM|show|Stop the VM?|down
 v|s|Shell in the VM|take||shell
@@ -1318,6 +1351,61 @@ JSON
   fi
 }
 
+# Succeeds if the argument is a secret's name: A-Z, 0-9 and _, a letter first, at most 64 (A20).
+valid_secret_name() {
+  [[ $1 =~ $SECRET_NAME_RE ]]
+}
+
+# Reads a secret's value (hidden prompt, or one line on stdin), checks it and sends it over SSH
+# stdin into the VM. The value never goes into argv, the environment or a message.
+secret_set() {
+  local name=$1 value="" extra=""
+  if [ -t 0 ]; then
+    printf 'Value for %s (input hidden): ' "$name" >&2
+    IFS= read -rs value || true
+    echo >&2
+  else
+    IFS= read -r value || true
+    if IFS= read -r extra || [ -n "$extra" ]; then die "the value must be one line; stdin had more"; fi
+    [ -n "$value" ] || die "no value on stdin: run it in a terminal (hidden prompt), or pipe the value in: <command> | omarig secret set $name"
+  fi
+  [ -n "$value" ] || die "No value entered"
+  valid_secret_value "$value" || { value=""; die "the value must be one line of 8 to 8192 printable ASCII characters, without spaces"; }
+  local out
+  out=$(printf '%s\n' "$value" | vm_ssh "omarig-vm secret-set $name") || { value=""; die "storing $name in the VM failed"; }
+  value=""
+  case $out in
+    "stored $name") info "$name stored in the VM (~/.config/omarig/secrets/$name, 0600)" ;;
+    "replaced $name") info "$name replaced in the VM (the old value is gone)" ;;
+    *) die "storing $name in the VM: unexpected answer (omarig setup updates the VM helper)" ;;
+  esac
+  info "Seats read it with: omarig-vm secret-get $name"
+}
+
+# Prints the names of the secrets in the VM, dropping every line that isn't a valid name (A20).
+secret_list() {
+  local line n=0 dropped=0
+  vm_lines 'omarig-vm secret-list' || die "listing the secrets in the VM failed (omarig setup updates the VM helper)"
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    if valid_secret_name "$line"; then printf '%s\n' "$line"; n=$((n + 1)); else dropped=$((dropped + 1)); fi
+  done <<<"$VM_LINES"
+  [ "$n" -gt 0 ] || info "No secrets in the VM yet. Store one with: omarig secret set <NAME>"
+  [ "$dropped" = 0 ] || warn "$dropped line(s) from the VM weren't secret names and were left out"
+  [ "$VM_LINES_CUT" = 0 ] || warn "the VM's answer was longer than $SECRET_LIST_MAX lines or $SECRET_BYTES_MAX bytes; the rest isn't shown"
+}
+
+# Deletes a secret in the VM, or says there is none by that name.
+secret_remove() {
+  local name=$1 out
+  out=$(vm_ssh "omarig-vm secret-remove $name") || true
+  case $out in
+    "removed $name") info "$name removed from the VM" ;;
+    "missing $name") die "there is no secret $name in the VM (omarig secret list)" ;;
+    *) die "removing $name from the VM failed (omarig setup updates the VM helper)" ;;
+  esac
+}
+
 # Pushes a local clone of the team rigs repo into the VM over git and SSH.
 cmd_rigs_push() {
   local src=${1:-$RIGS_LOCAL_PATH}
@@ -1546,6 +1634,29 @@ summary() {
   if [ "$FAILS" -eq 0 ]; then echo "doctor: all good"; else echo "doctor: $FAILS failed"; exit 1; fi
 }
 
+# Doctor's secrets section: modes 0700/0600 (failures) and secrets rigs.yaml declares that are
+# missing (notes). Only lines that match the expected form are used (A20).
+doctor_secrets() {
+  local line stored=0 dir="" re_dir='^dir ([0-7]{1,4})$' re_file='^file ([A-Z][A-Z0-9_]{0,63}) ([0-7]{1,4})$' re_missing='^missing ([A-Z][A-Z0-9_]{0,63})$'
+  if ! vm_lines 'omarig-vm secret-check'; then
+    bad "secrets: omarig-vm secret-check failed (rigs.yaml invalid? omarig rigs pull shows why; or omarig setup)"; return
+  fi
+  while IFS= read -r line; do
+    if [[ $line =~ $re_dir ]]; then
+      dir=${BASH_REMATCH[1]}
+      [ $((8#$dir)) -eq $((8#700)) ] || bad "~/.config/omarig/secrets has mode $dir, expected 700 (omarig shell chmod 700 .config/omarig/secrets)"
+    elif [[ $line =~ $re_file ]]; then
+      stored=$((stored + 1))
+      [ $((8#${BASH_REMATCH[2]})) -eq $((8#600)) ] || bad "secret ${BASH_REMATCH[1]} has mode ${BASH_REMATCH[2]}, expected 600 (omarig secret set ${BASH_REMATCH[1]} writes it again)"
+    elif [[ $line =~ $re_missing ]]; then
+      hint "secret ${BASH_REMATCH[1]} is declared in rigs.yaml but not set (omarig secret set ${BASH_REMATCH[1]})"
+    fi
+  done <<<"$VM_LINES"
+  [ "$VM_LINES_CUT" = 0 ] || bad "secrets: the VM's answer was longer than $SECRET_LIST_MAX lines or $SECRET_BYTES_MAX bytes; only the start was checked"
+  if [ "$stored" -gt 0 ]; then ok "$stored secret(s) stored (names: omarig secret list)"
+  elif [ -z "$dir" ]; then hint "no secrets stored (optional: omarig secret set <NAME>)"; fi
+}
+
 # Prints vm.env: the settings provisioning reads in the VM.
 write_vm_env() {
   cat <<EOF
@@ -1763,6 +1874,32 @@ git_setup_https() {
     done' </dev/null \
     || die "git in the VM couldn't be set up for github.com"
   info "  git in the VM uses the token for github.com (also for git@github.com URLs)"
+}
+
+# Succeeds if the value is 8 to 8192 printable ASCII characters without spaces (A20).
+valid_secret_value() {
+  local LC_ALL=C
+  [ "${#1}" -ge 8 ] && [ "${#1}" -le 8192 ] || return 1
+  case $1 in *[![:graph:]]*) return 1 ;; esac
+}
+
+# Runs a command line in the VM and keeps at most SECRET_LIST_MAX lines and SECRET_BYTES_MAX
+# bytes of its output in VM_LINES (the VM's output is untrusted and may never end). VM_LINES_CUT
+# is 1 if more came. Fails if the command failed; its status comes through a file, not the output.
+vm_lines() {
+  local st n LC_ALL=C
+  st=$(mktemp "${TMPDIR:-/tmp}/omarig-status.XXXXXX")
+  VM_LINES=$(set +o pipefail
+    { vm_ssh "$1" 2>/dev/null; echo "$?" >"$st"; } | head -c "$SECRET_BYTES_MAX" | head -n "$((SECRET_LIST_MAX + 1))")
+  n=$(printf '%s\n' "$VM_LINES" | wc -l)
+  VM_LINES_CUT=0
+  if [ "$n" -gt "$SECRET_LIST_MAX" ] || [ "${#VM_LINES}" -ge "$((SECRET_BYTES_MAX - 1))" ]; then
+    VM_LINES_CUT=1
+    VM_LINES=$(set +o pipefail; printf '%s\n' "$VM_LINES" | head -n "$SECRET_LIST_MAX")
+  fi
+  n=$(cat "$st"); rm -f "$st"
+  # A cut answer ends ssh with SIGPIPE: that isn't the command failing.
+  [ "$VM_LINES_CUT" = 1 ] || [ "$n" = 0 ]
 }
 
 # Reads or writes one cmux handle in this VM's cmux state file.

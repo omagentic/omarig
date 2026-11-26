@@ -222,7 +222,7 @@ name is never touched. In any Claude Code session you can then ask, for example:
   `~/.openrig` (read-only), rewrites host paths for the VM, and hooks it in via `config.env`
 
 It always shows the omarig commands it uses, so you can run them yourself next time. Commands
-that ask for input (`login`, `git-setup`, `forge-login`, `git-token`, `self-destroy`) it leaves to you.
+that ask for input (`login`, `git-setup`, `forge-login`, `git-token`, `secret set`, `self-destroy`) it leaves to you.
 
 ---
 
@@ -271,6 +271,16 @@ it to; you don't need it with a token.
 | `omarig forge-login --status` | **Which account?**<br>Shows for each host which account `gh` or `glab` in the VM is signed in as, or that the token has expired |
 | `omarig git-token <host>` | **Other git hosts over HTTPS**<br>Asks for a user name and a token (input hidden), sends both over SSH stdin into the VM and saves them with git's credential store in `~/.git-credentials` (0600) |
 | `omarig shell gh pr list --repo <org>/<repo>` | **Try it**<br>Or `omarig shell glab mr list --repo <group>/<project>` |
+
+**Secrets for the agents** (tokens for an issue tracker, a registry, a monitoring service, see
+[secrets](#secrets-for-the-agents)). Every seat can read every secret, so give each token only
+what the team needs, with the shortest practical expiry.
+
+| Command | Purpose / description |
+|---|---|
+| `omarig secret set <NAME>` | **Store a secret**<br>Asks for the value (input hidden; or reads one line from a pipe), checks it on your computer and sends it over SSH stdin into the VM's `~/.config/omarig/secrets/<NAME>` (0600). Setting it again replaces the value. `NAME` is `A-Z`, `0-9` and `_`; the value is one line of 8 to 8192 printable characters without spaces |
+| `omarig secret list` | **Which secrets?**<br>The names stored in the VM, never the values |
+| `omarig secret remove <NAME>` | **Delete a secret**<br>Removes the file from the VM. Revoke the token at its source too |
 
 ### 3. Start and stop teams
 | Command | Purpose / description |
@@ -617,8 +627,8 @@ damage and keep teams productive. The full security model, including its known l
 
 ### No secrets in the repo
 - `config.env` contains no secrets. Credentials only live in the VM: the Claude sign-in or token,
-  the machine account's token, git credentials for other hosts and the VM's SSH key (all files
-  with mode 0600). They get there over SSH stdin, never through a file in the repo.
+  the machine account's token, git credentials for other hosts, the secrets from
+  `omarig secret set` and the VM's SSH key (all files with mode 0600). They get there over SSH stdin, never through a file in the repo.
 - **Why it matters:** the repo is shared. And anything written in a rig spec ends up in snapshots
   and exports.
 
@@ -687,7 +697,7 @@ with a mount, always with git.
 Template: [`templates/team-rigs/`](templates/team-rigs/).
 
 ```
-rigs.yaml              manifest: project repos, tools, and rigs (order, name, spec, permission_policy)
+rigs.yaml              manifest: project repos, tools, secrets (names only), and rigs (order, name, spec, permission_policy)
 rigs/<name>/rig.yaml   rig spec in the format of `rig export` / `rig up` (RigSpec 0.2)
 rigs/<name>/CULTURE.md
 agents/<role>/         agent specs (agent.yaml + guidance/), referenced via agent_ref: local:…
@@ -720,6 +730,32 @@ tools:
 - **Docker and Docker Compose** are planned as an opt-in setting in `config.env`, rootless only
   ([next steps](#next-steps)).
 - With the Claude Code skill, "install Go in my omarig VM" picks a version and adds the entry.
+
+### Secrets for the agents
+
+Tokens the seats need (an issue tracker's API, a package registry, a monitoring service) never go
+into the team rigs repo. `rigs.yaml` lists their names, and you store each value from your
+computer:
+
+```yaml
+secrets:
+  - TRACKER_API_TOKEN
+```
+
+```bash
+omarig secret set TRACKER_API_TOKEN        # input hidden; or: some-cli print-token | omarig secret set …
+```
+
+- The value travels over SSH stdin into `~/.config/omarig/secrets/<NAME>` in the VM (0600), and
+  nowhere else: not into `config.env`, a rig spec or the seats' environment.
+- Seats and scripts in the VM read it when they need it:
+  `omarig-vm secret-get TRACKER_API_TOKEN` prints the value, e.g. for an MCP server's
+  `headersHelper` script. A new value counts from the next read, without restarting a seat.
+- `omarig rigs up` names every declared secret that isn't set yet, with the command to set it,
+  and starts the rigs anyway. `omarig doctor` notes missing ones and fails on wrong file modes.
+- All seats run as the same user, so every seat can read every secret. Give each token only the
+  permissions the team needs and the shortest practical expiry, and revoke it at its source if
+  the VM may be compromised.
 
 ### Getting the repo into the VM
 
@@ -917,6 +953,15 @@ conveniences, and the others are [planned](#next-steps).
 - `tests/smoke.sh --herdr --restart`: 45 ok, 0 failed (incl. `tests/cli.sh` 33 ok,
   `tests/vm-helper.sh` 20 ok, `tests/installer.sh` 25 ok)
 
+**Tested on Linux (Omarchy, x86_64, Lima 2.3.0, OpenRig 0.7.13), real VM, 2026-11-26: `omarig secret`:**
+- `omarig setup` twice with the new VM helper: the second run changed nothing
+- `omarig secret set` with a piped value (stored, then replaced), `secret list`,
+  `omarig-vm secret-get` in the VM (the new value, exactly), directory 0700 and file 0600, no
+  temp file left; `secret remove`, and a second `remove` says there is none
+- `omarig doctor`: all good; the secrets section counts stored ones, and a file with mode 644 is
+  a `FAIL`
+- `tests/smoke.sh --herdr --restart`: 49 ok, 0 failed, run from a terminal
+
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
   quoting, seat validation, TTY detection): `attach`, `dashboard`, `editor`, `shell --admin`,
@@ -928,6 +973,8 @@ conveniences, and the others are [planned](#next-steps).
 - `omarig forge-login` and pull requests by an agent with a real machine account (only tested
   with stubbed `gh`/`glab`)
 - `omarig git-token`
+- `omarig secret set` with the hidden prompt (the piped value ran for real), and the note in
+  `rigs up` for a missing secret (only with a stubbed `rig`, `tests/vm-helper.sh`)
 - `omarig git-setup` (only tested with stubbed `gh` on host and VM: checks before acting, commit
   identity, invitation, token form, HTTPS setup, ruleset)
 - several VMs on one host (one checkout per VM): only the `setup` checks and tab names are tested,
@@ -1009,7 +1056,7 @@ Features omarig works on next, in order. Ideas and requests are welcome as
   ([decision](docs/decisions.md#servers-and-cloud-a-remote-target-not-lima-planned)).
 - **Several people on one agent machine**, each with their own access.
 - **Secrets from a central store** (a company's secret manager) instead of entering them with
-  `omarig login` and `forge-login`.
+  `omarig login`, `forge-login` and `secret set`.
 - **Image updates with one command** instead of editing the image pin by hand.
 
 ---

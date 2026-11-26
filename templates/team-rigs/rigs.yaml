@@ -23,6 +23,14 @@ repos:
 #   - dotnet@10.0.404                 # .NET 10 LTS (C#, F#)
 #   - ruby@4.0.10
 
+# Secrets the seats need (API tokens for an issue tracker, a registry, …), by name only. Store
+# each value from the host with `omarig secret set <NAME>`: it goes over SSH stdin into
+# ~/.config/omarig/secrets/<NAME> (0600), never into this repo. Seats read it in the VM with
+# `omarig-vm secret-get <NAME>`. `omarig rigs up` and `omarig doctor` name the missing ones.
+# Every seat can read every secret, so give each token only what the team needs.
+# secrets:
+#  - TRACKER_API_TOKEN
+
 # Rigs in start order. The kernel rig does NOT belong here (`rig start` creates it).
 rigs:
   - name: example-team              # rig name; seats are called <pod>-<member>@example-team

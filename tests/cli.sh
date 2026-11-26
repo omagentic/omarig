@@ -49,6 +49,7 @@ esac'
 # ssh: -G answers like the include line is set; otherwise the remote string runs
 # in bash with fake rig/tail, so the test sees the exact argv the VM gets.
 stub ssh '[ -z "${SSH_HANG:-}" ] || exec sleep 30
+printf "%s\n" "$*" >>"$GH_STATE/ssh_argv"
 for a in "$@"; do [ "$a" = -G ] && { echo "hostname 127.0.0.1"; exit 0; }; done
 while [ $# -gt 0 ]; do case $1 in -t) shift ;; -F) shift 2 ;; -O) exit 0 ;; lima-*) shift; break ;; *) shift ;; esac; done
 # Fake rig: prints its argv, seats for `rig ps --nodes`, and rigs for `rig ps --json`
@@ -62,6 +63,15 @@ rig() {
   else printf "argv:"; printf " <%s>" "$@"; echo; fi
 }
 omarig-vm() {
+  # secret-*: values in $GH_STATE/secret_<NAME>; SECRET_LIST and SECRET_CHECK replace what the
+  # VM answers, to test answers the host must not trust.
+  case $1 in
+    secret-set) IFS= read -r v; w=stored; [ ! -f "$GH_STATE/secret_$2" ] || w=replaced
+      printf "%s" "$v" >"$GH_STATE/secret_$2"; echo "$w $2"; return ;;
+    secret-list) printf "%b" "${SECRET_LIST-API_TOKEN\n}"; [ -z "${SECRET_FAIL:-}" ] || return 1; return ;;
+    secret-remove) if [ -f "$GH_STATE/secret_$2" ]; then rm -f "$GH_STATE/secret_$2"; echo "removed $2"; else echo "missing $2"; return 1; fi; return ;;
+    secret-check) printf "%b" "${SECRET_CHECK-dir 700\nfile API_TOKEN 600\n}"; return ;;
+  esac
   # forge-login: the token arrives on stdin; afterwards gh in the VM is signed in as TOKEN_LOGIN.
   if [ "$1" = forge-login ]; then read -r t; echo "$t" >"$GH_STATE/token"; echo "${TOKEN_LOGIN:-agents-bot}" >"$GH_STATE/vm_login"; fi
   printf "omarig-vm:"; printf " <%s>" "$@"; echo
@@ -464,6 +474,89 @@ expect "your own account: says why no ruleset is offered" "no ruleset offered: w
 expect "your own account: ends with exit 0" 'exit=0'
 sed -i.bak '/^GIT_USER_NAME=/d; /^GIT_USER_EMAIL=/d' "$REPO/config.env"
 printf 'GIT_USER_NAME="omarig VM"\nGIT_USER_EMAIL=omarig@example.invalid\n' >>"$REPO/config.env"
+
+echo "secret"
+S=s3cret-Value_0123456789
+: >"$GH_STATE/ssh_argv"
+o secret
+expect "no subcommand: usage" 'Usage: omarig secret set <NAME> \| list \| remove <NAME>'
+for bad in lower-case 1ABC 'A;id' '../X' 'A B' "A$(printf '%064d' 0)"; do
+  printf '%s\n' "$S" | o secret set "$bad"
+  expect "name refused on the host: $bad" "a secret's name is A-Z, 0-9 and _"
+done
+o secret set
+expect "set without a name: usage" 'Usage: omarig secret set'
+o secret set A B
+expect "set with two names: usage" 'Usage: omarig secret set'
+for bad in short 'with space-0123' "$(printf 'tab\there-0123')" 'umlaut-ä-0123456'; do
+  printf '%s\n' "$bad" | o secret set API_TOKEN
+  expect "value refused on the host, rule named: $bad" 'the value must be one line of 8 to 8192 printable ASCII'
+  expect_not "refused value isn't echoed: $bad" "${bad%%-*}"
+done
+printf '%s\nsecond line\n' "$S" | o secret set API_TOKEN
+expect "two lines on stdin: refused" 'the value must be one line; stdin had more'
+: | o secret set API_TOKEN
+expect "empty stdin: says how to pass a value" 'no value on stdin: run it in a terminal .*\| omarig secret set API_TOKEN'
+head -c 8193 /dev/zero | tr '\0' a | o secret set API_TOKEN
+expect "value over 8192 characters: refused on the host" 'the value must be one line of 8 to 8192'
+expect_not "refused input: no ssh call at all" . "$GH_STATE/ssh_argv"
+printf 'bad value\n' | LIMA_STATUS=Stopped o secret set API_TOKEN
+expect "VM stopped: set stops before it reads the value" 'VM omarig is not running'
+expect_not "VM stopped: the value isn't asked for or checked" 'Value for|the value must'
+expect_not "VM stopped: no ssh call" . "$GH_STATE/ssh_argv"
+printf '%s\n' "$S" | o secret set API_TOKEN
+expect "set: stored, says where" 'API_TOKEN stored in the VM \(~/\.config/omarig/secrets/API_TOKEN, 0600\)'
+expect "set: says how seats read it" 'omarig-vm secret-get API_TOKEN'
+expect "set: the value reaches the VM on stdin, unchanged" "^$S\$" "$GH_STATE/secret_API_TOKEN"
+expect "set: only the name on the ssh command line" 'omarig-vm secret-set API_TOKEN' "$GH_STATE/ssh_argv"
+expect_not "set: the value never on the ssh command line" "$S" "$GH_STATE/ssh_argv"
+expect_not "set: the value never in the output" "$S"
+printf '%s' "$S" | o secret set API_TOKEN
+expect "set again (no trailing newline): replaced" 'API_TOKEN replaced in the VM'
+head -c 8192 /dev/zero | tr '\0' a | o secret set LONG_TOKEN
+expect "a value of 8192 characters: taken" 'LONG_TOKEN stored in the VM'
+o secret list
+expect "list: the names" '^API_TOKEN$'
+SECRET_LIST='GOOD_NAME\n$(id)\n\033]52;c;ZXZpbA==\007\nlower\nOTHER_NAME\n' o secret list
+expect "list: valid names from the VM are printed" '^GOOD_NAME$'
+expect "list: the second valid name too" '^OTHER_NAME$'
+expect_not "list: lines that aren't names are dropped" '\$\(id\)|lower|52;c'
+expect "list: says how many lines it dropped" '3 line\(s\) from the VM'
+SECRET_LIST='GOOD_NAME\njunk#failed\n#failed\n' o secret list
+expect "list: a fake failure marker from the VM is just a dropped line" '^GOOD_NAME$'
+expect_not "list: a fake failure marker doesn't stop it" 'listing the secrets in the VM failed'
+SECRET_FAIL=1 o secret list
+expect "list: the VM command failing is reported" 'listing the secrets in the VM failed'
+SECRET_LIST=$(for i in $(seq 1 1001); do printf 'NAME_%s\\n' "$i"; done) o secret list
+expect "list: more than 1000 lines are cut, and it says so" "longer than 1000 lines or 262144 bytes; the rest isn't shown"
+expect "list: the first 1000 are shown" '^NAME_1000$'
+expect_not "list: line 1001 isn't shown" '^NAME_1001$'
+SECRET_LIST='' o secret list
+expect "list: none yet, names the command" 'No secrets in the VM yet\. Store one with: omarig secret set <NAME>'
+o secret list extra
+expect "list with an argument: usage" 'Usage: omarig secret'
+o secret remove API_TOKEN
+expect "remove: says so" 'API_TOKEN removed from the VM'
+[ ! -f "$GH_STATE/secret_API_TOKEN" ] && expect_not "remove: gone in the VM" . /dev/null
+o secret remove API_TOKEN
+expect "remove a missing one: says there is none" 'there is no secret API_TOKEN in the VM'
+o secret remove 'A;id'
+expect "remove: name refused on the host" "a secret's name is A-Z"
+o doctor
+expect "doctor: stored secrets counted" 'ok    1 secret\(s\) stored'
+SECRET_CHECK='dir 755\nfile API_TOKEN 644\nmissing JIRA_API_TOKEN\nmissing $(id)\n' o doctor
+expect "doctor: wrong directory mode is a failure" 'FAIL  ~/\.config/omarig/secrets has mode 755, expected 700'
+expect "doctor: wrong file mode is a failure" 'FAIL  secret API_TOKEN has mode 644, expected 600'
+expect "doctor: a declared secret that's missing is a note with the fix" 'note  secret JIRA_API_TOKEN is declared in rigs\.yaml but not set \(omarig secret set JIRA_API_TOKEN\)'
+expect_not "doctor: lines from the VM that don't match are dropped" '\$\(id\)'
+SECRET_CHECK='dir 0700\nfile API_TOKEN 0\nfile OTHER_KEY 0600\n' o doctor
+expect "doctor: mode 0 (fewer than 3 digits) is a failure" 'FAIL  secret API_TOKEN has mode 0, expected 600'
+expect_not "doctor: 0700 and 0600 with four digits are fine" 'has mode 07|OTHER_KEY has mode'
+expect "doctor: both files counted" 'ok    2 secret\(s\) stored'
+SECRET_CHECK='' o doctor
+expect "doctor: no secrets is only a note" 'note  no secrets stored'
+m 'gk'
+expect "menu: g, k lists the secrets" '^API_TOKEN$|No secrets in the VM yet'
 
 echo "status --short"
 o status --short

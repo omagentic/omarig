@@ -14,6 +14,7 @@ handle it on the user's behalf.
 | `omarig ssh-config` | read-only | path of the SSH config for `lima-<vm>` |
 | `omarig login --status` | read-only | `claude auth status` in the VM |
 | `omarig forge-login --status` | read-only | which account gh/glab use per host |
+| `omarig secret list` | read-only | names of the secrets in the VM (`~/.config/omarig/secrets/`), never values |
 | `omarig logs [-n N] [-f] [--journal]` | read-only | daemon log `~/.openrig/daemon.log`, or the unit's journal; `-f` follows (don't use `-f` from your own shell) |
 | `omarig rig <args>` | depends on `<args>` | OpenRig's `rig` CLI in the VM, arguments passed on unchanged and quoted (e.g. `omarig rig ps --nodes --rig <rig>`, `omarig rig capture <seat@rig>`; `rig send` and `rig down` change state) |
 | `omarig shell <cmd>` | depends on `<cmd>` | runs the command line in the VM's shell as `agent` (e.g. `omarig shell 'ls ~/work'`) |
@@ -36,6 +37,8 @@ handle it on the user's behalf.
 | `omarig git-setup github <owner>/<repo> […]` | interactive | GitHub: sets up the agents' account with `gh` on the host (the agents' account, own account after a warning; commit name and email, Enter takes the user's; organization membership and repo access, admin only where needed; token; git over HTTPS; ruleset); writes `GIT_USER_NAME`/`GIT_USER_EMAIL` in `config.env` after asking |
 | `omarig forge-login github\|gitlab [host]` | interactive | asks the user to paste the machine account's token (hidden input) and signs gh/glab in the VM in with it |
 | `omarig git-token <host>` | interactive | asks for user and token (hidden input) and stores them in the VM's git credential store |
+| `omarig secret set <NAME>` | interactive | asks the user for a token's value (hidden input) and stores it in the VM as `~/.config/omarig/secrets/<NAME>` (0600); seats read it with `omarig-vm secret-get <NAME>`. Never pipe a value in yourself: the value must not pass through your context |
+| `omarig secret remove <NAME>` | changes state | deletes that secret from the VM; remind the user to revoke the token at its source |
 | `omarig self-destroy` | interactive, destructive | deletes the VM and everything in it after typing its name. Never suggest it as a fix without saying what is lost (`~/work` unpushed commits, `~/.openrig`, sign-ins) |
 
 Use `omarig rig …` for OpenRig's own CLI rather than `ssh lima-<vm> rig …`, so the user sees one

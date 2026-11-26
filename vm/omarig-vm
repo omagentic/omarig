@@ -16,6 +16,11 @@ in the VM as ~/.local/bin/omarig-vm.
   omarig-vm forge-status             Show which account gh/glab use per host
   omarig-vm ui-labels <herdr|cmux> [logo.svg]
                                      Label the web UI's cmux buttons after OPEN_IN
+  omarig-vm secret-set <NAME>        Value from stdin to ~/.config/omarig/secrets/<NAME>
+  omarig-vm secret-get <NAME>        Print a secret's value (for seats and scripts in the VM)
+  omarig-vm secret-list              Names of the stored secrets, never values
+  omarig-vm secret-remove <NAME>     Delete a secret
+  omarig-vm secret-check             Modes and the secrets rigs.yaml declares, for `omarig doctor`
 """
 import json
 import os
@@ -31,6 +36,7 @@ CFG_DIR = os.path.join(HOME, ".config", "omarig")
 VM_ENV = os.path.join(os.path.dirname(os.path.realpath(__file__)), "vm.env")
 CLAUDE_ENV = os.path.join(CFG_DIR, "claude.env")
 FORGES = os.path.join(CFG_DIR, "forges")  # lines "<forge> <host>" signed in via forge-login
+SECRETS = os.path.join(CFG_DIR, "secrets")  # one file per name, 0600, the value without newline
 RIGS_CLONE = os.path.join(HOME, "rigs")
 WORK = os.path.join(HOME, "work")
 STAGING = os.path.join(HOME, ".local", "state", "omarig", "rigs")
@@ -46,6 +52,12 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 TOOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]*@[A-Za-z0-9][A-Za-z0-9._+-]*$")
 # Backends that install without mise's checksum verification, or build and run scripts.
 UNVERIFIED_BACKENDS = ("github:", "ubi:", "npm:", "cargo:", "go:", "pipx:", "gem:", "http:")
+# A20 (docs/security.md#attack-patterns): a secret's name is the only part of it that goes on a
+# command line, and it becomes a file name, so it can't hold a path or shell syntax. Values are
+# one line of printable ASCII without spaces, so they can't break a header or a config line.
+SECRET_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+SECRET_VALUE_RE = re.compile(r"[\x21-\x7e]{8,8192}")
+SECRET_VALUE_RULE = "one line of 8 to 8192 printable ASCII characters, without spaces"
 POLICIES = {"builtin:locked", "builtin:standard", "builtin:open", "builtin:yolo", "builtin:auto", "none"}
 
 
@@ -163,6 +175,7 @@ def load_manifest(root):
     if data.get("version") != 1:
         die("rigs.yaml: `version: 1` expected.")
     repos, rigs, tools = data.get("repos") or [], data.get("rigs") or [], data.get("tools") or []
+    secrets = manifest_secrets(data)
     for t in tools:
         t = str(t)
         if not TOOL_RE.match(t):
@@ -194,7 +207,30 @@ def load_manifest(root):
         if name in seen:
             die(f"rigs.yaml: duplicate rig name: {name}")
         seen.add(name)
-    return repos, rigs, [str(t) for t in tools]
+    return repos, rigs, [str(t) for t in tools], secrets
+
+
+def manifest_secrets(data):
+    """The names in rigs.yaml's `secrets:` list, validated: the pattern, no duplicates."""
+    names = data.get("secrets") or []
+    if not isinstance(names, list):
+        die("rigs.yaml: `secrets:` must be a list of names, e.g. - JIRA_API_TOKEN")
+    seen = []
+    for n in names:
+        n = str(n)
+        if not SECRET_NAME_RE.fullmatch(n):
+            die(f"rigs.yaml: secrets: `{n}` must be A-Z, 0-9 and _, start with a letter, at most 64 characters")
+        if n in seen:
+            die(f"rigs.yaml: duplicate secret name: {n}")
+        seen.append(n)
+    return seen
+
+
+def report_missing_secrets(names):
+    """One line per secret rigs.yaml declares but the VM doesn't hold, with the fix; doesn't stop."""
+    for n in names:
+        if not os.path.isfile(os.path.join(SECRETS, n)):
+            say(f"Note: secret {n} is not set. On the host: omarig secret set {n}")
 
 
 def install_tools(tools):
@@ -275,7 +311,8 @@ def cmd_rigs_up(args=()):
         die("usage: omarig-vm rigs-up [--example]")
     else:
         root = rigs_root()
-    repos, rigs, tools = load_manifest(root)
+    repos, rigs, tools, secrets = load_manifest(root)
+    report_missing_secrets(secrets)
     install_tools(tools)
     clone_repos(repos)
     states = rig_states()
@@ -411,6 +448,96 @@ def cmd_forge_status():
             print(f"{tool} {host}: {user}" if user else f"{tool} {host}: NOT signed in (token expired?)")
 
 
+# ── Secrets ─────────────────────────────────────────────────────────────────
+def secret_name(args, usage):
+    """The one argument, checked against the name pattern (A20)."""
+    if len(args) != 1:
+        die(f"usage: omarig-vm {usage}")
+    if not SECRET_NAME_RE.fullmatch(args[0]):
+        die("a secret's name is A-Z, 0-9 and _, starts with a letter and has at most 64 characters")
+    return args[0]
+
+
+def cmd_secret_set(args):
+    """Stores the value from stdin under the name, atomically, 0700 directory and 0600 file."""
+    name = secret_name(args, "secret-set <NAME>  (value on stdin)")
+    raw = sys.stdin.buffer.read(8194)
+    if sys.stdin.buffer.read(1):
+        die(f"the value is too long: {SECRET_VALUE_RULE}")
+    if raw.endswith(b"\n"):
+        raw = raw[:-1]
+    # Never echo the value: the rule says what's wrong.
+    try:
+        value = raw.decode("ascii")
+    except UnicodeDecodeError:
+        die(f"the value must be {SECRET_VALUE_RULE}")
+    if not SECRET_VALUE_RE.fullmatch(value):
+        die(f"the value must be {SECRET_VALUE_RULE}")
+    os.makedirs(SECRETS, mode=0o700, exist_ok=True)
+    os.chmod(CFG_DIR, 0o700)
+    os.chmod(SECRETS, 0o700)
+    path = os.path.join(SECRETS, name)
+    existed = os.path.isfile(path)
+    tmp = os.path.join(SECRETS, f".{name}.new")
+    if os.path.lexists(tmp):
+        os.remove(tmp)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(value)
+    os.replace(tmp, path)
+    say(f"{'replaced' if existed else 'stored'} {name}")
+
+
+def cmd_secret_get(args):
+    """Prints the stored value exactly, without a newline."""
+    name = secret_name(args, "secret-get <NAME>")
+    path = os.path.join(SECRETS, name)
+    if not os.path.isfile(path):
+        die(f"secret {name} is not set. On the host: omarig secret set {name}")
+    with open(path) as fh:
+        sys.stdout.write(fh.read())
+    sys.stdout.flush()
+
+
+def stored_secrets():
+    """Names of the stored secrets, sorted; files that don't match the name pattern are left out."""
+    if not os.path.isdir(SECRETS):
+        return []
+    return sorted(n for n in os.listdir(SECRETS)
+                  if SECRET_NAME_RE.fullmatch(n) and os.path.isfile(os.path.join(SECRETS, n)))
+
+
+def cmd_secret_list():
+    for n in stored_secrets():
+        print(n)
+
+
+def cmd_secret_remove(args):
+    """Deletes the secret; says `missing <NAME>` and fails when there is none."""
+    name = secret_name(args, "secret-remove <NAME>")
+    path = os.path.join(SECRETS, name)
+    if not os.path.isfile(path):
+        say(f"missing {name}")
+        sys.exit(1)
+    os.remove(path)
+    say(f"removed {name}")
+
+
+def cmd_secret_check():
+    """Lines for `omarig doctor`: `dir <mode>`, `file <NAME> <mode>`, `missing <NAME>` (declared, not set)."""
+    if os.path.isdir(SECRETS):
+        print(f"dir {os.stat(SECRETS).st_mode & 0o777:03o}")
+    for n in stored_secrets():
+        print(f"file {n} {os.stat(os.path.join(SECRETS, n)).st_mode & 0o777:03o}")
+    path = os.path.join(rigs_root(), "rigs.yaml")
+    if os.path.isfile(path):
+        with open(path) as fh:
+            data = yaml.safe_load(fh) or {}
+        for n in manifest_secrets(data if isinstance(data, dict) else {}):
+            if not os.path.isfile(os.path.join(SECRETS, n)):
+                print(f"missing {n}")
+
+
 # ── Web UI labels ──────────────────────────────────────────────────────────
 # The web UI's per-seat button says "Open in cmux", but in omarig it opens the
 # seat on the host in whatever OPEN_IN names. With OPEN_IN=herdr the built UI
@@ -491,12 +618,18 @@ def main():
         "forge-login": cmd_forge_login,
         "forge-status": cmd_forge_status,
         "ui-labels": cmd_ui_labels,
+        "secret-set": cmd_secret_set,
+        "secret-get": cmd_secret_get,
+        "secret-list": cmd_secret_list,
+        "secret-remove": cmd_secret_remove,
+        "secret-check": cmd_secret_check,
     }
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(__doc__)
         sys.exit(2)
     name, args = sys.argv[1], sys.argv[2:]
-    if name in ("rigs-pull", "rigs-up", "rigs-root", "forge-login", "ui-labels"):
+    if name in ("rigs-pull", "rigs-up", "rigs-root", "forge-login", "ui-labels",
+                "secret-set", "secret-get", "secret-remove"):
         cmds[name](args)
     elif args:
         die(f"{name}: no arguments expected")
