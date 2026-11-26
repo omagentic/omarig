@@ -14,6 +14,12 @@ REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 VERBOSE=0
 [ "${1:-}" = -v ] && VERBOSE=1
 PASS=0 FAIL=0
+# The cases expect no terminal: run from one, a prompt (rigs up's question) would wait for an
+# answer. Input a case needs comes through a pipe.
+[ -t 0 ] && exec </dev/null
+# The cases expect no terminal: run from one, a prompt (rigs up's question) would wait for an
+# answer. Input a case needs comes through a pipe.
+[ -t 0 ] && exec </dev/null
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
