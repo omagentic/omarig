@@ -48,6 +48,8 @@ in the [README](../README.md#the-idea).
 - [Install and update: a one-line installer and git pull](#install-and-update-a-one-line-installer-and-git-pull)
 - [Versions: pin the infrastructure, keep the harness current](#versions-pin-the-infrastructure-keep-the-harness-current)
 - [Keyboard menu: bash and one key press](#keyboard-menu-bash-and-one-key-press)
+- [Git hosts: plain git first, conveniences per host](#git-hosts-plain-git-first-conveniences-per-host)
+- [The agents' GitHub access: one token, git over HTTPS, set up from the host](#the-agents-github-access-one-token-git-over-https-set-up-from-the-host)
 - [Dependencies omarig inherits](#dependencies-omarig-inherits)
 
 ---
