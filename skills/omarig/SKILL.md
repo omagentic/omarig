@@ -37,10 +37,10 @@ Sources of truth, read them instead of answering from memory:
 Every time you use an omarig command, put the exact command in your reply as a code block, so the
 user learns it. Then act according to its class in [references/commands.md](references/commands.md):
 
-- **Read-only** (`status`, `doctor`, `bridge status`, `ssh-config`, `shell <read-only command>`): run it.
-- **Changes state** (`up`, `down`, `setup`, `rigs pull|push|up`, `open`, `bridge start|stop`, `ui`):
+- **Read-only** (`status`, `doctor`, `bridge status`, `ssh-config`, `secret list`, `shell <read-only command>`): run it.
+- **Changes state** (`up`, `down`, `setup`, `rigs pull|push|up`, `open`, `bridge start|stop`, `ui`, `secret remove`):
   run it when the user asked for that outcome; otherwise show it and ask.
-- **Interactive** (`menu`, `login`, `login --token`, `git-setup`, `forge-login`, `git-token`, `self-destroy`): never run it
+- **Interactive** (`menu`, `login`, `login --token`, `git-setup`, `forge-login`, `git-token`, `secret set`, `self-destroy`): never run it
   yourself, they read secrets or confirmations from a terminal. Tell the user to type it with the
   `!` prefix, e.g. `! omarig login`, so it runs in their terminal session.
 
@@ -53,7 +53,7 @@ guessing.
 2. Edit only the variables asked for, in place, keeping comments. Values are validated by
    `load_config` in `lib/common.sh`; check the allowed values there or in `config.example.env`.
 3. Never write secrets into `config.env` (tokens go in through `omarig login --token`,
-   `git-setup`, `forge-login`, `git-token`).
+   `git-setup`, `forge-login`, `git-token`, and any other token with `secret set <NAME>`).
 4. Apply it, and show the command:
 
 | Changed | Apply with |
@@ -63,6 +63,7 @@ guessing.
 | `RIGS_REPO_URL`, `RIGS_REPO_REF` | `omarig setup`, then `omarig rigs pull` |
 | `OMARIG_MENU_KEY` | `omarig setup` (on Omarchy it asks before adding the hotkey; interactive, the user runs it); to take the hotkey or bar icon out: `omarig hotkey remove`, `omarig bar-icon remove` |
 | `RIGS_LOCAL_PATH` | nothing; used by the next `omarig rigs push` |
+| `secrets:` in the team's `rigs.yaml` (names only) | the user stores each value: `! omarig secret set <NAME>`; `omarig rigs up` and `doctor` name the missing ones |
 | `VM_DISK`, `VM_NAME` | only for a new VM; explain and don't apply silently. A second VM means a second checkout with its own `VM_NAME` and `UI_HOST_PORT`; its command is `omarig-<vm>` |
 
 Settings that would weaken isolation (mounts, more port forwards, agent forwarding) don't exist on

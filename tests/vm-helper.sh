@@ -105,12 +105,104 @@ expect "forge-status: valid line reported" '^gh github.com: machine-user$'
 expect_not "forge-status: broken lines don't crash it" 'Traceback'
 expect "forge-status: exits 0" '^exit=0$'
 
+echo "Secrets"
+SEC="$WORK/home/.config/omarig/secrets"
+V1='v4lue-0123456789!#$%&()*+,./:;<=>?@[\]^_`{|}~'
+# mode <path>: the permission bits in octal (portable, unlike stat's flags)
+mode() { python3 -c 'import os, sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777)[2:])' "$1"; }
+printf '%s\n' "$V1" | h secret-set API_TOKEN
+expect "set: says it's stored" '^stored API_TOKEN$'
+expect "set: directory 0700" '^700$' <(mode "$SEC")
+expect "set: file 0600" '^600$' <(mode "$SEC/API_TOKEN")
+h secret-get API_TOKEN
+printf '%s' "$V1" >"$WORK/want"; printf 'exit=0\n' >>"$WORK/want"
+if cmp -s "$WORK/want" "$OUT"; then PASS=$((PASS + 1)); echo "  ok    get: exactly the stored value, no newline"
+else FAIL=$((FAIL + 1)); echo "  FAIL  get: exactly the stored value, no newline"; fi
+chmod 755 "$SEC"
+printf 'second-value-0123\n' | h secret-set API_TOKEN
+expect "set again: says it replaced the value" '^replaced API_TOKEN$'
+expect "set again: the directory is 0700 again" '^700$' <(mode "$SEC")
+h secret-get API_TOKEN
+expect "set again: get returns the new value" '^second-value-0123exit=0$'
+expect_not "set again: no temp file left" '\.new' <(ls -a "$SEC")
+printf 'no-newline-value' | h secret-set OTHER_KEY
+expect "a value without a trailing newline is taken" '^stored OTHER_KEY$'
+h secret-list
+expect "list: names, sorted" '^API_TOKEN$' <(head -n 1 "$OUT")
+expect "list: second name" '^OTHER_KEY$' <(sed -n 2p "$OUT")
+expect_not "list: never a value" 'second-value|no-newline'
+touch "$SEC/not-a-name" "$SEC/.API_TOKEN.new"
+h secret-list
+expect_not "list: files that aren't names are left out" 'not-a-name|\.new'
+rm -f "$SEC/not-a-name" "$SEC/.API_TOKEN.new"
+for bad in 'short' 'has a space in it' "$(printf 'tab\there-0123')" 'umlaut-ä-0123456' "$(printf 'two\nlines-01234')"; do
+  printf '%s\n' "$bad" | h secret-set BAD_VALUE
+  expect "value refused, rule named: $(printf '%s' "$bad" | head -n1)" 'the value must be one line of 8 to 8192 printable ASCII'
+done
+expect_not "a refused value never appears in the message" 'lines-01234'
+[ ! -e "$SEC/BAD_VALUE" ] && expect_not "a refused value isn't stored" . /dev/null
+head -c 8193 /dev/zero | tr '\0' a | h secret-set LONG_VALUE
+expect "value over 8192 characters refused" 'the value (is too long|must be)'
+head -c 8192 /dev/zero | tr '\0' a | h secret-set LONG_VALUE
+expect "value of exactly 8192 characters taken" '^stored LONG_VALUE$'
+: | h secret-set EMPTY_VALUE
+expect "empty value refused" 'the value must be'
+for bad in 'lower' '1STARTS_WITH_DIGIT' '../ESCAPE' 'A;id' "A$(printf '%064d' 0)"; do
+  printf 'value-0123456789\n' | h secret-set "$bad"
+  expect "name refused: $bad" "a secret's name is A-Z, 0-9 and _"
+done
+expect_not "a refused name creates no file" '1STARTS|ESCAPE|lower' <(ls -a "$SEC")
+h secret-remove OTHER_KEY
+expect "remove: says so" '^removed OTHER_KEY$'
+[ ! -e "$SEC/OTHER_KEY" ] && expect_not "remove: the file is gone" . /dev/null
+h secret-remove OTHER_KEY
+expect "remove a missing name: says missing and fails" '^missing OTHER_KEY$'
+expect "remove a missing name: exit 1" '^exit=1$'
+h secret-get OTHER_KEY
+expect "get a missing name: names the fix" 'omarig secret set OTHER_KEY'
+
+echo "secrets: in rigs.yaml"
+team $'secrets:\n  - API_TOKEN\n  - JIRA_API_TOKEN'
+h rigs-up
+expect "rigs up: a missing secret names the fix" '^Note: secret JIRA_API_TOKEN is not set\. On the host: omarig secret set JIRA_API_TOKEN$'
+expect_not "rigs up: a set secret isn't reported" 'secret API_TOKEN is not set'
+expect "rigs up: carries on without the secret" 'rig up .*--name team-a --yes' "$CALLS"
+h secret-check
+expect "check: directory mode" '^dir 700$'
+expect "check: file mode" '^file API_TOKEN 600$'
+expect "check: declared but missing" '^missing JIRA_API_TOKEN$'
+chmod 644 "$SEC/API_TOKEN"
+h secret-check
+expect "check: a wrong file mode is reported as it is" '^file API_TOKEN 644$'
+chmod 000 "$SEC/API_TOKEN"
+h secret-check
+expect "check: mode 000 keeps three digits" '^file API_TOKEN 000$'
+chmod 600 "$SEC/API_TOKEN"
+team $'secrets:\n  - jira-token'
+h rigs-up
+expect "rigs.yaml: invalid secret name rejected" 'rigs.yaml: secrets: `jira-token` must be A-Z, 0-9 and _'
+expect_not "rigs.yaml: invalid secret name: nothing runs" 'rig up' "$CALLS"
+team $'secrets:\n  - API_TOKEN\n  - API_TOKEN'
+h rigs-up
+expect "rigs.yaml: duplicate secret name rejected" 'duplicate secret name: API_TOKEN'
+team $'secrets: API_TOKEN'
+h rigs-up
+expect "rigs.yaml: secrets must be a list" '`secrets:` must be a list'
+h secret-check
+expect "check with an invalid rigs.yaml: fails" '^exit=1$'
+rm -rf "$WORK/home/rigs"
+
 echo "Template"
 # The commented tools: examples in templates/team-rigs/rigs.yaml must pass validation.
 rm -rf "$WORK/home/rigs" && cp -R "$REPO_ROOT/templates/team-rigs" "$WORK/home/rigs"
 sed -i.bak -e 's/^# tools:$/tools:/' -e 's/^#   - \([^ ]*\).*/  - \1/' "$WORK/home/rigs/rigs.yaml"
 h rigs-up
 expect "template's tool examples are valid" '^mise use -g --yes java@.* go@.* rust@.* dotnet@.* ruby@' "$CALLS"
+rm -rf "$WORK/home/rigs" && cp -R "$REPO_ROOT/templates/team-rigs" "$WORK/home/rigs"
+sed -i.bak -e 's/^# secrets:$/secrets:/' -e 's/^#  - \([A-Z][A-Z0-9_]*\).*/  - \1/' "$WORK/home/rigs/rigs.yaml"
+h rigs-up
+expect "template's secrets example is valid" '^Note: secret [A-Z_]+ is not set'
+
 
 echo
 echo "vm-helper: $PASS ok, $FAIL failed"

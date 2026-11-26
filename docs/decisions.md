@@ -48,6 +48,9 @@ in the [README](../README.md#the-idea).
 - [Install and update: a one-line installer and git pull](#install-and-update-a-one-line-installer-and-git-pull)
 - [Versions: pin the infrastructure, keep the harness current](#versions-pin-the-infrastructure-keep-the-harness-current)
 - [Keyboard menu: bash and one key press](#keyboard-menu-bash-and-one-key-press)
+- [Git hosts: plain git first, conveniences per host](#git-hosts-plain-git-first-conveniences-per-host)
+- [The agents' GitHub access: one token, git over HTTPS, set up from the host](#the-agents-github-access-one-token-git-over-https-set-up-from-the-host)
+- [Secrets for the agents: files read on demand, not environment variables](#secrets-for-the-agents-files-read-on-demand-not-environment-variables)
 - [Dependencies omarig inherits](#dependencies-omarig-inherits)
 
 ---
@@ -594,6 +597,41 @@ rewritten to HTTPS, so `rigs.yaml` works unchanged.
 
 **Trade-off:** fine-grained tokens reach only repos of their resource owner, so the repos must
 belong to an organization, and repos of two owners need two runs. GitLab is still set up by hand.
+
+## Secrets for the agents: files read on demand, not environment variables
+
+**Choice:** `omarig secret set <NAME>` sends a value over SSH stdin into one file per name in the
+VM (`~/.config/omarig/secrets/<NAME>`, 0600). Seats and scripts read it when they need it with
+`omarig-vm secret-get <NAME>`. A team's `rigs.yaml` lists the names it needs, never values.
+
+**Why**
+- One command for every token a team needs (an issue tracker, a registry, a monitoring
+  service), instead of one command per service. It works like `login --token`, `forge-login`
+  and `git-token`: hidden prompt on the host, SSH stdin, a 0600 file in the VM.
+- Not in a rig spec's `env:`: OpenRig keeps it with the rig, and `rig export` writes it back out
+  (OpenRig's `docs/reference/rig-spec.md`, "Launch environment"), so a value there ends up in
+  the database, snapshots and exports ([A14](security.md#attack-patterns)).
+- Not in the seats' environment through `recovery.provider_auth_env_allowlist` either, the way
+  the Claude token goes. That setting exists for model providers' key variables: Pi seats get at
+  most one of four named keys, Oh My Pi seats the key of their `provider/id` model
+  (rig-spec.md, "Pi" and "Oh My Pi"; read at OpenRig 0.7.15). A variable in the daemon's
+  environment reaches every seat, a new value needs a daemon restart and a seat relaunch ("A seat
+  that is up keeps the environment it started with", "Launch environment"), and every name would
+  have to be added to the allowlist in the provisioning.
+- Environment values are easy to leak: every child process inherits them
+  (`/proc/<pid>/environ`), and an agent that runs `env` prints them into its transcript. A file
+  is read only by what asks for it.
+- A file takes effect at the next read: replacing a token needs no restart, and removing it is
+  one command.
+
+**Alternatives considered**
+- *Environment variables through the allowlist or `env:`:* see above.
+- *A secret store in the VM (`pass`, a vault agent):* more to install and unlock, and since every
+  seat runs as the same user, it would keep nothing from an agent that the file doesn't.
+
+**Trade-off:** every seat can read every secret, because all seats run as `agent`; per-seat
+secrets would need a Linux user per seat. So the protection is on the token's side: scoped to what
+the team needs, short-lived, revocable at its source ([security](security.md#6-credentials-inside-the-vm-are-minimal-and-revocable)).
 
 ## Dependencies omarig inherits
 

@@ -42,6 +42,7 @@ only for provisioning and checks that need root.
 | `~/.local/state/omarig/rigs-dev.git` | agent | bare repo that `rigs push` pushes into (branch `dev`) |
 | `~/.config/omarig/claude.env` | agent, 0600 | `CLAUDE_CODE_OAUTH_TOKEN` from `login --token` |
 | `~/.config/omarig/forges` | agent | `<forge> <host>` lines from `forge-login` |
+| `~/.config/omarig/secrets/<NAME>` | agent, 0600 (directory 0700) | one value per file from `secret set`, without a newline; read with `omarig-vm secret-get` |
 | `~/.local/state/omarig/open-requests` | agent | `<seat> rw\|ro` lines for the bridge (capped at 64 KiB) |
 | `~/.local/state/omarig/cmux-surfaces.json` | agent | the cmux stand-in's fake workspace/surface handles |
 
