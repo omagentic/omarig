@@ -75,18 +75,19 @@ next to it.*
 2. [Quick start](#quick-start)
 3. [Commands (cheatsheet)](#commands-cheatsheet)
 4. [What omarig configures for you](#what-omarig-configures-for-you)
-5. [Architecture](#architecture)
-6. [Technology under the hood](#technology-under-the-hood)
-7. [What the setup provides, and why it matters for autonomous teams](#what-the-setup-provides)
-8. [Configuration](#configuration)
-9. [Signing in to Claude Code](#signing-in-to-claude-code)
-10. [Team rigs repo: versioning and checkout](#team-rigs-repo)
-11. [Troubleshooting](#troubleshooting)
-12. [Test status](#test-status)
-13. [Next steps](#next-steps)
-14. [Currently not supported](#currently-not-supported)
-15. [Contributing](#contributing)
-16. [License](#license)
+5. [Why omarig instead of your own setup](#why-omarig-instead-of-your-own-setup)
+6. [Architecture](#architecture)
+7. [Technology under the hood](#technology-under-the-hood)
+8. [What the setup provides, and why it matters for autonomous teams](#what-the-setup-provides)
+9. [Configuration](#configuration)
+10. [Signing in to Claude Code](#signing-in-to-claude-code)
+11. [Team rigs repo: versioning and checkout](#team-rigs-repo)
+12. [Troubleshooting](#troubleshooting)
+13. [Test status](#test-status)
+14. [Next steps](#next-steps)
+15. [Currently not supported](#currently-not-supported)
+16. [Contributing](#contributing)
+17. [License](#license)
 
 Further documents:
 - [docs/decisions.md](docs/decisions.md): why each technology was chosen, and what it was chosen over
@@ -305,8 +306,8 @@ what the team needs, with the shortest practical expiry.
 
 | Command | Purpose / description |
 |---|---|
-| `omarig open example-team` | **A whole team**<br>herdr space `omarig:example-team` with one tab per seat (`dev-impl@example…`, see tab names below), each running `rig terminal attach <seat>` over SSH. Running again reuses the space and its live tabs, and replaces tabs whose terminal has ended |
-| `omarig open example-team --panes` | **A team side by side**<br>All seats in one tab `all@example…` (`herdr-app do pane.split`) |
+| `omarig open example-team` | **A whole team**<br>herdr space `example-team@omarig` with one tab per seat (`dev-impl`, see tab names below), each attached to its seat over SSH (`rig terminal attach <seat>`). herdr-app sees whether a seat works, waits for you or is done, so you get its usual notice when a seat in another tab finishes or asks you something. Running again reuses the space and its live tabs, and replaces tabs whose terminal has ended |
+| `omarig open example-team --panes` | **A team side by side**<br>All seats in one tab `all` (`herdr-app do pane.split`) |
 | `omarig open orch-lead@example-team` | **One seat**<br>Shows that seat's tab in the team's space, or opens it |
 | `omarig open … --read-only` | **Watch only**<br>Watch without typing (`rig terminal attach --read-only`); its own tabs with the suffix `(ro)` |
 | `omarig attach orch-lead@example-team [--read-only]` | **One seat in this terminal**<br>No herdr-app needed; leave without stopping the seat with `Ctrl-b`, then `d` |
@@ -343,11 +344,14 @@ what the team needs, with the shortest practical expiry.
 | `omarig rig queue list -A` | **View the queue** |
 | `omarig rig seat set-permissions orch-lead@example-team --mode auto --operator <name> --reason "…"` | **Set the permission mode**<br>Applies from the seat's next launch |
 
-**Tab names** stay short so several tabs fit: the seat and the team name are cut to 8
-characters each. Team names keep their start (`example-team` → `example…`), seat names their start
-and their last 2 characters, so numbered seats stay apart (`reviewer-a` → `revie…-a`). A VM with a
-non-default `VM_NAME` is appended in brackets, to the space too: `dev-impl@example… (omarig-b)`,
-`omarig:example-team (omarig-b)`; read-only tabs add `ro`: `… (ro)` or `… (ro, omarig-b)`. omarig
+**Names:** the space names the team first (`example-team@omarig`), so you find it at a glance;
+a tab names only its seat, because the space already says the team. About 16 characters fit in a
+tab when many are open, so longer seat names keep their first 11 and last 4 characters
+(`architecture-reviewer` → `architectur…ewer`, `architecture-lead` → `architectur…lead`). A VM with
+a non-default `VM_NAME` is appended in brackets, to the space too: `dev-impl (omarig-b)`,
+`example-team@omarig (omarig-b)`; read-only tabs add `ro`: `… (ro)` or `… (ro, omarig-b)`. Tabs
+opened by an earlier omarig version don't report the seat's status: the next `omarig open`
+replaces them (the seats keep running) and renames a space still called `omarig:<rig>`. omarig
 finds its spaces and tabs by herdr's ids (`~/.local/state/omarig/herdr-<vm>.json`), not by name,
 so renaming a tab by hand doesn't break anything.
 
@@ -363,8 +367,8 @@ as herdr-app tabs, or in cmux with `OPEN_IN=cmux`.
 
 | In the web UI | Purpose / description |
 |---|---|
-| **Open in herdr** on a seat (OpenRig's "Open in cmux", relabelled, see below) | **One seat**<br>The seat's tab in `omarig:<rig>` is opened or shown |
-| **Open in terminal** on the rig page (Topology → rig, top right; needs a window at least 1024 px wide), then **Open in herdr** or **Open N in cmux** | **A whole team**<br>One tab per seat in `omarig:<rig>` |
+| **Open in herdr** on a seat (OpenRig's "Open in cmux", relabelled, see below) | **One seat**<br>The seat's tab in `<rig>@omarig` is opened or shown |
+| **Open in terminal** on the rig page (Topology → rig, top right; needs a window at least 1024 px wide), then **Open in herdr** or **Open N in cmux** | **A whole team**<br>One tab per seat in `<rig>@omarig` |
 | **Show terminal** on a seat | **A seat in the browser**<br>Stays in the browser (OpenRig's own terminal view) |
 
 The seat `operator-human@kernel` is not an agent: it's the terminal that runs OpenRig's shared
@@ -453,8 +457,9 @@ On a Mac you can use cmux on the host instead of herdr-app. Set `OPEN_IN=cmux` i
 | | herdr-app (`OPEN_IN=herdr`, default) | cmux (`OPEN_IN=cmux`) |
 |---|---|---|
 | Platforms | Linux, macOS (Apple Silicon) | macOS only |
-| Per rig | space `omarig:<rig>` (+ ` (<vm>)` for a non-default `VM_NAME`) | workspace `omarig:<rig>` (+ ` (<vm>)`) |
-| Per seat | tab `<seat>@<rig>`, each cut to 8 characters | surface (tab); its title comes from the terminal, not from omarig |
+| Per rig | space `<rig>@omarig` (+ ` (<vm>)` for a non-default `VM_NAME`) | workspace `<rig>@omarig` (+ ` (<vm>)`) |
+| Per seat | tab `<seat>`, cut to 16 characters | surface (tab); its title comes from the terminal, not from omarig |
+| Seat status (working, waiting for you, done) | yes, with herdr-app's notices | no |
 | Running again | reuses live tabs, replaces ended ones | focuses the seat's surface if cmux still knows it, else opens a new one; a surface whose SSH session ended is not detected |
 | `--panes` | all seats side by side | not supported, opens tabs |
 | Installed by `host/install.sh` | yes, if missing | no, install it yourself from https://cmux.io |
@@ -488,6 +493,54 @@ settings that are easy to miss. omarig sets them, and `omarig doctor` checks the
 | Seat permissions | set per spec | `permission_policy` from `rigs.yaml` is applied to a working copy of the spec; the repo stays unchanged |
 | Restoring rigs | `rig up <spec>` for an existing name archives the old rig | `omarig rigs up` restores existing rigs with `--existing` and only launches new ones from their spec |
 | Isolation | runs wherever you install it, with your user's rights | VM without mounts, firewall against the host's localhost, agents without root, their own git identity |
+
+---
+
+## Why omarig instead of your own setup
+
+You can put OpenRig, a VM and a terminal app together yourself. Each piece below is a problem
+someone has to find, solve and keep solving after every update. omarig solves it once, so your
+time goes into the work your agents do, not into their plumbing.
+
+- **A complete, opinionated toolset instead of evaluating one:**
+  - OpenRig, Claude Code, herdr-app and the web UI, set up to work together
+  - git, `gh`/`glab`, `task`, `make` and any language through mise, at pinned versions that
+    were tested together
+  - one `omarig setup` for all of it, and the same setup on every developer's machine
+  - your team's agent structure and the agents' tools live in your own
+    [team rigs repo](#team-rigs-repo): teammates get the same team with `omarig rigs pull`,
+    without forking or changing omarig
+
+- **Security you'd otherwise have to think through yourself:**
+  - agents in a VM without shared folders, without your SSH keys and without root
+  - no way back to services on your computer's localhost
+  - their own git account with only the repos they need, and a protected default branch
+  - tokens that never end up in specs, exports or the shell history
+  - `omarig doctor` checks all of it, not just once at setup
+  - details: [security model](docs/security.md)
+
+- **herdr-app works as if the agents ran on your computer:** isolating agents breaks the
+  integration, and omarig puts it back.
+  - one command opens a team as a space with a tab per agent, reused on the next call
+  - herdr-app's notices when an agent is done or needs you, even though it runs in a VM
+  - the web UI's open buttons open the agent in herdr-app on your computer
+  - no stray text in a tab after an agent detaches
+
+- **Teams that keep running:**
+  - rigs and their conversations come back after a reboot or VM restart
+  - teams start from their own repo (`omarig rigs pull && omarig rigs up`)
+  - tokens for Jira, registries and the like reach the agents with `omarig secret`, kept out of
+    the repo
+
+- **Day-to-day without SSH or VM knowledge:**
+  - one `omarig` command for everything
+  - a keyboard menu, and on Omarchy a hotkey and a bar icon
+  - `omarig doctor` names the fix when something is wrong
+
+**Coming next, each optional:** features you switch on when your team needs them, with the same
+setup and checks as the rest. Among them a second brain for the agents out of the box, Docker for
+projects that bring their services as containers, more harnesses next to Claude Code, and a filter
+for where agents may connect to. What's planned and in which order: [next steps](#next-steps).
 
 ---
 
@@ -962,6 +1015,14 @@ conveniences, and the others are [planned](#next-steps).
   a `FAIL`
 - `tests/smoke.sh --herdr --restart`: 49 ok, 0 failed, run from a terminal
 
+**Tested on Linux (Omarchy, x86_64, Lima 2.3.0, OpenRig 0.7.13), real VM, 2026-11-27: herdr-app names and seat status:**
+- `omarig setup` deployed `omarig-vm attach`; `omarig doctor`: all good
+- `omarig-vm attach --read-only` on two seats in a pseudo-terminal: the seat's status arrives
+  (`idle`, `working` while it is busy), is cleared at the end, and no relay is left behind
+- `omarig open` of a running team in herdr-app: tabs from the earlier version were replaced, the
+  space and tabs carry the new names; a seat that finished or asked something while another tab
+  was shown got herdr-app's notice
+
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
   quoting, seat validation, TTY detection): `attach`, `dashboard`, `editor`, `shell --admin`,
@@ -1048,6 +1109,24 @@ Features omarig works on next, in order. Ideas and requests are welcome as
 14. **Nothing running for a switched-off web UI:** with `UI_PORT_FORWARD=off`, the VM also stops
     the Herdr server and its watcher, which only serve the web UI's open buttons (about 47 MB
     RAM), and `omarig doctor` checks them according to the setting.
+15. **No SSH warnings with many seat tabs open (bug):** with about ten herdr-app tabs open,
+    `omarig doctor` and other commands print `mux_client_request_session: session request failed:
+    Session open refused by peer` and `ControlSocket … already exists, disabling multiplexing`.
+    The commands still work, because ssh falls back to its own connection, but the messages look
+    like an error. The cause: every tab and every command shares one SSH connection to the VM
+    (`ControlMaster auto` in omarig's SSH config, for speed), and the VM's sshd allows 10
+    sessions per connection (`MaxSessions`, OpenSSH's default). Each open tab holds one for as long
+    as it is attached. Planned: raise `MaxSessions` in the VM (provisioning) to well above the
+    number of seats a team runs, or give the long-lived tabs their own connection
+    (`ControlMaster no`) so short commands keep the shared one, and have `omarig doctor` warn when
+    the limit comes close. Teams with many seats see this first.
+16. **Say why a seat waits for you:** herdr-app tells a permission request apart from a question
+    (OSC 7501 `state=blocked` with `kind=permission` or `kind=question`) and can show and sound
+    them differently. `omarig-vm attach` sends only "waiting", without the kind. OpenRig already
+    knows more: a seat's `agentActivity` carries a `reason` next to `state=needs_input` (see
+    OpenRig's `agent-state-taxonomy.md`). Planned: map OpenRig's reasons to herdr-app's kinds,
+    and send no kind for a reason that doesn't clearly match one, so a seat never shows the wrong
+    one. Useful when several seats wait at once: you see which one only needs a click.
 
 **Later**
 - **Servers and the cloud:** a remote target, where omarig provisions and operates an existing
@@ -1058,6 +1137,10 @@ Features omarig works on next, in order. Ideas and requests are welcome as
 - **Secrets from a central store** (a company's secret manager) instead of entering them with
   `omarig login`, `forge-login` and `secret set`.
 - **Image updates with one command** instead of editing the image pin by hand.
+- **A second brain for the agents, optional:** a knowledge base that ships with omarig and that
+  the agents search efficiently, so what a team has learned (decisions, findings, how the
+  project works) is found again across sessions and seats, instead of being rebuilt from the
+  code each time. Off by default; a setting switches it on.
 
 ---
 

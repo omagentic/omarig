@@ -192,6 +192,73 @@ h secret-check
 expect "check with an invalid rigs.yaml: fails" '^exit=1$'
 rm -rf "$WORK/home/rigs"
 
+echo "attach: the seat's status for herdr-app"
+# A fake daemon answers the routes `rig ps` reads; the seat's activity comes from a file the
+# fake attach changes right after it wrote half a sequence or half a UTF-8 character.
+ATT="$WORK/attach"
+mkdir -p "$ATT/bin"
+cat >"$ATT/daemon.py" <<'EOF'
+import http.server, json, sys
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/api/ps":
+            body = [{"name": "my-team", "rigId": "R1"}]
+        elif self.path == "/api/rigs/R1/nodes":
+            with open(sys.argv[1]) as f:
+                state = f.read().strip()
+            body = [{"canonicalSessionName": "dev@my-team", "runtime": "claude-code", "agentActivity": {"state": state}},
+                    {"canonicalSessionName": "other@my-team", "runtime": "x;y", "agentActivity": {"state": "running"}}]
+        else:
+            self.send_response(404); self.end_headers(); return
+        self.send_response(200); self.end_headers(); self.wfile.write(json.dumps(body).encode())
+    def log_message(self, *args):
+        pass
+server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+with open(sys.argv[2], "w") as f:
+    f.write(str(server.server_port))
+server.serve_forever()
+EOF
+echo running >"$ATT/state"
+python3 "$ATT/daemon.py" "$ATT/state" "$ATT/port" &
+DAEMON_PID=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$ATT/port" ] && break; sleep 0.2; done
+cat >"$ATT/bin/rig" <<EOF
+#!/bin/sh
+case "\$1 \$2" in
+  "status --json") echo '{"daemon":{"port":'"\$(cat '$ATT/port')"'}}' ;;
+  "terminal attach")
+    printf 'hello '; sleep 0.8
+    printf '\033[3'; echo idle >'$ATT/state'; sleep 0.8; printf '1mX'; sleep 0.8
+    printf '\303'; echo needs_input >'$ATT/state'; sleep 0.8; printf '\251'
+    echo unknown >'$ATT/state'; sleep 0.8
+    echo " args: \$*"; exit 3 ;;
+esac
+EOF
+chmod +x "$ATT/bin/rig"
+# at <args…>: the helper's attach in a terminal (pty.spawn); its bytes as a Python literal in $OUT
+at() {
+  HOME="$WORK/home" PATH="$ATT/bin:/usr/bin:/bin" OMARIG_ATTACH_POLL=0.2 python3 -c \
+    'import pty, sys; sys.exit(pty.spawn(sys.argv[1:]) >> 8)' \
+    python3 -I "$WORK/opt/omarig-vm" attach "$@" </dev/null >"$ATT/raw" 2>&1
+  echo "exit=$?" >>"$ATT/raw"
+  python3 -c 'import sys; print(repr(open(sys.argv[1], "rb").read()))' "$ATT/raw" >"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- omarig-vm attach $*"; cat "$OUT"; }
+  return 0
+}
+at dev@my-team --read-only
+expect "attach: rig terminal attach with the seat and --read-only" 'args: terminal attach dev@my-team --read-only'
+expect "attach: working while the seat runs" 'hello \\x1b\]7501;state=working:app=claude-code\\x1b'
+expect "attach: idle only after the cut sequence is complete" '\\x1b\[31mX\\x1b\]7501;state=idle:app=claude-code'
+expect "attach: waiting only after the cut character is complete" '\\xc3\\xa9\\x1b\]7501;state=blocked:app=claude-code'
+expect_not "attach: an unknown activity sends nothing" 'state=unknown'
+expect "attach: the status is cleared at the end" '\\x1b\]7501;state=clear\\x1b.*exit=3'
+expect_not "attach: no traceback" 'Traceback'
+kill "$DAEMON_PID" 2>/dev/null
+h attach 'dev@my-team;id'
+expect "attach: invalid seat name refused" 'usage: omarig-vm attach <seat@rig>'
+h attach dev@my-team --force
+expect "attach: unknown option refused" 'usage: omarig-vm attach <seat@rig>'
+
 echo "Template"
 # The commented tools: examples in templates/team-rigs/rigs.yaml must pass validation.
 rm -rf "$WORK/home/rigs" && cp -R "$REPO_ROOT/templates/team-rigs" "$WORK/home/rigs"

@@ -154,13 +154,16 @@ link_vm_command() {
 }
 
 # ── Names of seats on the host (herdr-app tabs, cmux workspaces) ─────────────
-# short_name <name> head|mid: at most 8 characters. head keeps the start (team
-# names), mid keeps the start and the last 2 (seat names: reviewer-a/-b stay apart).
+# space_name <rig>: the herdr space or cmux workspace of a rig, the team first: <rig>@omarig.
+space_name() { printf '%s@omarig%s' "$1" "$(name_suffix)"; }
+
+# short_name <name>: a seat's tab name, at most 16 characters, about what a tab shows when
+# many are open. Longer names keep the first 11 and the last 4 (architecture-reviewer →
+# architectur…ewer), so numbered and role-suffixed seats stay apart.
 short_name() {
   local s=$1
-  if [ "${#s}" -le 8 ]; then printf '%s' "$s"
-  elif [ "$2" = mid ]; then printf '%s…%s' "${s:0:5}" "${s:$((${#s} - 2))}"
-  else printf '%s…' "${s:0:7}"; fi
+  if [ "${#s}" -le 16 ]; then printf '%s' "$s"
+  else printf '%s…%s' "${s:0:11}" "${s:$((${#s} - 4))}"; fi
 }
 
 # name_suffix [ro]: " (ro)", " (<vm>)", " (ro, <vm>)" or nothing. The VM name only

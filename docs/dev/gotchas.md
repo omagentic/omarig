@@ -56,8 +56,14 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
   VM stopped), a host shell stays in the tab and the terminal is still "live". Whatever modes the
   seat left on stay on too: with mouse reporting on, every click shows up as text in that shell.
   `attach_argv` resets the modes after ssh, and `herdr_state` counts a tab as live only while its
-  foreground process (`hc get <t>` → `foreground.argv`) still contains `terminal attach`. `agent`
+  foreground process (`hc get <t>` → `foreground.argv`) still contains `omarig-vm attach`. `agent`
   in `hc ls --json` names the wrapper shell, not what runs in it.
+- **A seat's Claude Code never reports its status to herdr-app by itself.** Claude Code sends OSC
+  7501 (`state=working|idle|blocked`) only when the terminal answered its `OSC 7501 ; ?` probe at
+  start. A seat starts in tmux, long before anyone attaches, and tmux doesn't answer, so herdr-app
+  never hears a status and never shows its notices. `omarig-vm attach` adds the status from the
+  OpenRig daemon instead. Don't switch on tmux's `allow-passthrough` for it: every seat could then
+  send any sequence to the host terminal (A25 in `docs/security.md`).
 - **herdr-app drops empty strings from `argv`.** Pass optional arguments only when set.
 
 ## SSH and shell

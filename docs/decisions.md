@@ -40,6 +40,7 @@ in the [README](../README.md#the-idea).
 - [Default harness: Claude Code](#default-harness-claude-code)
 - [Host front end: herdr-app (optional)](#host-front-end-herdr-app-optional)
 - [Web UI open buttons: a cmux stand-in, a Herdr watcher and a host-side bridge](#web-ui-open-buttons-a-cmux-stand-in-a-herdr-watcher-and-a-host-side-bridge)
+- [Seat status in herdr-app: a relay in the VM, not tmux passthrough](#seat-status-in-herdr-app-a-relay-in-the-vm-not-tmux-passthrough)
 - [Host tooling: Bash, compatible with bash 3.2](#host-tooling-bash-compatible-with-bash-32)
 - [VM helper: Python 3 + PyYAML](#vm-helper-python-3--pyyaml)
 - [Firewall in the VM: nftables](#firewall-in-the-vm-nftables)
@@ -388,6 +389,29 @@ rig spec. omarig doesn't preinstall the others yet
 **What stays open:** it is optional. The same `ssh -t lima-omarig rig terminal attach …` works in
 any terminal, and VS Code or Zed work over Remote-SSH. `host/install.sh` installs herdr-app only if
 it is missing and never updates an existing installation.
+
+## Seat status in herdr-app: a relay in the VM, not tmux passthrough
+
+herdr-app tells you when an agent in another tab is done or needs you, from the status the agent
+reports (OSC 7501). A seat's Claude Code reports it only when its terminal answers a probe at
+start, and a seat starts in tmux, which doesn't. So `omarig-vm attach` runs the attach in its own
+terminal in the VM and adds the status that OpenRig already tracks for every seat.
+
+**Why**
+- The status comes from OpenRig's daemon, the same `agentActivity` that `rig ps` and the web UI
+  show, so it works for every runtime OpenRig tracks, not only Claude Code.
+- Nothing changes at the boundary: the tab still runs one SSH session from the host, and the host
+  runs no extra process.
+- The relay writes only fixed sequences, and only between the seat's own sequences, so the seat's
+  screen stays intact (A25 in `docs/security.md`).
+
+**Alternatives considered**
+- *tmux `allow-passthrough`:* Claude would still not report, because its probe at start gets no
+  answer; and every seat could send any sequence to the host terminal, the clipboard included.
+- *A status poller on the host* writing into the tab: a second SSH connection per tab, and its
+  writes would land in the middle of the seat's output.
+- *Claude Code hooks in the VM:* only for Claude Code, and they write to the same terminal as
+  Claude, with the same problem.
 
 ## Web UI open buttons: a cmux stand-in, a Herdr watcher and a host-side bridge
 

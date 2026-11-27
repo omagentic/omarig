@@ -59,7 +59,7 @@ rig() {
     d="[{\"name\":\"example-team\",\"runningCount\":4,\"nodeCount\":4},{\"name\":\"my-team\",\"runningCount\":2,\"nodeCount\":6}]"
     printf "%s\n" "${RIG_JSON:-$d}"
   elif [ "$1 $2" = "ps --nodes" ]; then
-    printf "{\"entries\":[{\"canonicalSessionName\":\"dev-lead@example-team\"},{\"canonicalSessionName\":\"reviewer-a@example-team\"},{\"canonicalSessionName\":\"reviewer-b@example-team\"}]}\n"
+    printf "{\"entries\":[{\"canonicalSessionName\":\"dev-lead@example-team\"},{\"canonicalSessionName\":\"reviewer-a@example-team\"},{\"canonicalSessionName\":\"reviewer-b@example-team\"},{\"canonicalSessionName\":\"architecture-dev@example-team\"},{\"canonicalSessionName\":\"architecture-lead@example-team\"},{\"canonicalSessionName\":\"architecture-reviewer@example-team\"}]}\n"
   else printf "argv:"; printf " <%s>" "$@"; echo; fi
 }
 omarig-vm() {
@@ -104,12 +104,16 @@ elif a[:1] == ["do"]:
         for sp in st["spaces"]:
             if sp["id"] == arg["space"]: sp["tabs"].append({"id": tab, "name": arg["name"], "terminals": [{"terminal": "x" + tab}]})
         print(json.dumps({"tab": tab}))
+    elif op == "space.rename":
+        for sp in st["spaces"]:
+            if sp["id"] == arg["id"]: sp["name"] = arg["name"]
     elif op == "tab.close":
         for sp in st["spaces"]: sp["tabs"] = [t for t in sp["tabs"] if t["id"] != arg["id"]]
 json.dump(st, open(path, "w"))
 PY'
 # hc get <terminal>: HERDR_DEAD=<tab id> marks its terminal as ended, HERDR_SHELL=<tab id> as
-# back at herdr-app's host shell (the attach ended, the terminal stays live).
+# back at herdr-app's host shell (the attach ended, the terminal stays live), HERDR_OLD=<tab id>
+# as attached the way omarig did before omarig-vm attach (no status for herdr).
 stub hc 'exec python3 -I - "$@" <<"PY"
 import json, os, sys
 st = json.load(open(os.environ["HERDR_STATE"]))
@@ -118,7 +122,11 @@ for sp in st["spaces"]:
     for t in sp["tabs"]:
         if any(tm["terminal"] == term for tm in t["terminals"]):
             state = "dead" if t["id"] == os.environ.get("HERDR_DEAD") else "live"
-            fg = ["/usr/bin/zsh", "-i"] if t["id"] == os.environ.get("HERDR_SHELL") else ["sh", "-c", "ssh … rig terminal attach x"]
+            fg = ["sh", "-c", "ssh … omarig-vm attach x"]
+            if t["id"] == os.environ.get("HERDR_SHELL"):
+                fg = ["/usr/bin/zsh", "-i"]
+            elif t["id"] == os.environ.get("HERDR_OLD"):
+                fg = ["sh", "-c", "ssh … rig terminal attach x"]
             print(json.dumps({"state": state, "foreground": {"argv": fg}}))
 PY'
 
@@ -255,35 +263,51 @@ rm -f "$WORK/bin/curl"
 
 echo "herdr-app tabs"
 o open example-team
-expect "space keeps the full team name" 'space.new \{"name":"omarig:example-team"' "$HERDR_LOG"
-expect "seat and team cut to 8 characters" '"tab":"dev-lead@example…"' "$HERDR_LOG"
-expect "numbered seats stay apart" '"name":"revie…-a@example…"' "$HERDR_LOG"
-expect "numbered seats stay apart (2)" '"name":"revie…-b@example…"' "$HERDR_LOG"
+expect "space: the team first, then omarig" 'space.new \{"name":"example-team@omarig"' "$HERDR_LOG"
+expect "tab: only the seat" '"tab":"dev-lead"' "$HERDR_LOG"
+expect "tab: 16 characters stay whole" '"name":"architecture-dev"' "$HERDR_LOG"
+expect "tab: longer names keep 11 and the last 4" '"name":"architectur…lead"' "$HERDR_LOG"
+expect "tab: longer names keep 11 and the last 4 (2)" '"name":"architectur…ewer"' "$HERDR_LOG"
+expect_not "tab: no team in the tab name" '"(name|tab)":"[^"]*@example' "$HERDR_LOG"
 : >"$HERDR_LOG"
 o open example-team
 expect "second call reuses all tabs" 'already open: reviewer-b@example-team'
 expect_not "second call creates nothing" 'new' "$HERDR_LOG"
 HERDR_DEAD=t3 o open example-team
 expect "an ended tab is closed" 'tab.close \{"id":"t3"' "$HERDR_LOG"
-expect "and replaced" 'tab.new .*"revie…-a@example…"' "$HERDR_LOG"
+expect "and replaced" 'tab.new .*"reviewer-a"' "$HERDR_LOG"
 : >"$HERDR_LOG"
 HERDR_SHELL=t4 o open example-team
 expect "a tab back at the host shell is closed" 'tab.close \{"id":"t4"' "$HERDR_LOG"
-expect "and replaced (2)" 'tab.new .*"revie…-b@example…"' "$HERDR_LOG"
+expect "and replaced (2)" 'tab.new .*"reviewer-b"' "$HERDR_LOG"
+: >"$HERDR_LOG"
+HERDR_OLD=t2 o open example-team
+expect_not "a space with the current name isn't renamed" 'space.rename' "$HERDR_LOG"
+expect "a tab from before omarig-vm attach is closed" 'tab.close \{"id":"t2"' "$HERDR_LOG"
+expect "and replaced with the seat's name only" 'tab.new .*"name":"dev-lead"' "$HERDR_LOG"
 expect "the tab resets mouse modes after the attach" 'printf \\"\\\\033\[\?1000l' "$HERDR_LOG"
 expect_not "no empty argument without --read-only" ',""[],]' "$HERDR_LOG"
+expect "the tab attaches with omarig-vm attach (the seat's status for herdr)" 'ssh -F \\"\$1\\" -t \\"\$2\\" omarig-vm attach \\"\$3\\"' "$HERDR_LOG"
+python3 -c 'import json, sys; p = sys.argv[1]; st = json.load(open(p)); st["spaces"][0]["name"] = sys.argv[2]; json.dump(st, open(p, "w"))' "$HERDR_STATE" "omarig:example-team"
+: >"$HERDR_LOG"
+o open example-team
+expect "a space named the old way (omarig:<team>) gets the new name" 'space.rename \{"id":"s1","name":"example-team@omarig"\}' "$HERDR_LOG"
+python3 -c 'import json, sys; p = sys.argv[1]; st = json.load(open(p)); st["spaces"][0]["name"] = sys.argv[2]; json.dump(st, open(p, "w"))' "$HERDR_STATE" "my own name"
+: >"$HERDR_LOG"
+o open example-team
+expect_not "a space you renamed keeps your name" 'space.rename' "$HERDR_LOG"
 o open dev-lead@example-team --read-only
-expect "read-only: own tab with (ro)" '"name":"dev-lead@example… \(ro\)"' "$HERDR_LOG"
+expect "read-only: own tab with (ro)" '"name":"dev-lead \(ro\)"' "$HERDR_LOG"
 expect "read-only: flag passed last" '"omarig","--read-only"\]' "$HERDR_LOG"
 o open example-team --panes
-expect "panes: one tab all@<team>" '"name":"all@example…"' "$HERDR_LOG"
+expect "panes: one tab all" '"name":"all"' "$HERDR_LOG"
 set_cfg VM_NAME omarig-b
 : >"$HERDR_LOG"
 o open example-team
-expect "other VM: own space with the VM name at the end" 'space.new \{"name":"omarig:example-team \(omarig-b\)"' "$HERDR_LOG"
-expect "other VM: tabs with the VM name at the end" '"tab":"dev-lead@example… \(omarig-b\)"' "$HERDR_LOG"
+expect "other VM: own space with the VM name at the end" 'space.new \{"name":"example-team@omarig \(omarig-b\)"' "$HERDR_LOG"
+expect "other VM: tabs with the VM name at the end" '"tab":"dev-lead \(omarig-b\)"' "$HERDR_LOG"
 o open dev-lead@example-team --read-only
-expect "other VM, read-only: (ro, <vm>)" '"name":"dev-lead@example… \(ro, omarig-b\)"' "$HERDR_LOG"
+expect "other VM, read-only: (ro, <vm>)" '"name":"dev-lead \(ro, omarig-b\)"' "$HERDR_LOG"
 set_cfg VM_NAME omarig
 
 echo "menu"
@@ -294,9 +318,9 @@ expect "main page: sections" 'Work with teams'
 m 's'
 expect "s runs omarig status" 'argv: <status>'
 m 'o1'
-expect "o, 1: opens the first rig" "herdr space 'omarig:example-team'"
+expect "o, 1: opens the first rig" "herdr space 'example-team@omarig'"
 m 'o2'
-expect "o, 2: opens the second rig" "herdr space 'omarig:my-team'"
+expect "o, 2: opens the second rig" "herdr space 'my-team@omarig'"
 m 'x1n'
 expect_not "x, 1, n: stops nothing" 'argv: <down>'
 m 'x1y'
