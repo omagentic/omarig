@@ -21,6 +21,9 @@ in the VM as ~/.local/bin/omarig-vm.
   omarig-vm secret-list              Names of the stored secrets, never values
   omarig-vm secret-remove <NAME>     Delete a secret
   omarig-vm secret-check             Modes and the secrets rigs.yaml declares, for `omarig doctor`
+  omarig-vm attach <seat@rig> [--read-only]
+                                     rig terminal attach, plus the seat's status for
+                                     herdr-app (OSC 7501): working, waiting, idle
 """
 import json
 import os
@@ -608,6 +611,218 @@ def cmd_ui_labels(args):
     print(f"web UI buttons labelled for {target}")
 
 
+# A25 (docs/security.md#attack-patterns): what herdr-app hears about a seat's status. OpenRig's
+# activity states map to OSC 7501 states (herdr-app: ~/.config/herdr-app/AGENTS.md, "Agents");
+# anything else sends nothing. Only these fixed sequences are written, never text from the seat.
+ACTIVITY_STATES = {"running": "working", "idle": "idle", "needs_input": "blocked"}
+RUNTIME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
+SEAT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*")
+ATTACH_POLL = float(os.environ.get("OMARIG_ATTACH_POLL", "1"))  # seconds; tests make it shorter
+
+
+def cmd_attach(args):
+    """Attaches to a seat like `rig terminal attach` and tells herdr-app when it works or waits.
+
+    The seat's Claude Code runs in tmux, which doesn't answer Claude's OSC 7501 probe, so the
+    status never reaches the host. This runs the attach in its own terminal, passes every byte
+    through, and adds the seat's activity from the OpenRig daemon between escape sequences."""
+    flags = [a for a in args if a.startswith("-")]
+    rest = [a for a in args if not a.startswith("-")]
+    if len(rest) != 1 or set(flags) - {"--read-only"} or not SEAT_RE.fullmatch(rest[0]):
+        die("usage: omarig-vm attach <seat@rig> [--read-only]")
+    seat = rest[0]
+    cmd = ["rig", "terminal", "attach", seat] + flags
+    if not os.isatty(0) or not os.isatty(1):
+        os.execvp(cmd[0], cmd)
+    import pty
+    pid, master = pty.fork()
+    if pid == 0:
+        try:
+            os.execvp(cmd[0], cmd)
+        finally:
+            os._exit(127)
+    sys.exit(attach_relay(pid, master, SeatActivity(seat)))
+
+
+def attach_relay(pid, master, activity):
+    """Copies between this terminal and the attach until either ends; returns its exit code."""
+    import select
+    import signal
+    import termios
+    import tty
+    saved = termios.tcgetattr(0)
+    tty.setraw(0)
+
+    def resize(*_):
+        try:
+            fcntl_winsize(master, fcntl_winsize(0))
+        except OSError:
+            pass
+    resize()
+    signal.signal(signal.SIGWINCH, resize)
+    out = EscapeTracker()
+    sent = None
+    activity.start()
+    try:
+        while True:
+            ready = select.select([0, master, activity.wake], [], [])[0]
+            if master in ready:
+                try:
+                    data = os.read(master, 65536)
+                except OSError:  # EIO: the attach ended
+                    data = b""
+                if not data:
+                    break
+                write_all(1, data)
+                out.feed(data)
+            if 0 in ready:
+                data = os.read(0, 65536)
+                if not data:  # ssh is gone
+                    os.kill(pid, signal.SIGHUP)
+                    break
+                write_all(master, data)
+            if activity.wake in ready:
+                os.read(activity.wake, 512)
+            want = activity.state
+            if want and want != sent and out.at_ground():
+                write_all(1, want)
+                sent = want
+    finally:
+        if sent:
+            write_all(1, b"\x1b]7501;state=clear\x1b\\")
+        termios.tcsetattr(0, termios.TCSADRAIN, saved)
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status)
+
+
+def fcntl_winsize(fd, size=None):
+    """Reads a terminal's window size, or sets it to size."""
+    import fcntl
+    import termios
+    if size is None:
+        return fcntl.ioctl(fd, termios.TIOCGWINSZ, b"\0" * 8)
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, size)
+
+
+def write_all(fd, data):
+    while data:
+        data = data[os.write(fd, data):]
+
+
+class EscapeTracker:
+    """Follows a terminal output stream far enough to know when a sequence may go in.
+
+    A sequence written inside another (a CSI cut between two reads, an OSC, a UTF-8
+    character) would break it, and the host would show the rest as text."""
+
+    def __init__(self):
+        self.state = "ground"
+        self.tail = b""
+
+    def feed(self, data):
+        start = data.rfind(b"\x1b")
+        if start >= 0:  # whatever came before, an ESC starts a sequence or ends a string
+            self.state = "ground"
+        elif self.state == "ground":
+            self.tail = (self.tail + data)[-3:]
+            return
+        else:
+            start = 0
+        for b in data[start:]:
+            st = self.state
+            if b == 0x1b:
+                self.state = "esc"
+            elif st == "esc":
+                if b == 0x5b:
+                    self.state = "csi"
+                elif b in (0x5d, 0x50, 0x5f, 0x5e, 0x58):  # OSC, DCS, APC, PM, SOS
+                    self.state = "string"
+                elif not 0x20 <= b <= 0x2f:  # anything but an intermediate byte ends it
+                    self.state = "ground"
+            elif st == "csi":
+                if 0x40 <= b <= 0x7e:
+                    self.state = "ground"
+            elif st == "string":
+                if b == 0x07:
+                    self.state = "ground"
+        self.tail = data[-3:]
+
+    def at_ground(self):
+        if self.state != "ground":
+            return False
+        # A UTF-8 character cut at the end: its lead byte still waits for its continuation bytes.
+        for back, b in enumerate(reversed(self.tail), 1):
+            if b < 0x80:
+                return True
+            if b >= 0xc0:
+                need = 2 if b < 0xe0 else 3 if b < 0xf0 else 4
+                return back >= need
+        return True
+
+
+class SeatActivity:
+    """The seat's status as an OSC 7501 sequence, read from the OpenRig daemon every second.
+
+    Routes as `rig ps` reads them (OpenRig's dist/commands/ps.js: /api/ps, then
+    /api/rigs/<rigId>/nodes), the port from `rig status --json`. Any failure keeps the last
+    state; the attach itself never depends on it."""
+
+    def __init__(self, seat):
+        import threading
+        self.seat, self.rig = seat, seat.split("@", 1)[1]
+        self.state = None
+        self.wake, self._wake_w = os.pipe()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self._thread.start()
+
+    def _run(self):
+        import time
+        base, rig_id = None, None
+        while True:
+            try:
+                if base is None:
+                    res = subprocess.run(["rig", "status", "--json"], capture_output=True, text=True, timeout=10)
+                    port = json.loads(res.stdout).get("daemon", {}).get("port")
+                    if isinstance(port, int) and 0 < port < 65536:
+                        base = f"http://127.0.0.1:{port}"
+                if base and rig_id is None:
+                    rig_id = next((r.get("rigId") for r in daemon_get(base, "/api/ps")
+                                   if isinstance(r, dict) and r.get("name") == self.rig), None)
+                if base and isinstance(rig_id, str) and NAME_RE.fullmatch(rig_id):
+                    want = self._sequence(daemon_get(base, f"/api/rigs/{rig_id}/nodes"))
+                    if want and want != self.state:
+                        self.state = want
+                        os.write(self._wake_w, b"x")
+                else:
+                    rig_id = None
+            except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+                base, rig_id = None, None
+            time.sleep(ATTACH_POLL)
+
+    def _sequence(self, nodes):
+        node = next((n for n in nodes if isinstance(n, dict) and n.get("canonicalSessionName") == self.seat), None)
+        if node is None:
+            return None
+        activity = node.get("agentActivity") or {}
+        state = ACTIVITY_STATES.get(activity.get("state") if isinstance(activity, dict) else None)
+        if state is None:
+            return None
+        runtime = node.get("runtime")
+        app = f":app={runtime}" if isinstance(runtime, str) and RUNTIME_RE.fullmatch(runtime) else ""
+        return f"\x1b]7501;state={state}{app}\x1b\\".encode()
+
+
+def daemon_get(base, path):
+    import urllib.request
+    with urllib.request.urlopen(base + path, timeout=5) as res:
+        data = json.loads(res.read(4 * 1024 * 1024))
+    if not isinstance(data, list):
+        raise ValueError(path)
+    return data
+
+
 def main():
     cmds = {
         "rigs-pull": cmd_rigs_pull,
@@ -623,13 +838,14 @@ def main():
         "secret-list": cmd_secret_list,
         "secret-remove": cmd_secret_remove,
         "secret-check": cmd_secret_check,
+        "attach": cmd_attach,
     }
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
         print(__doc__)
         sys.exit(2)
     name, args = sys.argv[1], sys.argv[2:]
     if name in ("rigs-pull", "rigs-up", "rigs-root", "forge-login", "ui-labels",
-                "secret-set", "secret-get", "secret-remove"):
+                "secret-set", "secret-get", "secret-remove", "attach"):
         cmds[name](args)
     elif args:
         die(f"{name}: no arguments expected")

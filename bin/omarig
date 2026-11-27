@@ -1526,6 +1526,8 @@ else:
 
 # Current herdr state of one space (by id), as lines "space <id> <name>" and "tab <id> <live 0|1>".
 # Live means the attach still runs: when it ends, herdr-app leaves a host shell in the tab.
+# A tab from before omarig-vm attach counts as ended, so omarig open replaces it with one
+# that reports the seat's status.
 herdr_state() {
   local ls_json
   ls_json=$(herdr-app ls 2>/dev/null) || return 0
@@ -1538,7 +1540,7 @@ def attached(term):
     except (OSError, ValueError):
         return False
     fg = " ".join((t.get("foreground") or {}).get("argv") or [])
-    return t.get("state") == "live" and "terminal attach" in fg
+    return t.get("state") == "live" and "omarig-vm attach" in fg
 for sp in json.loads(ls_json).get("spaces", []):
     if sp.get("id") != sid:
         continue
@@ -1559,14 +1561,15 @@ json_str() {
 }
 
 # argv (JSON array) that attaches to a seat over SSH. -F keeps it working
-# without the include in ~/.ssh/config. When the attach ends (detach, VM stopped),
+# without the include in ~/.ssh/config. omarig-vm attach adds the seat's status for
+# herdr-app (working, waiting, done). When the attach ends (detach, VM stopped),
 # herdr-app leaves a host shell in the tab: reset the modes the seat turned on (mouse,
 # bracketed paste, alternate screen), or every click lands in that shell as text.
 attach_argv() {
   local cmd=omarig script
   [ "$VM_NAME" = omarig ] || cmd="omarig-$VM_NAME"
   # $5 (--read-only) is passed only when set: herdr-app drops empty arguments.
-  script='ssh -F "$1" -t "$2" rig terminal attach "$3" ${5:+"$5"}; printf "\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[?1049l\033[?25h"; echo "$3 is no longer attached here. Open it again: $4 open $3"'
+  script='ssh -F "$1" -t "$2" omarig-vm attach "$3" ${5:+"$5"}; printf "\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[?1049l\033[?25h"; echo "$3 is no longer attached here. Open it again: $4 open $3"'
   printf '["sh","-c",%s,"sh",%s,%s,%s,%s%s]' "$(json_str "$script")" "$(json_str "$SSH_CONF")" \
     "$(json_str "$SSH_ALIAS")" "$(json_str "$1")" "$(json_str "$cmd")" "${2:+,\"--read-only\"}"
 }

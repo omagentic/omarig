@@ -112,7 +112,8 @@ elif a[:1] == ["do"]:
 json.dump(st, open(path, "w"))
 PY'
 # hc get <terminal>: HERDR_DEAD=<tab id> marks its terminal as ended, HERDR_SHELL=<tab id> as
-# back at herdr-app's host shell (the attach ended, the terminal stays live).
+# back at herdr-app's host shell (the attach ended, the terminal stays live), HERDR_OLD=<tab id>
+# as attached the way omarig did before omarig-vm attach (no status for herdr).
 stub hc 'exec python3 -I - "$@" <<"PY"
 import json, os, sys
 st = json.load(open(os.environ["HERDR_STATE"]))
@@ -121,7 +122,11 @@ for sp in st["spaces"]:
     for t in sp["tabs"]:
         if any(tm["terminal"] == term for tm in t["terminals"]):
             state = "dead" if t["id"] == os.environ.get("HERDR_DEAD") else "live"
-            fg = ["/usr/bin/zsh", "-i"] if t["id"] == os.environ.get("HERDR_SHELL") else ["sh", "-c", "ssh … rig terminal attach x"]
+            fg = ["sh", "-c", "ssh … omarig-vm attach x"]
+            if t["id"] == os.environ.get("HERDR_SHELL"):
+                fg = ["/usr/bin/zsh", "-i"]
+            elif t["id"] == os.environ.get("HERDR_OLD"):
+                fg = ["sh", "-c", "ssh … rig terminal attach x"]
             print(json.dumps({"state": state, "foreground": {"argv": fg}}))
 PY'
 
@@ -275,8 +280,14 @@ expect "and replaced" 'tab.new .*"reviewer-a"' "$HERDR_LOG"
 HERDR_SHELL=t4 o open example-team
 expect "a tab back at the host shell is closed" 'tab.close \{"id":"t4"' "$HERDR_LOG"
 expect "and replaced (2)" 'tab.new .*"reviewer-b"' "$HERDR_LOG"
+: >"$HERDR_LOG"
+HERDR_OLD=t2 o open example-team
+expect_not "a space with the current name isn't renamed" 'space.rename' "$HERDR_LOG"
+expect "a tab from before omarig-vm attach is closed" 'tab.close \{"id":"t2"' "$HERDR_LOG"
+expect "and replaced with the seat's name only" 'tab.new .*"name":"dev-lead"' "$HERDR_LOG"
 expect "the tab resets mouse modes after the attach" 'printf \\"\\\\033\[\?1000l' "$HERDR_LOG"
 expect_not "no empty argument without --read-only" ',""[],]' "$HERDR_LOG"
+expect "the tab attaches with omarig-vm attach (the seat's status for herdr)" 'ssh -F \\"\$1\\" -t \\"\$2\\" omarig-vm attach \\"\$3\\"' "$HERDR_LOG"
 python3 -c 'import json, sys; p = sys.argv[1]; st = json.load(open(p)); st["spaces"][0]["name"] = sys.argv[2]; json.dump(st, open(p, "w"))' "$HERDR_STATE" "omarig:example-team"
 : >"$HERDR_LOG"
 o open example-team

@@ -306,7 +306,7 @@ what the team needs, with the shortest practical expiry.
 
 | Command | Purpose / description |
 |---|---|
-| `omarig open example-team` | **A whole team**<br>herdr space `example-team@omarig` with one tab per seat (`dev-impl`, see tab names below), each attached to its seat over SSH (`rig terminal attach <seat>`). Running again reuses the space and its live tabs, and replaces tabs whose terminal has ended |
+| `omarig open example-team` | **A whole team**<br>herdr space `example-team@omarig` with one tab per seat (`dev-impl`, see tab names below), each attached to its seat over SSH (`rig terminal attach <seat>`). herdr-app sees whether a seat works, waits for you or is done, so you get its usual notice when a seat in another tab finishes or asks you something. Running again reuses the space and its live tabs, and replaces tabs whose terminal has ended |
 | `omarig open example-team --panes` | **A team side by side**<br>All seats in one tab `all` (`herdr-app do pane.split`) |
 | `omarig open orch-lead@example-team` | **One seat**<br>Shows that seat's tab in the team's space, or opens it |
 | `omarig open … --read-only` | **Watch only**<br>Watch without typing (`rig terminal attach --read-only`); its own tabs with the suffix `(ro)` |
@@ -349,8 +349,9 @@ a tab names only its seat, because the space already says the team. About 16 cha
 tab when many are open, so longer seat names keep their first 11 and last 4 characters
 (`architecture-reviewer` → `architectur…ewer`, `architecture-lead` → `architectur…lead`). A VM with
 a non-default `VM_NAME` is appended in brackets, to the space too: `dev-impl (omarig-b)`,
-`example-team@omarig (omarig-b)`; read-only tabs add `ro`: `… (ro)` or `… (ro, omarig-b)`. The next
-`omarig open` renames a space still called `omarig:<rig>`. omarig
+`example-team@omarig (omarig-b)`; read-only tabs add `ro`: `… (ro)` or `… (ro, omarig-b)`. Tabs
+opened by an earlier omarig version don't report the seat's status: the next `omarig open`
+replaces them (the seats keep running) and renames a space still called `omarig:<rig>`. omarig
 finds its spaces and tabs by herdr's ids (`~/.local/state/omarig/herdr-<vm>.json`), not by name,
 so renaming a tab by hand doesn't break anything.
 
@@ -458,6 +459,7 @@ On a Mac you can use cmux on the host instead of herdr-app. Set `OPEN_IN=cmux` i
 | Platforms | Linux, macOS (Apple Silicon) | macOS only |
 | Per rig | space `<rig>@omarig` (+ ` (<vm>)` for a non-default `VM_NAME`) | workspace `<rig>@omarig` (+ ` (<vm>)`) |
 | Per seat | tab `<seat>`, cut to 16 characters | surface (tab); its title comes from the terminal, not from omarig |
+| Seat status (working, waiting for you, done) | yes, with herdr-app's notices | no |
 | Running again | reuses live tabs, replaces ended ones | focuses the seat's surface if cmux still knows it, else opens a new one; a surface whose SSH session ended is not detected |
 | `--panes` | all seats side by side | not supported, opens tabs |
 | Installed by `host/install.sh` | yes, if missing | no, install it yourself from https://cmux.io |
@@ -1012,6 +1014,14 @@ conveniences, and the others are [planned](#next-steps).
 - `omarig doctor`: all good; the secrets section counts stored ones, and a file with mode 644 is
   a `FAIL`
 - `tests/smoke.sh --herdr --restart`: 49 ok, 0 failed, run from a terminal
+
+**Tested on Linux (Omarchy, x86_64, Lima 2.3.0, OpenRig 0.7.13), real VM, 2026-11-27: herdr-app names and seat status:**
+- `omarig setup` deployed `omarig-vm attach`; `omarig doctor`: all good
+- `omarig-vm attach --read-only` on two seats in a pseudo-terminal: the seat's status arrives
+  (`idle`, `working` while it is busy), is cleared at the end, and no relay is left behind
+- `omarig open` of a running team in herdr-app: tabs from the earlier version were replaced, the
+  space and tabs carry the new names; a seat that finished or asked something while another tab
+  was shown got herdr-app's notice
 
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument

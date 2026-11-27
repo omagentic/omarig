@@ -139,7 +139,15 @@ web UI ─▶ daemon ─▶ cmux CLI ─────▶ vm/omarig-cmux ───
   one space per rig, one tab per seat, found by the ids in `~/.local/state/omarig/herdr-<vm>.json`
   (`kv_state`; keys `space:<rig>`, `tab:<seat>[:ro]`, `tab:all@<rig>[:ro]`), never by name. Labels:
   `space_name` (`<rig>@omarig`), `short_name` (the seat, 16 characters: the first 11 and the last 4)
-  and `name_suffix` (`ro`, a non-default `VM_NAME`) in `lib/common.sh`.
+  and `name_suffix` (`ro`, a non-default `VM_NAME`) in `lib/common.sh`. Each tab runs
+  `omarig-vm attach <seat>` over SSH (below).
+- **Seat status for herdr-app** (`omarig-vm attach`): runs `rig terminal attach` in its own pty and
+  copies both ways (raw mode, window size on SIGWINCH). A thread reads the seat's
+  `agentActivity.state` from the daemon every second (`rig status --json` for the port, then
+  `GET /api/ps` for the rig id and `GET /api/rigs/<rigId>/nodes`) and maps `running`, `needs_input`,
+  `idle` to OSC 7501 `working`, `blocked`, `idle`, with `app=<runtime>`. `EscapeTracker` holds a
+  new sequence back while the output stands inside an escape sequence or a UTF-8 character. At
+  the end it sends `state=clear`. Without a terminal on both ends it just runs the attach.
   Tabs whose attach ended (dead, or back at herdr-app's host shell, see gotchas) are closed and recreated. `OPEN_IN=cmux` path: `cmux_open`, same cmux commands as above but on the host.
 
 ## Web UI labels (`omarig-vm ui-labels`)
@@ -166,3 +174,4 @@ Re-check these after every OpenRig upgrade (`docs/dev/testing.md`):
 | Herdr socket `~/.config/herdr/herdr.sock`, qualified Herdr version | `daemon/dist/domain/terminal/herdr-transport.js`, `daemon/docs/reference/terminal-sessions.md` | `HERDR_VERSION`, `herdr-server.service` |
 | UI strings `"Open in cmux"`, `label:"CMUX"` etc. | `ui/dist/assets/index-*.js` | `ui-labels` |
 | `ui.enabled`, `recovery.provider_auth_env_allowlist` config keys | `rig config get` | `provision-user.sh` |
+| `GET /api/ps` (`name`, `rigId`), `GET /api/rigs/:rigId/nodes` (`canonicalSessionName`, `runtime`, `agentActivity.state`: `running`, `needs_input`, `idle`, `unknown`), the port in `rig status --json` | `dist/commands/ps.js` (`ALLOWED_AGENT_ACTIVITY_STATES`), `daemon/docs/reference/daemon-http-clients.md`, `agent-state-taxonomy.md` | `omarig-vm attach` |
