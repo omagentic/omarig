@@ -93,6 +93,7 @@ Further documents:
 - [docs/decisions.md](docs/decisions.md): why each technology was chosen, and what it was chosen over
 - [docs/security.md](docs/security.md): security model
 - [docs/agent-identity.md](docs/agent-identity.md): a machine account for your agents (best practices and setup guide)
+- [docs/example-jira-mcp.md](docs/example-jira-mcp.md): an example of `omarig secret`: giving a team Jira through the Atlassian MCP server
 - [SETUP.md](SETUP.md): host dependencies
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to contribute, and where help is needed
 - [AGENTS.md](AGENTS.md) and [docs/dev/](docs/dev/): for contributors and coding agents (internals, gotchas, testing)
@@ -275,7 +276,8 @@ it to; you don't need it with a token.
 
 **Secrets for the agents** (tokens for an issue tracker, a registry, a monitoring service, see
 [secrets](#secrets-for-the-agents)). Every seat can read every secret, so give each token only
-what the team needs, with the shortest practical expiry.
+what the team needs, with the shortest practical expiry. A worked example:
+[Jira through the Atlassian MCP server](docs/example-jira-mcp.md).
 
 | Command | Purpose / description |
 |---|---|
