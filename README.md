@@ -75,18 +75,19 @@ next to it.*
 2. [Quick start](#quick-start)
 3. [Commands (cheatsheet)](#commands-cheatsheet)
 4. [What omarig configures for you](#what-omarig-configures-for-you)
-5. [Architecture](#architecture)
-6. [Technology under the hood](#technology-under-the-hood)
-7. [What the setup provides, and why it matters for autonomous teams](#what-the-setup-provides)
-8. [Configuration](#configuration)
-9. [Signing in to Claude Code](#signing-in-to-claude-code)
-10. [Team rigs repo: versioning and checkout](#team-rigs-repo)
-11. [Troubleshooting](#troubleshooting)
-12. [Test status](#test-status)
-13. [Next steps](#next-steps)
-14. [Currently not supported](#currently-not-supported)
-15. [Contributing](#contributing)
-16. [License](#license)
+5. [Why omarig instead of your own setup](#why-omarig-instead-of-your-own-setup)
+6. [Architecture](#architecture)
+7. [Technology under the hood](#technology-under-the-hood)
+8. [What the setup provides, and why it matters for autonomous teams](#what-the-setup-provides)
+9. [Configuration](#configuration)
+10. [Signing in to Claude Code](#signing-in-to-claude-code)
+11. [Team rigs repo: versioning and checkout](#team-rigs-repo)
+12. [Troubleshooting](#troubleshooting)
+13. [Test status](#test-status)
+14. [Next steps](#next-steps)
+15. [Currently not supported](#currently-not-supported)
+16. [Contributing](#contributing)
+17. [License](#license)
 
 Further documents:
 - [docs/decisions.md](docs/decisions.md): why each technology was chosen, and what it was chosen over
@@ -488,6 +489,54 @@ settings that are easy to miss. omarig sets them, and `omarig doctor` checks the
 | Seat permissions | set per spec | `permission_policy` from `rigs.yaml` is applied to a working copy of the spec; the repo stays unchanged |
 | Restoring rigs | `rig up <spec>` for an existing name archives the old rig | `omarig rigs up` restores existing rigs with `--existing` and only launches new ones from their spec |
 | Isolation | runs wherever you install it, with your user's rights | VM without mounts, firewall against the host's localhost, agents without root, their own git identity |
+
+---
+
+## Why omarig instead of your own setup
+
+You can put OpenRig, a VM and a terminal app together yourself. Each piece below is a problem
+someone has to find, solve and keep solving after every update. omarig solves it once, so your
+time goes into the work your agents do, not into their plumbing.
+
+- **A complete, opinionated toolset instead of evaluating one:**
+  - OpenRig, Claude Code, herdr-app and the web UI, set up to work together
+  - git, `gh`/`glab`, `task`, `make` and any language through mise, at pinned versions that
+    were tested together
+  - one `omarig setup` for all of it, and the same setup on every developer's machine
+  - your team's agent structure and the agents' tools live in your own
+    [team rigs repo](#team-rigs-repo): teammates get the same team with `omarig rigs pull`,
+    without forking or changing omarig
+
+- **Security you'd otherwise have to think through yourself:**
+  - agents in a VM without shared folders, without your SSH keys and without root
+  - no way back to services on your computer's localhost
+  - their own git account with only the repos they need, and a protected default branch
+  - tokens that never end up in specs, exports or the shell history
+  - `omarig doctor` checks all of it, not just once at setup
+  - details: [security model](docs/security.md)
+
+- **herdr-app works as if the agents ran on your computer:** isolating agents breaks the
+  integration, and omarig puts it back.
+  - one command opens a team as a space with a tab per agent, reused on the next call
+  - herdr-app's notices when an agent is done or needs you, even though it runs in a VM
+  - the web UI's open buttons open the agent in herdr-app on your computer
+  - no stray text in a tab after an agent detaches
+
+- **Teams that keep running:**
+  - rigs and their conversations come back after a reboot or VM restart
+  - teams start from their own repo (`omarig rigs pull && omarig rigs up`)
+  - tokens for Jira, registries and the like reach the agents with `omarig secret`, kept out of
+    the repo
+
+- **Day-to-day without SSH or VM knowledge:**
+  - one `omarig` command for everything
+  - a keyboard menu, and on Omarchy a hotkey and a bar icon
+  - `omarig doctor` names the fix when something is wrong
+
+**Coming next, each optional:** features you switch on when your team needs them, with the same
+setup and checks as the rest. Among them a second brain for the agents out of the box, Docker for
+projects that bring their services as containers, more harnesses next to Claude Code, and a filter
+for where agents may connect to. What's planned and in which order: [next steps](#next-steps).
 
 ---
 
@@ -1048,6 +1097,24 @@ Features omarig works on next, in order. Ideas and requests are welcome as
 14. **Nothing running for a switched-off web UI:** with `UI_PORT_FORWARD=off`, the VM also stops
     the Herdr server and its watcher, which only serve the web UI's open buttons (about 47 MB
     RAM), and `omarig doctor` checks them according to the setting.
+15. **No SSH warnings with many seat tabs open (bug):** with about ten herdr-app tabs open,
+    `omarig doctor` and other commands print `mux_client_request_session: session request failed:
+    Session open refused by peer` and `ControlSocket … already exists, disabling multiplexing`.
+    The commands still work, because ssh falls back to its own connection, but the messages look
+    like an error. The cause: every tab and every command shares one SSH connection to the VM
+    (`ControlMaster auto` in omarig's SSH config, for speed), and the VM's sshd allows 10
+    sessions per connection (`MaxSessions`, OpenSSH's default). Each open tab holds one for as long
+    as it is attached. Planned: raise `MaxSessions` in the VM (provisioning) to well above the
+    number of seats a team runs, or give the long-lived tabs their own connection
+    (`ControlMaster no`) so short commands keep the shared one, and have `omarig doctor` warn when
+    the limit comes close. Teams with many seats see this first.
+16. **Say why a seat waits for you:** herdr-app tells a permission request apart from a question
+    (OSC 7501 `state=blocked` with `kind=permission` or `kind=question`) and can show and sound
+    them differently. `omarig-vm attach` sends only "waiting", without the kind. OpenRig already
+    knows more: a seat's `agentActivity` carries a `reason` next to `state=needs_input` (see
+    OpenRig's `agent-state-taxonomy.md`). Planned: map OpenRig's reasons to herdr-app's kinds,
+    and send no kind for a reason that doesn't clearly match one, so a seat never shows the wrong
+    one. Useful when several seats wait at once: you see which one only needs a click.
 
 **Later**
 - **Servers and the cloud:** a remote target, where omarig provisions and operates an existing
@@ -1058,6 +1125,10 @@ Features omarig works on next, in order. Ideas and requests are welcome as
 - **Secrets from a central store** (a company's secret manager) instead of entering them with
   `omarig login`, `forge-login` and `secret set`.
 - **Image updates with one command** instead of editing the image pin by hand.
+- **A second brain for the agents, optional:** a knowledge base that ships with omarig and that
+  the agents search efficiently, so what a team has learned (decisions, findings, how the
+  project works) is found again across sessions and seats, instead of being rebuilt from the
+  code each time. Off by default; a setting switches it on.
 
 ---
 

@@ -22,7 +22,7 @@ FAILS=0
 # Keys, name pattern and VM-side snippets of the menu and of status --short.
 KEY_BACK=back
 MENU_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]*$'
-SECRET_NAME_RE='^[A-Z][A-Z0-9_]{0,63}$'   # A20, the same pattern as in vm/omarig-vm
+SECRET_NAME_RE='^[A-Z][A-Z0-9_]{0,63}$'   # A24, the same pattern as in vm/omarig-vm
 SECRET_LIST_MAX=1000                       # lines read from the VM for secret list and doctor
 SECRET_BYTES_MAX=262144                    # bytes read from the VM for secret list and doctor
 STATUS_TIMEOUT=${OMARIG_STATUS_TIMEOUT:-5}   # seconds for status --short (the bar icon) to reach the VM
@@ -1351,7 +1351,7 @@ JSON
   fi
 }
 
-# Succeeds if the argument is a secret's name: A-Z, 0-9 and _, a letter first, at most 64 (A20).
+# Succeeds if the argument is a secret's name: A-Z, 0-9 and _, a letter first, at most 64 (A24).
 valid_secret_name() {
   [[ $1 =~ $SECRET_NAME_RE ]]
 }
@@ -1382,7 +1382,7 @@ secret_set() {
   info "Seats read it with: omarig-vm secret-get $name"
 }
 
-# Prints the names of the secrets in the VM, dropping every line that isn't a valid name (A20).
+# Prints the names of the secrets in the VM, dropping every line that isn't a valid name (A24).
 secret_list() {
   local line n=0 dropped=0
   vm_lines 'omarig-vm secret-list' || die "listing the secrets in the VM failed (omarig setup updates the VM helper)"
@@ -1635,7 +1635,7 @@ summary() {
 }
 
 # Doctor's secrets section: modes 0700/0600 (failures) and secrets rigs.yaml declares that are
-# missing (notes). Only lines that match the expected form are used (A20).
+# missing (notes). Only lines that match the expected form are used (A24).
 doctor_secrets() {
   local line stored=0 dir="" re_dir='^dir ([0-7]{1,4})$' re_file='^file ([A-Z][A-Z0-9_]{0,63}) ([0-7]{1,4})$' re_missing='^missing ([A-Z][A-Z0-9_]{0,63})$'
   if ! vm_lines 'omarig-vm secret-check'; then
@@ -1876,7 +1876,7 @@ git_setup_https() {
   info "  git in the VM uses the token for github.com (also for git@github.com URLs)"
 }
 
-# Succeeds if the value is 8 to 8192 printable ASCII characters without spaces (A20).
+# Succeeds if the value is 8 to 8192 printable ASCII characters without spaces (A24).
 valid_secret_value() {
   local LC_ALL=C
   [ "${#1}" -ge 8 ] && [ "${#1}" -le 8192 ] || return 1

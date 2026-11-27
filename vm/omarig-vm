@@ -52,7 +52,7 @@ NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 TOOL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/:-]*@[A-Za-z0-9][A-Za-z0-9._+-]*$")
 # Backends that install without mise's checksum verification, or build and run scripts.
 UNVERIFIED_BACKENDS = ("github:", "ubi:", "npm:", "cargo:", "go:", "pipx:", "gem:", "http:")
-# A20 (docs/security.md#attack-patterns): a secret's name is the only part of it that goes on a
+# A24 (docs/security.md#attack-patterns): a secret's name is the only part of it that goes on a
 # command line, and it becomes a file name, so it can't hold a path or shell syntax. Values are
 # one line of printable ASCII without spaces, so they can't break a header or a config line.
 SECRET_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
@@ -450,7 +450,7 @@ def cmd_forge_status():
 
 # ── Secrets ─────────────────────────────────────────────────────────────────
 def secret_name(args, usage):
-    """The one argument, checked against the name pattern (A20)."""
+    """The one argument, checked against the name pattern (A24)."""
     if len(args) != 1:
         die(f"usage: omarig-vm {usage}")
     if not SECRET_NAME_RE.fullmatch(args[0]):
