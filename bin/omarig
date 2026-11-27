@@ -166,9 +166,10 @@ Team rigs
 
 Seats in herdr-app
   open <rig> [--read-only] [--panes]
-                     Open all seats of a rig in the herdr space "omarig:<rig>",
-                     one tab per seat ("<seat>@<rig>", each name cut to 8
-                     characters; a non-default VM_NAME is appended in brackets).
+                     Open all seats of a rig in the herdr space "<rig>@omarig",
+                     one tab per seat, named after the seat (longer than 16
+                     characters: architectur…ewer; a non-default VM_NAME is
+                     appended in brackets).
                      Reuses the space and live tabs on every call. --panes: all
                      seats side by side in one tab. Without herdr-app, prints the
                      attach commands instead.
@@ -647,16 +648,19 @@ for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionNa
   have_python3 || die "$PYTHON3_HINT"
 
   # One space per rig, one tab per seat, reused on every call. They are found by
-  # the ids in herdr-<vm>.json; names are labels only: at most 8 characters per
-  # team and seat, the VM name only for a non-default VM_NAME (short_name, name_suffix).
-  local sf space_name state space focus_tab="" rig_label
+  # the ids in herdr-<vm>.json; names are labels only: the space names the team, a tab
+  # only its seat, the VM name only for a non-default VM_NAME (space_name, short_name).
+  local sf space_label state space focus_tab=""
   sf=$(herdr_state_file)
-  rig_label=$(short_name "$rig" head)
-  space_name="omarig:$rig$(name_suffix)"
+  space_label=$(space_name "$rig")
   space=$(kv_state "$sf" get "space:$rig")
   state=""
   [ -z "$space" ] || state=$(herdr_state "$space")
   printf '%s\n' "$state" | grep -q '^space ' || space=""
+  # A space named the way omarig did before (omarig:<rig>) gets the new name; one you renamed keeps yours.
+  if [ -n "$space" ] && printf '%s\n' "$state" | grep -qxF "space $space omarig:$rig$(name_suffix)"; then
+    herdr-app "do" space.rename "{\"id\":$(json_str "$space"),\"name\":$(json_str "$space_label")}" >/dev/null 2>&1 || true
+  fi
 
   # new_terminal <key> <label> <seat> [split]: creates the space, a tab or a pane for one seat
   new_terminal() {
@@ -666,7 +670,7 @@ for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionNa
       herdr-app "do" pane.split "{\"direction\":\"right\",\"argv\":$argv}" >/dev/null
       return
     elif [ -z "$space" ]; then
-      out=$(herdr-app "do" space.new "{\"name\":$(json_str "$space_name"),\"tab\":$(json_str "$2"),\"argv\":$argv}")
+      out=$(herdr-app "do" space.new "{\"name\":$(json_str "$space_label"),\"tab\":$(json_str "$2"),\"argv\":$argv}")
       space=$(printf '%s' "$out" | tr -d '\n ' | sed -n 's/.*"space":"\([^"]*\)".*/\1/p')
       [ -n "$space" ] || die "herdr-app did not return a space: $out"
       kv_state "$sf" set "space:$rig" "$space"
@@ -697,7 +701,7 @@ for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionNa
   local seat key label first=1
   if [ "$panes" = 1 ]; then
     key="all@$rig${ro:+:ro}"
-    label="all@$rig_label$(name_suffix "$ro")"
+    label="all$(name_suffix "$ro")"
     if ! reuse_or_replace "$key"; then
       for seat in $seats; do
         if [ "$first" = 1 ]; then
@@ -712,7 +716,7 @@ for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionNa
     for seat in $seats; do
       key="$seat${ro:+:ro}"
       reuse_or_replace "$key" && continue
-      label="$(short_name "${seat%@*}" mid)@$rig_label$(name_suffix "$ro")"
+      label="$(short_name "${seat%@*}")$(name_suffix "$ro")"
       new_terminal "$key" "$label" "$seat"
       info "opened $seat${ro:+ (read-only)} as '$label'"
     done
@@ -720,7 +724,7 @@ for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionNa
   # Show the rig's space and the requested (or first) tab.
   [ -z "$space" ] || herdr-app "do" space.select "{\"id\":$(json_str "$space")}" >/dev/null 2>&1 || true
   [ -z "$focus_tab" ] || herdr-app "do" tab.select "{\"id\":$(json_str "$focus_tab")}" >/dev/null 2>&1 || true
-  info "herdr space '$space_name'. Leave a seat without stopping it: Ctrl-b, then d."
+  info "herdr space '$space_label'. Leave a seat without stopping it: Ctrl-b, then d."
 }
 
 # Starts, stops or shows the bridge for the web UI's open buttons.
@@ -1461,12 +1465,13 @@ open_url() {
 # Opens seats in cmux: one workspace per rig, one surface per seat, reused when still there.
 # Uses only the cmux commands OpenRig's own cmux adapter uses (tested against cmux 0.63/0.64).
 cmux_open() {
-  local rig=$1 ro=$2 ws out seat key surf first="" attach
+  local rig=$1 ro=$2 ws out seat key surf first="" attach title
   shift 2
+  title=$(space_name "$rig")
   ws=$(cmux_state get "workspace:$rig")
   if [ -n "$ws" ] && ! cmux list-workspaces --json 2>/dev/null | grep -qF "\"$ws\""; then ws=""; fi
   if [ -z "$ws" ]; then
-    out=$(cmux rpc workspace.create "{\"title\":$(json_str "omarig:$rig$(name_suffix)")}") || die "cmux: creating a workspace failed"
+    out=$(cmux rpc workspace.create "{\"title\":$(json_str "$title")}") || die "cmux: creating a workspace failed"
     ws=$(cmux_ref workspace "$out")
     [ -n "$ws" ] || die "cmux did not return a workspace: $out"
     cmux_state set "workspace:$rig" "$ws"
@@ -1491,7 +1496,7 @@ cmux_open() {
 " >/dev/null || die "cmux: sending the attach command failed"
     cmux focus-panel --panel "$surf" --workspace "$ws" >/dev/null 2>&1 || true
     cmux_state set "surface:$key" "$surf"
-    info "opened $seat${ro:+ (read-only)} in cmux (workspace omarig:$rig$(name_suffix))"
+    info "opened $seat${ro:+ (read-only)} in cmux (workspace $title)"
   done
 }
 
@@ -1519,7 +1524,7 @@ else:
 ' "$@"
 }
 
-# Current herdr state of one space (by id), as lines "space <id>" and "tab <id> <live 0|1>".
+# Current herdr state of one space (by id), as lines "space <id> <name>" and "tab <id> <live 0|1>".
 # Live means the attach still runs: when it ends, herdr-app leaves a host shell in the tab.
 herdr_state() {
   local ls_json
@@ -1537,12 +1542,20 @@ def attached(term):
 for sp in json.loads(ls_json).get("spaces", []):
     if sp.get("id") != sid:
         continue
-    print("space", sp["id"])
+    print("space", sp["id"], sp.get("name") or "")
     for tab in sp.get("tabs", []):
         terms = [t.get("terminal") for t in tab.get("terminals", [])]
         print("tab", tab["id"], int(bool(terms) and all(attached(t) for t in terms)))
     break
 ' "$1" "$ls_json"
+}
+
+# Prints its argument as a JSON string literal.
+json_str() {
+  # JSON string literal for herdr-app arguments.
+  local v=${1//\\/\\\\}
+  v=${v//\"/\\\"}
+  printf '"%s"' "$v"
 }
 
 # argv (JSON array) that attaches to a seat over SSH. -F keeps it working
@@ -1556,14 +1569,6 @@ attach_argv() {
   script='ssh -F "$1" -t "$2" rig terminal attach "$3" ${5:+"$5"}; printf "\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[?1049l\033[?25h"; echo "$3 is no longer attached here. Open it again: $4 open $3"'
   printf '["sh","-c",%s,"sh",%s,%s,%s,%s%s]' "$(json_str "$script")" "$(json_str "$SSH_CONF")" \
     "$(json_str "$SSH_ALIAS")" "$(json_str "$1")" "$(json_str "$cmd")" "${2:+,\"--read-only\"}"
-}
-
-# Prints its argument as a JSON string literal.
-json_str() {
-  # JSON string literal for herdr-app arguments.
-  local v=${1//\\/\\\\}
-  v=${v//\"/\\\"}
-  printf '"%s"' "$v"
 }
 
 # Follows the VM's request file over SSH and opens each valid request with omarig open.

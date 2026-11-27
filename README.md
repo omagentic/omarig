@@ -306,8 +306,8 @@ what the team needs, with the shortest practical expiry.
 
 | Command | Purpose / description |
 |---|---|
-| `omarig open example-team` | **A whole team**<br>herdr space `omarig:example-team` with one tab per seat (`dev-impl@example…`, see tab names below), each running `rig terminal attach <seat>` over SSH. Running again reuses the space and its live tabs, and replaces tabs whose terminal has ended |
-| `omarig open example-team --panes` | **A team side by side**<br>All seats in one tab `all@example…` (`herdr-app do pane.split`) |
+| `omarig open example-team` | **A whole team**<br>herdr space `example-team@omarig` with one tab per seat (`dev-impl`, see tab names below), each attached to its seat over SSH (`rig terminal attach <seat>`). Running again reuses the space and its live tabs, and replaces tabs whose terminal has ended |
+| `omarig open example-team --panes` | **A team side by side**<br>All seats in one tab `all` (`herdr-app do pane.split`) |
 | `omarig open orch-lead@example-team` | **One seat**<br>Shows that seat's tab in the team's space, or opens it |
 | `omarig open … --read-only` | **Watch only**<br>Watch without typing (`rig terminal attach --read-only`); its own tabs with the suffix `(ro)` |
 | `omarig attach orch-lead@example-team [--read-only]` | **One seat in this terminal**<br>No herdr-app needed; leave without stopping the seat with `Ctrl-b`, then `d` |
@@ -344,11 +344,13 @@ what the team needs, with the shortest practical expiry.
 | `omarig rig queue list -A` | **View the queue** |
 | `omarig rig seat set-permissions orch-lead@example-team --mode auto --operator <name> --reason "…"` | **Set the permission mode**<br>Applies from the seat's next launch |
 
-**Tab names** stay short so several tabs fit: the seat and the team name are cut to 8
-characters each. Team names keep their start (`example-team` → `example…`), seat names their start
-and their last 2 characters, so numbered seats stay apart (`reviewer-a` → `revie…-a`). A VM with a
-non-default `VM_NAME` is appended in brackets, to the space too: `dev-impl@example… (omarig-b)`,
-`omarig:example-team (omarig-b)`; read-only tabs add `ro`: `… (ro)` or `… (ro, omarig-b)`. omarig
+**Names:** the space names the team first (`example-team@omarig`), so you find it at a glance;
+a tab names only its seat, because the space already says the team. About 16 characters fit in a
+tab when many are open, so longer seat names keep their first 11 and last 4 characters
+(`architecture-reviewer` → `architectur…ewer`, `architecture-lead` → `architectur…lead`). A VM with
+a non-default `VM_NAME` is appended in brackets, to the space too: `dev-impl (omarig-b)`,
+`example-team@omarig (omarig-b)`; read-only tabs add `ro`: `… (ro)` or `… (ro, omarig-b)`. The next
+`omarig open` renames a space still called `omarig:<rig>`. omarig
 finds its spaces and tabs by herdr's ids (`~/.local/state/omarig/herdr-<vm>.json`), not by name,
 so renaming a tab by hand doesn't break anything.
 
@@ -364,8 +366,8 @@ as herdr-app tabs, or in cmux with `OPEN_IN=cmux`.
 
 | In the web UI | Purpose / description |
 |---|---|
-| **Open in herdr** on a seat (OpenRig's "Open in cmux", relabelled, see below) | **One seat**<br>The seat's tab in `omarig:<rig>` is opened or shown |
-| **Open in terminal** on the rig page (Topology → rig, top right; needs a window at least 1024 px wide), then **Open in herdr** or **Open N in cmux** | **A whole team**<br>One tab per seat in `omarig:<rig>` |
+| **Open in herdr** on a seat (OpenRig's "Open in cmux", relabelled, see below) | **One seat**<br>The seat's tab in `<rig>@omarig` is opened or shown |
+| **Open in terminal** on the rig page (Topology → rig, top right; needs a window at least 1024 px wide), then **Open in herdr** or **Open N in cmux** | **A whole team**<br>One tab per seat in `<rig>@omarig` |
 | **Show terminal** on a seat | **A seat in the browser**<br>Stays in the browser (OpenRig's own terminal view) |
 
 The seat `operator-human@kernel` is not an agent: it's the terminal that runs OpenRig's shared
@@ -454,8 +456,8 @@ On a Mac you can use cmux on the host instead of herdr-app. Set `OPEN_IN=cmux` i
 | | herdr-app (`OPEN_IN=herdr`, default) | cmux (`OPEN_IN=cmux`) |
 |---|---|---|
 | Platforms | Linux, macOS (Apple Silicon) | macOS only |
-| Per rig | space `omarig:<rig>` (+ ` (<vm>)` for a non-default `VM_NAME`) | workspace `omarig:<rig>` (+ ` (<vm>)`) |
-| Per seat | tab `<seat>@<rig>`, each cut to 8 characters | surface (tab); its title comes from the terminal, not from omarig |
+| Per rig | space `<rig>@omarig` (+ ` (<vm>)` for a non-default `VM_NAME`) | workspace `<rig>@omarig` (+ ` (<vm>)`) |
+| Per seat | tab `<seat>`, cut to 16 characters | surface (tab); its title comes from the terminal, not from omarig |
 | Running again | reuses live tabs, replaces ended ones | focuses the seat's surface if cmux still knows it, else opens a new one; a surface whose SSH session ended is not detected |
 | `--panes` | all seats side by side | not supported, opens tabs |
 | Installed by `host/install.sh` | yes, if missing | no, install it yourself from https://cmux.io |

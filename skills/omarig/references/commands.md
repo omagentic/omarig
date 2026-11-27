@@ -29,7 +29,7 @@ handle it on the user's behalf.
 | `omarig rigs pull` | changes state | VM fetches the team rigs repo (`RIGS_REPO_URL@RIGS_REPO_REF`) into `~/rigs` |
 | `omarig rigs push [path]` | changes state | pushes a host clone (default `RIGS_LOCAL_PATH`, incl. uncommitted changes to tracked files) into the VM's `~/rigs` |
 | `omarig rigs up [--example]` | changes state | installs `tools:` from `rigs.yaml` (mise), clones project repos, starts new rigs, restores existing ones. Without a team rigs repo it offers omarig's example team (`--example`: directly) |
-| `omarig open <rig>\|<seat@rig> [--read-only] [--panes]` | changes state (UI only) | opens seats as tabs in herdr-app (or cmux with `OPEN_IN=cmux`) |
+| `omarig open <rig>\|<seat@rig> [--read-only] [--panes]` | changes state (UI only) | opens seats as tabs in herdr-app (or cmux with `OPEN_IN=cmux`): space `<rig>@omarig`, one tab per seat named after it |
 | `omarig bridge start\|stop` | changes state | the host process that turns web UI open buttons into tabs |
 | `omarig ui` | changes state (UI only) | opens the web UI in the browser |
 | `omarig login` | interactive | `claude auth login` in the VM: the user opens a URL and pastes a code |

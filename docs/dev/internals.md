@@ -138,7 +138,8 @@ web UI ─▶ daemon ─▶ cmux CLI ─────▶ vm/omarig-cmux ───
 - **`omarig open`**: herdr-app path reads state with `herdr-app ls` + `hc ls --json` (python3),
   one space per rig, one tab per seat, found by the ids in `~/.local/state/omarig/herdr-<vm>.json`
   (`kv_state`; keys `space:<rig>`, `tab:<seat>[:ro]`, `tab:all@<rig>[:ro]`), never by name. Labels:
-  `short_name` (8 characters) and `name_suffix` (`ro`, a non-default `VM_NAME`) in `lib/common.sh`.
+  `space_name` (`<rig>@omarig`), `short_name` (the seat, 16 characters: the first 11 and the last 4)
+  and `name_suffix` (`ro`, a non-default `VM_NAME`) in `lib/common.sh`.
   Tabs whose attach ended (dead, or back at herdr-app's host shell, see gotchas) are closed and recreated. `OPEN_IN=cmux` path: `cmux_open`, same cmux commands as above but on the host.
 
 ## Web UI labels (`omarig-vm ui-labels`)
