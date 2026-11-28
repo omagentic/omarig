@@ -389,6 +389,71 @@ expect_not "nft refuses the file: no reload" 'restart' "$CALLS"
 same "nft refuses the file: installed file unchanged" "$FW/before" "$FW/etc/omarig/firewall.nft"
 rm -f "$WORK/opt/vm.env"
 
+echo "SSH server provisioning (vm/provision-system.sh, stubbed sshd and systemctl)"
+# The SSH block of provision-system.sh with /etc/ssh in the sandbox. sshd -t fails with SSHD_BAD;
+# systemctl logs its calls and fails with RELOAD_BAD.
+SSHD="$WORK/sshd"
+mkdir -p "$SSHD/etc/ssh"
+cp "$REPO_ROOT/vm/omarig-sshd.conf" "$WORK/opt/"
+sed -n '/^# SSH server:/,/^# ── Agent user/p' "$REPO_ROOT/vm/provision-system.sh" \
+  | sed "s|/etc/ssh|$SSHD/etc/ssh|g" >"$SSHD/block.sh"
+stub sshd "echo \"sshd \$*\" >> '$CALLS'
+[ -z \"\${SSHD_BAD:-}\" ] || { echo '$SSHD/etc/ssh/sshd_config.d/10-omarig.conf line 5: Bad configuration option'; exit 255; }"
+stub systemctl "echo \"systemctl \$*\" >> '$CALLS'
+[ -z \"\${RELOAD_BAD:-}\" ] || { echo 'Job for ssh.service failed.'; exit 1; }"
+# ps_ssh: run the SSH block; output in $OUT, calls in $CALLS.
+ps_ssh() {
+  : >"$CALLS"
+  (PATH="$WORK/bin:/usr/bin:/bin" bash -c "set -euo pipefail; here='$WORK/opt'; . '$SSHD/block.sh'") >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- SSH block"; cat "$OUT" "$CALLS"; }
+  return 0
+}
+DROPIN="$SSHD/etc/ssh/sshd_config.d/10-omarig.conf"
+printf 'PermitRootLogin no\n' >"$SSHD/etc/ssh/sshd_config"
+ps_ssh
+expect "no Include line: stops" '^exit=1$'
+expect "no Include line: says what to add" "Add the line 'Include .*/etc/ssh/sshd_config\.d/\*\.conf' at its top, then run omarig setup\.$"
+expect_not "no Include line: nothing installed or reloaded" 'sshd|systemctl' "$CALLS"
+printf 'Include /etc/ssh/sshd_config.d/*.conf\nPermitRootLogin no\n' | sed "s|/etc/ssh|$SSHD/etc/ssh|" >"$SSHD/etc/ssh/sshd_config"
+ps_ssh
+expect "first run: installed" '^exit=0$'
+expect "first run: the drop-in is the repo's file" '^MaxSessions 100$' "$DROPIN"
+expect "first run: sshd -t checked it" '^sshd -t$' "$CALLS"
+expect "first run: sshd reloaded, open connections kept" '^systemctl try-reload-or-restart ssh\.service$' "$CALLS"
+expect "first run: says so" '^==> sshd: MaxSessions 100 \(connections that are already open keep their old limit until they close\)$'
+ps_ssh
+expect "second run: nothing to do" '^exit=0$'
+expect_not "second run: no check, no reload, no message" 'sshd|systemctl' "$CALLS"
+expect_not "second run: quiet" '==> sshd'
+printf 'MaxSessions 7\n' >"$DROPIN"
+SSHD_BAD=1 ps_ssh
+expect "sshd refuses: stops" '^exit=1$'
+expect "sshd refuses: says so, with sshd's error" 'sshd refused its config with .*10-omarig\.conf; the previous state was restored and sshd not reloaded\.'
+expect "sshd refuses: sshd's own message shown" 'Bad configuration option'
+expect "sshd refuses: the previous drop-in is back" '^MaxSessions 7$' "$DROPIN"
+expect_not "sshd refuses: no reload" 'systemctl' "$CALLS"
+rm -f "$DROPIN"
+SSHD_BAD=1 ps_ssh
+expect "sshd refuses a new drop-in: stops" '^exit=1$'
+expect_not "sshd refuses a new drop-in: removed again" '.' <(ls "$SSHD/etc/ssh/sshd_config.d")
+expect_not "no temp files left" 'tmp' <(ls -a "$SSHD/etc/ssh/sshd_config.d")
+# A failed reload takes the file back, so the next run retries instead of finding nothing to do.
+printf 'MaxSessions 7\n' >"$DROPIN"
+RELOAD_BAD=1 ps_ssh
+expect "reload fails: stops" '^exit=1$'
+expect "reload fails: says so, with systemctl's error" 'Reloading sshd failed; .*10-omarig\.conf was put back as it was and sshd restarted, so the next omarig setup tries again\.'
+expect "reload fails: systemctl's message shown" 'Job for ssh\.service failed'
+expect "reload fails: the previous drop-in is back" '^MaxSessions 7$' "$DROPIN"
+expect "reload fails: sshd restarted on the old file" '^systemctl restart ssh\.service$' "$CALLS"
+expect_not "reload fails: no success line" '==> sshd'
+ps_ssh
+expect "after a failed reload: the next run installs and reloads" '^systemctl try-reload-or-restart ssh\.service$' "$CALLS"
+expect "after a failed reload: the repo's file is in place" '^MaxSessions 100$' "$DROPIN"
+rm -f "$DROPIN"
+RELOAD_BAD=1 ps_ssh
+expect_not "reload fails for a new drop-in: removed again" '.' <(ls "$SSHD/etc/ssh/sshd_config.d")
+
 echo
 echo "vm-helper: $PASS ok, $FAIL failed"
 [ "$FAIL" = 0 ]

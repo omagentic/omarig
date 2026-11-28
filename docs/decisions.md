@@ -340,8 +340,20 @@ Teams have to work with git discipline. omarig makes that a feature rather than 
   extra agent or daemon in the VM.
 - `ControlMaster` with `ControlPersist 10m` reuses one connection. That keeps the many short
   commands from `omarig doctor` and from herdr tabs fast.
+- Every command and every open seat tab is a session on that one connection, and OpenSSH's sshd
+  allows 10 per connection by default (`MaxSessions`). About ten tabs used it up, and ssh printed
+  warnings while it fell back to a connection of its own. omarig raises the limit in the VM to 100
+  with a drop-in (`vm/omarig-sshd.conf`), checked with `sshd -t` before sshd reloads, and
+  `omarig doctor` warns at 80 % of it.
 - omarig's own SSH config is placed in front of Lima's and repeats `ForwardAgent no`, because ssh
   uses the first value it finds.
+
+**Alternatives considered**
+- *A connection of its own for each tab (`ControlMaster no`).* Every tab would do a full SSH
+  handshake, opening many tabs at once can hit sshd's `MaxStartups` (unauthenticated
+  connections), it would have to be done at every place that opens a session, and the limit
+  would stay for everything else.
+- *A setting for the limit.* Nobody should have to tune it; it is one line in the repo.
 
 ## Autostart: systemd user unit with linger
 

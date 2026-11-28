@@ -37,6 +37,7 @@ stub() { rm -f "$WORK/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" >"$WORK/b
 
 # limactl: one running VM "omarig"; LIMA_OTHER="<name> <hostPort>" adds a second VM.
 # `limactl shell … nft list table` prints $NFT_TABLE (a file), by default a loaded omarig table.
+# `limactl shell … sshd -T` prints $SSHD_T (default: maxsessions 100); SSHD_T_FAIL makes it fail.
 stub limactl 'case "$1" in
   --version) echo "limactl version 2.3.0" ;;
   list) [ -z "${LIMA_NONE:-}" ] || exit 0
@@ -47,15 +48,28 @@ stub limactl 'case "$1" in
     esac ;;
   shell) case "$*" in
       *"nft list table"*) cat "${NFT_TABLE:-'"$WORK"'/nft-table}" ;;
+      *"sshd -T"*) [ -z "${SSHD_T_FAIL:-}" ] || exit 1; printf "%b" "${SSHD_T-port 22\nmaxsessions 100\nmaxstartups 10:30:100\n}" ;;
       *) echo "limactl $*" ;;
     esac ;;
 esac'
+# ps: `ps -axww -o command=` prints $PS_OUT, where @CONF@ stands for omarig's SSH config (default:
+# two seat tabs and the bridge on it); PS_FAIL makes it fail. `ps -o etime= -p …` prints
+# $MASTER_ETIME, the age of the shared connection's master (ssh -O check reports MASTER_PID).
+# Every other ps call is the real one. stat (in the "VM"): the drop-in changed $DROPIN_AGE seconds
+# ago (default 1000).
+stub stat 'case "$*" in *10-omarig.conf*) echo $(( $(date +%s) - ${DROPIN_AGE:-1000} )) ;; *) exec env PATH=/usr/bin:/bin stat "$@" ;; esac'
+stub ps 'if [ "$1 $2" = "-o etime=" ]; then printf "%b\n" "${MASTER_ETIME-      00:05}"
+elif [ "$*" = "-axww -o command=" ]; then
+  [ -z "${PS_FAIL:-}" ] || exit 1
+  c="$HOME/.config/omarig/ssh/omarig.conf"
+  printf "%b" "${PS_OUT-ssh -F @CONF@ -t lima-omarig omarig-vm attach dev-lead@example-team\nssh -F @CONF@ -t lima-omarig omarig-vm attach reviewer-a@example-team\nssh -F @CONF@ lima-omarig tail -F x\nbash\n}" | sed "s|@CONF@|$c|g"
+else exec env PATH=/usr/bin:/bin ps "$@"; fi'
 # ssh: -G answers like the include line is set; otherwise the remote string runs
 # in bash with fake rig/tail, so the test sees the exact argv the VM gets.
 stub ssh '[ -z "${SSH_HANG:-}" ] || exec sleep 30
 printf "%s\n" "$*" >>"$GH_STATE/ssh_argv"
 for a in "$@"; do [ "$a" = -G ] && { echo "hostname 127.0.0.1"; exit 0; }; done
-while [ $# -gt 0 ]; do case $1 in -t) shift ;; -F) shift 2 ;; -O) exit 0 ;; lima-*) shift; break ;; *) shift ;; esac; done
+while [ $# -gt 0 ]; do case $1 in -t) shift ;; -F) shift 2 ;; -O) [ "${2:-}" != check ] || [ -z "${MASTER_HANG:-}" ] || exec sleep 30; [ "${2:-}" != check ] || [ -z "${MASTER_PID:-}" ] || echo "Master running (pid=$MASTER_PID)" >&2; exit 0 ;; lima-*) shift; break ;; *) shift ;; esac; done
 # SSH_FAIL_MOUNTS=1: the mounts check in doctor fails in the VM (exit 255), with no output.
 case "$*" in *proc/mounts*) [ -z "${SSH_FAIL_MOUNTS:-}" ] || exit 255 ;; esac
 # Fake rig: prints its argv, seats of the asked rig for `rig ps --nodes`, and rigs for `rig ps --json`
@@ -851,6 +865,64 @@ expect "vm.env: the VM reads the same exceptions (IPv6)" '^allow6 2001:db8::/32$
 set_cfg PRIVATE_NET_ALLOW '""'
 vme
 expect "vm.env: empty by default" "^PRIVATE_NET_ALLOW=''$"
+
+echo "doctor: SSH sessions on the shared connection (OMARIG-16)"
+o doctor
+expect "sessions: limit and clients counted" 'ok    SSH: 3 of 100 sessions in use on the shared connection$'
+PS_OUT="$(for i in $(seq 1 85); do printf 'ssh -F @CONF@ -t lima-omarig omarig-vm attach s%s@example-team\\n' "$i"; done)" o doctor
+expect "sessions: 85 of 100 is a note" 'note  SSH: 85 of 100 sessions in use; close tabs you don.t need \(omarig down ends all\)$'
+expect_not "sessions: near the limit is no failure" 'FAIL  SSH allows'
+PS_OUT="$(for i in $(seq 1 79); do printf 'ssh -F @CONF@ lima-omarig x\\n'; done)" o doctor
+expect "sessions: 79 of 100 is still ok" 'ok    SSH: 79 of 100 sessions'
+PS_OUT='ssh -F @CONF@ lima-omarig x\nssh -F /elsewhere/other.conf lima-other x\nssh -F @CONF@.bak lima-omarig x\nsshd: agent\n/usr/bin/ssh -F @CONF@ lima-omarig x\nbash -c ssh -F @CONF@ x\nsshx -F @CONF@ x\n' o doctor
+expect "sessions: only ssh clients with omarig's config are counted, also with a path" 'ok    SSH: 2 of 100 sessions'
+SSHD_T='maxsessions 10\n' o doctor
+expect "sessions: the default limit of 10 is a failure with the fix" 'FAIL  SSH allows only 10 sessions per connection; many seat tabs print ssh warnings \(omarig setup, then omarig down && omarig up\)$'
+SSHD_T='maxsessions 200\n' o doctor
+expect "sessions: a higher limit is fine" 'ok    SSH: 3 of 200 sessions'
+SSHD_T_FAIL=1 o doctor
+expect "sessions: sshd -T fails: a note, no count" 'note  SSH session limit unknown \(sshd -T failed\)$'
+expect_not "sessions: sshd -T fails: no failure line" 'FAIL  SSH allows'
+for junk in 'maxsessions 1e3' 'maxsessions -5' 'maxsessions 100\033[2J' 'maxsessions $(id)' 'maxsessions 0100' 'garbage' 'maxsessions 99999999999999999999'; do
+  SSHD_T="$junk\n" o doctor
+  expect "sessions: junk from sshd -T ($junk): a note" 'note  SSH session limit unknown \(sshd -T failed\)$'
+  expect_not "sessions: junk from sshd -T ($junk): no session line" 'SSH: |SSH allows'
+done
+PS_FAIL=1 o doctor
+expect "sessions: ps fails: a note with the limit" 'note  SSH: 100 sessions per connection; sessions in use unknown \(ps failed\)$'
+# After omarig setup, a shared connection opened before the drop-in changed keeps the old limit.
+# Its age comes from the master on the host, so a full connection (no free session) is seen too.
+MASTER_PID=4242 MASTER_ETIME='   33:20' DROPIN_AGE=1000 o doctor
+expect "sessions: connection older than the drop-in: a note with the fix" 'note  SSH: the shared connection is older than the limit of 100 and keeps the old one; omarig down && omarig up ends it \(and closes open tabs\)$'
+expect_not "sessions: connection older than the drop-in: no ok" 'ok    SSH: '
+for etime in '01:00:01' '1-00:00:00' '12-03:04:05'; do
+  MASTER_PID=4242 MASTER_ETIME="$etime" DROPIN_AGE=3600 o doctor
+  expect "sessions: master age $etime, drop-in 1 h old: the note" 'note  SSH: the shared connection is older than the limit'
+done
+MASTER_PID=4242 MASTER_ETIME='15:00' DROPIN_AGE=1000 o doctor
+expect "sessions: connection newer than the drop-in: ok" 'ok    SSH: 3 of 100 sessions'
+MASTER_ETIME='33:20' DROPIN_AGE=1000 o doctor
+expect "sessions: no master running: nothing stale, ok" 'ok    SSH: 3 of 100 sessions'
+# A stuck master (suspended laptop, hung ssh) can't hold doctor: -O check gives up after 5 s.
+t0=$(date +%s)
+MASTER_HANG=1 MASTER_PID=4242 MASTER_ETIME='33:20' DROPIN_AGE=1000 o doctor
+expect "sessions: stuck master: doctor goes on, ok" 'ok    SSH: 3 of 100 sessions'
+echo "elapsed=$(( $(date +%s) - t0 ))" >"$WORK/elapsed"
+expect "sessions: stuck master: doctor doesn't wait for it (under 20 s, not 30)" '^elapsed=1?[0-9]$' "$WORK/elapsed"
+for junk in '' 'x' '-5' '99:99:99:99' '5\033[2J' '$(id)'; do
+  MASTER_PID=4242 MASTER_ETIME="$junk" DROPIN_AGE=1000 o doctor
+  expect "sessions: master age junk ($junk): ignored" 'ok    SSH: 3 of 100 sessions'
+done
+# The VM answers a negative or 10-digit age (a clock jump, or a hostile answer): ignored.
+for junk in -100 -9999999999; do
+  MASTER_PID=4242 MASTER_ETIME='33:20' DROPIN_AGE="$junk" o doctor
+  expect "sessions: implausible drop-in age from the VM (DROPIN_AGE=$junk): ignored" 'ok    SSH: 3 of 100 sessions'
+done
+# AK2: commands keep sharing one connection, so short commands stay fast.
+(cd "$REPO" && REPO_ROOT="$REPO" HOME="$WORK/home" bash -c '. lib/common.sh; load_config; write_ssh_conf; cat "$SSH_CONF"') >"$OUT" 2>&1
+expect "ssh config: one shared connection (ControlMaster auto)" '^  ControlMaster auto$'
+expect "ssh config: kept for 10 minutes" '^  ControlPersist 10m$'
+expect "ssh config: the control socket path" '^  ControlPath ~/\.ssh/omarig-cm-%C$'
 m 'gk'
 expect "menu: g, k lists the secrets" '^API_TOKEN$|No secrets in the VM yet'
 

@@ -880,6 +880,11 @@ helps.
 `ssh -F ~/.config/omarig/ssh/omarig.conf -O exit lima-omarig` ends the master connection. If needed,
 delete the file `~/.ssh/omarig-cm-*`. `omarig down` cleans up the connection itself.
 
+**`Session open refused by peer` or `ControlSocket … already exists` with many seat tabs:** run
+`omarig setup` (it raises the VM's SSH session limit to 100), then `omarig down && omarig up`: the
+connection that is already open keeps its old limit until it ends. `omarig doctor` shows the limit
+and how many sessions are in use, and says when the open connection still has the old limit.
+
 **Lima reports a changed host key:** since Lima 2.3, the key is pinned in
 `~/.lima/omarig/ssh.known_hosts`. After a deliberate rebuild, delete the file and restart the VM.
 
@@ -1064,6 +1069,18 @@ conveniences, and the others are [planned](#next-steps).
 - a line longer than 4000 bytes is wrapped, and the lines after it come out (mawk); a failing command in `doctor` still stops it, as before, instead of printing `ok` for a check that didn't run
 - Not yet run for real: `logs -f` with Ctrl-C on a real VM (no `tail` left behind), and the commands on macOS (BSD awk; `tr` may hold lines back there without `stdbuf`)
 
+**Stubbed and static only, 2026-11-28: 100 SSH sessions per connection (many seat tabs):**
+- `tests/smoke.sh` checks `vm/omarig-sshd.conf` (one line, `MaxSessions 100`) and that
+  provisioning runs `sshd -t` before it reloads sshd, without ending the shared connection
+- `tests/vm-helper.sh`: the SSH block of `vm/provision-system.sh` with stubbed `sshd`/`systemctl`
+  (installs and reloads once, a second run does nothing, a config sshd refuses or a failed
+  reload is rolled back, a missing `Include` line stops with the fix)
+- `tests/cli.sh`: doctor's session line (limit and count, the note near the limit, the failure
+  below 100, the note for a shared connection older than the new limit, junk from the VM, other
+  ssh clients not counted) and the unchanged shared SSH connection
+- not yet run for real: 20 open tabs without the two ssh messages, `sshd -T` on Ubuntu 24.04,
+  `omarig doctor` on macOS (`ps -axww`)
+
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
   quoting, seat validation, TTY detection): `attach`, `dashboard`, `editor`, `shell --admin`,
@@ -1147,17 +1164,6 @@ Features omarig works on next, in order. Ideas and requests are welcome as
 14. **Nothing running for a switched-off web UI:** with `UI_PORT_FORWARD=off`, the VM also stops
     the Herdr server and its watcher, which only serve the web UI's open buttons (about 47 MB
     RAM), and `omarig doctor` checks them according to the setting.
-15. **No SSH warnings with many seat tabs open (bug):** with about ten herdr-app tabs open,
-    `omarig doctor` and other commands print `mux_client_request_session: session request failed:
-    Session open refused by peer` and `ControlSocket … already exists, disabling multiplexing`.
-    The commands still work, because ssh falls back to its own connection, but the messages look
-    like an error. The cause: every tab and every command shares one SSH connection to the VM
-    (`ControlMaster auto` in omarig's SSH config, for speed), and the VM's sshd allows 10
-    sessions per connection (`MaxSessions`, OpenSSH's default). Each open tab holds one for as long
-    as it is attached. Planned: raise `MaxSessions` in the VM (provisioning) to well above the
-    number of seats a team runs, or give the long-lived tabs their own connection
-    (`ControlMaster no`) so short commands keep the shared one, and have `omarig doctor` warn when
-    the limit comes close. Teams with many seats see this first.
 16. **Say why a seat waits for you:** herdr-app tells a permission request apart from a question
     (OSC 7501 `state=blocked` with `kind=permission` or `kind=question`) and can show and sound
     them differently. `omarig-vm attach` sends only "waiting", without the kind. OpenRig already
