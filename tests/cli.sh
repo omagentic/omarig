@@ -52,14 +52,16 @@ stub ssh '[ -z "${SSH_HANG:-}" ] || exec sleep 30
 printf "%s\n" "$*" >>"$GH_STATE/ssh_argv"
 for a in "$@"; do [ "$a" = -G ] && { echo "hostname 127.0.0.1"; exit 0; }; done
 while [ $# -gt 0 ]; do case $1 in -t) shift ;; -F) shift 2 ;; -O) exit 0 ;; lima-*) shift; break ;; *) shift ;; esac; done
-# Fake rig: prints its argv, seats for `rig ps --nodes`, and rigs for `rig ps --json`
-# (RIG_JSON replaces the list, to test names the VM must not be trusted with).
+# Fake rig: prints its argv, seats of the asked rig for `rig ps --nodes`, and rigs for `rig ps --json`
+# (RIG_JSON and RIG_NODES replace the lists, to test names the VM must not be trusted with).
 rig() {
   if [ "$1 $2" = "ps --json" ]; then
     d="[{\"name\":\"example-team\",\"runningCount\":4,\"nodeCount\":4},{\"name\":\"my-team\",\"runningCount\":2,\"nodeCount\":6}]"
     printf "%s\n" "${RIG_JSON:-$d}"
   elif [ "$1 $2" = "ps --nodes" ]; then
-    printf "{\"entries\":[{\"canonicalSessionName\":\"dev-lead@example-team\"},{\"canonicalSessionName\":\"reviewer-a@example-team\"},{\"canonicalSessionName\":\"reviewer-b@example-team\"},{\"canonicalSessionName\":\"architecture-dev@example-team\"},{\"canonicalSessionName\":\"architecture-lead@example-team\"},{\"canonicalSessionName\":\"architecture-reviewer@example-team\"}]}\n"
+    d="{\"entries\":[{\"canonicalSessionName\":\"dev-lead@example-team\"},{\"canonicalSessionName\":\"reviewer-a@example-team\"},{\"canonicalSessionName\":\"reviewer-b@example-team\"},{\"canonicalSessionName\":\"architecture-dev@example-team\"},{\"canonicalSessionName\":\"architecture-lead@example-team\"},{\"canonicalSessionName\":\"architecture-reviewer@example-team\"}]}"
+    d=${d//@example-team/@${4:-example-team}}
+    printf "%s\n" "${RIG_NODES:-$d}"
   else printf "argv:"; printf " <%s>" "$@"; echo; fi
 }
 omarig-vm() {
@@ -130,6 +132,14 @@ for sp in st["spaces"]:
             print(json.dumps({"state": state, "foreground": {"argv": fg}}))
 PY'
 
+# cmux: logs each call in $CMUX_LOG; answers just enough for cmux_open (workspace and surface refs).
+stub cmux 'printf "%s\n" "$*" >>"$CMUX_LOG"
+case $1 in
+  rpc) echo "{\"workspace_ref\":\"w1\"}" ;;
+  new-surface) echo "{\"created_surface_ref\":\"s$RANDOM\"}" ;;
+  list-workspaces) echo "[]" ;;
+  list-panels) echo "{}" ;;
+esac'
 # gh: on the host it answers as your account "me-user" (admin of my-org/*), in the VM (IN_VM)
 # as whatever forge-login signed in. Every host call goes to $GH_STATE/log.
 stub gh 'if [ -n "${IN_VM:-}" ]; then
@@ -309,6 +319,55 @@ expect "other VM: tabs with the VM name at the end" '"tab":"dev-lead \(omarig-b\
 o open dev-lead@example-team --read-only
 expect "other VM, read-only: (ro, <vm>)" '"name":"dev-lead \(ro, omarig-b\)"' "$HERDR_LOG"
 set_cfg VM_NAME omarig
+
+echo "open: seat names from the VM (A10)"
+: >"$HERDR_LOG"
+# seat_nodes <name>…: the JSON `rig ps --nodes` answers, with these seat names (RIG_NODES).
+seat_nodes() { python3 -c 'import json, sys; print(json.dumps({"entries": [{"canonicalSessionName": n} for n in sys.argv[1:]]}))' "$@"; }
+# Names the VM may send: shell syntax, a space, a newline, quotes, an escape sequence, another rig,
+# a leading dash, an empty name, no @. The rig is lab-team, so it has no tabs yet.
+HOSTILE=('$(id)@lab-team' '`id`@lab-team' 'a;b@lab-team' 'a b@lab-team' "a'b@lab-team" 'a"b@lab-team'
+  $'x@lab-team\nevil' $'\e]0;pwn\a@lab-team' '-x@lab-team' '@lab-team' 'dev-lead@example-team' 'dev-lead' '')
+RIG_NODES=$(seat_nodes "${HOSTILE[@]}" 'dev-lead@lab-team') o open lab-team
+expect "a valid seat opens among hostile ones" '"name":"dev-lead"' "$HERDR_LOG"
+expect "the skipped names are counted, not printed" 'skipped 12 seat name\(s\) from the VM that are not valid'
+expect_not "no hostile name reaches the output" 'pwn|evil|\$\(id\)|`id`|a;b|a b@|a.b@|-x@|example-team'
+expect_not "no hostile name reaches herdr-app" 'pwn|evil|\$\(id\)|`id`|a;b|a b@|a.b@|-x@|example-team' "$HERDR_LOG"
+expect_not "no escape byte reaches the output" $'\033'
+expect_not "no escape byte reaches herdr-app" $'\033' "$HERDR_LOG"
+: >"$HERDR_LOG"
+RIG_NODES=$(seat_nodes 'dev-lead@dup-team' 'dev-lead@dup-team' 'dev-lead@dup-team') o open dup-team
+expect_not "a name listed three times: no warning" 'skipped'
+printf '%s\n' "$(grep -c 'dev-lead' "$HERDR_LOG")" >"$WORK/dup-count"
+expect "a name listed three times: one tab" '^1$' "$WORK/dup-count"
+: >"$HERDR_LOG"
+RIG_NODES=$(seat_nodes '$(id)@lab-team' 'dev-lead@example-team') o open lab-team
+expect "no valid seat: stops with the message" "no valid seats found for rig 'lab-team' \\(omarig status\\)"
+expect "no valid seat: exit 1" 'exit=1'
+expect_not "no valid seat: opens nothing" '.' "$HERDR_LOG"
+mv "$WORK/bin/herdr-app" "$WORK/herdr-app.off"
+RIG_NODES=$(seat_nodes '$(id)@lab-team' 'dev-lead@lab-team' 'a b@lab-team') o open lab-team
+mv "$WORK/herdr-app.off" "$WORK/bin/herdr-app"
+expect "without herdr-app: attach hint for the valid seat" 'omarig attach dev-lead@lab-team'
+expect "without herdr-app: the skipped count" 'skipped 2 seat name\(s\)'
+expect_not "without herdr-app: no hostile name in the hints" '\$\(id\)|a b@'
+export CMUX_LOG="$WORK/cmux.log"; : >"$CMUX_LOG"
+set_cfg OPEN_IN cmux
+RIG_NODES=$(seat_nodes "${HOSTILE[@]}" 'dev-lead@lab-team') o open lab-team
+set_cfg OPEN_IN herdr
+expect "cmux: a valid seat is sent to its surface" 'attach dev-lead@lab-team' "$CMUX_LOG"
+expect_not "cmux: no hostile name is sent" 'pwn|evil|\$\(id\)|`id`|a;b|a b@|a.b@|-x@|example-team' "$CMUX_LOG"
+expect_not "cmux: no escape byte is sent" $'\033' "$CMUX_LOG"
+RIG_NODES=$(python3 -c 'import json; print(json.dumps({"entries": [{"canonicalSessionName": "bad %d" % i} for i in range(1200)]}))') o open lab-team
+expect "a cut answer: warned once" 'longer than 1000 lines'
+expect "a cut answer: the names read are counted" 'skipped 1000 seat name'
+expect "a cut answer without a valid seat: stops" "no valid seats found for rig 'lab-team'"
+o open 'a@b@c'
+expect "open: seat with two @ refused" 'invalid rig or seat name'
+o open '@lab-team'
+expect "open: seat without a member refused" 'invalid rig or seat name'
+o attach $'dev-lead@lab-team\nevil'
+expect "attach: a seat name with a newline refused" 'Usage: omarig attach'
 
 echo "menu"
 m 'q'

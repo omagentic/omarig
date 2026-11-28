@@ -622,14 +622,27 @@ cmd_open() {
   [ -n "$target" ] || { vm_ssh 'rig ps'; die "Usage: omarig open <rig>|<seat@rig> [--read-only] [--panes]"; }
   case $target in *[!A-Za-z0-9@._-]*) die "invalid rig or seat name: $target" ;; esac
 
-  local rig seats
+  local rig seats line skipped=0
   case $target in
-    *@*) rig=${target#*@}; seats=$target ;;
+    *@*) valid_seat "$target" || die "invalid rig or seat name: $target"
+         rig=${target#*@}; seats=$target ;;
     *) rig=$target
-       seats=$(vm_ssh "rig ps --nodes --rig '$rig' --json --fields canonicalSessionName" 2>/dev/null \
-         | vm_ssh "python3 -c 'import json,sys
-for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionName\"])'" 2>/dev/null || true)
-       [ -n "$seats" ] || die "no seats found for rig '$rig' (omarig status)" ;;
+       # A10: the VM chooses these names. One command in the VM lists the seats; the host keeps only
+       # <member>@<rig> names of this rig, counts the rest and never prints them.
+       vm_lines "rig ps --nodes --rig '$rig' --json --fields canonicalSessionName | python3 -c 'import json,sys
+for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionName\"])'" || true
+       seats=""
+       while IFS= read -r line; do
+         [ -n "$line" ] || continue
+         if valid_seat "$line" && [ "${line#*@}" = "$rig" ]; then
+           case " $seats " in *" $line "*) continue ;; esac
+           seats="$seats $line"
+         else skipped=$((skipped + 1)); fi
+       done <<<"$VM_LINES"
+       seats=${seats# }
+       [ "$skipped" = 0 ] || warn "skipped $skipped seat name(s) from the VM that are not valid"
+       [ "$VM_LINES_CUT" = 0 ] || warn "the VM's answer was longer than $SECRET_LIST_MAX lines or $SECRET_BYTES_MAX bytes; the rest isn't shown"
+       [ -n "$seats" ] || die "no valid seats found for rig '$rig' (omarig status)" ;;
   esac
 
   if [ "$OPEN_IN" = cmux ] && command -v cmux >/dev/null 2>&1; then
@@ -640,7 +653,7 @@ for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionNa
   fi
   if [ "$OPEN_IN" = cmux ] || ! command -v herdr-app >/dev/null 2>&1; then
     info "$(open_in_cmd) not found. Open each seat in a terminal of your choice:"
-    printf '%s\n' "$seats" | while IFS= read -r seat; do
+    for seat in $seats; do
       printf '  omarig attach %s%s\n' "$seat" "${ro:+ --read-only}"
     done
     return 0
@@ -1117,9 +1130,11 @@ vm_exec() {
   if [ -t 0 ] && [ -t 1 ]; then vm_ssh_t "${cmd# }"; else vm_ssh "${cmd# }"; fi
 }
 
-# Succeeds if the argument looks like <member>@<rig>.
+# Succeeds if the argument looks like <member>@<rig>. Matches the whole string (a grep matches
+# line by line, so "a@b<newline>evil" would pass); LC_ALL=C keeps the classes to ASCII (A10).
 valid_seat() {
-  printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$'
+  local LC_ALL=C re='^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$'
+  [[ $1 =~ $re ]]
 }
 
 # Succeeds if the argument looks like <owner>/<repo> on GitHub.
@@ -1460,6 +1475,25 @@ open_url() {
     if command -v setsid >/dev/null 2>&1; then setsid xdg-open "$1" >/dev/null 2>&1 </dev/null &
     else xdg-open "$1" >/dev/null 2>&1 & fi
   else info "  xdg-open not found (package xdg-utils); open it yourself: $1"; fi
+}
+
+# Runs a command line in the VM and keeps at most SECRET_LIST_MAX lines and SECRET_BYTES_MAX
+# bytes of its output in VM_LINES (the VM's output is untrusted and may never end). VM_LINES_CUT
+# is 1 if more came. Fails if the command failed; its status comes through a file, not the output.
+vm_lines() {
+  local st n LC_ALL=C
+  st=$(mktemp "${TMPDIR:-/tmp}/omarig-status.XXXXXX")
+  VM_LINES=$(set +o pipefail
+    { vm_ssh "$1" 2>/dev/null; echo "$?" >"$st"; } | head -c "$SECRET_BYTES_MAX" | head -n "$((SECRET_LIST_MAX + 1))")
+  n=$(printf '%s\n' "$VM_LINES" | wc -l)
+  VM_LINES_CUT=0
+  if [ "$n" -gt "$SECRET_LIST_MAX" ] || [ "${#VM_LINES}" -ge "$((SECRET_BYTES_MAX - 1))" ]; then
+    VM_LINES_CUT=1
+    VM_LINES=$(set +o pipefail; printf '%s\n' "$VM_LINES" | head -n "$SECRET_LIST_MAX")
+  fi
+  n=$(cat "$st"); rm -f "$st"
+  # A cut answer ends ssh with SIGPIPE: that isn't the command failing.
+  [ "$VM_LINES_CUT" = 1 ] || [ "$n" = 0 ]
 }
 
 # Opens seats in cmux: one workspace per rig, one surface per seat, reused when still there.
@@ -1889,25 +1923,6 @@ valid_secret_value() {
   local LC_ALL=C
   [ "${#1}" -ge 8 ] && [ "${#1}" -le 8192 ] || return 1
   case $1 in *[![:graph:]]*) return 1 ;; esac
-}
-
-# Runs a command line in the VM and keeps at most SECRET_LIST_MAX lines and SECRET_BYTES_MAX
-# bytes of its output in VM_LINES (the VM's output is untrusted and may never end). VM_LINES_CUT
-# is 1 if more came. Fails if the command failed; its status comes through a file, not the output.
-vm_lines() {
-  local st n LC_ALL=C
-  st=$(mktemp "${TMPDIR:-/tmp}/omarig-status.XXXXXX")
-  VM_LINES=$(set +o pipefail
-    { vm_ssh "$1" 2>/dev/null; echo "$?" >"$st"; } | head -c "$SECRET_BYTES_MAX" | head -n "$((SECRET_LIST_MAX + 1))")
-  n=$(printf '%s\n' "$VM_LINES" | wc -l)
-  VM_LINES_CUT=0
-  if [ "$n" -gt "$SECRET_LIST_MAX" ] || [ "${#VM_LINES}" -ge "$((SECRET_BYTES_MAX - 1))" ]; then
-    VM_LINES_CUT=1
-    VM_LINES=$(set +o pipefail; printf '%s\n' "$VM_LINES" | head -n "$SECRET_LIST_MAX")
-  fi
-  n=$(cat "$st"); rm -f "$st"
-  # A cut answer ends ssh with SIGPIPE: that isn't the command failing.
-  [ "$VM_LINES_CUT" = 1 ] || [ "$n" = 0 ]
 }
 
 # Reads or writes one cmux handle in this VM's cmux state file.
