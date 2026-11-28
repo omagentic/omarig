@@ -146,6 +146,35 @@ check "pass-through, setup checks, herdr-app tabs, keyboard menu, status --short
 echo "Omarchy integration (stubbed, sandbox HOME)"
 check "hotkey and bar icon: added once, backup, taken key, Hyprland errors (details: tests/desktop.sh)" "$REPO_ROOT/tests/desktop.sh"
 
+echo "SSH server in the VM (OMARIG-16)"
+# sshd_checks <check>: static checks of vm/omarig-sshd.conf and its block in provision-system.sh.
+sshd_checks() {
+  python3 -I - "$REPO_ROOT" "$1" <<'PY'
+import re, sys
+root, check = sys.argv[1], sys.argv[2]
+conf = [l.strip() for l in open(root + "/vm/omarig-sshd.conf") if l.strip() and not l.lstrip().startswith("#")]
+prov = open(root + "/vm/provision-system.sh").read()
+if check == "conf":
+    m = re.fullmatch(r"MaxSessions ([1-9][0-9]*)", conf[0]) if len(conf) == 1 else None
+    ok = bool(m) and 50 <= int(m.group(1)) <= 1000
+elif check == "test-first":
+    t, r = prov.find("ssh_err=$(sshd -t 2>&1)"), prov.find("systemctl try-reload-or-restart ssh.service")
+    ok = 0 <= t < r
+elif check == "place":
+    b, u = prov.find("# SSH server:"), prov.find("# ── Agent user")
+    ok = 0 <= prov.find("# Locale:") < b < u
+elif check == "no-exit":
+    ok = "-O exit" not in prov
+else:
+    ok = False
+sys.exit(0 if ok else 1)
+PY
+}
+check "drop-in: one line, MaxSessions between 50 and 1000" sshd_checks conf
+check "provisioning: sshd -t before the reload" sshd_checks test-first
+check "provisioning: SSH block between locale and agent user" sshd_checks place
+check "provisioning: never ends the shared connection (ssh -O exit)" sshd_checks no-exit
+
 # ── 3. Team template ─────────────────────────────────────────────────────────
 echo "Team rigs template"
 if command -v rig >/dev/null 2>&1; then

@@ -83,6 +83,21 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
 
 ## SSH and shell
 
+- **`mux_client_request_session: session request failed: Session open refused by peer` and
+  `ControlSocket … already exists, disabling multiplexing`** mean the shared connection is out of
+  sessions: every command and seat tab is one session on it, and sshd allows `MaxSessions` per
+  connection (10 by default). ssh then opens a connection of its own, so the command still works.
+  omarig sets 100 (`/etc/ssh/sshd_config.d/10-omarig.conf`); check it in the VM with
+  `sudo sshd -T | grep -i maxsessions`. A connection that was open before keeps its old limit
+  until it ends (doctor compares its age with the drop-in's), and `ssh -O exit` on it closes every
+  open seat tab: end it with `omarig down && omarig up` instead. `sshd -T` reads the files, not
+  what a running connection got, and ignores `Match` blocks.
+- **Test an sshd config with `sshd -t` before reloading.** A config sshd refuses locks omarig and
+  `limactl shell` out of the VM; a reload keeps the connections that are open. If the reload
+  itself fails, setup takes the drop-in back, so the next run sees a change and tries again. Recovery as for a
+  firewall lockout (see "Locked out by a firewall rule?" above), with a provision script that runs
+  `rm -f /etc/ssh/sshd_config.d/10-omarig.conf`.
+
 - **`ssh` swallows stdin.** Commands in loops or before `read` need `</dev/null` (this once made
   `omarig self-destroy` silently skip its prompt).
 - **Non-login SSH commands read `~/.bashrc` only up to Ubuntu's interactive check**; the PATH

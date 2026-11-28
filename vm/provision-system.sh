@@ -53,6 +53,40 @@ if ! grep -q '^LANG=' /etc/default/locale 2>/dev/null; then
   update-locale LANG=en_US.UTF-8
 fi
 
+# SSH server: more sessions per connection. All omarig commands and seat tabs share one SSH
+# connection from the host (ControlMaster); sshd's default MaxSessions 10 is used up by about ten
+# tabs. sshd -t checks the config before a reload: a broken one would cut omarig off the VM. Open
+# connections keep their old limit until they end; ending the shared connection here would close
+# every open seat tab.
+grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' /etc/ssh/sshd_config || {
+  echo "/etc/ssh/sshd_config doesn't include /etc/ssh/sshd_config.d/*.conf, so omarig's MaxSessions can't apply. Add the line 'Include /etc/ssh/sshd_config.d/*.conf' at its top, then run omarig setup." >&2
+  exit 1
+}
+install -d -m 0755 /etc/ssh/sshd_config.d
+ssh_dropin=/etc/ssh/sshd_config.d/10-omarig.conf
+if ! cmp -s "$here/omarig-sshd.conf" "$ssh_dropin"; then
+  ssh_old=""
+  [ ! -e "$ssh_dropin" ] || { ssh_old=$(mktemp); cp -p "$ssh_dropin" "$ssh_old"; }
+  install -m 0644 "$here/omarig-sshd.conf" "$ssh_dropin"
+  if ! ssh_err=$(sshd -t 2>&1); then
+    if [ -n "$ssh_old" ]; then mv "$ssh_old" "$ssh_dropin"; else rm -f "$ssh_dropin"; fi
+    echo "sshd refused its config with $ssh_dropin; the previous state was restored and sshd not reloaded." >&2
+    printf '%s\n' "$ssh_err" >&2
+    exit 1
+  fi
+  # A failed reload takes the file back too: the next setup then finds it changed and retries.
+  # The restart brings sshd back on the old file if the failed reload fell through to a restart.
+  if ! ssh_err=$(systemctl try-reload-or-restart ssh.service 2>&1); then
+    if [ -n "$ssh_old" ]; then mv "$ssh_old" "$ssh_dropin"; else rm -f "$ssh_dropin"; fi
+    systemctl restart ssh.service >/dev/null 2>&1 || true
+    echo "Reloading sshd failed; $ssh_dropin was put back as it was and sshd restarted, so the next omarig setup tries again." >&2
+    printf '%s\n' "$ssh_err" >&2
+    exit 1
+  fi
+  [ -z "$ssh_old" ] || rm -f "$ssh_old"
+  echo "==> sshd: $(grep -m1 '^MaxSessions' "$ssh_dropin") (connections that are already open keep their old limit until they close)"
+fi
+
 # ── Agent user: runs the daemon and all seats, without sudo ────────────────
 if ! id -u "$agent" >/dev/null 2>&1; then
   echo "==> Creating user $agent (no sudo)"
