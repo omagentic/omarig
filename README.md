@@ -1025,6 +1025,18 @@ conveniences, and the others are [planned](#next-steps).
   space and tabs carry the new names; a seat that finished or asked something while another tab
   was shown got herdr-app's notice
 
+**Tested with stubs on Linux (no VM, no herdr-app), 2026-11-28: `omarig open` accepts only valid seat names (A10):**
+- hostile names from the VM (shell syntax, a space, a newline, quotes, an escape sequence, a
+  leading dash, an empty name, another rig's seat) never reach herdr-app or the output; the
+  output counts the skipped names and prints none of them
+- no valid seat: `omarig open` says so and opens nothing; without herdr-app, the attach hints
+  list only valid seats
+- a cut answer (more than 1000 lines) is warned about once
+- `omarig open <seat@rig>` and `omarig attach` refuse a name with two `@` or a newline
+- Not yet run for real: `omarig open example-team` against a real VM (all four tabs, a second
+  call reuses them), and a `rig` in the VM that answers `$(touch …)@example-team` as a seat name:
+  only the valid seat opens, and no file appears on the host
+
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
   quoting, seat validation, TTY detection): `attach`, `dashboard`, `editor`, `shell --admin`,
@@ -1096,9 +1108,9 @@ Features omarig works on next, in order. Ideas and requests are welcome as
 8. **No access to private networks:** the VM no longer reaches the host's LAN, VPNs or link-local
    addresses, only the internet. A setting lists exceptions (e.g. an internal git server), and
    `omarig doctor` checks the rule.
-9. **A stricter host ↔ VM boundary:** `omarig open` accepts only valid seat names from the VM;
-   the bridge reads requests with a fixed size limit, counts every request toward its rate limit
-   and keeps its log small; `status`, `doctor` and `logs` drop escape sequences from VM output.
+9. **A stricter host ↔ VM boundary:** the bridge reads requests with a fixed size limit, counts
+   every request toward its rate limit and keeps its log small; `status`, `doctor` and `logs` drop
+   escape sequences from VM output.
 10. **Verified updates:** `omarig self-update` shows what changes before it applies it, Lima's
     checksum and the git hosts' SSH keys ship with omarig, and releases come as signed tags.
 11. **Disk space under control:** a size limit for the VM's journal, disk usage in
