@@ -468,6 +468,54 @@ vm_admin() {
   limactl shell --workdir / "$VM_NAME" "$@"
 }
 
+# Filters stdin to stdout, line by line: keeps printable ASCII, TAB and valid UTF-8 that isn't a
+# control character, drops every other byte (A11). NUL goes first: mawk and busybox awk break
+# lines at NUL. fold keeps every line under mawk's 4 KiB interactive buffer, so a longer line is
+# wrapped instead of dropping the lines after it (a UTF-8 character across the wrap is lost). stdbuf
+# keeps tr and fold from holding lines back, so `logs -f` still streams.
+strip_ctl() {
+  if command -v stdbuf >/dev/null 2>&1; then stdbuf -o0 tr -d '\000' | stdbuf -o0 fold -b -w 4000 | strip_bytes
+  else tr -d '\000' | fold -b -w 4000 | strip_bytes; fi
+}
+
+# The awk part of strip_ctl. Bytes are handled in the C locale, and output is flushed per line;
+# mawk buffers a pipe unless told not to (-W interactive).
+strip_bytes() {
+  local prog
+  read -r -d '' prog <<'AWK' || true
+# Byte table: ord[ch] is the byte value of a one-byte string.
+BEGIN { for (n = 1; n < 256; n++) ord[sprintf("%c", n)] = n }
+{
+  s = $0; n = length(s); out = ""; i = 1
+  while (i <= n) {
+    ch = substr(s, i, 1); c = ord[ch]
+    if (c == 9 || (c >= 32 && c < 127)) { out = out ch; i++; continue }
+    if (c < 194 || c > 244) { i++; continue }   # ASCII controls, DEL, bare continuation bytes, C0, C1 lead bytes, F5-FF
+    if (c < 224) { len = 2; lo = 128; hi = 191 }
+    else if (c < 240) { len = 3; lo = 128; hi = 191; if (c == 224) lo = 160; else if (c == 237) hi = 159 }
+    else { len = 4; lo = 128; hi = 191; if (c == 240) lo = 144; else if (c == 244) hi = 143 }
+    if (i + len - 1 > n) { i++; continue }
+    d = ord[substr(s, i + 1, 1)]
+    if (d < lo || d > hi) { i++; continue }
+    ok = 1
+    for (k = 2; k < len; k++) { d = ord[substr(s, i + k, 1)]; if (d < 128 || d > 191) { ok = 0; break } }
+    if (!ok) { i++; continue }
+    if (c == 194 && ord[substr(s, i + 1, 1)] < 160) { i += 2; continue }   # C1 control as a character (U+0080-U+009F)
+    out = out substr(s, i, len); i += len
+  }
+  # A CR at the end of a line (from a pty's CRLF) is kept: a bare LF on a terminal in raw mode
+  # doesn't return to column 0. A CR inside a line is dropped (A11).
+  if (n > 0 && ord[substr(s, n, 1)] == 13) out = out "\r"
+  print out; fflush()
+}
+AWK
+  if [ "$(awk -W version </dev/null 2>&1 | head -n 1 | cut -c1-4)" = mawk ]; then
+    LC_ALL=C awk -W interactive "$prog"
+  else
+    LC_ALL=C awk "$prog"
+  fi
+}
+
 # Name of the process listening on 127.0.0.1:<port> on the host (empty if none).
 host_port_owner() {
   if [ "$(host_os)" = macos ]; then

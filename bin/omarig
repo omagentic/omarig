@@ -61,7 +61,7 @@ main() {
   case $cmd in
     up) cmd_up ;;
     down) cmd_down ;;
-    status) cmd_status "$@" ;;
+    status) if [ "${1:-}" = --short ]; then cmd_status "$@"; else filtered cmd_status "$@"; fi ;;
     menu) cmd_menu "$@" ;;
     shell) cmd_shell "$@" ;;
     rig) cmd_rig "$@" ;;
@@ -78,7 +78,7 @@ main() {
     ui) cmd_ui ;;
     open) cmd_open "$@" ;;
     bridge) cmd_bridge "$@" ;;
-    doctor) cmd_doctor ;;
+    doctor) filtered cmd_doctor ;;
     self-destroy) cmd_self_destroy ;;
     ssh-config) echo "$SSH_CONF" ;;
     *) usage >&2; die "unknown command: $cmd" ;;
@@ -334,6 +334,20 @@ cmd_status() {
   vm_ssh 'rig status 2>&1 | head -n 20; echo; rig ps'
 }
 
+# Runs a command with its stdout and stderr through strip_ctl (A11) and returns the command's
+# status (awk's, if the command succeeded and the filter failed).
+filtered() {
+  local errexit=0 statuses
+  case $- in *e*) errexit=1 ;; esac
+  # The command runs with errexit on, in a subshell: an `||` list would switch errexit off for it.
+  set +e
+  ( set -e; "$@" ) 2>&1 | strip_ctl
+  statuses=("${PIPESTATUS[@]}")
+  if [ "$errexit" = 1 ]; then set -e; fi
+  [ "${statuses[0]}" = 0 ] || return "${statuses[0]}"
+  return "${statuses[1]}"
+}
+
 # Opens the keyboard menu: one key per command, pickers for rigs and seats.
 cmd_menu() {
   local page=main
@@ -406,9 +420,14 @@ cmd_logs() {
   done
   case $n in ''|*[!0-9]*) die "-n needs a number" ;; esac
   require_running
+  local cmd
   # shellcheck disable=SC2086 # unquoted on purpose: $follow is empty or -f
-  if [ "$journal" = 1 ]; then vm_exec journalctl --user -u openrig-daemon -n "$n" $follow --no-pager
-  else vm_exec tail -n "$n" $follow .openrig/daemon.log; fi
+  if [ "$journal" = 1 ]; then cmd=$(vm_command journalctl --user -u openrig-daemon -n "$n" $follow --no-pager)
+  else cmd=$(vm_command tail -n "$n" $follow .openrig/daemon.log); fi
+  # The log is VM output (A11): stdout and stderr go through strip_ctl. Follow mode on a terminal
+  # gets a pty, so Ctrl-C reaches the remote tail.
+  if [ -n "$follow" ] && [ -t 0 ]; then ssh -tt -F "$SSH_CONF" "$SSH_ALIAS" "$cmd" 2>&1 | strip_ctl
+  else vm_ssh "$cmd" 2>&1 | strip_ctl; fi
 }
 
 # Opens a VM directory in VS Code or Zed over SSH.
@@ -1133,13 +1152,12 @@ menu_loop() {
   done
 }
 
-# vm_exec <command> [args…]: runs one command in the VM as the agent user, every
-# argument quoted for the remote bash (ssh joins arguments into one string). A
+# vm_exec <command> [args…]: runs one command in the VM as the agent user (see vm_command). A
 # TTY only when this terminal is interactive, so output can be piped on the host.
 vm_exec() {
-  local cmd="" a
-  for a in "$@"; do cmd="$cmd $(printf '%q' "$a")"; done
-  if [ -t 0 ] && [ -t 1 ]; then vm_ssh_t "${cmd# }"; else vm_ssh "${cmd# }"; fi
+  local cmd
+  cmd=$(vm_command "$@")
+  if [ -t 0 ] && [ -t 1 ]; then vm_ssh_t "$cmd"; else vm_ssh "$cmd"; fi
 }
 
 # Succeeds if the argument looks like <member>@<rig>. Matches the whole string (a grep matches
@@ -1147,6 +1165,13 @@ vm_exec() {
 valid_seat() {
   local LC_ALL=C re='^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$'
   [[ $1 =~ $re ]]
+}
+
+# Prints a command line for the VM's shell: the arguments, each quoted (ssh joins them into one string).
+vm_command() {
+  local cmd="" a
+  for a in "$@"; do cmd="$cmd $(printf '%q' "$a")"; done
+  printf '%s\n' "${cmd# }"
 }
 
 # Succeeds if the argument looks like <owner>/<repo> on GitHub.

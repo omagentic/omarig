@@ -318,7 +318,7 @@ what the team needs, with the shortest practical expiry. A worked example:
 
 | Command | Purpose / description |
 |---|---|
-| `omarig status` | **VM, daemon and rigs at a glance**<br>Shows the VM's state, then the output of `rig status` and `rig ps` from the VM |
+| `omarig status` | **VM, daemon and rigs at a glance**<br>Shows the VM's state, then the output of `rig status` and `rig ps` from the VM. Terminal control characters from the VM are removed from the output; error messages go to stdout as well |
 | `omarig hotkey add\|remove` | **Hotkey for the menu**<br>Adds or removes the key that opens the menu (`OMARIG_MENU_KEY`, default `Super+Alt+O`) on the desktop you run on; today Omarchy, elsewhere it says so and changes nothing. `remove` takes out only what omarig added and keeps `setup` from offering it again |
 | `omarig bar-icon add\|remove` | **Bar icon**<br>The same for the bar icon that shows the VM state and running rigs; a click opens the menu |
 | `omarig desktop add\|remove` | **Both in one go**<br>Hotkey and bar icon together, and nothing else |
@@ -445,9 +445,9 @@ Each omarig checkout runs one VM. For a second one, use a second checkout with i
 ### 7. Logs and debugging
 | Command | Purpose / description |
 |---|---|
-| `omarig doctor` | **Check everything** |
-| `omarig logs [-n N] [-f]` | **Daemon log**<br>`~/.openrig/daemon.log` in the VM; `-f` follows it |
-| `omarig logs --journal` | **systemd unit**<br>`journalctl --user -u openrig-daemon` |
+| `omarig doctor` | **Check everything**<br>Terminal control characters from the VM are removed from the output; error messages go to stdout as well |
+| `omarig logs [-n N] [-f]` | **Daemon log**<br>`~/.openrig/daemon.log` in the VM; `-f` follows it. Terminal control characters from the VM are removed; `attach`, `shell` and `rig` are real terminals and aren't filtered |
+| `omarig logs --journal` | **systemd unit**<br>`journalctl --user -u openrig-daemon`, with the same filter |
 | `omarig rig daemon logs` | **OpenRig's own view** |
 | `omarig rig crash-cart` | **Daemon dead?** |
 | `tests/smoke.sh [--herdr] [--restart]` | **Smoke test**<br>For contributors, from the omarig repo |
@@ -1057,6 +1057,12 @@ conveniences, and the others are [planned](#next-steps).
 - Not yet run for real: `omarig open example-team` against a real VM (all four tabs, a second
   call reuses them), and a `rig` in the VM that answers `$(touch …)@example-team` as a seat name:
   only the valid seat opens, and no file appears on the host
+**Tested with stubs on Linux (Ubuntu 24.04, x86_64, no real VM, no herdr-app), 2026-11-28: terminal control characters from the VM (A11):**
+- `strip_ctl` with gawk, mawk, busybox awk and the default `awk` on the machine: a fixed sample (OSC 52, OSC 0, CSI, 8-bit CSI as UTF-8 and as a lone byte, invalid UTF-8, CR, BS, DEL, NUL) and 3000 random lines against a Python oracle agree with every awk
+- `logs -f` on every awk: the first line arrives before the second is printed
+- `status`, `doctor`, `logs`, `logs -f` and `logs --journal` with hostile VM output on stdout and stderr: no control character reaches the output, the normal text and the checks stay, and `doctor` still ends with its status
+- a line longer than 4000 bytes is wrapped, and the lines after it come out (mawk); a failing command in `doctor` still stops it, as before, instead of printing `ok` for a check that didn't run
+- Not yet run for real: `logs -f` with Ctrl-C on a real VM (no `tail` left behind), and the commands on macOS (BSD awk; `tr` may hold lines back there without `stdbuf`)
 
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
@@ -1088,6 +1094,7 @@ conveniences, and the others are [planned](#next-steps).
 - [ ] `omarig doctor`: isolation checks (`/Users` absent in the VM, no virtiofs mounts)
 - [ ] `omarig rigs push` from a host clone
 - [ ] `tests/smoke.sh` green
+- [ ] `omarig logs -f` shows lines as they come (no `stdbuf` there: `tr` in the output filter may buffer); `omarig logs` and `omarig status` print no escape sequences from the VM; the `strip_ctl` awk tests with BSD awk
 - [ ] `OPEN_IN=cmux` with a real cmux: `omarig open <rig>` and `<seat@rig>`, running again, the web
   UI's buttons through the bridge, and what happens after a surface's SSH session ended
 
@@ -1127,8 +1134,7 @@ Features omarig works on next, in order. Ideas and requests are welcome as
 7. **Optional egress filter:** an allowlist for outbound connections per team (nftables or an
    outbound proxy), for teams that want to limit where a compromised agent can send data.
 9. **A stricter host ↔ VM boundary:** the bridge reads requests with a fixed size limit, counts
-   every request toward its rate limit and keeps its log small; `status`, `doctor` and `logs` drop
-   escape sequences from VM output.
+   every request toward its rate limit and keeps its log small.
 10. **Verified updates:** `omarig self-update` shows what changes before it applies it, Lima's
     checksum and the git hosts' SSH keys ship with omarig, and releases come as signed tags.
 11. **Disk space under control:** a size limit for the VM's journal, disk usage in

@@ -56,6 +56,8 @@ stub ssh '[ -z "${SSH_HANG:-}" ] || exec sleep 30
 printf "%s\n" "$*" >>"$GH_STATE/ssh_argv"
 for a in "$@"; do [ "$a" = -G ] && { echo "hostname 127.0.0.1"; exit 0; }; done
 while [ $# -gt 0 ]; do case $1 in -t) shift ;; -F) shift 2 ;; -O) exit 0 ;; lima-*) shift; break ;; *) shift ;; esac; done
+# SSH_FAIL_MOUNTS=1: the mounts check in doctor fails in the VM (exit 255), with no output.
+case "$*" in *proc/mounts*) [ -z "${SSH_FAIL_MOUNTS:-}" ] || exit 255 ;; esac
 # Fake rig: prints its argv, seats of the asked rig for `rig ps --nodes`, and rigs for `rig ps --json`
 # (RIG_JSON and RIG_NODES replace the lists, to test names the VM must not be trusted with).
 rig() {
@@ -87,8 +89,18 @@ omarig-vm() {
 }
 # git ls-remote stands for reaching GitHub from the VM (VM_NOREAD: it cannot).
 git() { if [ "$1" = ls-remote ]; then [ -z "${VM_NOREAD:-}" ]; else command git "$@"; fi; }
+# tail: answers for the log commands (TAIL_FAIL=1: it fails with status 3).
+tail() { [ -z "${TAIL_FAIL:-}" ] || { echo "tail: cannot open" >&2; return 3; }; echo "tail $*"; }
+# journalctl: answers for the log commands.
+journalctl() { echo "journalctl $*"; }
 export IN_VM=1
-export -f rig omarig-vm git
+export -f rig omarig-vm git tail journalctl
+# HOSTILE_VM=1: every answer from the VM also carries HOSTILE_PAYLOAD, on stdout and stderr (A11).
+if [ -n "${HOSTILE_VM:-}" ]; then
+  bash -c "$*"; rc=$?
+  printf "%s" "$HOSTILE_PAYLOAD"; printf "%s" "$HOSTILE_PAYLOAD" >&2
+  exit $rc
+fi
 exec bash -c "$*"'
 # herdr-app/hc: state in herdr.json; HERDR_DEAD=<tab id> marks a tab's terminal as ended.
 stub herdr-app 'exec python3 -I - "$@" <<"PY"
@@ -859,6 +871,149 @@ expect "no limactl: state missing" '"state":"missing","rigs":null'
 mv "$WORK/limactl.off" "$WORK/bin/limactl"
 o status --bogus
 expect "status: unknown option" 'Usage: omarig status \[--short\]'
+
+echo "terminal control characters from the VM (A11)"
+# strip_stdin [awk dir]: strip_ctl on stdin, with the awk of that directory first in PATH.
+strip_stdin() { PATH="${1:+$1:}$PATH" bash -c '. "$1"; strip_ctl' _ "$REPO/lib/common.sh"; }
+# Each awk on this machine gets a directory with an awk link (PATH shim): gawk, mawk, busybox, awk.
+AWK_SHIMS=""
+for real in awk gawk mawk busybox; do
+  bin=$(command -v "$real" 2>/dev/null) || continue
+  mkdir -p "$WORK/awk-$real" && ln -sf "$bin" "$WORK/awk-$real/awk" && AWK_SHIMS="$AWK_SHIMS $WORK/awk-$real"
+done
+AWK_NAMES=""
+for d in $AWK_SHIMS; do AWK_NAMES="$AWK_NAMES $(basename "$d" | sed 's/^awk-//')"; done
+echo "  awk variants:$AWK_NAMES"
+# same <name> <file> <file>: passes if the two files are byte for byte equal.
+same() {
+  if cmp -s "$2" "$3"; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"
+  else FAIL=$((FAIL + 1)); printf '  FAIL  %s (bytes differ)\n' "$1"; fi
+}
+# A fixed sample: ESC sequences, UTF-8, C1 as UTF-8 (C2 9B) and as a lone byte (9B), invalid UTF-8, CR, BS, DEL, NUL.
+printf '%s' $'a\e]52;c;SGVsbG8=\a b \xc3\xa4\xe2\x82\xac\xf0\x9f\x98\x80\xe6\x97\xa5 \r\x08\x7f\xc2\x9b31m\x9b\xc0\xaf\xed\xa0\x80\xf4\x90\x80\x80\xe2\x82 x\x00\n' >"$WORK/sample.in"
+printf '%s\n' 'a]52;c;SGVsbG8= b ä€😀日 31m x' >"$WORK/sample.want"
+for name in $AWK_NAMES; do
+  strip_stdin "$WORK/awk-$name" <"$WORK/sample.in" >"$WORK/sample.got"
+  same "sample ($name): controls dropped, UTF-8 kept" "$WORK/sample.want" "$WORK/sample.got"
+done
+# A line longer than 4 KiB, then normal lines: it is wrapped at 4000 bytes and every line after it still
+# comes out (mawk's -W interactive used to drop them).
+python3 -c 'import sys; sys.stdout.buffer.write(b"first\n" + b"B" * 9000 + b"\n" + b"".join(b"after %d\n" % i for i in range(1, 6)))' >"$WORK/long.in"
+python3 -c 'import sys; sys.stdout.buffer.write(b"first\n" + b"".join(b"B" * 4000 + b"\n" for _ in range(2)) + b"B" * 1000 + b"\n" + b"".join(b"after %d\n" % i for i in range(1, 6)))' >"$WORK/long.want"
+for name in $AWK_NAMES; do
+  strip_stdin "$WORK/awk-$name" <"$WORK/long.in" >"$WORK/long.got-$name"
+  same "long line ($name): wrapped at 4000 bytes, the lines after it come out" "$WORK/long.want" "$WORK/long.got-$name"
+done
+# CRLF from a pty: the CR at the end of a line stays, a CR or BS inside a line goes.
+printf '%s' $'one\r\ntwo\x08x\r\nthree\r\n\r\nlast' >"$WORK/crlf.in"
+printf '%s' $'one\r\ntwox\r\nthree\r\n\r\nlast\n' >"$WORK/crlf.want"
+for name in $AWK_NAMES; do
+  strip_stdin "$WORK/awk-$name" <"$WORK/crlf.in" >"$WORK/crlf.got-$name"
+  same "CRLF ($name): the line ends stay, BS and inner CR go" "$WORK/crlf.want" "$WORK/crlf.got-$name"
+done
+# The awk version probe must not read the data. A stand-in for BSD awk reads all of stdin on -W version (as the
+# one-true-awk does); with it first in PATH, the filter must still come out whole.
+REAL_AWK=$(command -v gawk || command -v mawk || command -v awk)
+mkdir -p "$WORK/awk-bsd-like"
+cat >"$WORK/awk-bsd-like/awk" <<SH
+#!/bin/sh
+# Stand-in for BSD awk: on -W version it reads all of stdin, and it runs the real awk otherwise.
+if [ "\$1" = -W ] && [ "\$2" = version ]; then cat >/dev/null; echo "awk: version"; exit 0; fi
+exec $REAL_AWK "\$@"
+SH
+chmod +x "$WORK/awk-bsd-like/awk"
+printf 'version\nthe probe must not read this\n' >"$WORK/probe.in"
+strip_stdin "$WORK/awk-bsd-like" <"$WORK/probe.in" >"$WORK/probe.got"
+same "awk version probe reads no data (a BSD-like awk stand-in)" "$WORK/probe.in" "$WORK/probe.got"
+# Random lines against a Python oracle (NUL removed first, then decode UTF-8, drop every Cc character
+# except TAB), fixed seed.
+python3 - "$WORK" <<'PY'
+import random, sys
+rnd = random.Random(20261128)
+pool = b"\x1b\x07\x08\r\x7f\x00\x9b\xc2\xc3\xe2\xf0\xed\xf4\x80\x9f\xa0\xbf\xc0\xf5\xff\n\t ab"
+lines = [bytes(rnd.choice(pool) if rnd.random() < 0.5 else rnd.randrange(256) for _ in range(rnd.randint(0, 60))) for _ in range(3000)]
+open(sys.argv[1] + "/fuzz.in", "wb").write(b"\n".join(lines) + b"\n")
+PY
+for name in $AWK_NAMES; do
+  strip_stdin "$WORK/awk-$name" <"$WORK/fuzz.in" >"$WORK/fuzz-out-$name"
+done
+# shellcheck disable=SC2086 # AWK_NAMES is a list of plain words, one argument each
+python3 - "$WORK" $AWK_NAMES <<'PY' >"$WORK/fuzz-result"
+import sys, unicodedata
+d = sys.argv[1]
+def oracle(line):
+    raw = line.replace(b"\x00", b"")
+    text = raw.decode("utf-8", errors="ignore")
+    kept = "".join(c for c in text if c == "\t" or unicodedata.category(c) != "Cc").encode("utf-8")
+    return kept + b"\r" if raw.endswith(b"\r") else kept   # a CR at the end of a line is kept
+lines = open(d + "/fuzz.in", "rb").read().split(b"\n")
+if lines[-1] == b"": lines.pop()
+want = b"".join(oracle(l) + b"\n" for l in lines)
+for name in sys.argv[2:]:
+    got = open(d + "/fuzz-out-" + name, "rb").read()
+    print(name, "ok" if got == want else "FAIL")
+PY
+for name in $AWK_NAMES; do
+  expect "fuzz ($name): 3000 random lines agree with the oracle" "^$name ok\$" "$WORK/fuzz-result"
+done
+# A stub prints a line, waits 2 seconds, prints another: `first` must arrive before `second` is printed (AK3).
+for name in $AWK_NAMES; do
+  arrival=$({ echo first; sleep 2; echo second; } | strip_stdin "$WORK/awk-$name" | python3 -c '
+import sys, time
+t0 = time.time(); seen = {}
+for line in sys.stdin:
+    seen.setdefault(line.strip(), time.time() - t0)
+print("ok" if seen.get("first", 9) < 1.0 and seen.get("second", 0) >= 1.5 else "late %r" % seen)')
+  printf '%s\n' "$arrival" >"$WORK/arrival-$name"
+  expect "streaming ($name): the first line arrives at once" '^ok$' "$WORK/arrival-$name"
+done
+
+echo "status, doctor and logs: no control characters from the VM (A11)"
+# control_clean <file>: "clean" if the file has no C0 control but TAB and LF, no DEL, no C1 character (C2 80-9F, a lone 9B).
+control_clean() {
+  python3 - "$1" <<'PY'
+import re, sys
+data = open(sys.argv[1], "rb").read()
+bad = re.findall(rb"[\x00-\x08\x0b-\x1f\x7f]|\xc2[\x80-\x9f]|\x9b", data)
+print("clean" if not bad else "found %d control bytes" % len(bad))
+PY
+}
+# clean_check <name> <file>: passes if control_clean finds nothing in the file.
+clean_check() { control_clean "$2" >"$WORK/clean-check"; expect "$1" '^clean$' "$WORK/clean-check"; }
+# Every answer from the VM carries this (HOSTILE_VM=1): OSC 52 (clipboard), OSC 0 with BEL and with ST, CSI,
+# 8-bit CSI as UTF-8 and as a lone byte, C1 as UTF-8, CR, BS, DEL. The text around it stays: Müller €.
+export HOSTILE_VM=1 HOSTILE_PAYLOAD=$'\n\e]52;c;SGVsbG8=\a\e]0;PWNED\a\e]0;PWNED\e\\\e[31mred\e[2J\xc2\x9b31m\x9b\xc2\x93 Müller €\r\x08\x7f\n'
+o status
+cp "$OUT" "$WORK/hostile-status"
+expect "status: the VM's text still shows" 'Müller €' "$WORK/hostile-status"
+expect "status: exit 0" 'exit=0'
+clean_check "status: no control characters" "$WORK/hostile-status"
+o doctor
+cp "$OUT" "$WORK/hostile-doctor"
+expect "doctor: the checks still print" '  ok    ' "$WORK/hostile-doctor"
+expect "doctor: the text of the payload is shown without its controls" 'Müller €' "$WORK/hostile-doctor"
+expect "doctor: a VM answer it can't parse ends it with status 1, as before" '^exit=1$' "$WORK/hostile-doctor"
+clean_check "doctor: no control characters" "$WORK/hostile-doctor"
+o logs -n 5
+cp "$OUT" "$WORK/hostile-logs"
+expect "logs: the tail's line still shows" 'tail -n 5 .openrig/daemon.log' "$WORK/hostile-logs"
+clean_check "logs: no control characters" "$WORK/hostile-logs"
+o logs -f
+cp "$OUT" "$WORK/hostile-follow"
+clean_check "logs -f: no control characters" "$WORK/hostile-follow"
+o logs --journal
+cp "$OUT" "$WORK/hostile-journal"
+clean_check "logs --journal: no control characters" "$WORK/hostile-journal"
+unset HOSTILE_VM HOSTILE_PAYLOAD
+TAIL_FAIL=1 o logs -n 5
+expect "logs: a failing tail gives its status" 'exit=3'
+# filtered keeps errexit: doctor stops at a failed command, as before, and doesn't print ok for a check that didn't run.
+SSH_FAIL_MOUNTS=1 o doctor
+expect_not "doctor: no ok for a check whose command failed" 'no host mounts in the VM' 
+expect "doctor: stops with the failed command's status" '^exit=255$'
+o status extra
+expect "status: usage errors keep their message and status" 'Usage: omarig status \[--short\]'
+expect "status: usage error exits 1" 'exit=1'
 
 echo
 echo "cli: $PASS ok, $FAIL failed"

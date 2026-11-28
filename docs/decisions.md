@@ -52,6 +52,7 @@ in the [README](../README.md#the-idea).
 - [Git hosts: plain git first, conveniences per host](#git-hosts-plain-git-first-conveniences-per-host)
 - [The agents' GitHub access: one token, git over HTTPS, set up from the host](#the-agents-github-access-one-token-git-over-https-set-up-from-the-host)
 - [Secrets for the agents: files read on demand, not environment variables](#secrets-for-the-agents-files-read-on-demand-not-environment-variables)
+- [Cleaning the VM's output: a byte-wise awk filter](#cleaning-the-vms-output-a-byte-wise-awk-filter)
 - [Dependencies omarig inherits](#dependencies-omarig-inherits)
 
 ---
@@ -667,6 +668,54 @@ VM (`~/.config/omarig/secrets/<NAME>`, 0600). Seats and scripts read it when the
 **Trade-off:** every seat can read every secret, because all seats run as `agent`; per-seat
 secrets would need a Linux user per seat. So the protection is on the token's side: scoped to what
 the team needs, short-lived, revocable at its source ([security](security.md#6-credentials-inside-the-vm-are-minimal-and-revocable)).
+
+## Cleaning the VM's output: a byte-wise awk filter
+
+**Choice:** `status`, `doctor` and `logs` send everything the VM prints (stdout and stderr) through
+`strip_ctl`, a filter in `lib/common.sh` that keeps printable ASCII, TAB, newline and valid UTF-8 that
+isn't a control character, and drops every other byte. It is an awk program that runs in the C locale.
+`filtered` wraps a whole command, so a new print can't skip it.
+
+**Why**
+- A VM is untrusted (A11): a seat can write OSC 52 (clipboard), OSC 0 (window title), CSI sequences
+  (screen rewriting) or C1 controls into a log, a seat name or a version string, and the host's terminal
+  would act on them.
+- awk is already a requirement (`render_lima_yaml`); python3 is optional on the host (`have_python3`)
+  and perl isn't guaranteed. The program streams and runs unchanged on gawk, mawk and busybox awk.
+- Bytes, not characters: C1 controls are removed as the characters U+0080–U+009F (the UTF-8 pair `C2 80`–`C2 9F`).
+  Their bytes 0x80–0x9F are continuation bytes of ordinary characters (`€` is `E2 82 AC`), so a byte filter
+  for them would break UTF-8. The C locale stops awk from splitting characters.
+- Removed bytes disappear. A replacement marker would make logs noisy and add nothing: a removed ESC leaves
+  harmless text such as `]52;c;…`.
+- A BS and a CR inside a line are removed: they rewrite what is already on the screen. A CR at the end of a line (the CR of a pty's CRLF) is kept, so that a terminal in raw mode still starts the next line at column 0.
+
+**Alternatives considered**
+- `iconv -c` (drops invalid UTF-8, but reads all input before it writes: no `logs -f`) and `sed` (BSD and
+  GNU sed disagree on byte escapes) can't do it alone. `tr -d` can't tell C1 characters from continuation bytes.
+- python3 or perl: a better parser, but a dependency the host doesn't always have.
+- Filtering single prints (`ok`/`bad`/`hint`): misses the raw `echo` and stderr paths, and every new print
+  needs the same care.
+
+**Trade-offs**
+- mawk, the default awk on Ubuntu and Debian, buffers a pipe: `strip_ctl` runs it with `-W interactive`, so
+  `logs -f` streams. Other awks don't take that option.
+- That option makes mawk read into a 4 KiB buffer: with a longer line in the input it drops every line after
+  it, silently, with exit status 0. So `strip_ctl` wraps lines longer than 4000 bytes first (`fold -b -w 4000`).
+  The text is kept, as several lines; a UTF-8 character across the wrap point is lost (its bytes are split),
+  so plain text over 4000 bytes is not byte-for-byte unchanged. A cap that drops the rest of a line would
+  hide text from the user, the same way the attacker would want.
+- bash can't carry the bytes: its `read` drops the byte 0x01, so a line-by-line loop in bash would change
+  the text. The filter therefore works on the whole stream, one awk.
+- NUL bytes are removed by `tr` before awk: with NUL in the input, mawk in interactive mode loses the line
+  break and busybox awk splits the line. `tr` is run through `stdbuf -o0` where it exists (GNU coreutils),
+  so it doesn't hold lines back. Without `stdbuf` (macOS) `tr` may buffer; that is untested.
+- A progress line that rewrites itself with a CR shows as one line: only a CR at the end of a line is kept. Log and status output isn't interactive.
+- A line over 4000 bytes whose wrap point falls right before its final CR leaves that CR as a line of its own. Rare, and harmless.
+- Format characters that don't drive a terminal (bidi controls U+202A–U+202E and U+2066–U+2069, zero-width characters U+200B–U+200F, U+FEFF) are kept: they can reorder or hide text, so a line can look like another result. Known limit 7 says so; dropping them is a small addition if the maintainer wants it.
+- Other commands that run something in the VM and print its answer are not filtered yet (among them: `open` without an argument, `login` (`--token` too), `forge-login` (without `--status`), `git-setup`, `rigs pull|push|up`, `setup`, the daemon restart and the repo list of `self-destroy`) print VM output raw. The filter is one wrapper (`filtered`) plus `strip_ctl`, so each is a small change; `setup` and `login` are interactive and need a decision first. Proposed for the maintainer's Next steps.
+- A filter removes control characters, not misleading text: look-alike characters, right-to-left overrides
+  and zero-width characters stay. The A11 row and known limit 7 say so.
+- macOS's BSD awk is untested (the README's test status lists it).
 
 ## Dependencies omarig inherits
 
