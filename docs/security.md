@@ -39,8 +39,8 @@ Changing or removing a measure means updating its row in the same commit ([AGENT
 |---|---|---|---|---|---|
 | A1 | Read or change host files through a shared folder | No mounts at all, not even read-only: a mount exposes everything in it, and 9p/virtiofs add attack surface ([1.](#1-no-file-sharing-without-exceptions)) | `lima/omarig.yaml.tmpl`, `apply_vm_config` | `doctor` (Lima config, `/proc/mounts`), `tests/smoke.sh` | in place |
 | A2 | Use your SSH keys through a forwarded agent, or log in with your public keys | `forwardAgent: false`, `loadDotSSHPubKeys: false`, and `ForwardAgent no` before Lima's own SSH config, because ssh takes the first value ([2.](#2-your-own-credentials-stay-on-the-host)) | template, `write_ssh_conf` | `doctor` (SSH agent), `tests/smoke.sh` | in place |
-| A3 | Reach services on the host's localhost (`192.168.5.2` in Lima's network) | nftables rule in the VM, loaded before the network as root, so agents can't drop it ([4.](#4-no-path-back-to-the-hosts-localhost)) | `vm/omarig-firewall.nft` | `doctor` (rule and a real connection attempt) | in place |
-| A4 | Reach the host's LAN, VPNs or link-local addresses (router, NAS, cloud metadata) | none yet | – | – | [known limit 2](#known-limits), [planned](../README.md#next-steps) |
+| A3 | Reach services on the host's localhost (`192.168.5.2` over IPv4 and `fec0::2` over IPv6 in Lima's network) | nftables rules in the VM for both addresses, loaded before the network as root, so agents can't drop them ([4.](#4-no-path-back-to-the-host-or-its-networks)) | `vm/omarig-firewall.nft` | `doctor` (both rules, a real connection attempt over IPv4 and one over IPv6), `tests/smoke.sh` (rule text and order), `tests/cli.sh` (doctor) | in place; the IPv6 rule not yet run on a real VM ([known limit 1](#known-limits)) |
+| A4 | Reach the host's LAN, VPNs or link-local addresses (router, NAS, cloud metadata) | nftables rules in the same root-owned file as A3 refuse every connection to `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10` and `fec0::/10` that isn't a reply. Exceptions (`PRIVATE_NET_ALLOW`) go into two named sets, so the rule logic stays fixed and testable and only data varies; they come after the A3 rule, so no exception reopens the host's loopback. IP addresses and CIDR networks only, because nftables doesn't resolve host names. The host validates the value, the VM validates it again (`ipaddress`, no host bits) because a root script must not trust the host's input, and `nft -c` checks the rendered file before it replaces the working one ([4.](#4-no-path-back-to-the-host-or-its-networks)) | `vm/omarig-firewall.nft`, `vm/provision-system.sh`, `firewall-allow` in `vm/omarig-vm`, `PRIVATE_NET_ALLOW` in `config.env` (`check_private_net_allow` in `lib/common.sh`) | `doctor` (rules, the loaded exceptions compared with `PRIVATE_NET_ALLOW`, a real connection attempt to `169.254.169.254`), `tests/smoke.sh` (rule text and order), `tests/cli.sh` (validation, doctor), `tests/vm-helper.sh` (VM validation, rendering, failed checks) | in place; not yet run on a real VM; [known limit 2](#known-limits) |
 | A5 | Offer a service to the host or its network, or get one forwarded | Lima's forwards switched off with two `ignore` rules; only the web UI, on the host's `127.0.0.1` ([3.](#3-one-port-bound-to-localhost-switchable)) | `port_forwards_json` | `doctor` (port rules, port owner), `tests/smoke.sh` | in place |
 | A6 | Become root and switch the controls off (firewall, provisioning) | Seats run as `agent` without sudo or admin groups ([5.](#5-agents-run-without-root)) | `vm/provision-system.sh` | `doctor` (agent user) | in place; a kernel exploit is out of reach of this ([known limit 4](#known-limits)) |
 | A7 | Change the provisioning scripts so the next `omarig setup` runs them as root | Scripts live root-owned under `/opt/omarig`, replaced from the host on every setup | `provision` in `bin/omarig` | – | in place |
@@ -144,13 +144,25 @@ over SSH stdin ([1.](#1-no-file-sharing-without-exceptions)). Yours never do:
 - Whatever an agent starts in the VM (dev servers, databases, debug ports) is not reachable from
   the host or the network.
 
-### 4. No path back to the host's localhost
+### 4. No path back to the host or its networks
 
 - In Lima's network, `192.168.5.2` inside the VM is the host's `127.0.0.1`. The address is the
   same on every host: Lima hard-codes the network to `192.168.5.0/24`
   ([Lima docs](https://lima-vm.io/docs/config/network/user/)).
-- omarig's nftables rule refuses new connections from the VM to it. Only replies and Lima's DNS
-  redirect pass.
+- The network has IPv6 too: the VM's IPv6 network is `fec0::/64`, and `fec0::2` is the host's
+  `::1` ([QEMU's user network](https://www.qemu.org/docs/master/system/invocation.html), `ipv6-host`). On a real host, a connection from the VM to `[fec0::2]:22`
+  reached the host's SSH server before omarig blocked it.
+- omarig's nftables rules refuse new connections from the VM to both addresses. Only replies and
+  Lima's DNS redirect pass.
+- The VM also can't open connections to private and link-local ranges: `10.0.0.0/8`,
+  `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16` (including the cloud metadata service),
+  `100.64.0.0/10` (CGNAT, used by some VPNs), `fc00::/7`, `fe80::/10` and `fec0::/10` (the rest of
+  QEMU's IPv6 network). That is your router, a
+  NAS, printers, VPN peers and other machines on your networks. The internet stays reachable.
+- You can open single addresses or networks with `PRIVATE_NET_ALLOW` in `config.env`, e.g. for
+  an internal git server. Each exception is open to every agent in the VM.
+- The host's loopback rules come before the exceptions: even an exception like `192.168.0.0/16`
+  or `fec0::/10` doesn't open `192.168.5.2` or `fec0::2`.
 - The limits of this rule are listed under [Known limits](#known-limits).
 
 ### 5. Agents run without root
@@ -227,13 +239,16 @@ secrets, and is git-ignored. Credentials enter the VM over SSH stdin through `om
 | Host home | `/Users` or your host `$HOME` path exists inside the VM |
 | Agent user | `ssh lima-<vm>` doesn't land as `agent`, or `agent` can use sudo or is in an admin group (sudo, admin, wheel, lxd, docker, incus) |
 | SSH agent | an agent socket is reachable inside the VM |
-| Host loopback firewall | the nftables rule is missing, or a known open host port (`UI_HOST_PORT`) is reachable from the VM via `192.168.5.2` |
+| Host loopback firewall | the nftables rule for `192.168.5.2` or for `fec0::2` is missing, a known open host port (`UI_HOST_PORT`) is reachable from the VM via `192.168.5.2`, or a port the host listens on at `::1` is reachable via `fec0::2` (a note when nothing listens there) |
+| Private-network firewall | the reject rules for private and link-local ranges are missing for IPv4 or IPv6, or a connection from the VM to `169.254.169.254:80` gets through (skipped when a loaded exception contains that address; a timeout is only a note) |
+| Firewall exceptions | the loaded exception sets differ from what `PRIVATE_NET_ALLOW` lists after the VM merges it as `setup` does (both compared in one form, up to 64 entries per family); doctor also lists the loaded exceptions |
 | Port rules | anything other than VM port 7433 → host `UI_HOST_PORT` (or nothing, with `off`) is forwarded, or the two ignore rules are missing |
 | Host port owner | the host port isn't held by Lima, e.g. because another process (such as an OpenRig daemon on the host) already uses it |
 
 `tests/smoke.sh` renders the Lima template in every variant. It checks for `mounts: []`,
 `forwardAgent: false`, disabled containerd and the port rules. It also checks that the scripts
-contain no mount definitions.
+contain no mount definitions, and that the firewall file rejects the private ranges in the order
+that keeps SSH, DNS and IPv6 working.
 
 ---
 
@@ -241,29 +256,44 @@ contain no mount definitions.
 
 These are real and not solved yet. Read them before you give an agent team broad permissions.
 
-1. **Blocking the host's localhost works only as long as Lima keeps the host at `192.168.5.2`.**
+1. **Blocking the host's localhost works only as long as Lima keeps the host at `192.168.5.2` and
+   `fec0::2`.**
    - **The problem:** In Lima's default user-mode network, the host's `127.0.0.1` is reachable
      from the guest as `192.168.5.2` (`host.lima.internal`), as
      [documented by Lima](https://lima-vm.io/docs/config/network/user/). Without protection,
      agents reach everything that listens on localhost on the host: dev servers, databases, admin
      UIs, a host OpenRig daemon. This was verified on Linux/QEMU: from inside the VM,
-     `host.lima.internal:7433` answered with the host's own OpenRig daemon.
-   - **What omarig does:** an nftables rule (`omarig-firewall.service`, loaded at boot before the
-     network) refuses new connections from the VM to `192.168.5.2`.
+     `host.lima.internal:7433` answered with the host's own OpenRig daemon. Over IPv6 the host's
+     `::1` is `fec0::2` ([QEMU's user network](https://www.qemu.org/docs/master/system/invocation.html)); from inside the VM, `[fec0::2]:22` answered with the
+     host's SSH server.
+   - **What omarig does:** nftables rules (`omarig-firewall.service`, loaded at boot before the
+     network) refuse new connections from the VM to `192.168.5.2` and `fec0::2`.
    - **What it lets through:** replies to connections from the host (SSH and port forwards also
      arrive from `192.168.5.2`) and Lima's DNS redirect (`192.168.5.3` → resolver on the host).
-     `omarig doctor` checks the rule and tests an actual connection.
+     `omarig doctor` checks both rules and tests an actual connection to each address: over IPv4
+     to the forwarded UI port, over IPv6 to a port the host listens on at `::1`.
    - **Agents can't remove the rule:** seats run without root. Only someone with admin access to
      the VM (`limactl shell`, i.e. you on the host) can.
-   - **What's left:** the rule blocks this one address. If a Lima version gave the host a
-     different address, the rule would no longer protect anything. You would notice:
-     `omarig doctor` doesn't only check that the rule exists, it tries a real connection to the
-     host and fails if one gets through.
-2. **Private networks are reachable.** Outbound connections leave through the host's network,
-   so the VM reaches what the host reaches on its LAN and VPNs: the router, a NAS, printers,
-   other machines, and services the host offers on its LAN address. The firewall blocks only the
-   host's loopback. Verified on Linux/QEMU: from inside the VM, the host's LAN gateway answered
-   like it does for the host.
+   - **What's left:** the rules block these two addresses. If a Lima or QEMU version gave the host
+     a different address, they would no longer protect anything. The rest of `fec0::/10` is
+     blocked as a private range ([4.](#4-no-path-back-to-the-host-or-its-networks)), but an exception for it wouldn't be. You
+     would notice: `omarig doctor` doesn't only check that the rules exist, it tries real
+     connections to the host and fails if one gets through. When nothing on the host listens on
+     `::1`, the IPv6 test is skipped with a note.
+2. **Private networks are blocked, but only the listed ranges.** Outbound connections leave
+   through the host's network. The firewall refuses new connections to the private and link-local
+   ranges ([4.](#4-no-path-back-to-the-host-or-its-networks)), so the router, a NAS or a VPN peer
+   on those addresses is out of reach. What it doesn't cover:
+   - LAN devices reached over their global IPv6 addresses, LANs that use public address space,
+     and VPNs on ranges outside the list.
+   - `198.18.0.0/15`, the benchmarking range: some VPN and proxy clients map destinations to it
+     ("fake IP" mode), so on such a host the VM reaches what the proxy maps there.
+   - Other special ranges: `0.0.0.0/8`, multicast, 6to4 and NAT64 addresses. (`fec0::/10` is
+     blocked: in the VM it is QEMU's IPv6 network, with the host at `fec0::2`, see 1.)
+   - Every exception in `PRIVATE_NET_ALLOW` is as open as you make it: a whole network you list
+     is reachable for every agent.
+   - Connections that were open before `omarig setup` loaded the rules stay open until they end;
+     `omarig down && omarig up` ends them.
 3. **Outbound internet is open.** Seats need the Claude API, git hosts and package registries. A
    compromised agent can send out anything it can see *inside the VM*. An egress allowlist
    (nftables or a filtering proxy) is a possible extension. It isn't included because the required

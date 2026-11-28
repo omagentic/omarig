@@ -36,6 +36,7 @@ printf '#!/bin/sh\necho "INSTALLER RAN"\nexit 1\n' >"$REPO/host/install.sh"
 stub() { rm -f "$WORK/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" >"$WORK/bin/$1"; chmod +x "$WORK/bin/$1"; }
 
 # limactl: one running VM "omarig"; LIMA_OTHER="<name> <hostPort>" adds a second VM.
+# `limactl shell … nft list table` prints $NFT_TABLE (a file), by default a loaded omarig table.
 stub limactl 'case "$1" in
   --version) echo "limactl version 2.3.0" ;;
   list) [ -z "${LIMA_NONE:-}" ] || exit 0
@@ -44,7 +45,10 @@ stub limactl 'case "$1" in
                       [ -z "${LIMA_OTHER:-}" ] || echo "${LIMA_OTHER% *} [{\"guestPort\":7433,\"hostPort\":${LIMA_OTHER#* }}]" ;;
       *) echo "${LIMA_STATUS:-Running}" ;;
     esac ;;
-  shell) echo "limactl $*" ;;
+  shell) case "$*" in
+      *"nft list table"*) cat "${NFT_TABLE:-'"$WORK"'/nft-table}" ;;
+      *) echo "limactl $*" ;;
+    esac ;;
 esac'
 # ssh: -G answers like the include line is set; otherwise the remote string runs
 # in bash with fake rig/tail, so the test sees the exact argv the VM gets.
@@ -66,13 +70,16 @@ rig() {
 }
 omarig-vm() {
   # secret-*: values in $GH_STATE/secret_<NAME>; SECRET_LIST and SECRET_CHECK replace what the
-  # VM answers, to test answers the host must not trust.
+  # VM answers, to test answers the host must not trust. firewall-allow: see below.
   case $1 in
     secret-set) IFS= read -r v; w=stored; [ ! -f "$GH_STATE/secret_$2" ] || w=replaced
       printf "%s" "$v" >"$GH_STATE/secret_$2"; echo "$w $2"; return ;;
     secret-list) printf "%b" "${SECRET_LIST-API_TOKEN\n}"; [ -z "${SECRET_FAIL:-}" ] || return 1; return ;;
     secret-remove) if [ -f "$GH_STATE/secret_$2" ]; then rm -f "$GH_STATE/secret_$2"; echo "removed $2"; else echo "missing $2"; return 1; fi; return ;;
     secret-check) printf "%b" "${SECRET_CHECK-dir 700\nfile API_TOKEN 600\n}"; return ;;
+    # The real helper merges the value from stdin; FW_ALLOW replaces its answer, FW_ALLOW_FAIL fails it.
+    firewall-allow) if [ -n "${FW_ALLOW_FAIL:-}" ]; then return 1; elif [ -n "${FW_ALLOW+x}" ]; then printf "%b" "$FW_ALLOW"; return; fi
+      python3 -I "'"$REPO"'/vm/omarig-vm" firewall-allow "$2"; return ;;
   esac
   # forge-login: the token arrives on stdin; afterwards gh in the VM is signed in as TOKEN_LOGIN.
   if [ "$1" = forge-login ]; then read -r t; echo "$t" >"$GH_STATE/token"; echo "${TOKEN_LOGIN:-agents-bot}" >"$GH_STATE/vm_login"; fi
@@ -174,6 +181,43 @@ case "$*" in
     echo "${GH_RULES:-}" ;;
   "api -X POST "*"/rulesets --input -") cat >"$GH_STATE/ruleset.json" ;;
 esac'
+# timeout: doctor's connection tests never leave this machine. FAKE_CONNECT is the exit status for
+# 169.254.169.254 (0 connected, 1 refused, 124 timed out), FAKE_CONNECT6 for the host's loopback
+# over IPv6 (fec0::2). Anything else runs without a limit.
+stub timeout 'case "$*" in *169.254.169.254*) exit "${FAKE_CONNECT:-1}" ;; *fec0::2*) exit "${FAKE_CONNECT6:-1}" ;; esac
+shift; exec "$@"'
+# ss: the host's listening sockets; SS6 is what `ss -ltnH -6` prints (default: sshd on [::]:22).
+stub ss 'case "$*" in *-6*) printf "%b" "${SS6-LISTEN 0 128 [::]:22 [::]:*\n}" ;; esac'
+# nft list table inet omarig as the VM prints it after setup, without exceptions.
+cat >"$WORK/nft-table" <<'NFT'
+table inet omarig {
+	set allow4 {
+		type ipv4_addr
+		flags interval
+	}
+
+	set allow6 {
+		type ipv6_addr
+		flags interval
+	}
+
+	chain output {
+		type filter hook output priority filter; policy accept;
+		ct state established,related accept
+		oifname "lo" accept
+		ct original ip daddr 192.168.5.3 accept
+		ip daddr 192.168.5.2 ct state new counter packets 0 bytes 0 reject comment "host loopback (host.lima.internal)"
+		ip6 daddr fec0::2 ct state new counter packets 0 bytes 0 reject comment "host loopback (host.lima.internal)"
+		icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
+		ip daddr @allow4 accept
+		ip6 daddr @allow6 accept
+		ip daddr { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } counter packets 0 bytes 0 reject comment "private networks (A4)"
+		ip6 daddr { fc00::/7, fe80::/10, fec0::/10 } counter packets 0 bytes 0 reject comment "private networks (A4)"
+	}
+}
+NFT
+# nft_table <sed script>: a variant of that table in $WORK/nft-variant, for NFT_TABLE.
+nft_table() { sed "$1" "$WORK/nft-table" >"$WORK/nft-variant"; }
 # xdg-open: logs the URL instead of opening your browser.
 stub xdg-open 'echo "$1" >>"$GH_STATE/opened"'
 export GH_STATE="$WORK/gh"
@@ -638,6 +682,163 @@ expect_not "doctor: 0700 and 0600 with four digits are fine" 'has mode 07|OTHER_
 expect "doctor: both files counted" 'ok    2 secret\(s\) stored'
 SECRET_CHECK='' o doctor
 expect "doctor: no secrets is only a note" 'note  no secrets stored'
+
+echo "private networks (PRIVATE_NET_ALLOW, doctor)"
+o doctor
+expect "doctor: A3 rules found for both families" 'ok    firewall blocks the host loopback \(host\.lima\.internal, IPv4 and IPv6\)'
+expect "doctor: IPv6 loopback refused" 'ok    VM cannot reach the host.s localhost over IPv6 \(tested \[fec0::2\]:22\)'
+nft_table '/ip6 daddr fec0::2/d'
+NFT_TABLE="$WORK/nft-variant" o doctor
+expect "doctor: IPv6 host loopback rule missing is a failure" 'FAIL  firewall rule for the host loopback missing \(omarig setup\)'
+FAKE_CONNECT6=0 o doctor
+expect "doctor: host loopback reachable over IPv6 is a failure" 'FAIL  VM reaches the host.s localhost over IPv6 \(\[fec0::2\]:22\)'
+SS6='LISTEN 0 128 [::1]:631 [::]:*\nLISTEN 0 128 [::]:22 [::]:*\n' o doctor
+expect "doctor: the first IPv6 loopback listener is the target" 'tested \[fec0::2\]:631\)'
+SS6='LISTEN 0 128 [2001:db8::5]:80 [::]:*\nLISTEN 0 128 [::1]:99999 [::]:*\n' o doctor
+expect "doctor: no listener on ::1: test skipped with a note" 'note  connection test to the host.s localhost over IPv6 skipped: nothing on the host listens on ::1'
+SS6='LISTEN 0 128 *:8080 *:*\n' o doctor
+expect "doctor: a dual-stack listener (*) is a target" 'tested \[fec0::2\]:8080\)'
+expect "doctor: private-network rule found for both families" 'ok    firewall blocks private networks \(LAN, VPN, link-local\)'
+expect "doctor: no exceptions" 'ok    firewall exceptions: none'
+expect "doctor: a fast refusal is ok" 'ok    connection to 169\.254\.169\.254 \(link-local, cloud metadata\) refused$'
+expect_not "doctor: no exceptions on either side is no failure" 'differ from PRIVATE_NET_ALLOW'
+nft_table '/ip6 daddr { fc00/d'
+NFT_TABLE="$WORK/nft-variant" o doctor
+expect "doctor: IPv6 reject missing is a failure" 'FAIL  firewall rule for private networks missing \(omarig setup\)'
+nft_table '/private networks (A4)/d'
+NFT_TABLE="$WORK/nft-variant" o doctor
+expect "doctor: both rejects missing is a failure" 'FAIL  firewall rule for private networks missing'
+NFT_TABLE=/dev/null o doctor
+expect "doctor: no table at all fails both checks" 'FAIL  firewall rule for the host loopback missing'
+expect "doctor: no table: private networks fail too" 'FAIL  firewall rule for private networks missing'
+FAKE_CONNECT=0 o doctor
+expect "doctor: a connection that succeeds is a failure" 'FAIL  VM reaches the link-local network \(169\.254\.169\.254:80'
+FAKE_CONNECT=124 o doctor
+expect "doctor: a timeout is only a note" 'note  connection test to 169\.254\.169\.254 timed out'
+expect_not "doctor: a timeout is not ok" 'ok    connection to 169\.254\.169\.254'
+FW_ALLOW_FAIL=1 o doctor
+expect "doctor: the VM can't check the setting: a failure" 'FAIL  firewall exceptions: the VM could not check PRIVATE_NET_ALLOW \(omarig setup\)'
+nft_table '/type ipv4_addr/a\
+		elements = { 10.1.2.3, 192.0.2.0/24 }
+/type ipv6_addr/a\
+		elements = { 2001:db8::/32 }'
+NFT_TABLE="$WORK/nft-variant" o doctor
+expect "doctor: loaded exceptions without PRIVATE_NET_ALLOW is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in config\.env \(none\) \(omarig setup\)$'
+set_cfg PRIVATE_NET_ALLOW '"10.1.2.3, 192.0.2.0/24 2001:db8::/32"'
+NFT_TABLE="$WORK/nft-variant" o doctor
+expect "doctor: exceptions listed" 'ok    firewall exceptions: 10\.1\.2\.3 192\.0\.2\.0/24 2001:db8::/32$'
+expect_not "doctor: matching exceptions are no failure" 'differ from PRIVATE_NET_ALLOW'
+o doctor
+expect "doctor: PRIVATE_NET_ALLOW set but nothing loaded is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in config\.env \(10\.1\.2\.3 192\.0\.2\.0/24 2001:db8::/32\) \(omarig setup\)$'
+# Same number of entries, other content: config.env changed and setup not run, or a changed file.
+set_cfg PRIVATE_NET_ALLOW '"10.1.2.4 192.0.2.0/24 2001:db8::/32"'
+NFT_TABLE="$WORK/nft-variant" o doctor
+expect "doctor: other exceptions loaded than configured is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in config\.env \(10\.1\.2\.4 '
+# Entries the VM merges, and the same networks written another way, are no difference.
+set_cfg PRIVATE_NET_ALLOW '"10.1.2.3/32 192.0.2.0/25 192.0.2.128/25 2001:0db8:0::/32"'
+NFT_TABLE="$WORK/nft-variant" o doctor
+expect_not "doctor: merged and differently written entries match" 'differ from PRIVATE_NET_ALLOW'
+nft_table '/type ipv4_addr/a\
+		elements = { 10.1.2.3, 192.0.2.0/24 }
+/type ipv6_addr/a\
+		elements = { 2001:db8:0:0::/32 }'
+NFT_TABLE="$WORK/nft-variant" o doctor
+expect_not "doctor: IPv6 in another spelling matches" 'differ from PRIVATE_NET_ALLOW'
+# The VM's answer is untrusted too: only address tokens are compared, nothing of it is printed.
+FW_ALLOW='allow4 10.1.2.3, 192.0.2.0/24, $(id)\033[2J\nallow6 2001:db8::/32\nreboot\n' NFT_TABLE="$WORK/nft-variant" o doctor
+expect_not "doctor: hostile check answer: nothing of it printed" 'id\)|reboot|'"$(printf '\033')"
+expect_not "doctor: hostile check answer: address tokens still compared" 'differ from PRIVATE_NET_ALLOW'
+nft_table '/type ipv4_addr/a\
+		elements = { 10.1.2.3, $(id), 1;reboot, 10.9.9.9/8`x`, deadbeef, ., a:, 1., 1.2, 192.0.2.7 }'
+NFT_TABLE="$WORK/nft-variant" o doctor
+expect "doctor: only address tokens from the VM are shown" 'ok    firewall exceptions: 10\.1\.2\.3 192\.0\.2\.7$'
+expect_not "doctor: hostile set text dropped, also next to an address" 'id\)|reboot|`|deadbeef|10\.9\.9\.9'
+expect_not "doctor: tokens that only look like address characters are dropped" 'exceptions: .*( \.| a:| 1\.| 1\.2 )'
+# More than 64 entries in both families: both sides are cut the same way, so no false difference.
+v4=$(seq 0 2 158 | sed 's|.*|10.0.&.0/24|' | tr '\n' ' ') v6=$(seq 0 2 158 | sed 's|.*|2001:db8:&::/48|' | tr '\n' ' ')
+set_cfg PRIVATE_NET_ALLOW "\"$v4$v6\""
+nft_table "/type ipv4_addr/a\\
+		elements = { $(printf '%s' "$v4" | sed 's/ $//; s/ /, /g') }
+/type ipv6_addr/a\\
+		elements = { $(printf '%s' "$v6" | sed 's/ $//; s/ /, /g') }"
+NFT_TABLE="$WORK/nft-variant" o doctor
+expect "doctor: 80 + 80 exceptions: listed, cut" 'ok    firewall exceptions: 10\.0\.0\.0/24 .*\(\+120 more\)$'
+expect_not "doctor: 80 + 80 exceptions: no false difference" 'differ from PRIVATE_NET_ALLOW'
+set_cfg PRIVATE_NET_ALLOW '""'
+seq 1 20 | sed 's/^/10.0.0./' | tr '\n' ',' | sed 's/,$//' >"$WORK/many"
+nft_table "/type ipv4_addr/a\\
+		elements = { $(cat "$WORK/many") }"
+NFT_TABLE="$WORK/nft-variant" o doctor
+expect "doctor: a long list is cut" 'firewall exceptions: 10\.0\.0\.1 .* 10\.0\.0\.8 \(\+12 more\)$'
+# The connection test is skipped only when a loaded exception contains 169.254.169.254.
+for net in 169.254.169.254 169.254.0.0/16 128.0.0.0/1 0.0.0.0/0; do
+  set_cfg PRIVATE_NET_ALLOW "\"$net\""
+  nft_table "/type ipv4_addr/a\\
+		elements = { $net }"
+  NFT_TABLE="$WORK/nft-variant" FAKE_CONNECT=0 o doctor
+  expect "doctor: exception $net skips the connection test" "note  connection test to 169\\.254\\.169\\.254 skipped: the exception $(printf '%s' "$net" | sed 's/[.]/\\./g') covers it$"
+  expect_not "doctor: exception $net: skipped test is no failure" 'VM reaches the link-local network'
+done
+for net in 169.255.0.0/16 169.254.169.0/30 192.0.2.0/24; do
+  set_cfg PRIVATE_NET_ALLOW "\"$net\""
+  nft_table "/type ipv4_addr/a\\
+		elements = { $net }"
+  NFT_TABLE="$WORK/nft-variant" FAKE_CONNECT=0 o doctor
+  expect "doctor: exception $net doesn't cover 169.254.169.254: tested" 'FAIL  VM reaches the link-local network'
+done
+set_cfg PRIVATE_NET_ALLOW '"::/0"'
+nft_table '/type ipv6_addr/a\
+		elements = { ::/0 }'
+NFT_TABLE="$WORK/nft-variant" FAKE_CONNECT=0 o doctor
+expect "doctor: an IPv6 exception doesn't skip the IPv4 test" 'FAIL  VM reaches the link-local network'
+for bad in 10.0.0.256 10.0.0.0/33 2001:db8::/129 1::2::3 012.0.0.1 10.0.0.0/ host.example.com '$(id)'; do
+  set_cfg PRIVATE_NET_ALLOW "\"$bad\""
+  o status
+  case $bad in
+    *[!0-9a-f:./]*) expect "PRIVATE_NET_ALLOW=$bad: stops with the format, entry not echoed" '^omarig: PRIVATE_NET_ALLOW: only IP addresses and CIDR networks separated by spaces or commas \(example: 192\.0\.2\.10 198\.51\.100\.0/24 2001:db8::/32\); host names are not supported$' ;;
+    *) expect "PRIVATE_NET_ALLOW=$bad: stops with the entry and the format" "^omarig: PRIVATE_NET_ALLOW: \"$(printf '%s' "$bad" | sed 's/[.]/\\./g')\" is not an IP address or CIDR network \(example: 192\.0\.2\.10 or 198\.51\.100\.0/24\)$" ;;
+  esac
+  expect "PRIVATE_NET_ALLOW=$bad: nothing runs" '^exit=1$'
+  expect_not "PRIVATE_NET_ALLOW=$bad: nothing reaches the VM" 'argv:|omarig-vm:|"state"'
+done
+# The ticket's path: omarig setup itself stops (load_config, as for every command above).
+set_cfg PRIVATE_NET_ALLOW '"192.0.2.10 10.0.0.256"'
+o setup
+expect "setup: invalid entry stops with the entry named" '^omarig: PRIVATE_NET_ALLOW: "10\.0\.0\.256" is not an IP address or CIDR network'
+expect "setup: invalid entry, exit 1" '^exit=1$'
+expect_not "setup: invalid entry, nothing reaches the VM or Lima" 'argv:|omarig-vm:|limactl |"state"'
+# An address copied with its prefix: refused on the host, before anything reaches the VM.
+for bad in 192.168.1.10/24 10.1.2.3/8 fe80::1/64 2001:db8:1::/32; do
+  set_cfg PRIVATE_NET_ALLOW "\"192.0.2.1 $bad\""
+  o status
+  expect "PRIVATE_NET_ALLOW=$bad: host bits refused" "^omarig: PRIVATE_NET_ALLOW: \"$(printf '%s' "$bad" | sed 's/[.]/\\./g')\" has host bits set"
+  expect "PRIVATE_NET_ALLOW=$bad: host bits, nothing runs" '^exit=1$'
+  expect_not "PRIVATE_NET_ALLOW=$bad: host bits, nothing reaches the VM" 'argv:|omarig-vm:|"state"'
+done
+set_cfg PRIVATE_NET_ALLOW '"192.168.1.10/24"'
+o status
+expect "host bits, IPv4: names the network" 'has host bits set \(the network is 192\.168\.1\.0/24\)$'
+set_cfg PRIVATE_NET_ALLOW '"fe80::1/64"'
+o status
+expect "host bits, IPv6: says what to use" 'has host bits set \(use the network.s first address with /64, or the address alone\)$'
+set_cfg PRIVATE_NET_ALLOW '"10.0.0.0/8 fe80::/10 192.0.2.10/32 ::/0"'
+o status
+expect_not "networks without host bits pass" 'PRIVATE_NET_ALLOW'
+# vme: vm.env as provisioning writes it (bin/omarig's write_vm_env after load_config).
+vme() {
+  (cd "$REPO" && REPO_ROOT="$REPO" HOME="$WORK/home" bash -c '. lib/common.sh
+    eval "$(sed -n "/^write_vm_env() {/,/^}/p" bin/omarig)"; load_config; write_vm_env') >"$OUT" 2>&1
+}
+set_cfg PRIVATE_NET_ALLOW '" 10.1.2.3,,192.0.2.0/24 ,  2001:db8::/32 "'
+vme
+expect "vm.env: PRIVATE_NET_ALLOW normalized to single spaces" "^PRIVATE_NET_ALLOW='10\.1\.2\.3 192\.0\.2\.0/24 2001:db8::/32'$"
+mkdir -p "$WORK/vmside" && cp "$REPO/vm/omarig-vm" "$WORK/vmside/" && cp "$OUT" "$WORK/vmside/vm.env"
+python3 -I "$WORK/vmside/omarig-vm" firewall-allow >"$OUT" 2>&1
+expect "vm.env: the VM reads the same exceptions (IPv4)" '^allow4 10\.1\.2\.3, 192\.0\.2\.0/24$'
+expect "vm.env: the VM reads the same exceptions (IPv6)" '^allow6 2001:db8::/32$'
+set_cfg PRIVATE_NET_ALLOW '""'
+vme
+expect "vm.env: empty by default" "^PRIVATE_NET_ALLOW=''$"
 m 'gk'
 expect "menu: g, k lists the secrets" '^API_TOKEN$|No secrets in the VM yet'
 

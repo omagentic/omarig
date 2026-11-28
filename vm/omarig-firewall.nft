@@ -1,24 +1,52 @@
 #!/usr/sbin/nft -f
-# omarig: block the VM's path to the host's loopback interface.
-# In Lima's user-mode network, 192.168.5.2 (host.lima.internal) is the host's
-# 127.0.0.1. Without this rule, agents reach every service that listens on
-# localhost on the host. DNS (192.168.5.3, which Lima redirects to its resolver
-# on the host) and the internet stay reachable.
-# A3 (docs/security.md#attack-patterns). Agents with root could remove this rule; see docs/security.md (known limits).
+# omarig: no path from the VM back to the host's loopback (A3) or to private networks (A4).
+# In Lima's user-mode network, 192.168.5.2 (host.lima.internal) is the host's 127.0.0.1 and
+# 192.168.5.3 is Lima's DNS (https://lima-vm.io/docs/config/network/user/). QEMU's user-mode
+# network also has IPv6: fec0::/64 is the VM's network and fec0::2 the host, which reaches the
+# host's ::1 (QEMU's -netdev user, ipv6-host; checked on a real host). Without these rules,
+# agents reach every service that listens on localhost on the host, and the router, NAS, VPN
+# peers and cloud metadata service on the host's networks. DNS and the internet stay reachable.
+# The exceptions in the two sets come from PRIVATE_NET_ALLOW in config.env: provision-system.sh
+# replaces the @@ALLOW4@@ and @@ALLOW6@@ lines with what `omarig-vm firewall-allow` validated.
+# A3, A4 (docs/security.md#attack-patterns). Agents with root could remove these rules; see
+# docs/security.md (known limits).
 
 table inet omarig
 delete table inet omarig
 
 table inet omarig {
+  set allow4 {
+    type ipv4_addr
+    flags interval
+    # @@ALLOW4@@
+  }
+  set allow6 {
+    type ipv6_addr
+    flags interval
+    # @@ALLOW6@@
+  }
   chain output {
     type filter hook output priority filter; policy accept;
     # Replies stay allowed: in Lima's network, connections from the host (SSH,
     # port forwards) reach the VM from 192.168.5.2 as well.
     ct state established,related accept
+    # Traffic to the VM's own addresses (its 192.168.5.x as well) leaves via lo.
+    oifname "lo" accept
     # DNS: Lima redirects 192.168.5.3:53 via NAT to its resolver on the host's
     # loopback (192.168.5.2). Allow exactly that redirected traffic.
     ct original ip daddr 192.168.5.3 accept
-    # New connections from the VM to the host's loopback are refused.
+    # New connections from the VM to the host's loopback are refused. Above the
+    # exceptions, so none of them (e.g. 192.168.0.0/16) can open it (A3).
     ip daddr 192.168.5.2 ct state new counter reject comment "host loopback (host.lima.internal)"
+    ip6 daddr fec0::2 ct state new counter reject comment "host loopback (host.lima.internal)"
+    # IPv6 neighbour discovery uses fe80:: addresses; without it IPv6 breaks.
+    icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept
+    # Exceptions from PRIVATE_NET_ALLOW.
+    ip daddr @allow4 accept
+    ip6 daddr @allow6 accept
+    # LAN, VPN/CGNAT and link-local (incl. the cloud metadata service 169.254.169.254), and
+    # site-local fec0::/10, QEMU's IPv6 network (A4).
+    ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } counter reject comment "private networks (A4)"
+    ip6 daddr { fc00::/7, fe80::/10, fec0::/10 } counter reject comment "private networks (A4)"
   }
 }

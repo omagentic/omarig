@@ -229,6 +229,7 @@ load_config() {
   VM_EXTRA_PACKAGES=${VM_EXTRA_PACKAGES:-}
   OPEN_IN=${OPEN_IN:-herdr}
   OMARIG_MENU_KEY=${OMARIG_MENU_KEY:-}   # empty: SUPER + ALT + O for the default VM, none for another
+  PRIVATE_NET_ALLOW=${PRIVATE_NET_ALLOW:-}
   for v in $PIN_VARS; do
     [ -n "${!v:-}" ] || die "$v is missing in $REPO_ROOT/versions.env (incomplete checkout? omarig self-update)"
   done
@@ -243,6 +244,7 @@ load_config() {
   for v in GIT_USER_NAME GIT_USER_EMAIL RIGS_REPO_URL RIGS_REPO_REF RIGS_LOCAL_PATH; do
     case ${!v} in *\'*|*\"*|*'$'*|*'`'*) die "$v must not contain quotes, \$ or \`" ;; esac
   done
+  check_private_net_allow
 
   SSH_ALIAS="lima-$VM_NAME"
   LIMA_HOME_DIR=${LIMA_HOME:-$HOME/.lima}
@@ -250,6 +252,130 @@ load_config() {
   SSH_CONF="$OMARIG_CFG_DIR/ssh/$VM_NAME.conf"
   STATE_DIR="$REPO_ROOT/.state"
   RENDERED_YAML="$STATE_DIR/$VM_NAME.yaml"
+}
+
+# A4 (docs/security.md#attack-patterns): checks PRIVATE_NET_ALLOW (IP addresses and CIDR networks,
+# separated by spaces or commas) and normalizes it to single spaces for vm.env. The VM checks it
+# again (omarig-vm firewall-allow); this one stops every command early, with the bad entry named.
+check_private_net_allow() {
+  # LC_ALL=C: bash 3.2 matches the ranges below by the locale's collation otherwise.
+  local e out="" IFS=' ,' LC_ALL=C
+  case $PRIVATE_NET_ALLOW in
+    *[!0-9A-Fa-f:./\ ,]*) die "PRIVATE_NET_ALLOW: only IP addresses and CIDR networks separated by spaces or commas (example: 192.0.2.10 198.51.100.0/24 2001:db8::/32); host names are not supported" ;;
+  esac
+  for e in $PRIVATE_NET_ALLOW; do
+    [ -n "$e" ] || continue
+    valid_ip_or_cidr "$e" || die "PRIVATE_NET_ALLOW: \"$e\" is not an IP address or CIDR network (example: 192.0.2.10 or 198.51.100.0/24)"
+    # An address copied with its prefix (10.1.2.3/8) is the likeliest typo; the VM refuses it too.
+    case $e in
+      */*:*|*:*/*) no_host_bits6 "${e%/*}" "${e#*/}" \
+        || die "PRIVATE_NET_ALLOW: \"$e\" has host bits set (use the network's first address with /${e#*/}, or the address alone)" ;;
+      */*) no_host_bits4 "${e%/*}" "${e#*/}" \
+        || die "PRIVATE_NET_ALLOW: \"$e\" has host bits set (the network is $(ipv4_network "${e%/*}" "${e#*/}")/${e#*/})" ;;
+    esac
+    out="${out:+$out }$e"
+  done
+  PRIVATE_NET_ALLOW=$out
+}
+
+# Succeeds if $1 is an IPv4 or IPv6 address, optionally with a /prefix.
+valid_ip_or_cidr() {
+  local addr=${1%/*} len=""
+  case $1 in */) return 1 ;; */*) len=${1#*/} ;; esac
+  case $addr in
+    *:*) valid_ipv6 "$addr" && valid_prefix "$len" 128 ;;
+    *) valid_ipv4 "$addr" && valid_prefix "$len" 32 ;;
+  esac
+}
+
+# Succeeds if $1 is empty (no prefix) or a number from 0 to $2 without leading zeros.
+valid_prefix() {
+  case $1 in
+    '') return 0 ;;
+    *[!0-9]*|0?*) return 1 ;;
+  esac
+  [ "${#1}" -le 3 ] && [ "$1" -le "$2" ]
+}
+
+# Succeeds if $1 is a dotted IPv4 address: four numbers from 0 to 255, no leading zeros.
+valid_ipv4() {
+  local o n=0 IFS=.
+  case $1 in .*|*.|*..*|*[!0-9.]*) return 1 ;; esac
+  for o in $1; do
+    case $o in ''|0?*) return 1 ;; esac
+    if [ "${#o}" -gt 3 ] || [ "$o" -gt 255 ]; then return 1; fi
+    n=$((n + 1))
+  done
+  [ "$n" = 4 ]
+}
+
+# Succeeds if $1 is an IPv6 address in hex groups: eight, or fewer with one "::".
+valid_ipv6() {
+  local l r
+  case $1 in *[!0-9A-Fa-f:]*|*:::*|*::*::*) return 1 ;; esac
+  case $1 in
+    *::*)
+      l=$(ipv6_groups "${1%%::*}") r=$(ipv6_groups "${1#*::}")
+      [ "$l" -ge 0 ] && [ "$r" -ge 0 ] && [ $((l + r)) -le 7 ] ;;
+    *) [ "$(ipv6_groups "$1")" = 8 ] ;;
+  esac
+}
+
+# Prints how many 1-4 digit hex groups $1 has, separated by single colons (0 if empty, -1 if invalid).
+ipv6_groups() {
+  local g n=0 IFS=:
+  [ -n "$1" ] || { echo 0; return; }
+  case $1 in :*|*:) echo -1; return ;; esac
+  for g in $1; do
+    case $g in ''|?????*) echo -1; return ;; esac
+    n=$((n + 1))
+  done
+  echo "$n"
+}
+
+# Prints a valid dotted IPv4 address as a 32-bit number.
+ipv4_int() {
+  local IFS=.
+  # shellcheck disable=SC2086 # split on purpose: the four octets, already validated
+  set -- $1
+  echo $(( ($1 << 24) + ($2 << 16) + ($3 << 8) + $4 ))
+}
+
+# Prints the mask of an IPv4 prefix length $1 as a 32-bit number.
+ipv4_mask() { echo $(( $1 == 0 ? 0 : (0xffffffff << (32 - $1)) & 0xffffffff )); }
+
+# Succeeds if IPv4 address $1 has no bits set beyond prefix length $2.
+no_host_bits4() { [ $(( $(ipv4_int "$1") & ~$(ipv4_mask "$2") & 0xffffffff )) = 0 ]; }
+
+# Prints the network address of IPv4 address $1 with prefix length $2.
+ipv4_network() {
+  local n
+  n=$(( $(ipv4_int "$1") & $(ipv4_mask "$2") ))
+  echo "$((n >> 24 & 255)).$((n >> 16 & 255)).$((n >> 8 & 255)).$((n & 255))"
+}
+
+# Succeeds if IPv6 address $1 (valid, maybe with "::") has no bits set beyond prefix length $2.
+no_host_bits6() {
+  local g i=0 bits groups IFS=:
+  groups=$(ipv6_expand "$1")
+  for g in $groups; do
+    bits=$(( $2 - 16 * i ))
+    if [ "$bits" -le 0 ]; then [ $((16#$g)) = 0 ] || return 1
+    elif [ "$bits" -lt 16 ]; then [ $(( 16#$g & ((1 << (16 - bits)) - 1) )) = 0 ] || return 1; fi
+    i=$((i + 1))
+  done
+}
+
+# Prints a valid IPv6 address as its eight hex groups separated by colons ("::" filled with 0s).
+ipv6_expand() {
+  local l r fill="" n
+  case $1 in
+    *::*) l=${1%%::*} r=${1#*::}
+      n=$(( 8 - $(ipv6_groups "$l") - $(ipv6_groups "$r") ))
+      while [ "$n" -gt 0 ]; do fill="${fill:+$fill:}0"; n=$((n - 1)); done
+      echo "${l:+$l:}$fill${r:+:$r}" ;;
+    *) echo "$1" ;;
+  esac
 }
 
 # warn_pin_overrides: config.env lines that override a pin from versions.env. An
@@ -349,6 +475,16 @@ host_port_owner() {
   else
     ss -ltnpH "sport = :$1" 2>/dev/null | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -n 1
   fi
+}
+
+# A TCP port the host listens on at its IPv6 loopback (::1, or :: for all addresses), empty if
+# none: the target for doctor's connection test to fec0::2 (A3).
+host_ipv6_port() {
+  if [ "$(host_os)" = macos ]; then
+    lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk '$5 == "IPv6" {print $9}'
+  else
+    ss -ltnH -6 2>/dev/null | awk '{print $4}'
+  fi | sed -nE 's/^(\[::1\]|\[::\]|\*):([0-9]{1,5})$/\2/p' | awk '$1 >= 1 && $1 <= 65535 {print; exit}' || true
 }
 
 # The daemon runs if `rig ps` works (`rig daemon status` exits 0 even when stopped).

@@ -1,6 +1,6 @@
 ---
 name: omarig
-description: Use when the user mentions omarig, wants to configure, start, stop, check or troubleshoot their omarig VM, asks which omarig settings or commands exist, wants seats or rigs opened in herdr-app or cmux from omarig, wants a language or tool installed in the VM for the agents (e.g. "install Go in my omarig VM"), or wants to move an existing OpenRig setup (rigs on the host, ~/.openrig) into an omarig team rigs repository.
+description: Use when the user mentions omarig, wants to configure, start, stop, check or troubleshoot their omarig VM, asks which omarig settings or commands exist, wants seats or rigs opened in herdr-app or cmux from omarig, wants a language or tool installed in the VM for the agents (e.g. "install Go in my omarig VM"), says the agents can't reach a server in their home or company network (an internal git server, a mirror), or wants to move an existing OpenRig setup (rigs on the host, ~/.openrig) into an omarig team rigs repository.
 ---
 
 # omarig
@@ -60,6 +60,7 @@ guessing.
 |---|---|
 | `VM_CPUS`, `VM_MEMORY`, `UI_PORT_FORWARD`, `UI_HOST_PORT` | `omarig setup` (asks before restarting the VM: interactive, the user runs it) |
 | versions, `VM_EXTRA_PACKAGES`, `GIT_USER_*`, `OPEN_IN` | `omarig setup` |
+| `PRIVATE_NET_ALLOW` (IP addresses or CIDR networks, no host names) | `omarig setup` (no VM restart: re-provisions and reloads the firewall); `omarig doctor` lists the loaded exceptions |
 | `RIGS_REPO_URL`, `RIGS_REPO_REF` | `omarig setup`, then `omarig rigs pull` |
 | `OMARIG_MENU_KEY` | `omarig setup` (on Omarchy it asks before adding the hotkey; interactive, the user runs it); to take the hotkey or bar icon out: `omarig hotkey remove`, `omarig bar-icon remove` |
 | `RIGS_LOCAL_PATH` | nothing; used by the next `omarig rigs push` |
@@ -68,6 +69,27 @@ guessing.
 
 Settings that would weaken isolation (mounts, more port forwards, agent forwarding) don't exist on
 purpose. Explain why from `docs/security.md` instead of working around it.
+
+## Reaching a private address from the VM
+
+The VM's firewall refuses connections to private and link-local addresses (`10.0.0.0/8`,
+`172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10`, `fec0::/10`).
+When agents can't reach something in the user's home or company network (an internal git server,
+a package mirror, an API; typically "connection refused" or a timeout), it needs an exception:
+
+1. Get the IP address: ask the user, or resolve the name on the host (`getent hosts <name>` on
+   Linux, `dscacheutil -q host -a name <name>` on macOS).
+   Host names don't work in the setting; nftables doesn't resolve them.
+2. Add it to `PRIVATE_NET_ALLOW` in `config.env`, keeping the existing entries: IPv4 or IPv6
+   addresses or CIDR networks, separated by spaces, e.g. `PRIVATE_NET_ALLOW="192.0.2.10 198.51.100.0/24"`.
+   A network needs its first address (`198.51.100.0/24`, not `198.51.100.7/24`).
+3. Prefer the single address over a whole network: every exception is open to every agent. Say so
+   to the user before you add a network.
+4. Apply with `omarig setup`, then run `omarig doctor`: it lists the loaded exceptions.
+
+An invalid entry stops every omarig command with a message that says what is wrong; fix the
+entry. The host's own localhost (`192.168.5.2`, over IPv6 `fec0::2`) stays blocked even if an exception covers it, on
+purpose.
 
 ## Installing tools for the agents
 
