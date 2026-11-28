@@ -5,17 +5,17 @@ handle it on the user's behalf.
 
 | Command | Class | What it does / touches |
 |---|---|---|
-| `omarig status` | read-only | VM state, daemon, `rig ps` |
+| `omarig status` | read-only | VM state, daemon, `rig ps`; output has terminal control characters removed |
 | `omarig status --short` | read-only | one line of JSON: `{"vm":…,"state":"running\|stopped\|missing","rigs":<number or null>}` |
 | `omarig hotkey add\|remove`, `omarig bar-icon add\|remove`, `omarig desktop add\|remove` (both) | changes state (host desktop) | adds or removes the menu's hotkey or bar icon; detects the desktop, changes only what omarig added, and does nothing on an unsupported one. Run it when the user asked for it |
 | `omarig menu [--page <key>] [--popup]` | interactive | full-screen keyboard menu for the user: one key per command, pickers for teams and agents. Never run it yourself; tell the user to type `omarig menu` (on Omarchy `Super+Alt+O`) |
-| `omarig doctor` | read-only | every host, isolation (incl. the firewall for the host loopback and private networks, and its exceptions from `PRIVATE_NET_ALLOW`), daemon, sign-in, machine-account and rigs check; `FAIL` lines name the fix |
+| `omarig doctor` | read-only | every host, isolation (incl. the firewall for the host loopback and private networks, and its exceptions from `PRIVATE_NET_ALLOW`), daemon, sign-in, machine-account and rigs check; `FAIL` lines name the fix; output has terminal control characters removed |
 | `omarig bridge status` | read-only | whether the web UI → host tab bridge runs, log path |
 | `omarig ssh-config` | read-only | path of the SSH config for `lima-<vm>` |
 | `omarig login --status` | read-only | `claude auth status` in the VM |
 | `omarig forge-login --status` | read-only | which account gh/glab use per host |
 | `omarig secret list` | read-only | names of the secrets in the VM (`~/.config/omarig/secrets/`), never values |
-| `omarig logs [-n N] [-f] [--journal]` | read-only | daemon log `~/.openrig/daemon.log`, or the unit's journal; `-f` follows (don't use `-f` from your own shell) |
+| `omarig logs [-n N] [-f] [--journal]` | read-only | daemon log `~/.openrig/daemon.log`, or the unit's journal; `-f` follows (don't use `-f` from your own shell); output has terminal control characters removed |
 | `omarig rig <args>` | depends on `<args>` | OpenRig's `rig` CLI in the VM, arguments passed on unchanged and quoted (e.g. `omarig rig ps --nodes --rig <rig>`, `omarig rig capture <seat@rig>`; `rig send` and `rig down` change state) |
 | `omarig shell <cmd>` | depends on `<cmd>` | runs the command line in the VM's shell as `agent` (e.g. `omarig shell 'ls ~/work'`) |
 | `omarig shell --admin [cmd]` | depends on `<cmd>`, root | Lima's default user with sudo, for maintenance only; never for things seats need |
