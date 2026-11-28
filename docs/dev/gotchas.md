@@ -7,9 +7,24 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
 - **`192.168.5.2` in the VM is the host's `127.0.0.1`** (`host.lima.internal`, user-mode network).
   Inbound SSH and port forwards also arrive from `192.168.5.2`, and Lima DNATs the DNS address
   `192.168.5.3:53` to `192.168.5.2`. The firewall therefore needs, in this order:
-  `ct state established,related accept`, `ct original ip daddr 192.168.5.3 accept`, then the
-  reject for new connections to `192.168.5.2`. Without the first rule SSH replies are dropped and
-  `setup` hangs; without the second, DNS breaks.
+  `ct state established,related accept`, `oifname "lo" accept`,
+  `ct original ip daddr 192.168.5.3 accept`, the reject for new connections to `192.168.5.2`,
+  the ICMPv6 neighbour discovery accept, the exception sets, then the private-range rejects.
+  Without the first rule SSH replies are dropped and `setup` hangs; without `lo`, traffic to the
+  VM's own `192.168.5.x` address hits the `192.168.0.0/16` reject; without the DNS rule, DNS
+  breaks; the host loopback reject sits above the exceptions so `192.168.0.0/16` as an exception
+  can't open it; without neighbour discovery (`fe80::` destinations) IPv6 fails at random.
+  `tests/smoke.sh` checks this order.
+- **The host's loopback has an IPv6 address too: `fec0::2`.** QEMU's user-mode network gives the
+  VM IPv6 in `fec0::/64` (an RA, default route via `fe80::2`), and slirp sends `fec0::2` to the
+  host's `::1`, like `192.168.5.2` to `127.0.0.1`. An IPv4-only rule leaves it open; on a real host
+  `[fec0::2]:22` reached the host's SSH server. `fec0::/10` isn't in `fc00::/7` or `fe80::/10`, so
+  it needs its own reject. DNS still goes to `192.168.5.3` only (`resolvectl dns`).
+- **Check a rendered firewall file with `nft -c -f` before installing it.** The unit loads
+  `/etc/omarig/firewall.nft` at boot; if nft refuses the file, the VM boots with no firewall at
+  all. `provision-system.sh` keeps the old file and the loaded table when the check fails.
+- **A comment inside an nft block runs to the end of the line,** closing braces included. The
+  exception placeholders (`# @@ALLOW4@@`) therefore sit on their own line in each set.
 - **Locked out by a firewall rule?** `limactl stop <vm>`, add a temporary Lima `provision` script
   (`mode: system`) that runs `nft delete table inet omarig` with
   `limactl edit <vm> --set '.provision += [{"mode":"system","script":"#!/bin/sh\n# omarig recovery\nnft delete table inet omarig || true"}]'`,

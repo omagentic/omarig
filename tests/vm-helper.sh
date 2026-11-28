@@ -270,6 +270,124 @@ sed -i.bak -e 's/^# secrets:$/secrets:/' -e 's/^#  - \([A-Z][A-Z0-9_]*\).*/  - \
 h rigs-up
 expect "template's secrets example is valid" '^Note: secret [A-Z_]+ is not set'
 
+echo "Firewall exceptions (A4)"
+# allow <value>: vm.env with PRIVATE_NET_ALLOW=<value> next to the helper, as setup writes it.
+allow() { printf "PRIVATE_NET_ALLOW='%s'\n" "$1" >"$WORK/opt/vm.env"; }
+allow ""
+h firewall-allow
+expect "empty: both sets empty" '^allow4$'
+expect "empty: IPv6 set empty too" '^allow6$'
+expect "empty: exit 0" '^exit=0$'
+allow "192.0.2.10"
+h firewall-allow
+expect "one IPv4 address" '^allow4 192\.0\.2\.10$'
+allow "198.51.100.0/24"
+h firewall-allow
+expect "an IPv4 network" '^allow4 198\.51\.100\.0/24$'
+allow "2001:DB8::1 2001:db8:1::/48"
+h firewall-allow
+expect "IPv6 address and network, normalized" '^allow6 2001:db8::1, 2001:db8:1::/48$'
+expect "IPv6 only: IPv4 set empty" '^allow4$'
+allow "192.0.2.10,198.51.100.0/24 , 2001:db8::/32,, 192.0.2.11"
+h firewall-allow
+expect "commas and spaces mixed, per family" '^allow4 192\.0\.2\.10/31, 198\.51\.100\.0/24$'
+expect "commas and spaces mixed: IPv6" '^allow6 2001:db8::/32$'
+allow "10.0.0.0/8 10.1.0.0/16 10.1.2.3/32"
+h firewall-allow
+expect "overlapping entries merged (nft refuses overlaps in one set)" '^allow4 10\.0\.0\.0/8$'
+h firewall-allow extra
+expect "only - is accepted as an argument" 'firewall-allow: only - \(read the value from stdin\) is accepted'
+expect "other argument: exit 1" '^exit=1$'
+# doctor sends config.env's value on stdin; vm.env (from the last setup) doesn't count then.
+h firewall-allow - <<<"198.51.100.0/25 198.51.100.128/25, 2001:db8::/32"
+expect "stdin: merged like setup does (IPv4)" '^allow4 198\.51\.100\.0/24$'
+expect "stdin: IPv6" '^allow6 2001:db8::/32$'
+expect_not "stdin: vm.env ignored" '10\.0\.0\.0'
+h firewall-allow - </dev/null
+expect "stdin empty: both sets empty" '^allow4$'
+h firewall-allow - <<<'10.0.0.1;reboot'
+expect "stdin: hostile entry refused, not echoed" '^omarig-vm: PRIVATE_NET_ALLOW: an entry contains characters other than'
+expect "stdin: hostile entry, exit 1" '^exit=1$'
+for bad in 10.0.0.256 10.0.0.0/33 2001:db8::/129 10.1.2.3/8; do
+  allow "192.0.2.1 $bad"
+  h firewall-allow
+  expect "$bad: refused" '^omarig-vm: PRIVATE_NET_ALLOW: "'"$(printf '%s' "$bad" | sed 's/[.]/\\./g')"'" (is not an IP address or CIDR network|has host bits set)'
+  expect "$bad: exit 1, nothing printed for nft" '^exit=1$'
+  expect_not "$bad: no partial set" '^allow'
+done
+expect "host bits: names the network" 'has host bits set \(the network is 10\.0\.0\.0/8\)'
+for bad in 'git.example.com' '$(id)' '10.0.0.1;reboot' "$(printf '10.0.0.1\033[2J')"; do
+  allow "$bad"
+  h firewall-allow
+  expect "hostile entry refused: one line naming the format" "^omarig-vm: PRIVATE_NET_ALLOW: an entry contains characters other than .*no host names\)$"
+  expect "hostile entry: exit 1" '^exit=1$'
+  expect_not "hostile entry: not echoed" 'example\.com|id\)|reboot|'"$(printf '\033')"
+  expect_not "hostile entry: no traceback" 'Traceback'
+done
+# A newline can't reach the value: vm.env is read line by line, the rest is another line.
+printf "PRIVATE_NET_ALLOW='192.0.2.1\nrm -rf /'\n" >"$WORK/opt/vm.env"
+h firewall-allow
+expect "newline in the value: only the first line counts" '^allow4 192\.0\.2\.1$'
+
+echo "Firewall provisioning (vm/provision-system.sh, stubbed nft and systemctl)"
+# The firewall block of provision-system.sh, with /etc in the sandbox; nft and systemctl log
+# their calls (NFT_FAIL: nft refuses the file; the unit counts as active once restarted).
+FW="$WORK/fw"
+mkdir -p "$FW/etc/systemd/system"
+cp "$REPO_ROOT/vm/omarig-firewall.nft" "$REPO_ROOT/vm/omarig-firewall.service" "$WORK/opt/"
+sed -n '/^# Firewall: no path/,/^echo "==> System provisioning done"/p' "$REPO_ROOT/vm/provision-system.sh" \
+  | sed -e "s|/etc/omarig|$FW/etc/omarig|g" -e "s|/etc/systemd/system|$FW/etc/systemd/system|g" >"$FW/block.sh"
+stub nft "echo \"nft \$*\" >> '$CALLS'
+case \"\$*\" in *-c*) cp \"\$3\" '$FW/checked'; [ -z \"\${NFT_FAIL:-}\" ] || { echo 'Error: syntax error'; exit 1; } ;; esac"
+stub systemctl "echo \"systemctl \$*\" >> '$CALLS'
+case \"\$1\" in restart) touch '$FW/active' ;; is-active) [ -e '$FW/active' ] ;; esac"
+# same <name> <file> <file>: passes if both files are identical.
+same() {
+  if cmp -s "$2" "$3"; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"
+  else FAIL=$((FAIL + 1)); printf '  FAIL  %s (%s and %s differ)\n' "$1" "$2" "$3"; fi
+}
+# p: run the firewall block; output in $OUT, calls in $CALLS
+p() {
+  : >"$CALLS"
+  (cd "$WORK/opt" && PATH="$WORK/bin:/usr/bin:/bin" bash -c "set -euo pipefail; here='$WORK/opt'; . '$WORK/opt/vm.env'; . '$FW/block.sh'") >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- firewall block"; cat "$OUT" "$CALLS"; }
+  return 0
+}
+allow ""
+p
+expect "no exceptions: installed" '^exit=0$'
+expect "no exceptions: the message names none" 'private networks$'
+expect "no exceptions: nft checked the rendered file first" '^nft -c -f ' "$CALLS"
+expect "no exceptions: the unit is (re)started" '^systemctl restart omarig-firewall\.service$' "$CALLS"
+same "no exceptions: the file is the repo's, placeholders kept as comments" "$WORK/opt/omarig-firewall.nft" "$FW/etc/omarig/firewall.nft"
+p
+expect "second run: no restart (idempotent)" '^exit=0$'
+expect_not "second run: no restart (idempotent)" 'restart' "$CALLS"
+allow "192.0.2.10, 198.51.100.0/24 2001:db8::/32"
+p
+expect "exceptions: installed" '^exit=0$'
+expect "exceptions: IPv4 set filled" '^    elements = \{ 192\.0\.2\.10, 198\.51\.100\.0/24 \}$' "$FW/etc/omarig/firewall.nft"
+expect "exceptions: IPv6 set filled" '^    elements = \{ 2001:db8::/32 \}$' "$FW/etc/omarig/firewall.nft"
+expect_not "exceptions: no placeholder left" '# @@ALLOW' "$FW/etc/omarig/firewall.nft"
+expect "exceptions: rules reloaded" '^systemctl restart omarig-firewall\.service$' "$CALLS"
+expect "exceptions: sets come before the chain, in their own blocks" '^  set allow4 \{$' "$FW/etc/omarig/firewall.nft"
+expect "exceptions: the message lists the validated exceptions" '^==> Firewall: .*private networks, except 192\.0\.2\.10, 198\.51\.100\.0/24, 2001:db8::/32$'
+cp "$FW/etc/omarig/firewall.nft" "$FW/before"
+allow '192.0.2.10 $(id)'
+p
+expect "bad value: stops" '^exit=1$'
+expect "bad value: names the setting and the fix" 'PRIVATE_NET_ALLOW.*The firewall was left unchanged; fix PRIVATE_NET_ALLOW in config\.env and run omarig setup\.$'
+expect_not "bad value: nft and systemctl not called" 'nft|systemctl' "$CALLS"
+same "bad value: installed file unchanged" "$FW/before" "$FW/etc/omarig/firewall.nft"
+allow "192.0.2.99"
+NFT_FAIL=1 p
+expect "nft refuses the file: stops" '^exit=1$'
+expect "nft refuses the file: says so, with nft's error" 'nft refused the firewall rules .*The firewall was left unchanged\.'
+expect "nft refuses the file: names the validated exceptions" "nft refused the firewall rules with the exceptions '192\\.0\\.2\\.99'"
+expect_not "nft refuses the file: no reload" 'restart' "$CALLS"
+same "nft refuses the file: installed file unchanged" "$FW/before" "$FW/etc/omarig/firewall.nft"
+rm -f "$WORK/opt/vm.env"
 
 echo
 echo "vm-helper: $PASS ok, $FAIL failed"

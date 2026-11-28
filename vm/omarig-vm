@@ -21,10 +21,14 @@ in the VM as ~/.local/bin/omarig-vm.
   omarig-vm secret-list              Names of the stored secrets, never values
   omarig-vm secret-remove <NAME>     Delete a secret
   omarig-vm secret-check             Modes and the secrets rigs.yaml declares, for `omarig doctor`
+  omarig-vm firewall-allow [-]       PRIVATE_NET_ALLOW from vm.env (or with -, from stdin),
+                                     validated, as the firewall's exception sets (for
+                                     provision-system.sh; - for `omarig doctor`)
   omarig-vm attach <seat@rig> [--read-only]
                                      rig terminal attach, plus the seat's status for
                                      herdr-app (OSC 7501): working, waiting, idle
 """
+import ipaddress
 import json
 import os
 import re
@@ -541,6 +545,51 @@ def cmd_secret_check():
                 print(f"missing {n}")
 
 
+# ── Firewall exceptions ────────────────────────────────────────────────────
+# A4 (docs/security.md#attack-patterns): PRIVATE_NET_ALLOW opens addresses in the firewall that
+# blocks private networks. provision-system.sh runs as root and renders what this prints into the
+# rule file, so the value is validated again here instead of trusting the host's check: only IP
+# addresses and CIDR networks without host bits, nothing nft could read as syntax.
+ALLOW_CHARS_RE = re.compile(r"[0-9A-Fa-f:./]+")
+ALLOW_RULE = "is not an IP address or CIDR network (example: 192.0.2.10 or 198.51.100.0/24)"
+
+
+def allow_networks(value):
+    """The networks in a PRIVATE_NET_ALLOW value, per family and merged; exits on a bad entry."""
+    nets = {4: [], 6: []}
+    for entry in re.split(r"[ ,]+", value.strip(" ,")):
+        if not entry:
+            continue
+        if not ALLOW_CHARS_RE.fullmatch(entry):
+            # Never echo the entry: it may carry control bytes or shell syntax.
+            die("PRIVATE_NET_ALLOW: an entry contains characters other than 0-9, a-f, '.', ':' and '/' "
+                "(IP addresses and CIDR networks only, no host names)")
+        try:
+            net = ipaddress.ip_network(entry, strict=True)
+        except ValueError:
+            try:
+                ipaddress.ip_network(entry, strict=False)
+            except ValueError:
+                die(f'PRIVATE_NET_ALLOW: "{entry}" {ALLOW_RULE}')
+            die(f'PRIVATE_NET_ALLOW: "{entry}" has host bits set '
+                f'(the network is {ipaddress.ip_network(entry, strict=False)})')
+        nets[net.version].append(net)
+    # nft refuses overlapping intervals in one set; merged, they can't overlap.
+    return {v: list(ipaddress.collapse_addresses(n)) for v, n in nets.items()}
+
+
+def cmd_firewall_allow(args):
+    """Two lines, `allow4 <elements>` and `allow6 <elements>`, comma-separated, maybe empty."""
+    if args not in ([], ["-"]):
+        die("firewall-allow: only - (read the value from stdin) is accepted")
+    # doctor sends config.env's value, to compare it with what is loaded, in the same format.
+    value = sys.stdin.read(65536).rstrip("\n") if args else load_vm_env().get("PRIVATE_NET_ALLOW", "")
+    nets = allow_networks(value)
+    for v in (4, 6):
+        elems = [str(n.network_address) if n.prefixlen == n.max_prefixlen else str(n) for n in nets[v]]
+        print(f"allow{v} {', '.join(elems)}".rstrip())
+
+
 # ── Web UI labels ──────────────────────────────────────────────────────────
 # The web UI's per-seat button says "Open in cmux", but in omarig it opens the
 # seat on the host in whatever OPEN_IN names. With OPEN_IN=herdr the built UI
@@ -838,6 +887,7 @@ def main():
         "secret-list": cmd_secret_list,
         "secret-remove": cmd_secret_remove,
         "secret-check": cmd_secret_check,
+        "firewall-allow": cmd_firewall_allow,
         "attach": cmd_attach,
     }
     if len(sys.argv) < 2 or sys.argv[1] not in cmds:
@@ -845,7 +895,7 @@ def main():
         sys.exit(2)
     name, args = sys.argv[1], sys.argv[2:]
     if name in ("rigs-pull", "rigs-up", "rigs-root", "forge-login", "ui-labels",
-                "secret-set", "secret-get", "secret-remove", "attach"):
+                "secret-set", "secret-get", "secret-remove", "firewall-allow", "attach"):
         cmds[name](args)
     elif args:
         die(f"{name}: no arguments expected")

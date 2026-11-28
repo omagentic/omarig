@@ -83,6 +83,58 @@ if command -v python3 >/dev/null 2>&1 && python3 -c 'import yaml' 2>/dev/null; t
   check "rendered YAML is valid" python3 -c 'import sys,yaml; yaml.safe_load(sys.stdin)' <<<"$y"
 fi
 
+# ── Firewall rules (text only: loading them needs root in the VM) ────────────
+echo "Firewall rules"
+# fw_rules <check>: one check on vm/omarig-firewall.nft (A3, A4); exit status 0 if it holds.
+fw_rules() {
+  python3 -I - "$REPO_ROOT/vm/omarig-firewall.nft" "$1" <<'PY'
+import re, sys
+text = open(sys.argv[1]).read()
+lines = [l.strip() for l in text.split("\n") if l.strip() and not l.strip().startswith("#")]
+chain = text[text.index("chain output {"):]
+rules = [l.strip() for l in chain.split("\n")[1:] if l.strip() and not l.strip().startswith("#")]
+A4 = 'counter reject comment "private networks (A4)"'
+v4 = "ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } " + A4
+v6 = "ip6 daddr { fc00::/7, fe80::/10, fec0::/10 } " + A4
+order = [
+    "ct state established,related accept",
+    'oifname "lo" accept',
+    "ct original ip daddr 192.168.5.3 accept",
+    'ip daddr 192.168.5.2 ct state new counter reject comment "host loopback (host.lima.internal)"',
+    'ip6 daddr fec0::2 ct state new counter reject comment "host loopback (host.lima.internal)"',
+    "icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept",
+    "ip daddr @allow4 accept",
+    "ip6 daddr @allow6 accept",
+    v4,
+    v6,
+]
+check = sys.argv[2]
+if check == "ranges":
+    ok = v4 in rules and v6 in rules
+elif check == "order":
+    ok = all(r in rules for r in order) and [rules.index(r) for r in order] == sorted(rules.index(r) for r in order)
+elif check == "a3":
+    ok = order[3] in rules and order[4] in rules
+elif check == "no-ct-new":
+    ok = not any("ct state new" in r for r in rules if "(A4)" in r)
+elif check == "placeholders":
+    ok = all(re.search(r"set %s \{\n\s*type %s\n\s*flags interval\n\s*# @@%s@@\n\s*\}" % (n, t, n.upper()), text)
+             for n, t in (("allow4", "ipv4_addr"), ("allow6", "ipv6_addr")))
+elif check == "table":
+    ok = lines[:2] == ["table inet omarig", "delete table inet omarig"] \
+        and rules[0].startswith("type filter hook output") and rules[1] == order[0]
+else:
+    ok = False
+sys.exit(0 if ok else 1)
+PY
+}
+check "A4: rejects the private, link-local and site-local ranges, IPv4 and IPv6" fw_rules ranges
+check "rule order: established, lo, DNS, A3, ND, exceptions, A4 rejects" fw_rules order
+check "A3: reject for the host loopback, IPv4 (192.168.5.2) and IPv6 (fec0::2)" fw_rules a3
+check "A4: no ct state new on the private-range rejects" fw_rules no-ct-new
+check "exception sets with their placeholder lines" fw_rules placeholders
+check "one table, replaced atomically; output hook with established first" fw_rules table
+
 # ── Installer (stubbed, no host changes) ─────────────────────────────────────
 echo "Installer"
 check "host/install.sh on apt/pacman/dnf/zypper and its failure paths (details: tests/installer.sh)" \

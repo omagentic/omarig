@@ -1,5 +1,5 @@
 [Unit]
-Description=omarig firewall: block the host loopback (host.lima.internal)
+Description=omarig firewall: block the host loopback (host.lima.internal) and private networks
 DefaultDependencies=no
 Before=network-pre.target
 Wants=network-pre.target

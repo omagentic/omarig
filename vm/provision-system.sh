@@ -76,10 +76,35 @@ if [ "$(loginctl show-user "$agent" -p Linger --value 2>/dev/null)" != yes ]; th
   loginctl enable-linger "$agent"
 fi
 
-# Firewall: no path from the VM to the host's loopback (host.lima.internal).
+# Firewall: no path from the VM to the host's loopback (A3) or to private networks (A4), except
+# the addresses in PRIVATE_NET_ALLOW (docs/security.md#attack-patterns). The value came from the
+# host, so omarig-vm validates it again before it goes into the rule file, and nft checks the
+# rendered file before it replaces the installed one: the unit loads that file at boot, and a
+# broken one would leave the VM without any firewall. On an error, file and rules stay as they are.
 install -d -m 0755 /etc/omarig
 fw_changed=0
-cmp -s "$here/omarig-firewall.nft" /etc/omarig/firewall.nft || { install -m 0644 "$here/omarig-firewall.nft" /etc/omarig/firewall.nft; fw_changed=1; }
+if ! allow=$(python3 -I "$here/omarig-vm" firewall-allow 2>&1); then
+  echo "${allow#omarig-vm: } The firewall was left unchanged; fix PRIVATE_NET_ALLOW in config.env and run omarig setup." >&2
+  exit 1
+fi
+allow4=$(printf '%s\n' "$allow" | sed -n 's/^allow4 *//p')
+allow6=$(printf '%s\n' "$allow" | sed -n 's/^allow6 *//p')
+case "$allow4$allow6" in
+  *[!0-9A-Fa-f:./,\ ]*) echo "PRIVATE_NET_ALLOW: unexpected output from omarig-vm firewall-allow. The firewall was left unchanged." >&2; exit 1 ;;
+esac
+exc="$allow4${allow4:+${allow6:+, }}$allow6"
+el4="# @@ALLOW4@@"; [ -z "$allow4" ] || el4="elements = { $allow4 }"
+el6="# @@ALLOW6@@"; [ -z "$allow6" ] || el6="elements = { $allow6 }"
+fw_new=$(mktemp)
+sed -e "s|^\( *\)# @@ALLOW4@@\$|\1$el4|" -e "s|^\( *\)# @@ALLOW6@@\$|\1$el6|" "$here/omarig-firewall.nft" >"$fw_new"
+if ! fw_err=$(nft -c -f "$fw_new" 2>&1); then
+  rm -f "$fw_new"
+  echo "nft refused the firewall rules with the exceptions '$exc'. The firewall was left unchanged." >&2
+  printf '%s\n' "$fw_err" >&2
+  exit 1
+fi
+cmp -s "$fw_new" /etc/omarig/firewall.nft || { install -m 0644 "$fw_new" /etc/omarig/firewall.nft; fw_changed=1; }
+rm -f "$fw_new"
 cmp -s "$here/omarig-firewall.service" /etc/systemd/system/omarig-firewall.service || {
   install -m 0644 "$here/omarig-firewall.service" /etc/systemd/system/omarig-firewall.service
   systemctl daemon-reload
@@ -87,7 +112,7 @@ cmp -s "$here/omarig-firewall.service" /etc/systemd/system/omarig-firewall.servi
 }
 systemctl enable omarig-firewall.service >/dev/null 2>&1
 if [ "$fw_changed" = 1 ] || ! systemctl is-active --quiet omarig-firewall.service; then
-  echo "==> Firewall: blocking the host loopback (192.168.5.2)"
+  echo "==> Firewall: blocking the host loopback (192.168.5.2, fec0::2) and private networks${exc:+, except $exc}"
   systemctl restart omarig-firewall.service
 fi
 

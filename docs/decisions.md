@@ -483,22 +483,33 @@ script.
 ## Firewall in the VM: nftables
 
 **Why**
-- Lima's user-mode network makes the host's `127.0.0.1` reachable from the VM as `192.168.5.2`
-  ([security.md](security.md#4-no-path-back-to-the-hosts-localhost)). One rule in the VM closes
-  that path without changing the host.
+- Lima's user-mode network makes the host's `127.0.0.1` reachable from the VM as `192.168.5.2`,
+  and its `::1` as `fec0::2` over IPv6
+  ([security.md](security.md#4-no-path-back-to-the-host-or-its-networks)). Two rules in the VM close
+  that path without changing the host. The same table refuses connections to private and
+  link-local ranges, so agents can't reach your router, NAS, VPN peers or a cloud metadata service.
 - nftables is Ubuntu 24.04's packet filter; `nft -f` loads a whole table atomically, and
   `nft list table inet omarig` makes the rule easy to check (`omarig doctor`).
 - A root-owned systemd unit loads it before the network comes up. Agents have no root, so they
   can't remove it.
+- Exceptions (`PRIVATE_NET_ALLOW`) are IP addresses and CIDR networks only: nftables matches
+  addresses and doesn't resolve names.
+- The exceptions are two named sets in the same file. The rules stay static text that the tests
+  check, only the set elements vary, and the boot unit still loads one file in one transaction.
+- `nft -c` checks the rendered file before it replaces the installed one. The unit loads that file
+  at boot; a file nft refuses would leave the VM with no firewall at all.
 
 **Alternatives considered**
 - *Lima's `hostLoopback: false`.* Only supported with `vmType: vz`, so not on Linux/QEMU
   ([Lima docs](https://lima-vm.io/docs/config/network/user/)).
 - *A firewall on the host.* Would change host state and differs per OS (nftables, pf).
 - *ufw.* A wrapper around the same netfilter with less control over the exact rule.
-
-**What stays open:** private networks outside the host's loopback are still reachable
-([known limits](security.md#known-limits)).
+- *Host names as exceptions.* nftables can't resolve them; resolving at setup or boot freezes DNS
+  answers that change later and makes the firewall depend on a resolver before the network is up.
+- *Filtering private networks on the host.* Changes host state and differs per OS, like the
+  loopback rule.
+- *A switch to turn the block off.* It would make the safe state optional; listing the ranges as
+  exceptions has the same effect for whoever needs it.
 
 ## Task runner in the baseline: task and make
 

@@ -644,8 +644,13 @@ damage and keep teams productive. The full security model, including its known l
   commits may carry your name; pushing and pull requests are the machine account's. Protect
   `main` with branch protection, so it stays in human hands (`omarig git-setup` sets it up on
   GitHub). See the [agent identity guide](docs/agent-identity.md).
-- **No way back to the host's localhost.** A firewall rule in the VM refuses connections to the
-  host's loopback (`host.lima.internal`); `omarig doctor` tests it with a real connection attempt.
+- **No way back to the host's localhost or your networks.** A firewall rule in the VM refuses
+  connections to the host's loopback (`host.lima.internal`, over IPv4 and IPv6) and to private and link-local
+  addresses: your router, a NAS, VPN peers, the cloud metadata service. `omarig doctor` tests both
+  with a real connection attempt. Do agents need an internal git server or package mirror on a
+  private address? List its address or network in `PRIVATE_NET_ALLOW`, then run `omarig setup`.
+  Host names don't work there; and a name your DNS resolves to a private address fails with
+  "connection refused" until you add that address.
 - **Agents run without root.** Daemon and seats run as the VM user `agent`, without sudo, so the
   firewall and the system configuration are outside their permissions. Changing them would take
   breaking out of these restrictions, not just a mistake.
@@ -688,7 +693,7 @@ damage and keep teams productive. The full security model, including its known l
   and exports.
 
 ### What omarig deliberately does **not** limit
-- **Outbound network stays open.** Seats need the Claude API, git hosts and package registries. A
+- **Outbound internet stays open** (private networks don't, see above). Seats need the Claude API, git hosts and package registries. A
   compromised agent can therefore send out data it sees *inside the VM*: code in `~/work`, the
   machine account's SSH key and token, the Claude token. That's one more reason to give the machine
   account only the rights it needs. *Optional extension:* an egress filter in the VM, such as nftables with an allowlist or an
@@ -715,6 +720,7 @@ Copy `config.example.env` to `config.env`. `config.env` is listed in `.gitignore
 | `OPENRIG_VERSION` / `NODE_VERSION` / `MISE_VERSION` / `GH_VERSION` / `GLAB_VERSION` / `HERDR_VERSION` / `TASK_VERSION` | pinned in [`versions.env`](versions.env) | Versions inside the VM. They come with omarig, so `omarig self-update` brings new ones. A line in `config.env` overrides a pin (e.g. to try a release); `setup` then names the override |
 | `UI_PORT_FORWARD` | `on` | `on` = OpenRig web UI enabled and reachable on the host; `off` = UI disabled, no port forwarding at all |
 | `UI_HOST_PORT` | `17433` | Host port for the web UI. Not 7433, so it doesn't clash with an OpenRig daemon running on the host |
+| `PRIVATE_NET_ALLOW` | empty | Private addresses the agents may reach anyway, e.g. an internal git server or mirror: IPv4 or IPv6 addresses or CIDR networks, separated by spaces or commas (`192.0.2.10 198.51.100.0/24 2001:db8::/32`). Everything else in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10` and `fec0::/10` stays blocked. Each exception is open to every agent; the host's loopback stays blocked even if an exception covers it. No host names. Apply with `omarig setup` |
 | `OMARIG_MENU_KEY` | empty | Omarchy only: the Hyprland hotkey for `omarig menu`, written as in a Hyprland binding, with `+` between all keys. Empty means `SUPER + ALT + O` for the default VM; a second VM gets a hotkey only if you set one in its `config.env` |
 | `OPEN_IN` | `herdr` | Where `omarig open` and the web UI's open buttons open seats on the host: `herdr` (herdr-app), or `cmux` (macOS, not yet fully covered, see [cmux on macOS](#opening-seats-in-cmux-on-macos-open_incmux-not-yet-fully-covered)) |
 
@@ -1004,9 +1010,24 @@ conveniences, and the others are [planned](#next-steps).
 - web UI: requests with a foreign `Host` or `Origin` header get 403 from OpenRig
   ([A20](docs/security.md#attack-patterns))
 - from inside the VM, the host's LAN gateway answers like it does for the host
-  ([known limit 2](docs/security.md#known-limits))
+  (before the private-network block; [known limit 2](docs/security.md#known-limits))
 - `tests/smoke.sh --herdr --restart`: 45 ok, 0 failed (incl. `tests/cli.sh` 33 ok,
   `tests/vm-helper.sh` 20 ok, `tests/installer.sh` 25 ok)
+
+**Stubbed and static only, 2026-11-28: private networks blocked (`PRIVATE_NET_ALLOW`), host loopback over IPv6:**
+- on a real host before this change, the host's SSH server answered from inside the VM at
+  `[fec0::2]:22` (the host's `::1` over QEMU's IPv6 network); the new rule against it hasn't run
+  for real yet
+- `tests/smoke.sh` checks the firewall file: the eight ranges, both host loopback rules
+  (`192.168.5.2`, `fec0::2`) above the exceptions, and the rule order that keeps SSH replies, the
+  VM's own addresses, DNS and IPv6 neighbour discovery working
+- `tests/cli.sh`: `PRIVATE_NET_ALLOW` validation (every command stops on a bad entry), `vm.env`,
+  doctor's new lines against a stubbed `nft list table`, its connection tests against a stubbed
+  `timeout` and `ss`
+- `tests/vm-helper.sh`: the VM's second validation, and the provisioning block with stubbed
+  `nft`/`systemctl` (a refused file is never installed; a second run doesn't reload)
+- not yet run for real: `omarig setup` with the new rules, `omarig doctor` against them, the
+  LAN gateway and `[fec0::2]` refused from the VM, an exception, IPv6, macOS
 
 **Tested on Linux (Omarchy, x86_64, Lima 2.3.0, OpenRig 0.7.13), real VM, 2026-11-26: `omarig secret`:**
 - `omarig setup` twice with the new VM helper: the second run changed nothing
@@ -1105,9 +1126,6 @@ Features omarig works on next, in order. Ideas and requests are welcome as
    OpenRig already supports them per seat; today a team has to install them itself.
 7. **Optional egress filter:** an allowlist for outbound connections per team (nftables or an
    outbound proxy), for teams that want to limit where a compromised agent can send data.
-8. **No access to private networks:** the VM no longer reaches the host's LAN, VPNs or link-local
-   addresses, only the internet. A setting lists exceptions (e.g. an internal git server), and
-   `omarig doctor` checks the rule.
 9. **A stricter host ↔ VM boundary:** the bridge reads requests with a fixed size limit, counts
    every request toward its rate limit and keeps its log small; `status`, `doctor` and `logs` drop
    escape sequences from VM output.
