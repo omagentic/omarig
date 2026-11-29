@@ -94,6 +94,7 @@ Further documents:
 - [docs/security.md](docs/security.md): security model
 - [docs/agent-identity.md](docs/agent-identity.md): a machine account for your agents (best practices and setup guide)
 - [docs/example-jira-mcp.md](docs/example-jira-mcp.md): an example of `omarig secret`: giving a team Jira through the Atlassian MCP server
+- [docs/adding-a-harness.md](docs/adding-a-harness.md): what to do in omarig and OpenRig to add a harness next to Claude Code, and what a harness must be able to do
 - [SETUP.md](SETUP.md): host dependencies
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to contribute, and where help is needed
 - [AGENTS.md](AGENTS.md) and [docs/dev/](docs/dev/): for contributors and coding agents (internals, gotchas, testing)
