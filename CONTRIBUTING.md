@@ -61,6 +61,9 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
   explain why. A `# shellcheck disable=` says why on the same line.
 - VM-side helpers are Python 3 (stdlib, plus PyYAML in `omarig-vm`).
 - Every script is idempotent; rerunning `setup` must be safe and quick.
+- Users configure everything once: where a setting has to take effect in several places, omarig
+  does that itself, within the hard rules (no root for agents, no change to host state without
+  asking, credentials only over SSH stdin). The docs don't ask users to repeat such a step.
 - Versions are pinned, downloads omarig adds itself are checksum-verified.
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), e.g.
   `feat(open): label herdr tabs with the VM name` or `fix(installer): detect an outdated pacman

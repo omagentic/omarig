@@ -59,6 +59,9 @@ A fixed value of a documented interface is fine when its source is cited next to
   (part of `tests/smoke.sh`) checks all three.
 - A failure the user has to fix on their own system is caught before omarig acts and ends with one
   message that names the fix. Raw output of package managers, curl, ssh or Lima is a finding.
+- Users configure once: a manual step the docs ask for that omarig could do itself is a finding
+  (AGENTS.md, Conventions), within the hard rules: no root for agents, no change to host state
+  without asking, credentials only over SSH stdin.
 
 ## 5. Definition of Done and docs
 

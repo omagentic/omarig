@@ -127,6 +127,7 @@ choice is justified in [docs/decisions.md](docs/decisions.md).
 | Harness per seat (`runtime: claude-code`, `codex`, `pi` …) | rig spec. Only Claude Code is preinstalled, see [next steps](#next-steps) |
 | Culture, role descriptions, context packs | team rigs repo (`CULTURE.md`, `agents/`, `context/`) |
 | Seat permissions (`permission_policy`) | `rigs.yaml` or rig spec |
+| Directories the seats may read or write without asking (`shared_dirs`) | `rigs.yaml` (`shared_dirs:`), granted to every seat in its harness's own format |
 | Project repos the teams work on | `rigs.yaml` (`repos:`) |
 | VM size | `config.env` |
 | Front end on the host | herdr-app, any terminal, VS Code or Zed via Remote-SSH |
@@ -492,7 +493,7 @@ settings that are easy to miss. omarig sets them, and `omarig doctor` checks the
 | Token for seats | a token in a rig spec's `env:` ends up in the database, snapshots and exports | the token goes into a 0600 file loaded by the daemon unit, plus OpenRig's `provider_auth_env_allowlist`, the path OpenRig intends |
 | `rig` over SSH | a non-login SSH command doesn't find `rig` or `claude` | PATH set for non-interactive shells, so `ssh lima-omarig rig ps` and herdr tabs just work |
 | Node version | requires Node 22 or 24; other versions break the SQLite binding | Node pinned via mise; OpenRig's own install check is allowed to run (npm blocks install scripts by default) |
-| Seat permissions | set per spec | `permission_policy` from `rigs.yaml` is applied to a working copy of the spec; the repo stays unchanged |
+| Seat permissions | set per spec | `permission_policy` from `rigs.yaml` is applied to a working copy of the spec; the repo stays unchanged. `shared_dirs` from `rigs.yaml` grants the same directories to every seat (Claude rules, Codex writable roots) |
 | Restoring rigs | `rig up <spec>` for an existing name archives the old rig | `omarig rigs up` restores existing rigs with `--existing` and only launches new ones from their spec |
 | Isolation | runs wherever you install it, with your user's rights | VM without mounts, firewall against the host's localhost, agents without root, their own git identity |
 
@@ -758,7 +759,7 @@ with a mount, always with git.
 Template: [`templates/team-rigs/`](templates/team-rigs/).
 
 ```
-rigs.yaml              manifest: project repos, tools, secrets (names only), and rigs (order, name, spec, permission_policy)
+rigs.yaml              manifest: project repos, tools, secrets (names only), shared directories, and rigs (order, name, spec, permission_policy)
 rigs/<name>/rig.yaml   rig spec in the format of `rig export` / `rig up` (RigSpec 0.2)
 rigs/<name>/CULTURE.md
 agents/<role>/         agent specs (agent.yaml + guidance/), referenced via agent_ref: local:…
@@ -818,6 +819,46 @@ omarig secret set TRACKER_API_TOKEN        # input hidden; or: some-cli print-to
   permissions the team needs and the shortest practical expiry, and revoke it at its source if
   the VM may be compromised.
 
+### Shared directories for the agents
+
+Seats ask for approval whenever they read or write outside their working directory, for example in
+`~/work/specs`, where the team keeps its specifications, reviews and ticket texts. List such a
+directory once, in `rigs.yaml`, and every seat gets it:
+
+```yaml
+shared_dirs:
+  - path: ~/work/specs
+    access: read-write
+  - path: ~/work/reviews
+    access: read
+```
+
+- **What it solves:** nobody approves single accesses any more. Each harness gets its own grant: Claude Code
+  gets allow rules (`Read` for both access values, `Edit` for `read-write`; a `read` directory also gets
+  a deny on `Edit`), Codex gets the `read-write` directories as writable roots.
+- **Every seat inherits the list**, including seats added to the spec later. A seat can be restricted in
+  `rigs.yaml` under the rig: `seat_shared_dirs: {spec.req: [ … ]}` replaces the list for that seat (`[]` gives it
+  none). A seat can keep or lower a directory's access, never add one.
+- **Set up:** `omarig rigs push` and `omarig rigs up`. `rigs up` creates a missing directory itself (owner
+  only, mode 700; missing parent folders get the same) and leaves an existing one as it is. If a path can't be created, it stops before it starts
+  anything and says what to change.
+- **Running seats need a restart** after a change: `omarig rigs up` applies the new rules to the existing rigs
+  (`rig seat set-permissions`) and prints the restart note (`omarig rig down <rig>`, then `omarig rigs up`;
+  conversations are kept). A second run with an unchanged list does nothing.
+- **The seats are told about it:** omarig sends a short note to each Claude Code and Codex seat with directories when it
+  starts (which ones, read or read-write, and to use them instead of asking for a path), so no role file needs editing.
+  A new rig gets the note at its first start. For a rig that already exists, `rigs up` updates the note of each seat that
+  has one, and the seat gets the new text at its next fresh start, which starts a blank conversation. A seat that was
+  launched before its directories were set has no note: it gets the note only when the rig is created again (`omarig rig down <rig> --delete`, then `omarig rigs up`; new conversations, the old rig can't be restored). `rigs up` names it.
+- **Which paths:** an absolute path strictly below your home directory, written as `~/…` or `/home/…`, with no
+  part that starts with a dot. Not `~`, not `/`, not the team repo (`~/rigs`) and not omarig's own folders.
+  Anything else is refused with the entry's number and the fix.
+- **A limit:** these are tool rules, not an operating-system barrier. `read` lets the seats read and edits there
+  are denied, but a shell command that writes with a redirect is judged by the Bash rules. Only Claude Code
+  and Codex seats get shared directories; OpenRig has no permission field for other harnesses.
+- **Two traps:** the Claude rule needs the `//` form (`Read(//home/…/**)`, not `Read(/home/…/**)`). With
+  `blockReadsOutsideWorkingDirectories` on in Claude Code's settings, no rule helps; then the seat asks as before.
+
 ### Getting the repo into the VM
 
 | Situation | Command | What happens |
@@ -859,7 +900,9 @@ Notes:
 - The spec sets the seats' working directories (`cwd: "~/work/<repo>"`). OpenRig expands `~` itself.
 - The **kernel rig** is created by `rig start` itself. It does not belong in the team repo.
 - `rigs up` never replaces an existing rig. Spec changes therefore only affect rigs that are started
-  for the first time (see [next steps](#next-steps)).
+  for the first time (see [next steps](#next-steps)). The exception is `shared_dirs`, which is applied to
+  existing rigs with `rig seat set-permissions` (see [Shared directories](#shared-directories-for-the-agents)).
+- `shared_dirs` is applied to each seat of the rig, in its harness's format, in the working copy of the spec too.
 
 ---
 
@@ -875,6 +918,10 @@ upgrades. First run `sudo pacman -Syu` (Omarchy: `omarchy-update`), then `omarig
 and needs macOS 13.5 or newer. Rosetta isn't used. If you need x86 binaries in the VM, you can add
 `vmOpts.vz.rosetta.enabled: true`. If the installation hangs, `softwareupdate --install-rosetta`
 helps.
+
+**Seats keep asking for approval to read or write a directory:** list it under `shared_dirs` in the
+team repo's `rigs.yaml`, then `omarig rigs push` and `omarig rigs up`, and restart the seats
+([Shared directories](#shared-directories-for-the-agents)).
 
 **SSH hangs (ControlMaster):**
 `ssh -F ~/.config/omarig/ssh/omarig.conf -O exit lima-omarig` ends the master connection. If needed,
@@ -1080,6 +1127,16 @@ conveniences, and the others are [planned](#next-steps).
   ssh clients not counted) and the unchanged shared SSH connection
 - not yet run for real: 20 open tabs without the two ssh messages, `sshd -T` on Ubuntu 24.04,
   `omarig doctor` on macOS (`ps -axww`)
+
+**Tested with stubs on Linux (Ubuntu 24.04, x86_64, no real VM, no real seats), 2026-11-28: shared directories (`shared_dirs`):**
+- `tests/vm-helper.sh`: every refused entry (relative, `..`, `/`, `/etc`, the home directory itself, dot directories, a symlink into one, the team repo, spaces, `)`, `*`, a newline, an ESC, 201 characters, an unknown `access` or key, a duplicate, 17 entries, a string entry): refused before anything starts, the entry named by its number, no value echoed
+- seat notes: each Claude and Codex seat with directories gets its note (with the access per directory) in its startup, a pi seat none; `seat_shared_dirs` restricts a seat's note; the note is gone from the next staged copy after the list is emptied; an existing rig's team repo is not written into
+- a missing directory is created (owner only) before anything else starts, and an existing one keeps its content and mode; a path that can't be created (a file in the way, or a file at the path) stops with one message, no traceback, no `rig` call
+- the Claude rules for read and read-write directories in the staged spec, merged with the seat's own rules; the `--example` team is unchanged
+- restriction per seat: `[]` gives none, a subset gives only its paths; a path outside the team's list, a raised access and an unknown seat key are refused
+- Codex: an envelope for a seat with a read-write directory, a read-only envelope left alone, other runtimes named in one line
+- an existing rig: `rig seat set-permissions` per changed seat, one restart note, nothing on a second run, the state left out after a failed call, revocation when a directory is removed
+- Not yet run for real: a seat reading and writing in the directories without a prompt, a `read` directory refused for writes, a Codex seat, and a restart of an existing rig on a real VM (`tests/smoke.sh --herdr --restart` and `omarig setup` twice are the maintainer's)
 
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument

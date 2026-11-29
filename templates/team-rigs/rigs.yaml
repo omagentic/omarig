@@ -31,6 +31,16 @@ repos:
 # secrets:
 #  - TRACKER_API_TOKEN
 
+# Directories the seats may read (or read and write) without asking for approval each time, e.g.
+# the team's specs and reviews. `omarig rigs up` creates a missing one (owner only) and leaves an
+# existing one as it is. Only below your home directory, never a dot directory.
+# Every seat gets the list; a rig can restrict a seat with seat_shared_dirs (see the README).
+# shared_dirs:
+#   - path: ~/work/specs
+#     access: read-write            # read (the default) or read-write
+#   - path: ~/work/reviews
+#     access: read
+
 # Rigs in start order. The kernel rig does NOT belong here (`rig start` creates it).
 rigs:
   - name: example-team              # rig name; seats are called <pod>-<member>@example-team

@@ -95,6 +95,10 @@ smoke test. There is no build step.
 - Every `# shellcheck disable=` says why on the same line:
   `# shellcheck disable=SC2086 # unquoted on purpose: $ro is empty or --read-only`.
 - Every script is idempotent; rerunning `setup` must be safe and quick.
+- Users configure everything once. Where a setting has to take effect in several places, omarig
+  does that itself: a shared directory listed once is created and granted to every seat by
+  `rigs up`. The docs never ask users to repeat a step omarig can do, within the hard rules (no
+  root for agents, no change to host state without asking, credentials only over SSH stdin).
 - Setup and updates stay as simple and fast as possible (Omarchy's attitude): few steps, no
   questions without a good default, and every new dependency is also judged by its download size
   and the server it comes from. Name the size in the PR when a change adds downloads.

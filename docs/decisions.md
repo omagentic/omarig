@@ -53,6 +53,8 @@ in the [README](../README.md#the-idea).
 - [The agents' GitHub access: one token, git over HTTPS, set up from the host](#the-agents-github-access-one-token-git-over-https-set-up-from-the-host)
 - [Secrets for the agents: files read on demand, not environment variables](#secrets-for-the-agents-files-read-on-demand-not-environment-variables)
 - [Cleaning the VM's output: a byte-wise awk filter](#cleaning-the-vms-output-a-byte-wise-awk-filter)
+
+- [Shared directories: one list in `rigs.yaml`, native rules per harness](#shared-directories-one-list-in-rigsyaml-native-rules-per-harness)
 - [Dependencies omarig inherits](#dependencies-omarig-inherits)
 
 ---
@@ -728,6 +730,57 @@ isn't a control character, and drops every other byte. It is an awk program that
 - A filter removes control characters, not misleading text: look-alike characters, right-to-left overrides
   and zero-width characters stay. The A11 row and known limit 7 say so.
 - macOS's BSD awk is untested (the README's test status lists it).
+
+## Shared directories: one list in `rigs.yaml`, native rules per harness
+
+**Choice:** the team lists the directories its seats may read or write in `rigs.yaml` (`shared_dirs`),
+and `omarig rigs up` writes them into each seat's own permission format in the staged copy of the spec:
+Claude Code's `claude_permissions` (`Read(//…/**)`, `Edit(//…/**)`, a deny on `Edit` for read directories) and
+Codex's `codex_permissions.writable_roots`. Existing rigs get the change through `rig seat set-permissions`.
+
+**Why**
+- `rigs.yaml` and not the rig spec: OpenRig refuses unknown keys in `rig.yaml` (`shared_dirs` fails `rig spec
+  validate`), and `rigs.yaml` is already omarig's manifest, next to `tools`, `secrets` and `permission_policy`.
+- Native rules and not settings files: OpenRig exposes per-member `claude_permissions` and `codex_permissions`
+  and appends them to the seat's launch; nothing is written to the user's or the project's settings.
+- Not the spec's `workspace` block: OpenRig validates it but doesn't read it at launch. Not
+  `rig config workspace.root`: one machine-wide root, not a per-team list.
+- Tested with Claude Code 2.1.332 (`claude -p`): an absolute path needs the `//` form (`Read(/home/…/**)` is
+  project-relative and refused); `Edit` allows writing; a `deny Edit` beats a broad `Edit` allow.
+
+**Alternatives considered**
+- `--add-dir` (Claude) or a per-seat settings file: not exposed by OpenRig's spec, and a file would be a second
+  place to keep in sync.
+- Mounting the directories into the VM from the host: forbidden by the isolation rules (no mounts).
+- Telling the seats in their role files, or with a `rig send` into their prompts: the user would edit every role,
+  and a message into a running prompt is an action omarig takes on its own. The chosen way is a startup file per
+  seat (`startup.files` with `delivery_hint: send_text`, `required: false`, written into the staged spec next to
+  it). OpenRig sends it to the seat's terminal once the harness is ready. It is not `guidance_merge`: the OpenRig
+  startup guide says not to put distinct per-seat content into a shared `CLAUDE.md` or `AGENTS.md`, and seats that
+  share a working directory would see each other's blocks, while a user's project would get a tracked file.
+  Each note names its seat. The limit: OpenRig delivers a startup file at a fresh start from the seat's saved startup
+  context and reads the file at delivery time. So `rigs up` rewrites the note of each existing seat that has one, in
+  the staged copy the rig was launched from, and the seat gets the new text at its next fresh start, which starts a
+  blank conversation. A seat launched before its directories were set has no note in its saved context: it gets the note only when the rig is created again (`omarig rig down <rig> --delete`, then `omarig rigs up`; new conversations, the old rig can't be restored). The
+  maintainer decided that omarig builds no other route (no `rig send`). A `rig send` was rejected (decided in the PR, for the
+  maintainer to overrule).
+- Not making the user create the directories first: the path is configured once, so `rigs up` creates a missing one
+  (owner only, mode 700, below the home directory; missing parent folders get the same mode) instead of asking for a manual `mkdir` in the VM. The trade-off:
+  a typo in a path creates an empty directory that the seats may then read; the rules name the path, so a
+  wrong one shows in `rigs.yaml` and the seat's permissions.
+
+**Trade-offs**
+- `read` is a tool rule, not an operating-system read-only mount: a shell command that writes with a redirect is
+  judged by the Bash rules.
+- With `blockReadsOutsideWorkingDirectories` on in Claude Code's settings, rules can't open a path; that setting
+  is not omarig's to change.
+- Codex: a seat that gets a `read-write` directory and had no envelope of its own gets `workspace-write` and
+  `approval: on-request`, and leaves the team default (and its machine workspace root). Codex isn't preinstalled,
+  so this path is tested against stubs only.
+- Existing seats apply the list through `set-permissions`, which replaces the Claude rules a seat has recorded;
+  rules edited by hand on such a seat are lost. Running seats keep their rules until restarted.
+- Removing a Codex seat's shared directory doesn't reset its sandbox (omarig doesn't run `set-permissions --mode
+  inherit`); the note says so.
 
 ## Dependencies omarig inherits
 
