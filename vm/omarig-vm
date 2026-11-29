@@ -75,6 +75,7 @@ SHARED_ACCESS = ("read", "read-write")
 SHARED_KEYS = {"path", "access"}
 SHARED_PATH_RE = re.compile(r"[A-Za-z0-9._/~+@-]{1,200}")
 SHARED_MAX = 16
+EXCLUDE_DIR_RE = re.compile(r"[A-Za-z0-9._/-]{1,200}")   # what a CLAUDE.md line in .git/info/exclude may name
 SHARED_STATE = os.path.join(HOME, ".local", "state", "omarig", "shared-dirs")
 # Folder beside a staged spec with one note per seat, sent to the seat at its start (see add_seat_note).
 NOTE_DIR = "shared-dirs"
@@ -680,6 +681,95 @@ def clone_repos(repos):
         run(cmd + [r["url"], dest])
 
 
+def exclude_openrig_files(repos, rigs, root):
+    """Keeps OpenRig's CLAUDE.md out of the commits of every repo in rigs.yaml (OMARIG-15).
+
+    OpenRig writes its guidance block into a seat's working directory; in a project repo that is an
+    untracked CLAUDE.md that a seat could commit. This adds `/CLAUDE.md` to the repo's
+    .git/info/exclude, and `/<dir>/CLAUDE.md` for a seat whose cwd is a directory inside the repo.
+    Only that file changes; a repo that tracks the file itself is left alone. A hygiene step: any
+    failure prints one line and rigs up goes on.
+    """
+    cwds = member_cwds(rigs, root)
+    for r in repos:
+        dest = os.path.join(WORK, r["name"])
+        if os.path.isdir(dest):
+            real = os.path.realpath(dest)
+            subs = sorted({os.path.relpath(c, real) for c in cwds if c.startswith(real + os.sep)})
+            exclude_claude_md(dest, f"~/work/{r['name']}", subs)
+
+
+def member_cwds(rigs, root):
+    """The working directories the rig specs give their members, `~` expanded and symlinks resolved.
+    A spec that can't be read is skipped here: this only adds exclude lines, and the steps that need
+    the spec report it themselves."""
+    out = set()
+    for rig in rigs:
+        try:
+            with open(os.path.join(root, rig["spec"])) as fh:
+                data = yaml.safe_load(fh)
+        except (OSError, yaml.YAMLError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        for pod in data.get("pods") or []:
+            if not isinstance(pod, dict):
+                continue
+            for m in pod.get("members") or []:
+                cwd = m.get("cwd") if isinstance(m, dict) else None
+                if isinstance(cwd, str) and cwd:
+                    path = HOME + cwd[1:] if cwd == "~" or cwd.startswith("~/") else cwd
+                    if os.path.isabs(path):
+                        out.add(os.path.realpath(path))
+    return out
+
+
+def exclude_claude_md(repo, shown, subs):
+    """Adds the CLAUDE.md lines to one repo's .git/info/exclude unless they are there or the file is tracked."""
+    def git(*args):
+        return subprocess.run(["git", "-C", repo] + list(args), capture_output=True, text=True)
+    try:
+        res = git("rev-parse", "--git-path", "info/exclude")
+    except OSError:
+        say(f"Note: {shown}: git not found, so .git/info/exclude is not updated")
+        return
+    if res.returncode != 0 or not res.stdout.strip():
+        say(f"Note: {shown} is not a usable git repository; .git/info/exclude not updated")
+        return
+    path = os.path.join(repo, res.stdout.strip())
+    wanted = []
+    for sub in [""] + subs:
+        name = f"{sub}/CLAUDE.md" if sub else "CLAUDE.md"
+        if not EXCLUDE_DIR_RE.fullmatch(name):
+            say(f"Note: {shown}: a seat's working directory inside it has an unusual name; not excluded")
+            continue
+        if git("ls-files", "--error-unmatch", "--", name).returncode == 0:
+            say(f"Note: {shown} versions its own {name}; left unchanged")
+            continue
+        wanted.append("/" + name)
+    try:
+        with open(path, "rb") as fh:
+            old = fh.read()
+    except FileNotFoundError:
+        old = b""
+    except OSError as e:
+        say(f"Note: {shown}: can't read .git/info/exclude ({e.strerror}); not updated")
+        return
+    present = {l.rstrip(b"\r") for l in old.split(b"\n")}
+    add = [w for w in wanted if w.encode() not in present]
+    if not add:
+        return
+    text = (b"\n" if old and not old.endswith(b"\n") else b"") + "".join(a + "\n" for a in add).encode()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "ab") as fh:
+            fh.write(text)
+    except OSError as e:
+        say(f"Note: {shown}: can't write .git/info/exclude ({e.strerror}); not updated")
+        return
+    say(f"==> {shown}: {', '.join(add)} added to .git/info/exclude (OpenRig's guidance file stays out of commits)")
+
+
 def rig_states():
     res = run(["rig", "ps", "--json"], capture=True)
     try:
@@ -740,6 +830,7 @@ def cmd_rigs_up(args=()):
     ensure_shared_dirs(team)
     install_tools(tools)
     clone_repos(repos)
+    exclude_openrig_files(repos, rigs, root)
     states = rig_states()
     if "kernel" not in states:
         say("Note: kernel rig not found. Is the daemon running? (`omarig doctor`)")

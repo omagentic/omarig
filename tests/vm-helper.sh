@@ -33,7 +33,7 @@ OUT="$WORK/out"
 # h <args…>: run the helper; output in $OUT, calls in $CALLS
 h() {
   : >"$CALLS"
-  HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" python3 -I "$WORK/opt/omarig-vm" "$@" >"$OUT" 2>&1
+  HOME="$WORK/home" PATH="${HPATH:-$WORK/bin:/usr/bin:/bin}" python3 -I "$WORK/opt/omarig-vm" "$@" >"$OUT" 2>&1
   echo "exit=$?" >>"$OUT"
   [ "$VERBOSE" = 1 ] && { echo "--- omarig-vm $*"; cat "$OUT" "$CALLS"; }
   return 0
@@ -1190,6 +1190,72 @@ h rigs-up
 expect "a pod id with a trailing newline is refused" 'may use only letters, digits'
 expect_not "a pod id with a trailing newline: no seat call" 'seat set-permissions' "$CALLS"
 unset TEAM_STOPPED
+
+echo "OpenRig's CLAUDE.md out of project commits (OMARIG-15)"
+G="git -c user.name=t -c user.email=t@example.invalid -c init.defaultBranch=main"
+rm -rf "$WORK/home/work" "$WORK/src" && mkdir -p "$WORK/home/work" "$WORK/src"
+# A source repo to clone from, and one that versions its own CLAUDE.md.
+$G init -q "$WORK/src/proj" && echo x >"$WORK/src/proj/README" && $G -C "$WORK/src/proj" add README && $G -C "$WORK/src/proj" commit -qm init
+$G init -q "$WORK/src/own" && echo mine >"$WORK/src/own/CLAUDE.md" && $G -C "$WORK/src/own" add CLAUDE.md && $G -C "$WORK/src/own" commit -qm init
+# An existing clone with the user's own exclude lines: a comment, a blank line, a CRLF line, no final newline.
+$G clone -q "$WORK/src/proj" "$WORK/home/work/old"
+printf '# my rules\n\n*.log\r\nbuild/' >"$WORK/home/work/old/.git/info/exclude"
+cp "$WORK/home/work/old/.git/info/exclude" "$WORK/old-exclude"
+$G -C "$WORK/home/work/old" config --list --local >"$WORK/old-config"
+(cd "$WORK/home/work/old" && find . -path ./.git -prune -o -print | sort; git status --porcelain) >"$WORK/old-tree"
+# One seat starts in a directory inside the empty repo: it gets its own line.
+claude_team() {
+  rm -rf "$WORK/home/rigs"
+  cp -R "$REPO_ROOT/templates/team-rigs" "$WORK/home/rigs"
+  sed -i '0,/cwd: "~\/work\/example-project"/s//cwd: "~\/work\/fresh\/sub"/' "$WORK/home/rigs/rigs/example-team/rig.yaml"
+  printf 'version: 1\nrepos:\n  - name: proj\n    url: %s\n  - name: fresh\n  - name: old\n  - name: own\n    url: %s\nrigs:\n  - name: team-a\n    spec: rigs/example-team/rig.yaml\n' \
+    "$WORK/src/proj" "$WORK/src/own" >"$WORK/home/rigs/rigs.yaml"
+}
+claude_team
+h rigs-up
+# ex <repo>: the repo's .git/info/exclude.
+ex() { cat "$WORK/home/work/$1/.git/info/exclude"; }
+expect "new clone: /CLAUDE.md excluded" '^/CLAUDE\.md$' <(ex proj)
+expect "new empty repo: /CLAUDE.md excluded" '^/CLAUDE\.md$' <(ex fresh)
+expect "a seat's cwd inside a repo: its own line" '^/sub/CLAUDE\.md$' <(ex fresh)
+expect_not "a cwd outside the repo adds nothing" 'example-project' <(ex fresh; ex proj)
+expect "existing clone: /CLAUDE.md added" '^/CLAUDE\.md$' <(ex old)
+expect "existing clone: the user's lines kept byte for byte, a newline before the new one" '^ok$' \
+  <(cmp -s <(cat "$WORK/old-exclude"; printf '\n/CLAUDE.md\n') "$WORK/home/work/old/.git/info/exclude" && echo ok)
+expect "existing clone: config unchanged" '^ok$' <($G -C "$WORK/home/work/old" config --list --local | cmp -s - "$WORK/old-config" && echo ok)
+expect "existing clone: files and git status unchanged" '^ok$' \
+  <((cd "$WORK/home/work/old" && find . -path ./.git -prune -o -print | sort; git status --porcelain) | cmp -s - "$WORK/old-tree" && echo ok)
+expect "a repo that versions its own CLAUDE.md: says so" 'Note: ~/work/own versions its own CLAUDE\.md; left unchanged'
+expect_not "a repo that versions its own CLAUDE.md: no line added" 'CLAUDE' <(ex own)
+expect "the run goes on to the rig" 'rig up .*--name team-a --yes' "$CALLS"
+# The checksums of the four exclude files.
+sums() { for r in proj fresh old own; do sha256sum "$WORK/home/work/$r/.git/info/exclude" 2>/dev/null || echo "none $r"; done; }
+sums >"$WORK/sums1"
+h rigs-up
+expect "second run: every exclude file byte-identical" '^ok$' <(sums | cmp -s - "$WORK/sums1" && echo ok)
+expect_not "second run: nothing added" 'added to \.git/info/exclude'
+# The user's own /CLAUDE.md line, with CRLF, is not duplicated.
+printf '/CLAUDE.md\r\n' >"$WORK/home/work/proj/.git/info/exclude"
+h rigs-up
+expect "the user's own /CLAUDE.md line (CRLF): not added again" '^ok$' <(printf '/CLAUDE.md\r\n' | cmp -s - "$WORK/home/work/proj/.git/info/exclude" && echo ok)
+echo "  failure paths: one line, rigs up goes on"
+mkdir -p "$WORK/nogit" && ln -sf "$(command -v python3)" "$WORK/nogit/python3"
+rm -f "$WORK/home/work/old/.git/info/exclude"
+HPATH="$WORK/bin:$WORK/nogit" h rigs-up
+expect "no git: one line" 'Note: ~/work/old: git not found, so \.git/info/exclude is not updated'
+expect "no git: the rig still starts" 'rig up .*--name team-a --yes' "$CALLS"
+expect_not "no git: no traceback" 'Traceback'
+chmod 555 "$WORK/home/work/old/.git/info"
+h rigs-up
+expect "read-only .git/info: one line" "Note: ~/work/old: can't write \.git/info/exclude"
+expect "read-only .git/info: the rig still starts" 'rig up .*--name team-a --yes' "$CALLS"
+chmod 755 "$WORK/home/work/old/.git/info"
+rm -rf "$WORK/home/work/fresh/.git/objects" "$WORK/home/work/fresh/.git/refs"
+h rigs-up
+expect "a broken repo: one line" 'Note: ~/work/fresh is not a usable git repository'
+expect "a broken repo: the rig still starts" 'rig up .*--name team-a --yes' "$CALLS"
+expect_not "failure paths: no traceback" 'Traceback'
+rm -rf "$WORK/home/work" "$WORK/home/rigs"
 
 echo
 echo "vm-helper: $PASS ok, $FAIL failed"

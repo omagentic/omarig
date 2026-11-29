@@ -46,7 +46,7 @@ Every place in omarig where the harness matters. **Class** says how it relates t
 | Daemon start | The daemon starts after the first sign-in; doctor's hint names `omarig login` | `login::main` (restarts the daemon); `doctor::main` "OpenRig" (`claude auth status` or `claude.env` decides "not started yet") | adaptable | The condition looks at the harness the team uses, not only at Claude Code |
 | Skills and instruction files | Host: the omarig skill copied into `~/.claude/skills/omarig` | `host/install.sh` `install_skill`, `install_skill_copy`; README "Let Claude Code do it" | Claude-specific | Only if the harness runs on the host and reads skills from another place. Many read `~/.claude/skills` too (see the example box in section 2) |
 | Skills and instruction files | In the VM: role guidance, culture and skills of a seat | OpenRig projects them per runtime (`docs/reference/agent-startup-guide.md`, `guidance_merge` and `skill_install`, "Runtime Differences"); omarig adds nothing | harness-neutral in omarig | Nothing in omarig; depends on the OpenRig route (part B) |
-| Skills and instruction files | OpenRig leaves an untracked `CLAUDE.md` in a seat's working directory | README "Next steps" item 5 | adaptable | The planned exclude should also cover the file the harness's runtime writes (for Codex and OMP, OpenRig merges a block into the repository's `AGENTS.md`: agent startup guide, `guidance_merge`) |
+| Skills and instruction files | OpenRig leaves an untracked `CLAUDE.md` in a seat's working directory | `vm/omarig-vm` `exclude_openrig_files`, `exclude_claude_md` (`/CLAUDE.md` in each repo's `.git/info/exclude`) | Claude-specific | The exclude should also cover the file the harness's runtime writes (for Codex and OMP, OpenRig merges a block into the repository's `AGENTS.md`: agent startup guide, `guidance_merge`) |
 | Permissions and approvals | Team permission policy (`builtin:auto`, …), written into each staged rig spec | `vm/omarig-vm` `POLICIES`, `load_manifest`, `stage()`; `templates/team-rigs/rigs.yaml`; OpenRig's `docs/reference/rig-spec.md` (`permission_policy`) | harness-neutral in omarig | Nothing in omarig. What the policy means is OpenRig's per runtime; a community harness gets no approvals from OpenRig ("What a community harness gets", row Approval), so its own permission config decides (part B) |
 | Permissions and approvals | The team template's seats run `runtime: claude-code` | `templates/team-rigs/rigs/example-team/rig.yaml`, `templates/team-rigs/agents/*/agent.yaml` | adaptable | Optional: a commented example member with the new runtime |
 | Seat start and attach | `omarig open`, herdr-app tabs and cmux surfaces attach with `rig terminal attach` over SSH | `lib/cmd/open.sh` `open::main`, `open::attach_argv`, `lib/cmd/open-cmux.sh` `open::cmux_open`; `vm/omarig-vm` `cmd_attach` | harness-neutral | Nothing, as long as the seat is a tmux pane (every OpenRig seat is) |
@@ -353,8 +353,8 @@ Proposed follow-up tickets (proposals only; the maintainer decides and orders th
    translation and the seat note per runtime.
 6. **A community preset for a harness OpenRig doesn't support,** written and maintained outside
    omarig (for example OpenCode as a runner over ACP), documented in omarig as "how to install it".
-7. **Untracked guidance files out of commits** (README "Next steps" item 5), for every runtime's
-   file, not only `CLAUDE.md`.
+7. **Untracked guidance files out of commits** for the other runtimes' files: omarig excludes
+   Claude's `CLAUDE.md` (`exclude_claude_md` in `vm/omarig-vm`), not yet the others.
 
 ## 6. Review triggers
 

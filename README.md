@@ -890,6 +890,14 @@ Both commands abort if `~/rigs` has local changes. Then they run `hooks/post-pul
 
 1. Clones the project repos from `rigs.yaml` into `~/work/<name>`. Existing clones are left
    untouched so no team work is overwritten.
+   - **OpenRig's `CLAUDE.md` stays out of your commits:** OpenRig writes its guidance for a seat into
+     a `CLAUDE.md` in the seat's working directory. For every repo in `rigs.yaml`, also an existing
+     clone, `rigs up` adds `/CLAUDE.md` to the repo's `.git/info/exclude` (and `/<dir>/CLAUDE.md` for
+     a seat that starts in a directory inside it), so the file doesn't show in `git status` and isn't
+     committed. That file is the only thing it changes, your own lines in it stay, and a second run
+     adds nothing. A repo that versions its own `CLAUDE.md` is left alone: OpenRig then writes its
+     block into that tracked file, and omarig doesn't handle that case; check `git diff` before you
+     commit there.
 2. Processes the rigs in the listed order:
    - A rig that is **running** is skipped.
    - A rig that **exists but is stopped** is restored with its conversations via
@@ -1175,6 +1183,13 @@ conveniences, and the others are [planned](#next-steps).
 - unchanged behaviour: bash's own normalized form of every script compared before and after each step; `omarig --help`, every command's `--help`, `status`, `status --short` and `doctor` against stubs byte-identical to before, exit codes too; `tests/cli.sh` unchanged and green
 - Not yet run for real: `omarig setup` twice, `doctor`, `open`, `menu`, `hotkey` and `bar-icon` on Omarchy, `tests/smoke.sh --herdr --restart`; macOS (bash 3.2)
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM, real git), 2026-11-29: OpenRig's `CLAUDE.md` kept out of project commits:**
+- `tests/vm-helper.sh`: a new clone, a new empty repo and an existing clone get `/CLAUDE.md` in `.git/info/exclude`; a seat whose working directory is inside a repo gets `/<dir>/CLAUDE.md` too
+- the existing clone: the user's lines (a comment, a blank line, CRLF, no final newline) kept byte for byte; its config, files and `git status` unchanged; a second run leaves every exclude file byte-identical; a user's own `/CLAUDE.md` line isn't added again
+- a repo that versions its own `CLAUDE.md`: no line, one note
+- no git, a read-only `.git/info`, a broken repo: one line each, no traceback, the rigs still start
+- Not yet run for real: `omarig rigs up` on a real VM and `git status` in a seat's repo after OpenRig wrote its file
+
 **Tested with stubs on Linux (Ubuntu, x86_64, no VM), 2026-11-30: seat compaction (`SEAT_COMPACT_PERCENT`):**
 - `tests/cli.sh`: good values reach `vm.env`; `abc`, `101`, `-5`, `04`, `00`, `4 0`, `1e2` and shell syntax stop every command, `setup` included, before anything runs
 - `tests/vm-helper.sh`: the provisioning block against a stubbed `rig`: `0` makes no `rig config` call, `40` sets the threshold and then switches it on, a second run sets nothing, a value switched off by hand is switched on again, a failing `rig config get` doesn't stop provisioning
@@ -1247,8 +1262,6 @@ Features omarig works on next, in order. Ideas and requests are welcome as
 4. **`omarig backup`:** OpenRig's state (`~/.openrig`: database, transcripts, queue, snapshots)
    to the host, and back into a fresh VM. Code needs no backup of its own, it leaves the VM
    through git.
-5. **Keep OpenRig's `CLAUDE.md` out of commits:** OpenRig creates an untracked `CLAUDE.md` in a
-   seat's working directory; omarig adds it to `.git/info/exclude` when it clones project repos.
 6. **More harnesses preinstalled:** Codex and pi next to Claude Code, each with its own sign-in.
    OpenRig already supports them per seat; today a team has to install them itself.
 7. **Optional egress filter:** an allowlist for outbound connections per team (nftables or an
