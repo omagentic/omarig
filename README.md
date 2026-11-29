@@ -92,6 +92,7 @@ next to it.*
 Further documents:
 - [docs/decisions.md](docs/decisions.md): why each technology was chosen, and what it was chosen over
 - [docs/security.md](docs/security.md): security model
+- [docs/harness-comparison.md](docs/harness-comparison.md): Codex, OpenCode and GitHub Copilot CLI rated against the harness requirements, with a recommended order
 - [docs/agent-identity.md](docs/agent-identity.md): a machine account for your agents (best practices and setup guide)
 - [docs/example-jira-mcp.md](docs/example-jira-mcp.md): an example of `omarig secret`: giving a team Jira through the Atlassian MCP server
 - [SETUP.md](SETUP.md): host dependencies
