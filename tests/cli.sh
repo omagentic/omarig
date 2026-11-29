@@ -17,9 +17,6 @@ PASS=0 FAIL=0
 # The cases expect no terminal: run from one, a prompt (rigs up's question) would wait for an
 # answer. Input a case needs comes through a pipe.
 [ -t 0 ] && exec </dev/null
-# The cases expect no terminal: run from one, a prompt (rigs up's question) would wait for an
-# answer. Input a case needs comes through a pipe.
-[ -t 0 ] && exec </dev/null
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -165,7 +162,7 @@ for sp in st["spaces"]:
             print(json.dumps({"state": state, "foreground": {"argv": fg}}))
 PY'
 
-# cmux: logs each call in $CMUX_LOG; answers just enough for cmux_open (workspace and surface refs).
+# cmux: logs each call in $CMUX_LOG; answers just enough for open::cmux_open (workspace and surface refs).
 stub cmux 'printf "%s\n" "$*" >>"$CMUX_LOG"
 case $1 in
   rpc) echo "{\"workspace_ref\":\"w1\"}" ;;
@@ -251,7 +248,6 @@ mkdir -p "$GH_STATE"
 export HERDR_STATE="$WORK/herdr.json" HERDR_LOG="$WORK/herdr.log"
 OUT="$WORK/out"
 export LAUNCH_LOG="$WORK/launch.log"
-export LAUNCH_LOG="$WORK/launch.log"
 # o <args…>: run omarig from the copy; output in $OUT
 o() {
   # XDG_CONFIG_HOME and GIT_CONFIG_GLOBAL too: git config --global in the fake VM must never
@@ -310,11 +306,23 @@ set_cfg VM_CPUS 9999
 o setup
 expect "VM_CPUS larger than the host: stops with a hint" 'VM_CPUS=9999, but this host has'
 expect_not "VM_CPUS larger than the host: installs nothing" 'INSTALLER RAN'
-set_cfg VM_CPUS 4
+# The setup checks below must not depend on the host's size: 1 CPU and 1 GiB fit any host with
+# at least 3 GiB RAM (check_vm_size keeps 2 GiB for the host).
+set_cfg VM_CPUS 1
 set_cfg VM_MEMORY 9999GiB
 o setup
 expect "VM_MEMORY larger than the host: stops with a value" 'Lower VM_MEMORY .* \(e\.g\. [0-9]+GiB\)'
-set_cfg VM_MEMORY 12GiB
+# check_vm_size keeps 2 GiB for the host: 1 GiB less than the host's RAM is refused, 2 GiB less passes.
+if [ -r /proc/meminfo ]; then
+  host_mib=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1024 ))
+  set_cfg VM_MEMORY "$((host_mib - 1024))MiB"
+  o setup
+  expect "VM_MEMORY within 2 GiB of the host's RAM: stops" 'needs about 2 GiB for itself'
+  set_cfg VM_MEMORY "$((host_mib - 2048))MiB"
+  o setup
+  expect_not "VM_MEMORY 2 GiB below the host's RAM: passes the size check" 'needs about 2 GiB for itself'
+fi
+set_cfg VM_MEMORY 1GiB
 mkdir -p "$WORK/other/bin" "$WORK/home/.config/omarig/vms" && touch "$WORK/other/bin/omarig"
 echo "$WORK/other" >"$WORK/home/.config/omarig/vms/omarig"
 o setup
@@ -850,10 +858,10 @@ expect "host bits, IPv6: says what to use" 'has host bits set \(use the network.
 set_cfg PRIVATE_NET_ALLOW '"10.0.0.0/8 fe80::/10 192.0.2.10/32 ::/0"'
 o status
 expect_not "networks without host bits pass" 'PRIVATE_NET_ALLOW'
-# vme: vm.env as provisioning writes it (bin/omarig's write_vm_env after load_config).
+# vme: vm.env as provisioning writes it (setup::write_vm_env from lib/cmd/setup.sh after load_config).
 vme() {
   (cd "$REPO" && REPO_ROOT="$REPO" HOME="$WORK/home" bash -c '. lib/common.sh
-    eval "$(sed -n "/^write_vm_env() {/,/^}/p" bin/omarig)"; load_config; write_vm_env') >"$OUT" 2>&1
+    eval "$(sed -n "/^setup::write_vm_env() {/,/^}/p" lib/cmd/setup.sh)"; load_config; setup::write_vm_env') >"$OUT" 2>&1
 }
 set_cfg PRIVATE_NET_ALLOW '" 10.1.2.3,,192.0.2.0/24 ,  2001:db8::/32 "'
 vme
@@ -1086,6 +1094,25 @@ expect "doctor: stops with the failed command's status" '^exit=255$'
 o status extra
 expect "status: usage errors keep their message and status" 'Usage: omarig status \[--short\]'
 expect "status: usage error exits 1" 'exit=1'
+
+echo "modules (lib/cmd)"
+mv "$REPO/lib/cmd" "$WORK/cmd.away"
+o --help
+expect "no lib/cmd: one message that names the fix" '^omarig: lib/cmd is missing from this checkout \(.*\)\. Restore it: git -C ".*" checkout -- lib/cmd$'
+expect "no lib/cmd: exit 1" '^exit=1$'
+expect_not "no lib/cmd: no shell error first" 'No such file|command not found|line [0-9]+:'
+mkdir "$REPO/lib/cmd"
+o status
+expect "empty lib/cmd: the same message" '^omarig: lib/cmd is missing from this checkout'
+rmdir "$REPO/lib/cmd" && mv "$WORK/cmd.away" "$REPO/lib/cmd"
+chmod 000 "$REPO/lib/cmd/ui.sh"
+o --help
+expect "an unreadable module: one message that names it and the fix" '^omarig: .*lib/cmd/ui\.sh can.t be loaded\. Restore it: git -C ".*" checkout -- lib/cmd$'
+expect "an unreadable module: exit 1" '^exit=1$'
+expect_not "an unreadable module: no shell error first" 'Permission denied|No such file|command not found|line [0-9]+:'
+chmod 644 "$REPO/lib/cmd/ui.sh"
+o --help
+expect "lib/cmd back: help again" '^Usage: omarig <command>'
 
 echo
 echo "cli: $PASS ok, $FAIL failed"

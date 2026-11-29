@@ -28,6 +28,8 @@ AGENT_USER=agent
 # Provisioning files in the VM (root-owned, readable for the agent user).
 # shellcheck disable=SC2034 # used by the scripts that source this file
 VM_DIR=/opt/omarig/vm
+SECRET_LIST_MAX=1000                       # lines read from the VM for secret list and doctor
+SECRET_BYTES_MAX=262144                    # bytes read from the VM for secret list and doctor
 
 # Prints a progress line.
 info() { printf '==> %s\n' "$*"; }
@@ -542,4 +544,85 @@ VM_DAEMON_CHECK='rig ps --json >/dev/null 2>&1'
 # Stops with a hint unless the VM is running.
 require_running() {
   [ "$(vm_status)" = Running ] || die "VM $VM_NAME is not running (status: $(vm_status)). Start it: omarig up"
+}
+
+# Runs a command with its stdout and stderr through strip_ctl (A11) and returns the command's
+# status (awk's, if the command succeeded and the filter failed).
+filtered() {
+  local errexit=0 statuses
+  case $- in *e*) errexit=1 ;; esac
+  # The command runs with errexit on, in a subshell: an `||` list would switch errexit off for it.
+  set +e
+  ( set -e; "$@" ) 2>&1 | strip_ctl
+  statuses=("${PIPESTATUS[@]}")
+  if [ "$errexit" = 1 ]; then set -e; fi
+  [ "${statuses[0]}" = 0 ] || return "${statuses[0]}"
+  return "${statuses[1]}"
+}
+
+# vm_exec <command> [args…]: runs one command in the VM as the agent user (see vm_command). A
+# TTY only when this terminal is interactive, so output can be piped on the host.
+vm_exec() {
+  local cmd
+  cmd=$(vm_command "$@")
+  if [ -t 0 ] && [ -t 1 ]; then vm_ssh_t "$cmd"; else vm_ssh "$cmd"; fi
+}
+
+# Succeeds if the argument looks like <member>@<rig>. Matches the whole string (a grep matches
+# line by line, so "a@b<newline>evil" would pass); LC_ALL=C keeps the classes to ASCII (A10).
+valid_seat() {
+  local LC_ALL=C re='^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$'
+  [[ $1 =~ $re ]]
+}
+
+# Prints a command line for the VM's shell: the arguments, each quoted (ssh joins them into one string).
+vm_command() {
+  local cmd="" a
+  for a in "$@"; do cmd="$cmd $(printf '%q' "$a")"; done
+  printf '%s\n' "${cmd# }"
+}
+
+# Opens a URL in the host's default browser, in its own session (closing the terminal doesn't kill it).
+open_url() {
+  if [ "$(host_os)" = macos ]; then open "$1"
+  elif command -v xdg-open >/dev/null 2>&1; then
+    if command -v setsid >/dev/null 2>&1; then setsid xdg-open "$1" >/dev/null 2>&1 </dev/null &
+    else xdg-open "$1" >/dev/null 2>&1 & fi
+  else info "  xdg-open not found (package xdg-utils); open it yourself: $1"; fi
+}
+
+# Runs a command line in the VM and keeps at most SECRET_LIST_MAX lines and SECRET_BYTES_MAX
+# bytes of its output in VM_LINES (the VM's output is untrusted and may never end). VM_LINES_CUT
+# is 1 if more came. Fails if the command failed; its status comes through a file, not the output.
+vm_lines() {
+  local st n LC_ALL=C
+  st=$(mktemp "${TMPDIR:-/tmp}/omarig-status.XXXXXX")
+  VM_LINES=$(set +o pipefail
+    { vm_ssh "$1" 2>/dev/null; echo "$?" >"$st"; } | head -c "$SECRET_BYTES_MAX" | head -n "$((SECRET_LIST_MAX + 1))")
+  n=$(printf '%s\n' "$VM_LINES" | wc -l)
+  VM_LINES_CUT=0
+  if [ "$n" -gt "$SECRET_LIST_MAX" ] || [ "${#VM_LINES}" -ge "$((SECRET_BYTES_MAX - 1))" ]; then
+    VM_LINES_CUT=1
+    VM_LINES=$(set +o pipefail; printf '%s\n' "$VM_LINES" | head -n "$SECRET_LIST_MAX")
+  fi
+  n=$(cat "$st"); rm -f "$st"
+  # A cut answer ends ssh with SIGPIPE: that isn't the command failing.
+  [ "$VM_LINES_CUT" = 1 ] || [ "$n" = 0 ]
+}
+
+# Prints the host app that OPEN_IN names (herdr-app or cmux).
+open_in_cmd() { if [ "$OPEN_IN" = cmux ]; then echo cmux; else echo herdr-app; fi; }
+
+# with_timeout <seconds> <command…>: runs an external command, kills it after the time.
+with_timeout() {
+  local secs=$1 pid watchdog rc=0
+  shift
+  "$@" &
+  pid=$!
+  { sleep "$secs"; kill "$pid"; } >/dev/null 2>&1 &
+  watchdog=$!
+  wait "$pid" || rc=$?
+  kill "$watchdog" >/dev/null 2>&1 || true
+  wait "$watchdog" >/dev/null 2>&1 || true
+  return "$rc"
 }

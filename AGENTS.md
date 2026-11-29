@@ -8,7 +8,8 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 
 | Path | What |
 |---|---|
-| `bin/omarig` | Host CLI (bash). All commands live here as `cmd_*` functions, dispatch at the bottom |
+| `bin/omarig` | Host CLI (bash): finds its checkout, loads `lib/common.sh` and the command modules, dispatches in `main` |
+| `lib/cmd/*.sh` | The host CLI's commands, one module per command (a big one split into parts, e.g. `menu-view.sh`); sourced by `bin/omarig`, they only define functions and constants |
 | `lib/common.sh` | Shared host helpers: config loading and validation, Lima/SSH helpers, pins |
 | `install.sh` | One-line installer (`curl … \| bash`): clones to `~/.local/share/omarig`, runs `host/install.sh` |
 | `host/install.sh` | Host dependencies (Lima, QEMU, herdr-app, SSH include, Claude Code skill) |
@@ -45,6 +46,7 @@ tests/vm-helper.sh [-v]              # VM helper against stubs: rigs.yaml, tools
 tests/lint-scripts.py bin/omarig …   # comments, shellcheck reasons, reading order (smoke runs it for all scripts)
 host/install.sh --dev                # installs shellcheck (static release, no sudo)
 shellcheck -x -P lib bin/omarig      # single file (smoke runs it for all scripts)
+shellcheck -x -P lib/cmd lib/cmd/open.sh   # one command module
 bin/omarig setup                     # idempotent: re-provisions the VM after changes in vm/ or lib/
 bin/omarig doctor                    # every isolation and health check; must stay green
 ```
@@ -58,7 +60,7 @@ smoke test. There is no build step.
   port forwards, no host socket forwarded into the VM (`ssh -R`). Everything between host and VM
   goes over host-initiated SSH (git, tar stream, stdin). Rationale: `docs/security.md`.
 - **Anything the host reads from the VM is untrusted.** Validate strictly, never pass it to a
-  shell (see `bridge_run` in `bin/omarig`). Every such path has a row in `docs/security.md` →
+  shell (see `bridge::run` in `lib/cmd/bridge.sh`). Every such path has a row in `docs/security.md` →
   "Attack patterns".
 - **Agents in the VM have no root.** Never add sudo to `agent`; system needs go into
   `provision-system.sh` or `VM_EXTRA_PACKAGES`.
@@ -89,6 +91,14 @@ smoke test. There is no build step.
 - Scripts read top-down: `main` first, then the functions it calls in call order, then the
   functions those call (level by level), so a reader goes from the overview into the details.
   The last line is `main "$@"`. One file per script; `lib/common.sh` holds what several share.
+  The host CLI is the exception: one module per command under `lib/cmd/` (no shebang, a
+  `# shellcheck shell=bash` line first, nothing runs when it's sourced), loaded by `bin/omarig`.
+  A function goes into the module of the command that owns it; one that several commands use
+  goes into `lib/common.sh`, unprefixed. A module over about 250 lines is split into parts of the
+  same command. Module functions carry the command's namespace (`-` becomes `_`): the entry is
+  `<ns>::main` (`doctor::main`), the helpers `<ns>::<name>` (`bridge::run`); a module reads
+  top-down from its `<ns>::main`, or from its first function in a part without one. A function
+  name is defined once across `lib/`; `tests/lint-scripts.py` checks the order and duplicates.
   No comments that mark the levels. `tests/lint-scripts.py` checks the order.
 - Every function starts with a one-sentence comment that says what it does. Other comments only
   where code can't say why, and short; none that retell the next line.

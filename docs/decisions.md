@@ -576,7 +576,7 @@ every host. The pins are not part of `config.env`: a copy there would never chan
 
 ## Keyboard menu: bash and one key press
 
-**Choice:** `omarig menu` is a text menu in `bin/omarig` that reads one key press (`read -rsn1`),
+**Choice:** `omarig menu` is a text menu in `lib/cmd/menu.sh` that reads one key press (`read -rsn1`),
 with a table of entries as its only data. On Omarchy, `setup` can add a Hyprland hotkey and a bar
 plugin that open it in a floating terminal.
 
@@ -707,7 +707,7 @@ isn't a control character, and drops every other byte. It is an awk program that
 - `iconv -c` (drops invalid UTF-8, but reads all input before it writes: no `logs -f`) and `sed` (BSD and
   GNU sed disagree on byte escapes) can't do it alone. `tr -d` can't tell C1 characters from continuation bytes.
 - python3 or perl: a better parser, but a dependency the host doesn't always have.
-- Filtering single prints (`ok`/`bad`/`hint`): misses the raw `echo` and stderr paths, and every new print
+- Filtering single prints (`doctor::ok`/`bad`/`hint`): misses the raw `echo` and stderr paths, and every new print
   needs the same care.
 
 **Trade-offs**

@@ -124,6 +124,18 @@ expect "finishes" out '^exit=0$'
 expect_not "installs nothing" calls '.'
 expect "python3 found" out '==> Python 3'
 
+echo "omarig through the link"
+# The link the installer made, run from another folder: bin/omarig finds its modules (lib/cmd).
+link="$CASE_DIR/home/.local/bin/omarig"
+root=$(cd "$(dirname "$(readlink "$link")")/.." && pwd -P)
+{ [ -d "$root/lib/cmd" ] && echo "lib/cmd present"
+  (cd "$REPO_ROOT" && ls lib/cmd/*.sh) | while read -r m; do [ -f "$root/$m" ] || echo "missing $m"; done; } >"$CASE_DIR/modules"
+(cd "$WORK" && HOME="$CASE_DIR/home" PATH="$CASE_DIR/bin" "$link" --help >"$CASE_DIR/help" 2>&1; echo "exit=$?" >>"$CASE_DIR/help")
+expect "the link points to a checkout with lib/cmd" modules '^lib/cmd present$'
+expect_not "every module the checkout has is there" modules 'missing'
+expect "omarig --help through the link exits 0" help '^exit=0$'
+expect "omarig --help through the link prints the usage" help '^omarig – OpenRig isolated in a Lima VM'
+
 echo "Failure paths"
 run_case stale ssh pacman stale
 expect "outdated pacman database: clear instruction" out 'package database .* is older than the mirror'

@@ -76,7 +76,7 @@ Untrusted input to the bridge: append lines to the VM's request file and check t
 ## `OPEN_IN=cmux` without a Mac
 
 The cmux stand-in mimics cmux's replies, so it can stand in for cmux on the host to test
-`cmux_open` logic (not cmux itself). Use a scratch directory:
+`open::cmux_open` logic (not cmux itself). Use a scratch directory:
 
 ```bash
 d=$(mktemp -d); mkdir -p "$d/bin" "$d/home"
