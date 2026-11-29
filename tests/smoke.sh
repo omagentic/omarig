@@ -37,6 +37,20 @@ check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then t_ok "$d"; else t_bad
 # ── 1. ShellCheck ────────────────────────────────────────────────────────────
 echo "ShellCheck"
 scripts=$(cd "$REPO_ROOT" && grep -rlE '^#!/usr/bin/env (bash|sh)' install.sh bin host lib vm tests templates || true)
+# The command modules have no shebang (they are sourced by bin/omarig): add them by name.
+modules=$(cd "$REPO_ROOT" && ls lib/cmd/*.sh)
+scripts="$scripts $modules"
+# Succeeds if every module file, found here on its own, is one of the paths in $1 (the list that
+# the ShellCheck and conventions loops below read), and there is at least one.
+covered() {
+  local m n=0
+  for m in $(cd "$REPO_ROOT" && find lib/cmd -name '*.sh' | sort); do
+    case " $(printf '%s' "$1" | tr '\n' ' ') " in *" $m "*) n=$((n + 1)) ;; *) return 1 ;; esac
+  done
+  [ "$n" -gt 0 ]
+}
+# shellcheck disable=SC2086 # counts the words: one module path each
+check "lib/cmd: all $(set -- $modules; echo $#) modules go to shellcheck and the conventions check" covered "$scripts"
 if command -v shellcheck >/dev/null 2>&1; then
   for f in $scripts; do
     check "shellcheck $f" shellcheck -x -P "$REPO_ROOT/$(dirname "$f")" "$REPO_ROOT/$f"

@@ -1,0 +1,18 @@
+# shellcheck shell=bash
+# omarig self-update.
+
+# Pulls the latest omarig and runs setup with the new code.
+cmd_self_update() {
+  git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1 \
+    || die "$REPO_ROOT is not a git checkout; update it the way you installed it, then run omarig setup"
+  local before after
+  before=$(git -C "$REPO_ROOT" rev-parse HEAD)
+  info "Updating omarig in $REPO_ROOT (git pull --ff-only)"
+  git -C "$REPO_ROOT" pull --ff-only \
+    || die "git pull failed (local commits or changes in $REPO_ROOT?). Resolve it, then run omarig self-update again"
+  after=$(git -C "$REPO_ROOT" rev-parse HEAD)
+  if [ "$before" = "$after" ]; then info "omarig is up to date ($(git -C "$REPO_ROOT" describe --always))"
+  else info "omarig updated: $(git -C "$REPO_ROOT" log --oneline "$before..$after" | wc -l | tr -d ' ') new commit(s)"; fi
+  # The new code runs setup (this process still has the old script loaded).
+  exec "$REPO_ROOT/bin/omarig" setup "$@"
+}

@@ -1,0 +1,111 @@
+# shellcheck shell=bash
+# omarig bridge: the web UI's open buttons.
+# shellcheck disable=SC2088 # for the whole file: ~ in messages is meant literally
+
+# Request file of the web UI's open buttons in the VM (bridge_run)
+BRIDGE_QUEUE='~/.local/state/omarig/open-requests'
+
+# Starts, stops or shows the bridge for the web UI's open buttons.
+cmd_bridge() {
+  case ${1:-status} in
+    start) require_running; bridge_start ;;
+    stop) bridge_stop ;;
+    run) bridge_run ;;
+    status)
+      local pid
+      if pid=$(bridge_pid); then info "bridge is running (pid $pid), log: $(bridge_log_file)"
+      else info "bridge is not running (omarig bridge start)"; return 1; fi ;;
+    *) die "Usage: omarig bridge [start|stop|status|run]" ;;
+  esac
+}
+
+# Starts the bridge in the background unless it runs or the OPEN_IN app is missing.
+bridge_start() {
+  command -v "$(open_in_cmd)" >/dev/null 2>&1 || return 0
+  if ! have_python3; then
+    warn "bridge not started: $PYTHON3_HINT. Until then the web UI's open buttons do nothing."
+    return 0
+  fi
+  local pid
+  if pid=$(bridge_pid); then info "bridge is running (pid $pid)"; return 0; fi
+  mkdir -p "$(bridge_state_dir)"
+  nohup "$REPO_ROOT/bin/omarig" bridge run >>"$(bridge_log_file)" 2>&1 </dev/null &
+  echo $! > "$(bridge_pid_file)"
+  info "bridge started: OpenRig's open buttons open seats in $(open_in_cmd) (log: $(bridge_log_file))"
+}
+
+# Stops the bridge and its child processes.
+bridge_stop() {
+  local pid
+  if pid=$(bridge_pid); then
+    kill_tree "$pid"
+    info "bridge stopped"
+  fi
+  rm -f "$(bridge_pid_file)"
+}
+
+# Follows the VM's request file over SSH and opens each valid request with omarig open.
+# A8, A9 (docs/security.md#attack-patterns): agents can write that file, so only the strict
+# format, only seats `rig ps` lists, never a shell, at most 30 opens a minute.
+bridge_run() {
+  command -v "$(open_in_cmd)" >/dev/null 2>&1 || die "$(open_in_cmd) is not installed (OPEN_IN=$OPEN_IN); the bridge opens seats there"
+  have_python3 || die "$PYTHON3_HINT"
+  local line seat rig mode last="" last_at=0 window_start=0 count=0 now
+  while :; do
+    vm_ssh "mkdir -p ~/.local/state/omarig && touch $BRIDGE_QUEUE && exec tail -n 0 -F $BRIDGE_QUEUE" </dev/null 2>/dev/null \
+    | while IFS= read -r line; do
+        now=$(date +%s)
+        # Strict format; anything else is ignored.
+        if [ "${#line}" -gt 200 ] || ! printf '%s\n' "$line" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]* (rw|ro)$'; then
+          echo "$(date '+%F %T') ignored malformed request"
+          continue
+        fi
+        # The same request again within 3 s (one click, several calls) opens once.
+        if [ "$line" = "$last" ] && [ $((now - last_at)) -lt 3 ]; then continue; fi
+        last=$line last_at=$now
+        # At most 30 opens per minute.
+        if [ $((now - window_start)) -ge 60 ]; then window_start=$now count=0; fi
+        count=$((count + 1))
+        if [ "$count" -gt 30 ]; then echo "$(date '+%F %T') rate limit, ignored: $line"; continue; fi
+        seat=${line% *} mode=${line##* } rig=${seat#*@}
+        if ! vm_ssh "rig ps --nodes --rig '$rig' --json --fields canonicalSessionName" </dev/null 2>/dev/null \
+             | python3 -c 'import json,sys
+sys.exit(0 if sys.argv[1] in {e.get("canonicalSessionName") for e in json.load(sys.stdin).get("entries", [])} else 1)' "$seat"; then
+          echo "$(date '+%F %T') unknown seat, ignored: $seat"
+          continue
+        fi
+        echo "$(date '+%F %T') open $seat ($mode)"
+        if [ "$mode" = ro ]; then "$REPO_ROOT/bin/omarig" open "$seat" --read-only </dev/null
+        else "$REPO_ROOT/bin/omarig" open "$seat" </dev/null; fi
+      done
+    # VM stopped or connection lost: try again.
+    sleep 5
+  done
+}
+
+# Prints the bridge's pid if it runs.
+bridge_pid() {
+  local pid
+  pid=$(cat "$(bridge_pid_file)" 2>/dev/null) || return 1
+  case $pid in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$pid" 2>/dev/null || return 1
+  # After a reboot the pid may belong to another process: only this bridge counts.
+  ps -o command= -p "$pid" 2>/dev/null | grep -q 'omarig bridge run' || return 1
+  echo "$pid"
+}
+
+# Prints the bridge's log file.
+bridge_log_file() { echo "$(bridge_state_dir)/bridge-$VM_NAME.log"; }
+
+# Prints omarig's state directory on the host.
+bridge_state_dir() { echo "${XDG_STATE_HOME:-$HOME/.local/state}/omarig"; }
+
+# Prints the bridge's pid file.
+bridge_pid_file() { echo "$(bridge_state_dir)/bridge-$VM_NAME.pid"; }
+
+# kill_tree <pid>: the process and all its descendants (pgrep -P works on Linux and macOS).
+kill_tree() {
+  local child
+  for child in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$child"; done
+  kill "$1" 2>/dev/null || true
+}

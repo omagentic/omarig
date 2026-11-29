@@ -858,10 +858,10 @@ expect "host bits, IPv6: says what to use" 'has host bits set \(use the network.
 set_cfg PRIVATE_NET_ALLOW '"10.0.0.0/8 fe80::/10 192.0.2.10/32 ::/0"'
 o status
 expect_not "networks without host bits pass" 'PRIVATE_NET_ALLOW'
-# vme: vm.env as provisioning writes it (bin/omarig's write_vm_env after load_config).
+# vme: vm.env as provisioning writes it (write_vm_env from lib/cmd/setup.sh after load_config).
 vme() {
   (cd "$REPO" && REPO_ROOT="$REPO" HOME="$WORK/home" bash -c '. lib/common.sh
-    eval "$(sed -n "/^write_vm_env() {/,/^}/p" bin/omarig)"; load_config; write_vm_env') >"$OUT" 2>&1
+    eval "$(sed -n "/^write_vm_env() {/,/^}/p" lib/cmd/setup.sh)"; load_config; write_vm_env') >"$OUT" 2>&1
 }
 set_cfg PRIVATE_NET_ALLOW '" 10.1.2.3,,192.0.2.0/24 ,  2001:db8::/32 "'
 vme
@@ -1094,6 +1094,25 @@ expect "doctor: stops with the failed command's status" '^exit=255$'
 o status extra
 expect "status: usage errors keep their message and status" 'Usage: omarig status \[--short\]'
 expect "status: usage error exits 1" 'exit=1'
+
+echo "modules (lib/cmd)"
+mv "$REPO/lib/cmd" "$WORK/cmd.away"
+o --help
+expect "no lib/cmd: one message that names the fix" '^omarig: lib/cmd is missing from this checkout \(.*\)\. Restore it: git -C ".*" checkout -- lib/cmd$'
+expect "no lib/cmd: exit 1" '^exit=1$'
+expect_not "no lib/cmd: no shell error first" 'No such file|command not found|line [0-9]+:'
+mkdir "$REPO/lib/cmd"
+o status
+expect "empty lib/cmd: the same message" '^omarig: lib/cmd is missing from this checkout'
+rmdir "$REPO/lib/cmd" && mv "$WORK/cmd.away" "$REPO/lib/cmd"
+chmod 000 "$REPO/lib/cmd/ui.sh"
+o --help
+expect "an unreadable module: one message that names it and the fix" '^omarig: .*lib/cmd/ui\.sh can.t be loaded\. Restore it: git -C ".*" checkout -- lib/cmd$'
+expect "an unreadable module: exit 1" '^exit=1$'
+expect_not "an unreadable module: no shell error first" 'Permission denied|No such file|command not found|line [0-9]+:'
+chmod 644 "$REPO/lib/cmd/ui.sh"
+o --help
+expect "lib/cmd back: help again" '^Usage: omarig <command>'
 
 echo
 echo "cli: $PASS ok, $FAIL failed"

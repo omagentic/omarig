@@ -59,6 +59,8 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
 - Scripts read top-down: `main` first, then the functions in the order they are called, level by
   level. Every function gets a one-sentence comment on what it does; other comments are short and
   explain why. A `# shellcheck disable=` says why on the same line.
+- The host CLI's commands live in `lib/cmd/`, one module per command; `bin/omarig` loads them.
+  A helper several commands use goes into `lib/common.sh`.
 - VM-side helpers are Python 3 (stdlib, plus PyYAML in `omarig-vm`).
 - Every script is idempotent; rerunning `setup` must be safe and quick.
 - Users configure everything once: where a setting has to take effect in several places, omarig
