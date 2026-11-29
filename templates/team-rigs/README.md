@@ -14,6 +14,11 @@ Use it with omarig: set `RIGS_REPO_URL` in omarig's `config.env`, then `omarig r
 rigs up`. To try local changes first: `omarig rigs push <this clone> && omarig rigs up`.
 The agents' own git account needs read access to this repo.
 
+To let the seats read or write a directory without an approval prompt each time, list it under
+`shared_dirs` in `rigs.yaml` (the template has a commented example). `omarig rigs up` creates a missing
+directory itself, owner only; an existing one is left as it is. omarig also tells each seat about its
+directories, so no role file needs a line for them.
+
 ## Team structure
 
 The example team (`rigs/example-team`) shows the pattern: one pod per area, a lead you talk to,

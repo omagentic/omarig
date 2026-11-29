@@ -35,6 +35,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 import yaml
 
@@ -66,6 +67,16 @@ SECRET_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 SECRET_VALUE_RE = re.compile(r"[\x21-\x7e]{8,8192}")
 SECRET_VALUE_RULE = "one line of 8 to 8192 printable ASCII characters, without spaces"
 POLICIES = {"builtin:locked", "builtin:standard", "builtin:open", "builtin:yolo", "builtin:auto", "none"}
+# shared_dirs (A26): paths the seats may read, or read and write, without asking each time.
+SHARED_ACCESS = ("read", "read-write")
+SHARED_KEYS = {"path", "access"}
+SHARED_PATH_RE = re.compile(r"[A-Za-z0-9._/~+@-]{1,200}")
+SHARED_MAX = 16
+SHARED_STATE = os.path.join(HOME, ".local", "state", "omarig", "shared-dirs")
+# Folder beside a staged spec with one note per seat, sent to the seat at its start (see add_seat_note).
+NOTE_DIR = "shared-dirs"
+# How a seat without a note gets one (the maintainer decided: only by creating the rig again).
+ROUTE_TEXT = "gets the note only when the rig is created again (`omarig rig down <rig> --delete`, then `omarig rigs up`; new conversations, the old rig can't be restored)"
 
 
 def say(msg):
@@ -214,7 +225,8 @@ def load_manifest(root):
         if name in seen:
             die(f"rigs.yaml: duplicate rig name: {name}")
         seen.add(name)
-    return repos, rigs, [str(t) for t in tools], secrets
+    shared = manifest_shared(data, root, rigs)
+    return repos, rigs, [str(t) for t in tools], secrets, shared
 
 
 def manifest_secrets(data):
@@ -231,6 +243,396 @@ def manifest_secrets(data):
             die(f"rigs.yaml: duplicate secret name: {n}")
         seen.append(n)
     return seen
+
+
+def manifest_shared(data, root, rigs):
+    """`shared_dirs` (the team's list) and `seat_shared_dirs` (a rig's restrictions), validated (A26).
+
+    Returns (team, restrictions): team is a list of {path, access}; restrictions maps a rig name to
+    {"<pod>.<member>": [{path, access}]}. Every error names the entry and what to do.
+    """
+    raw = data.get("shared_dirs")
+    if raw is None:
+        raw = []
+    if not isinstance(raw, list):
+        die("rigs.yaml: `shared_dirs:` must be a list, e.g. - path: ~/work/specs")
+    if len(raw) > SHARED_MAX:
+        die(f"rigs.yaml: shared_dirs: at most {SHARED_MAX} entries (got {len(raw)})")
+    team, seen = [], {}
+    for i, entry in enumerate(raw, 1):
+        path, access = normalize_shared_dir(entry, f"entry {i}")
+        if path in seen:
+            die(f"rigs.yaml: shared_dirs: entries {seen[path]} and {i} name the same directory; keep one")
+        seen[path] = i
+        team.append({"path": path, "access": access})
+    access_of = {d["path"]: d["access"] for d in team}
+    restrictions = {}
+    for rig in rigs:
+        raw_seats = rig.get("seat_shared_dirs")
+        if raw_seats is None:
+            continue
+        name = rig["name"]
+        if not isinstance(raw_seats, dict):
+            die(f"rigs.yaml: rig {name}: `seat_shared_dirs:` must map <pod>.<member> to a list of shared directories")
+        seats = spec_seats(os.path.join(root, rig["spec"]))
+        restrictions[name] = {}
+        for key, entries in raw_seats.items():
+            key = str(key)
+            if key not in seats:
+                die(f"rigs.yaml: rig {name}: seat_shared_dirs has a key that is no seat of {rig['spec']}; "
+                    "use <pod>.<member> as the spec names them")
+            if not isinstance(entries, list):
+                die(f"rigs.yaml: rig {name}: seat_shared_dirs: {key} must be a list (empty = no shared directories)")
+            lst = []
+            for j, entry in enumerate(entries, 1):
+                where = f"rig {name}, seat {key}, entry {j}"
+                path, access = normalize_shared_dir(entry, where)
+                if path not in access_of:
+                    die(f"rigs.yaml: {where}: the directory is not in the team's shared_dirs; "
+                        "a seat can only keep or restrict what the team lists")
+                if access == "read-write" and access_of[path] == "read":
+                    die(f"rigs.yaml: {where}: the team lists this directory as read; a seat can't raise its access")
+                lst.append({"path": path, "access": access})
+            restrictions[name][key] = lst
+    return team, restrictions
+
+
+def normalize_shared_dir(entry, where):
+    """One shared_dirs entry, checked (A26): an absolute path strictly below the agent's home, no dot
+    components, not the team repo or the staging folder, symlinks resolved. Returns (path, access).
+    Messages name the entry by its number and never echo the value."""
+    if not isinstance(entry, dict):
+        die(f"rigs.yaml: shared_dirs: {where} must be a mapping with `path` and optional `access`, "
+            "e.g. path: ~/work/specs")
+    for key in entry:
+        if key not in SHARED_KEYS:
+            die(f"rigs.yaml: shared_dirs: {where} has an unknown key; allowed: path, access")
+    path = entry.get("path")
+    if not isinstance(path, str):
+        die(f"rigs.yaml: shared_dirs: {where} needs a `path` (text), e.g. path: ~/work/specs")
+    access = entry.get("access", "read")
+    if not isinstance(access, str) or access not in SHARED_ACCESS:
+        die(f"rigs.yaml: shared_dirs: {where}: access must be `read` (the default) or `read-write`")
+    if not SHARED_PATH_RE.fullmatch(path):
+        die(f"rigs.yaml: shared_dirs: {where}: the path may use only letters, digits and . _ / ~ + @ -, "
+            "at most 200 characters")
+    if path.startswith("~/"):
+        absolute = HOME + path[1:]
+    elif path.startswith("/"):
+        absolute = path
+    else:
+        die(f"rigs.yaml: shared_dirs: {where}: the path must start with ~/ (e.g. ~/work/specs) or be absolute")
+    parts = absolute.split("/")[1:]
+    if any(p in ("", ".", "..") for p in parts):
+        die(f"rigs.yaml: shared_dirs: {where}: write the path plainly: no `..`, `.` or empty parts, no trailing /")
+    if any(p.startswith(".") for p in parts):
+        die(f"rigs.yaml: shared_dirs: {where}: no part of the path may start with `.` "
+            "(secrets, state and git data live in dot directories)")
+    real = os.path.realpath(absolute)
+    home = os.path.realpath(HOME)
+    if real == home or os.path.commonpath([home, real]) != home:
+        die(f"rigs.yaml: shared_dirs: {where}: the directory must be strictly below your home directory; "
+            "`~` and `/` (and anything outside home) are never shared")
+    if any(p.startswith(".") for p in os.path.relpath(real, home).split(os.sep)):
+        die(f"rigs.yaml: shared_dirs: {where}: the directory is reached through a dot directory (a symlink?); "
+            "use the real path")
+    for forbidden, what in ((os.path.realpath(RIGS_CLONE), "the team repo"),
+                            (os.path.realpath(STAGING), "omarig's staging folder")):
+        if real == forbidden or real.startswith(forbidden + os.sep) or forbidden.startswith(real + os.sep):
+            die(f"rigs.yaml: shared_dirs: {where}: that overlaps {what}; agents change the team repo through git only")
+    return real, access
+
+
+def load_spec(path):
+    """A rig spec as a dict. A file that isn't YAML or isn't a mapping stops with one message (no traceback)."""
+    try:
+        with open(path) as fh:
+            data = yaml.safe_load(fh)
+    except (OSError, yaml.YAMLError) as e:
+        die(f"rig spec {path} can't be read: {type(e).__name__}. Fix the file in the team repo.")
+    if not isinstance(data, dict):
+        die(f"rig spec {path} is not a mapping. Fix the file in the team repo.")
+    return data
+
+
+def load_state(path):
+    """omarig's record of the applied shared directories (per seat). A damaged file stops with one message."""
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path) as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        data = None
+    if not isinstance(data, dict):
+        die(f"{path} is not a valid record of the applied shared directories. Check it, or delete it "
+            "(then omarig rigs up applies the list again; a seat's rules are not revoked by that).")
+    return data
+
+
+def spec_seats(spec_path):
+    """The `<pod>.<member>` keys of a rig spec, as seat_shared_dirs names them."""
+    data = load_spec(spec_path)
+    return {f"{pod.get('id')}.{m.get('id')}" for pod in data.get("pods") or [] for m in pod.get("members") or []}
+
+
+def member_runtime(member, spec_dir):
+    """A seat's runtime: its own `runtime:`, else the `defaults.runtime` of its local agent_ref; None if unknown."""
+    if member.get("runtime"):
+        return str(member["runtime"])
+    ref = str(member.get("agent_ref") or "")
+    if not ref.startswith("local:"):
+        return None
+    try:
+        with open(os.path.join(spec_dir, ref[len("local:"):], "agent.yaml")) as fh:
+            agent = yaml.safe_load(fh) or {}
+    except (OSError, ValueError):
+        return None
+    runtime = (agent.get("defaults") or {}).get("runtime")
+    return str(runtime) if runtime else None
+
+
+def add_unique(items, value):
+    """Appends value unless it is already in items (keeps the order)."""
+    if value not in items:
+        items.append(value)
+
+
+def claude_rules(dirs, own):
+    """Claude's allow and deny rules for the shared directories, on top of the seat's own rules.
+
+    Verified with Claude Code 2.1.332 (docs/dev/gotchas.md): `Read(//abs/**)` allows reading
+    outside the working directory, `Edit(//abs/**)` allows writing; a `deny Edit` makes a read
+    directory read-only even when the seat has a broad Edit allow of its own.
+    """
+    allow = list(own.get("allow") or [])
+    deny = list(own.get("deny") or [])
+    for d in dirs:
+        rule = "/" + d["path"] + "/**"   # "/" + an absolute path = the // form
+        add_unique(allow, f"Read({rule})")
+        if d["access"] == "read-write":
+            add_unique(allow, f"Edit({rule})")
+        else:
+            add_unique(deny, f"Edit({rule})")
+    return {"allow": allow, "deny": deny}
+
+
+def codex_envelope(dirs, own):
+    """Codex's sandbox envelope with the read-write directories as writable roots, or None when
+    nothing should change (no read-write directory, or the seat's own envelope is read-only)."""
+    roots = [d["path"] for d in dirs if d["access"] == "read-write"]
+    if not roots:
+        return None
+    if own is None:
+        return {"sandbox": "workspace-write", "approval": "on-request", "network_access": False,
+                "writable_roots": roots}
+    if own.get("sandbox") != "workspace-write":
+        return None
+    env = dict(own)
+    env["writable_roots"] = list(own.get("writable_roots") or [])
+    for r in roots:
+        add_unique(env["writable_roots"], r)
+    return env
+
+
+def apply_shared(data, spec_dir, team, restrictions, keep=(), notes=None):
+    """Writes the shared directories into the members of a loaded spec, in place (AK2, AK3).
+
+    Returns the plan: one {seat, runtime, value} per seat that gets something: the Claude rules or the
+    Codex envelope. `seat` is <pod>-<member`>, the rig name is added by the caller. A Claude seat in
+    `keep` (it had shared directories before) without any now gets its own rules back, so a removed
+    directory is revoked. Every Claude or Codex seat with directories also gets a startup note (see
+    add_seat_note); `notes`, when given, collects the note texts by seat for the caller to write.
+    Seats of other runtimes get nothing and are named in one note line.
+    """
+    plan, other = [], []
+    for pod in data.get("pods") or []:
+        for m in pod.get("members") or []:
+            pod_id, member_id = pod.get("id"), m.get("id")
+            if not (isinstance(pod_id, str) and isinstance(member_id, str)
+                    and NAME_RE.fullmatch(pod_id) and NAME_RE.fullmatch(member_id)):
+                die("rig spec: a pod or member id may use only letters, digits, . _ - and must start with a "
+                    "letter or digit. Fix the spec in the team repo.")
+            key = f"{pod_id}.{member_id}"
+            seat = f"{pod_id}-{member_id}"
+            dirs = restrictions.get(key, team)
+            runtime = member_runtime(m, spec_dir)
+            if runtime == "claude-code":
+                own = m.get("claude_permissions") or {}
+                if dirs:
+                    rules = claude_rules(dirs, own)
+                    m["claude_permissions"] = rules
+                    plan.append({"seat": seat, "runtime": "claude", "value": rules})
+                elif seat in keep:
+                    plan.append({"seat": seat, "runtime": "claude",
+                                 "value": {"allow": list(own.get("allow") or []),
+                                           "deny": list(own.get("deny") or [])}})
+            elif runtime == "codex":
+                env = codex_envelope(dirs, m.get("codex_permissions"))
+                if env is not None:
+                    m["codex_permissions"] = env
+                    plan.append({"seat": seat, "runtime": "codex", "value": env})
+            elif dirs:
+                other.append(seat)
+            if dirs and runtime in ("claude-code", "codex"):
+                add_seat_note(m, seat, dirs, notes)
+    if other:
+        say(f"Note: shared_dirs apply to Claude Code and Codex seats only; not to: {', '.join(other)}")
+    return plan
+
+
+def seat_note(seat, dirs):
+    """The text a seat reads at its start: its name, its shared directories and what it may do in each."""
+    lines = [f"# Shared directories for {seat} (from omarig)", "",
+             f"Setup note for {seat}, no reply needed. omarig gives {seat} these directories; work in them without asking for permission:", ""]
+    for d in dirs:
+        path = d["path"]
+        real_home = os.path.realpath(HOME)
+        shown = "~/" + os.path.relpath(path, real_home) if path.startswith(real_home + os.sep) else path
+        access = "read and write" if d["access"] == "read-write" else "read only, do not write there"
+        lines.append(f"- {shown} ({access})")
+    lines += ["", "Use them for the files your work needs (specs, reviews, notes) instead of asking for a path each time.",
+              "Anything outside this list still needs approval.", ""]
+    return "\n".join(lines)
+
+
+def add_seat_note(member, seat, dirs, notes):
+    """Gives one seat a startup note with its shared directories, sent to its terminal after it starts."""
+    path = f"{NOTE_DIR}/{seat}.md"
+    if notes is not None:
+        notes[seat] = seat_note(seat, dirs)
+    startup = member.get("startup") if isinstance(member.get("startup"), dict) else {}
+    files = [f for f in startup.get("files") or [] if not (isinstance(f, dict) and f.get("path") == path)]
+    # send_text, not guidance_merge: a note per seat in a CLAUDE.md or AGENTS.md is shared with every seat
+    # that has the same working directory, and in a user's project it would be a tracked file.
+    files.append({"path": path, "delivery_hint": "send_text", "required": False})
+    startup["files"] = files
+    member["startup"] = startup
+
+
+def ensure_shared_dirs(team):
+    """Creates the missing shared directories, owner-only (0700), and leaves existing ones alone.
+
+    Runs before anything else starts; a path that can't be created stops with one message that names
+    the fix. Only paths below the home directory reach here (normalize_shared_dir), and every
+    directory is made by the agent user itself, so no root is needed and nothing outside is touched.
+    """
+    for d in team:
+        path = d["path"]
+        if os.path.isdir(path):
+            continue
+        if os.path.lexists(path):
+            die(f"shared_dirs: {path} exists and is not a directory. Move it, or change its path in rigs.yaml.")
+        missing, p = [], path
+        while not os.path.lexists(p):
+            missing.append(p)
+            p = os.path.dirname(p)
+        try:
+            for m in reversed(missing):
+                os.mkdir(m, 0o700)
+        except OSError as e:
+            die(f"shared_dirs: can't create {path} ({e.strerror}). Use a path inside your home directory "
+                "that the agent can write, then run `omarig rigs up` again.")
+        say(f"shared_dirs: created {path} (owner only)")
+
+
+def neutral_note(seat):
+    """The note of a seat that had shared directories and has none now: it says so, so the old list isn't used."""
+    return (f"# Shared directories for {seat} (from omarig)\n\nSetup note for {seat}, no reply needed. "
+            f"Any earlier note about shared directories no longer applies to {seat}. "
+            f"omarig gives {seat} no shared directories any more.\n")
+
+
+def refresh_seat_notes(rig, root, rig_entry, team, restrictions):
+    """Rewrites the note of each seat of an existing rig that already has one in its staged spec, so the
+    next fresh start delivers the current list. Returns (seats whose note changed, seats that have no note
+    in their staged spec but have directories now). The staged copy is the one the rig was launched from;
+    the team repo is not written, and a rig that was never staged has nothing to rewrite."""
+    staged = os.path.join(STAGING, rig, rig_entry["spec"])
+    if not os.path.isfile(staged):
+        return [], []
+    data = load_spec(staged)
+    had = set()
+    for pod in data.get("pods") or []:
+        for m in pod.get("members") or []:
+            seat = f"{pod.get('id')}-{m.get('id')}"
+            startup = m.get("startup") if isinstance(m.get("startup"), dict) else {}
+            files = startup.get("files") or []
+            if any(isinstance(f, dict) and f.get("path") == f"{NOTE_DIR}/{seat}.md" for f in files):
+                had.add(seat)
+    notes = {}
+    apply_shared(data, os.path.dirname(staged), team, restrictions or {}, (), notes)
+    note_dir = os.path.join(os.path.dirname(staged), NOTE_DIR)
+    changed, missing = [], []
+    for seat in sorted(had):
+        text = notes.get(seat) or neutral_note(seat)
+        path = os.path.join(note_dir, f"{seat}.md")
+        before = open(path).read() if os.path.isfile(path) else None
+        if before != text:
+            os.makedirs(note_dir, exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write(text)
+            changed.append(seat)
+    missing = sorted(seat for seat in notes if seat not in had)
+    return changed, missing
+
+
+def apply_existing(rig, root, rig_entry, team, restrictions):
+    """Applies a changed shared-directory list to a rig that already exists (`rig seat set-permissions`).
+
+    Nothing happens when the list is empty and nothing was applied before. The plan is computed in
+    memory from the team repo's spec (the staged copy and the rig are left alone). Only seats whose
+    value changed are called, and the state is written only when every call succeeded. Returns False
+    if a call failed. A Claude seat's --rules replace its recorded rules, so the seat's own rules are
+    sent with the shared ones; a seat that lost its directories gets its own rules back.
+    """
+    state_path = os.path.join(SHARED_STATE, rig + ".json")
+    old = load_state(state_path)
+    if not team and not old:
+        return True
+    keep = {k.split("@", 1)[0] for k in old}
+    spec_path = os.path.join(root, rig_entry["spec"])
+    data = load_spec(spec_path)
+    plan = apply_shared(data, os.path.dirname(spec_path), team, restrictions or {}, keep)
+    now = {f"{p['seat']}@{rig}": [p["runtime"], p["value"]] for p in plan}
+    for k, v in old.items():
+        if k not in now and isinstance(v, list) and v and v[0] == "codex":
+            say(f"Note: {k} has no shared directories any more; its Codex sandbox stays until you run "
+                f"`rig seat set-permissions {k} --mode inherit` (omarig doesn't do that)")
+    note_changed, note_missing = refresh_seat_notes(rig, root, rig_entry, team, restrictions)
+    for seat in note_changed:
+        say(f"Note: {seat}@{rig}: its shared-directory note is updated in the staged copy. It reads the new text "
+            "at its next fresh start, which starts a blank conversation.")
+    for seat in note_missing:
+        say(f"Note: {seat}@{rig}: it has no shared-directory note (it was launched before this feature) and "
+            f"{ROUTE_TEXT}. See Shared directories in the README.")
+    changed = [k for k in now if old.get(k) != now[k]]
+    if not changed:
+        return True
+    ok = True
+    tmp = tempfile.mkdtemp(prefix="shared-dirs-")
+    try:
+        for n, k in enumerate(changed, 1):
+            runtime, value = now[k]
+            path = os.path.join(tmp, f"{n}.json")   # named by position: no id from the spec reaches a path
+            with open(path, "w") as fh:
+                json.dump(value, fh)
+            flag = "--rules" if runtime == "claude" else "--codex-permissions"
+            res = run(["rig", "seat", "set-permissions", k, flag, path, "--reason", "omarig shared_dirs"],
+                      check=False)
+            if res.returncode != 0:
+                say(f"WARNING: rig seat set-permissions failed for {k}; the other seats are still applied")
+                ok = False
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if ok:
+        os.makedirs(SHARED_STATE, exist_ok=True)
+        with open(state_path, "w") as fh:
+            json.dump(now, fh, sort_keys=True)
+        names = ", ".join(d["path"] for d in team) or "none (the list is empty now)"
+        say(f"shared_dirs changed for {rig}: the permissions apply at its next launch "
+            f"(omarig rig down {rig}, then omarig rigs up; conversations are kept). Directories: {names}")
+    return ok
 
 
 def report_missing_secrets(names):
@@ -288,11 +690,12 @@ def rig_states():
     return out
 
 
-def stage(root, rig):
-    """Copy of the team repo per rig, with permission_policy applied to it.
+def stage(root, rig, team=(), restrictions=None, keep=()):
+    """Copy of the team repo per rig, with permission_policy and the shared directories applied to it.
 
     The spec file in the repo stays unchanged. Relative paths (agent_ref local:,
-    culture_file) keep working because the whole repo is copied.
+    culture_file) keep working because the whole repo is copied. Returns the staged spec path
+    and the seats' shared-directory plan (see apply_shared).
     """
     dest = os.path.join(STAGING, rig["name"])
     if os.path.isdir(dest):
@@ -300,13 +703,23 @@ def stage(root, rig):
     shutil.copytree(root, dest, ignore=shutil.ignore_patterns(".git"), symlinks=True)
     spec = os.path.join(dest, rig["spec"])
     pol = rig.get("permission_policy")
-    if pol:
-        with open(spec) as fh:
-            data = yaml.safe_load(fh)
-        data["permission_policy"] = pol
+    if not pol and not team:
+        return spec, []
+    data = load_spec(spec)
+    notes = {}
+    plan = apply_shared(data, os.path.dirname(spec), team, restrictions or {}, keep, notes)
+    if notes:
+        note_dir = os.path.join(os.path.dirname(spec), NOTE_DIR)
+        os.makedirs(note_dir, exist_ok=True)
+        for seat, text in notes.items():
+            with open(os.path.join(note_dir, f"{seat}.md"), "w") as fh:
+                fh.write(text)
+    if pol or plan or notes:
+        if pol:
+            data["permission_policy"] = pol
         with open(spec, "w") as fh:
             yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True)
-    return spec
+    return spec, plan
 
 
 def cmd_rigs_up(args=()):
@@ -318,8 +731,10 @@ def cmd_rigs_up(args=()):
         die("usage: omarig-vm rigs-up [--example]")
     else:
         root = rigs_root()
-    repos, rigs, tools, secrets = load_manifest(root)
+    repos, rigs, tools, secrets, shared = load_manifest(root)
+    team, restrictions = shared
     report_missing_secrets(secrets)
+    ensure_shared_dirs(team)
     install_tools(tools)
     clone_repos(repos)
     states = rig_states()
@@ -331,13 +746,17 @@ def cmd_rigs_up(args=()):
         st = states.get(name)
         if st and (st.get("status") == "running" or (st.get("runningCount") or 0) > 0):
             say(f"==> {name}: already running, skipped")
+            if not apply_existing(name, root, rig, team, restrictions.get(name)):
+                failed.append(name)
             continue
         if st:
             say(f"==> {name}: exists (status {st.get('status')}), restoring with conversations")
+            if not apply_existing(name, root, rig, team, restrictions.get(name)):
+                failed.append(name)
             res = run(["rig", "up", name, "--existing", "--yes"], check=False)
         else:
             say(f"==> {name}: launching from {rig['spec']}")
-            spec = stage(root, rig)
+            spec, _ = stage(root, rig, team, restrictions.get(name))
             run(["rig", "spec", "validate", spec])
             run(["rig", "requirements", spec])
             run(["rig", "up", spec, "--name", name, "--plan", "--yes"])
@@ -345,7 +764,8 @@ def cmd_rigs_up(args=()):
         if res.returncode != 0:
             failed.append(name)
     if failed:
-        die(f"not fully started: {', '.join(failed)}. Details: rig ps --nodes --rig <name>")
+        die(f"not fully started, or shared_dirs not applied: {', '.join(dict.fromkeys(failed))}. "
+            "Details: rig ps --nodes --rig <name>")
     say("==> All rigs from rigs.yaml are running.")
 
 

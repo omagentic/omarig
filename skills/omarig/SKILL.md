@@ -98,6 +98,24 @@ by `omarig rigs up` with mise; system packages that need root go into `VM_EXTRA_
 [references/tools.md](references/tools.md): pick the VM, find its team rigs repo, choose a fixed
 version, edit, apply.
 
+## Giving agents a directory
+
+When the user says the seats keep asking for approval to read or write a directory (for example
+`~/work/specs`), add it to `shared_dirs` in the team rigs repo's `rigs.yaml`: `path` (under the home
+directory, written `~/…`), `access: read` (the default) or `read-write`. Then `omarig rigs push` and
+`omarig rigs up`. `rigs up` creates a missing directory itself (owner only) and leaves an existing one as
+it is; a path it can't create stops the run with the reason. A seat can be restricted under its rig (`seat_shared_dirs`). Running seats need a restart (`omarig rig
+down <rig>`, then `omarig rigs up`; conversations are kept). Refused paths: `~`, `/`, dot directories, the team
+repo. Don't edit the seats' settings by hand.
+
+omarig also tells each Claude Code and Codex seat with directories about them: a startup note, sent to the seat when
+it starts, so no role file needs editing. A new rig gets it at its first start. For an existing rig, `rigs up` rewrites
+the note of each seat that has one; the seat gets the new text only at its next fresh start, which starts a blank
+conversation (`rig seat launch <seat> --fresh --stop --reason <why>`; name it to the user once, the user decides).
+A seat launched before this feature has no note and gets one only when its rig is created again:
+`omarig rig down <rig> --delete`, then `omarig rigs up` (new conversations, the old rig can't be restored). `rigs up`
+names such seats.
+
 ## Moving an existing OpenRig setup into omarig
 
 The user's rigs move into **their own** team rigs repo (not into omarig, no fork); omarig reads it
