@@ -2,7 +2,7 @@
 # The help text (omarig --help).
 
 # Prints the help text.
-usage() {
+help::usage() {
   cat <<EOF
 omarig – OpenRig isolated in a Lima VM ($REPO_ROOT)
 

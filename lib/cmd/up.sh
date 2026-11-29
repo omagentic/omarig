@@ -2,7 +2,7 @@
 # omarig up.
 
 # Starts the VM and waits for the OpenRig daemon.
-cmd_up() {
+up::main() {
   case "$(vm_status)" in
     Running) info "VM $VM_NAME is already running" ;;
     "") die "VM $VM_NAME does not exist. Run first: omarig setup" ;;
@@ -13,7 +13,7 @@ cmd_up() {
   for i in $(seq 1 60); do
     if vm_ssh "systemctl --user is-active --quiet openrig-daemon && $VM_DAEMON_CHECK"; then
       info "Daemon is running"
-      bridge_start
+      bridge::start
       return 0
     fi
     [ "$i" = 60 ] || sleep 5

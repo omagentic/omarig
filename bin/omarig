@@ -1,9 +1,5 @@
 #!/usr/bin/env bash
 # omarig – run OpenRig isolated in a Lima VM. Help: omarig --help
-# Checks switched off for the whole file:
-#   SC2016 ($ in single quotes): those commands are expanded inside the VM, not here.
-#   SC2088 (~ in quotes): ~ in messages is meant literally.
-# shellcheck disable=SC2016,SC2088
 set -euo pipefail
 
 self=$0
@@ -23,47 +19,47 @@ for module in "$REPO_ROOT"/lib/cmd/*.sh; do
   . "$module" || die "$module can't be loaded. Restore it: git -C \"$REPO_ROOT\" checkout -- lib/cmd"
 done
 
-# Dispatches the command line to the cmd_* functions.
+# Dispatches the command line to the commands' <ns>::main functions.
 main() {
   local cmd=${1:-}
   [ $# -gt 0 ] && shift
   case $cmd in
-    ""|-h|--help|help) usage; exit 0 ;;
-    setup) cmd_setup "$@"; exit 0 ;;
-    self-update) cmd_self_update "$@" ;;
+    ""|-h|--help|help) help::usage; exit 0 ;;
+    setup) setup::main "$@"; exit 0 ;;
+    self-update) self_update::main "$@" ;;
     update|destroy) die "'omarig $cmd' is now 'omarig self-$cmd'" ;;
   esac
   load_config
-  case $cmd in hotkey|bar-icon|desktop) cmd_desktop "$cmd" "$@"; exit 0 ;; esac
+  case $cmd in hotkey|bar-icon|desktop) desktop::main "$cmd" "$@"; exit 0 ;; esac
   command -v limactl >/dev/null 2>&1 || export PATH="$HOME/.local/bin:$PATH"
   if ! command -v limactl >/dev/null 2>&1; then
-    [ "$cmd ${1:-}" != "status --short" ] || { status_short missing; exit 0; }
+    [ "$cmd ${1:-}" != "status --short" ] || { status::short missing; exit 0; }
     die "limactl missing. Run first: omarig setup"
   fi
   case $cmd in
-    up) cmd_up ;;
-    down) cmd_down ;;
-    status) if [ "${1:-}" = --short ]; then cmd_status "$@"; else filtered cmd_status "$@"; fi ;;
-    menu) cmd_menu "$@" ;;
-    shell) cmd_shell "$@" ;;
-    rig) cmd_rig "$@" ;;
-    attach) cmd_attach "$@" ;;
-    dashboard) [ $# -eq 0 ] || die "Usage: omarig dashboard"; cmd_attach operator-human@kernel ;;
-    logs) cmd_logs "$@" ;;
-    editor) cmd_editor "$@" ;;
-    login) cmd_login "$@" ;;
-    git-token) cmd_git_token "$@" ;;
-    forge-login) cmd_forge_login "$@" ;;
-    git-setup) cmd_git_setup "$@" ;;
-    secret) cmd_secret "$@" ;;
-    rigs) cmd_rigs "$@" ;;
-    ui) cmd_ui ;;
-    open) cmd_open "$@" ;;
-    bridge) cmd_bridge "$@" ;;
-    doctor) filtered cmd_doctor ;;
-    self-destroy) cmd_self_destroy ;;
+    up) up::main ;;
+    down) down::main ;;
+    status) if [ "${1:-}" = --short ]; then status::main "$@"; else filtered status::main "$@"; fi ;;
+    menu) menu::main "$@" ;;
+    shell) shell::main "$@" ;;
+    rig) rig::main "$@" ;;
+    attach) attach::main "$@" ;;
+    dashboard) [ $# -eq 0 ] || die "Usage: omarig dashboard"; attach::main operator-human@kernel ;;
+    logs) logs::main "$@" ;;
+    editor) editor::main "$@" ;;
+    login) login::main "$@" ;;
+    git-token) git_token::main "$@" ;;
+    forge-login) forge_login::main "$@" ;;
+    git-setup) git_setup::main "$@" ;;
+    secret) secret::main "$@" ;;
+    rigs) rigs::main "$@" ;;
+    ui) ui::main ;;
+    open) open::main "$@" ;;
+    bridge) bridge::main "$@" ;;
+    doctor) filtered doctor::main ;;
+    self-destroy) self_destroy::main ;;
     ssh-config) echo "$SSH_CONF" ;;
-    *) usage >&2; die "unknown command: $cmd" ;;
+    *) help::usage >&2; die "unknown command: $cmd" ;;
   esac
 }
 

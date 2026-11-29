@@ -61,6 +61,24 @@ fi
 # shellcheck disable=SC2086 # one argument per script path (no spaces in them)
 check "script conventions: comments, reading order (details: tests/lint-scripts.py)" \
   bash -c 'cd "$1" && shift && python3 -I tests/lint-scripts.py "$@"' _ "$REPO_ROOT" $scripts
+# The conventions check must catch each kind of violation, in throwaway modules.
+lintdir=$(mktemp -d)
+printf '# shellcheck shell=bash\nt::main() { :; }\n' >"$lintdir/no-comment.sh"
+printf '# shellcheck shell=bash\n# shellcheck disable=SC2086\n# Runs.\nt::main() { :; }\n' >"$lintdir/no-reason.sh"
+printf '# shellcheck shell=bash\n# Runs.\nt::main() { t::b; t::a; }\n# A.\nt::a() { :; }\n# B.\nt::b() { :; }\n' >"$lintdir/order.sh"
+printf '# shellcheck shell=bash\n# Same.\nt::same() { :; }\n' >"$lintdir/twice-a.sh"
+cp "$lintdir/twice-a.sh" "$lintdir/twice-b.sh"
+# Succeeds if the conventions check fails on the files and names the problem ($1).
+lint_catches() {
+  local want=$1 out; shift
+  if out=$(python3 -I "$REPO_ROOT/tests/lint-scripts.py" "$@"); then return 1; fi
+  printf '%s\n' "$out" | grep -q -- "$want"
+}
+check "conventions check catches a function without a comment" lint_catches 'has no comment above it' "$lintdir/no-comment.sh"
+check "conventions check catches a shellcheck disable without a reason" lint_catches 'without a reason' "$lintdir/no-reason.sh"
+check "conventions check catches functions out of call order" lint_catches 't::b() should come before t::a()' "$lintdir/order.sh"
+check "conventions check catches a function defined in two modules" lint_catches 't::same() is also defined in' "$lintdir/twice-a.sh" "$lintdir/twice-b.sh"
+rm -rf "$lintdir"
 
 # ── 2. Render the template ───────────────────────────────────────────────────
 echo "Lima template"

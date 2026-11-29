@@ -2,7 +2,7 @@
 # omarig logs.
 
 # Shows the daemon log or its systemd journal.
-cmd_logs() {
+logs::main() {
   local n=100 follow="" journal=0
   while [ $# -gt 0 ]; do
     case $1 in

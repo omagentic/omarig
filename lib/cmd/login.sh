@@ -2,7 +2,7 @@
 # omarig login.
 
 # Signs Claude Code in the VM in, interactively or with a token, and restarts the daemon.
-cmd_login() {
+login::main() {
   require_running
   if [ "${1:-}" = --token ]; then
     if command -v claude >/dev/null 2>&1; then
@@ -34,6 +34,6 @@ cmd_login() {
   # seats don't come up at a login prompt.
   info "(Re)starting the OpenRig daemon"
   vm_ssh 'systemctl --user restart openrig-daemon'
-  bridge_start
+  bridge::start
   info "Check with: omarig doctor"
 }

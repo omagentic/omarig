@@ -2,7 +2,7 @@
 # omarig editor.
 
 # Opens a VM directory in VS Code or Zed over SSH.
-cmd_editor() {
+editor::main() {
   local app=${1:-vscode} dir=${2:-/home/$AGENT_USER/work}
   case $dir in /*) ;; *) dir="/home/$AGENT_USER/work/$dir" ;; esac
   ssh -G "$SSH_ALIAS" 2>/dev/null | grep -qi "^hostname 127.0.0.1" \

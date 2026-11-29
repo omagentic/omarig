@@ -2,7 +2,7 @@
 # omarig attach.
 
 # Attaches this terminal to a seat in the VM.
-cmd_attach() {
+attach::main() {
   local seat="" ro=""
   while [ $# -gt 0 ]; do
     case $1 in

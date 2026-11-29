@@ -2,7 +2,7 @@
 # omarig forge-login.
 
 # Signs gh or glab in the VM in with the machine account's token.
-cmd_forge_login() {
+forge_login::main() {
   require_running
   local forge=${1:-} host=${2:-}
   if [ "$forge" = --status ]; then vm_ssh 'omarig-vm forge-status'; return; fi

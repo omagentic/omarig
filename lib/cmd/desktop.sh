@@ -2,7 +2,7 @@
 # omarig hotkey and bar-icon: the menu's hotkey and the bar icon on the desktop.
 
 # Adds or removes the menu's hotkey, the bar icon, or both (desktop) on the desktop this runs on.
-cmd_desktop() {
+desktop::main() {
   local what=$1 target
   shift
   case ${1:-} in

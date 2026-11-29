@@ -2,7 +2,7 @@
 # omarig self-update.
 
 # Pulls the latest omarig and runs setup with the new code.
-cmd_self_update() {
+self_update::main() {
   git -C "$REPO_ROOT" rev-parse --git-dir >/dev/null 2>&1 \
     || die "$REPO_ROOT is not a git checkout; update it the way you installed it, then run omarig setup"
   local before after

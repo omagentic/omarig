@@ -1,9 +1,8 @@
 # shellcheck shell=bash
 # omarig open: herdr-app tabs, attach commands and their state on the host.
-# shellcheck disable=SC2016 # for the whole file: $ in single quotes is expanded inside the VM, not here
 
 # Opens a rig's seats (or one seat) on the host: herdr-app tabs, cmux, or attach commands.
-cmd_open() {
+open::main() {
   require_running
   local target="" ro="" panes=0 a
   for a in "$@"; do
@@ -43,7 +42,7 @@ for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionNa
   if [ "$OPEN_IN" = cmux ] && command -v cmux >/dev/null 2>&1; then
     have_python3 || die "$PYTHON3_HINT"
     # shellcheck disable=SC2086 # one argument per seat; seat names are validated, without spaces
-    cmux_open "$rig" "$ro" $seats
+    open::cmux_open "$rig" "$ro" $seats
     return 0
   fi
   if [ "$OPEN_IN" = cmux ] || ! command -v herdr-app >/dev/null 2>&1; then
@@ -59,42 +58,42 @@ for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionNa
   # the ids in herdr-<vm>.json; names are labels only: the space names the team, a tab
   # only its seat, the VM name only for a non-default VM_NAME (space_name, short_name).
   local sf space_label state space focus_tab=""
-  sf=$(herdr_state_file)
+  sf=$(open::herdr_state_file)
   space_label=$(space_name "$rig")
-  space=$(kv_state "$sf" get "space:$rig")
+  space=$(open::kv_state "$sf" get "space:$rig")
   state=""
-  [ -z "$space" ] || state=$(herdr_state "$space")
+  [ -z "$space" ] || state=$(open::herdr_state "$space")
   printf '%s\n' "$state" | grep -q '^space ' || space=""
   # A space named the way omarig did before (omarig:<rig>) gets the new name; one you renamed keeps yours.
   if [ -n "$space" ] && printf '%s\n' "$state" | grep -qxF "space $space omarig:$rig$(name_suffix)"; then
-    herdr-app "do" space.rename "{\"id\":$(json_str "$space"),\"name\":$(json_str "$space_label")}" >/dev/null 2>&1 || true
+    herdr-app "do" space.rename "{\"id\":$(open::json_str "$space"),\"name\":$(open::json_str "$space_label")}" >/dev/null 2>&1 || true
   fi
 
   # new_terminal <key> <label> <seat> [split]: creates the space, a tab or a pane for one seat
   new_terminal() {
     local argv out tab=""
-    argv=$(attach_argv "$3" "$ro")
+    argv=$(open::attach_argv "$3" "$ro")
     if [ "${4:-}" = split ]; then
       herdr-app "do" pane.split "{\"direction\":\"right\",\"argv\":$argv}" >/dev/null
       return
     elif [ -z "$space" ]; then
-      out=$(herdr-app "do" space.new "{\"name\":$(json_str "$space_label"),\"tab\":$(json_str "$2"),\"argv\":$argv}")
+      out=$(herdr-app "do" space.new "{\"name\":$(open::json_str "$space_label"),\"tab\":$(open::json_str "$2"),\"argv\":$argv}")
       space=$(printf '%s' "$out" | tr -d '\n ' | sed -n 's/.*"space":"\([^"]*\)".*/\1/p')
       [ -n "$space" ] || die "herdr-app did not return a space: $out"
-      kv_state "$sf" set "space:$rig" "$space"
+      open::kv_state "$sf" set "space:$rig" "$space"
     else
-      out=$(herdr-app "do" tab.new "{\"name\":$(json_str "$2"),\"space\":$(json_str "$space"),\"focus\":false,\"argv\":$argv}")
+      out=$(herdr-app "do" tab.new "{\"name\":$(open::json_str "$2"),\"space\":$(open::json_str "$space"),\"focus\":false,\"argv\":$argv}")
     fi
     tab=$(printf '%s' "$out" | tr -d '\n ' | sed -n 's/.*"tab":"\([^"]*\)".*/\1/p')
     [ -n "$tab" ] || die "herdr-app did not return a tab: $out"
-    kv_state "$sf" set "tab:$1" "$tab"
+    open::kv_state "$sf" set "tab:$1" "$tab"
     [ -n "$focus_tab" ] || focus_tab=$tab
   }
 
   # reuse_or_replace <key>: 0 if the seat's tab is live (remembered for focus), else closes a dead one
   reuse_or_replace() {
     local tab live
-    tab=$(kv_state "$sf" get "tab:$1")
+    tab=$(open::kv_state "$sf" get "tab:$1")
     [ -n "$tab" ] || return 1
     live=$(printf '%s\n' "$state" | awk -v t="$tab" '$1 == "tab" && $2 == t {print $3; exit}')
     if [ "$live" = 1 ]; then
@@ -102,7 +101,7 @@ for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionNa
       info "already open: $1"
       return 0
     fi
-    [ -z "$live" ] || herdr-app "do" tab.close "{\"id\":$(json_str "$tab"),\"confirmed\":true}" >/dev/null 2>&1 || true
+    [ -z "$live" ] || herdr-app "do" tab.close "{\"id\":$(open::json_str "$tab"),\"confirmed\":true}" >/dev/null 2>&1 || true
     return 1
   }
 
@@ -114,7 +113,7 @@ for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionNa
       for seat in $seats; do
         if [ "$first" = 1 ]; then
           new_terminal "$key" "$label" "$seat"
-          herdr-app "do" tab.select "{\"id\":$(json_str "$focus_tab")}" >/dev/null
+          herdr-app "do" tab.select "{\"id\":$(open::json_str "$focus_tab")}" >/dev/null
         else new_terminal "$key" "$label" "$seat" split; fi
         first=0
         info "opened $seat${ro:+ (read-only)}"
@@ -130,16 +129,16 @@ for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionNa
     done
   fi
   # Show the rig's space and the requested (or first) tab.
-  [ -z "$space" ] || herdr-app "do" space.select "{\"id\":$(json_str "$space")}" >/dev/null 2>&1 || true
-  [ -z "$focus_tab" ] || herdr-app "do" tab.select "{\"id\":$(json_str "$focus_tab")}" >/dev/null 2>&1 || true
+  [ -z "$space" ] || herdr-app "do" space.select "{\"id\":$(open::json_str "$space")}" >/dev/null 2>&1 || true
+  [ -z "$focus_tab" ] || herdr-app "do" tab.select "{\"id\":$(open::json_str "$focus_tab")}" >/dev/null 2>&1 || true
   info "herdr space '$space_label'. Leave a seat without stopping it: Ctrl-b, then d."
 }
 
 # Prints the file with this VM's herdr-app space and tab ids.
-herdr_state_file() { echo "$(bridge_state_dir)/herdr-$VM_NAME.json"; }
+open::herdr_state_file() { echo "$(bridge::state_dir)/herdr-$VM_NAME.json"; }
 
-# kv_state <file> get <key> | set <key> <value>: a small JSON object on the host
-kv_state() {
+# open::kv_state <file> get <key> | set <key> <value>: a small JSON object on the host
+open::kv_state() {
   python3 -c '
 import json, os, sys
 path, op, key = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -160,7 +159,7 @@ else:
 # Live means the attach still runs: when it ends, herdr-app leaves a host shell in the tab.
 # A tab from before omarig-vm attach counts as ended, so omarig open replaces it with one
 # that reports the seat's status.
-herdr_state() {
+open::herdr_state() {
   local ls_json
   ls_json=$(herdr-app ls 2>/dev/null) || return 0
   python3 -c '
@@ -185,7 +184,7 @@ for sp in json.loads(ls_json).get("spaces", []):
 }
 
 # Prints its argument as a JSON string literal.
-json_str() {
+open::json_str() {
   # JSON string literal for herdr-app arguments.
   local v=${1//\\/\\\\}
   v=${v//\"/\\\"}
@@ -197,11 +196,12 @@ json_str() {
 # herdr-app (working, waiting, done). When the attach ends (detach, VM stopped),
 # herdr-app leaves a host shell in the tab: reset the modes the seat turned on (mouse,
 # bracketed paste, alternate screen), or every click lands in that shell as text.
-attach_argv() {
+open::attach_argv() {
   local cmd=omarig script
   [ "$VM_NAME" = omarig ] || cmd="omarig-$VM_NAME"
   # $5 (--read-only) is passed only when set: herdr-app drops empty arguments.
+  # shellcheck disable=SC2016 # $ in single quotes is expanded by the sh -c on the host's terminal, not here
   script='ssh -F "$1" -t "$2" omarig-vm attach "$3" ${5:+"$5"}; printf "\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[?1049l\033[?25h"; echo "$3 is no longer attached here. Open it again: $4 open $3"'
-  printf '["sh","-c",%s,"sh",%s,%s,%s,%s%s]' "$(json_str "$script")" "$(json_str "$SSH_CONF")" \
-    "$(json_str "$SSH_ALIAS")" "$(json_str "$1")" "$(json_str "$cmd")" "${2:+,\"--read-only\"}"
+  printf '["sh","-c",%s,"sh",%s,%s,%s,%s%s]' "$(open::json_str "$script")" "$(open::json_str "$SSH_CONF")" \
+    "$(open::json_str "$SSH_ALIAS")" "$(open::json_str "$1")" "$(open::json_str "$cmd")" "${2:+,\"--read-only\"}"
 }

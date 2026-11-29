@@ -2,7 +2,7 @@
 # omarig ui.
 
 # Opens the OpenRig web UI in the host's browser.
-cmd_ui() {
+ui::main() {
   require_running
   [ "$UI_PORT_FORWARD" = on ] || die "UI_PORT_FORWARD=off. Alternative: ssh -L $UI_HOST_PORT:127.0.0.1:$UI_PORT $SSH_ALIAS"
   local url="http://127.0.0.1:$UI_HOST_PORT"

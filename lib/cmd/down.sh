@@ -2,8 +2,8 @@
 # omarig down.
 
 # Stops the bridge and the VM.
-cmd_down() {
-  bridge_stop
+down::main() {
+  bridge::stop
   case "$(vm_status)" in
     Running) limactl stop "$VM_NAME" ;;
     "") die "VM $VM_NAME does not exist" ;;

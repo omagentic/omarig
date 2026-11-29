@@ -12,15 +12,15 @@ How omarig works under the hood. For contributors and coding agents; users read 
    comment lines are ignored by the leftover-placeholder check).
 4. `write_ssh_conf`: `~/.config/omarig/ssh/<vm>.conf` with alias `lima-<vm>`, `User agent`,
    `ForwardAgent no`, `ForwardX11 no`, ControlMaster, then Lima's own ssh.config.
-5. Create the VM, or `apply_vm_config` for an existing one: compares
+5. Create the VM, or `setup::apply_vm_config` for an existing one: compares
    `.state/<vm>.applied` (`cpus|memory|[]|portforwards`) and uses `limactl edit --set` (only works
    while the VM is stopped, so it asks before restarting). `mounts` is always reset to `[]`.
-6. `provision`:
-   - `vm/` plus a generated `vm.env` (`write_vm_env`) go as a tar stream over `limactl shell`
+6. `setup::provision`:
+   - `vm/` plus a generated `vm.env` (`setup::write_vm_env`) go as a tar stream over `limactl shell`
      (admin user) into `/opt/omarig/vm`, root-owned, world-readable.
    - `sudo bash provision-system.sh` (admin user): packages, `agent` user, firewall, linger.
    - `ssh lima-<vm> bash provision-user.sh` (as `agent`): tools, OpenRig config, units, UI labels.
-7. `bridge_start` (host).
+7. `bridge::start` (host).
 
 `host/install.sh` also installs or refreshes the Claude Code skill (`skills/omarig` → copy in
 `~/.claude/skills/omarig` with `.omarig-skill`: version and a hash of the installed files). It
@@ -128,16 +128,16 @@ web UI ─▶ daemon ─▶ cmux CLI ─────▶ vm/omarig-cmux ───
   `HERDR_VERSION`).
 - **Request file**: both adapters append `<seat> rw|ro` lines and truncate the file once it
   exceeds 64 KiB (nobody empties it while the bridge is off; `tail -F` follows the truncation).
-- **Bridge** (`bridge_run` in `bin/omarig`): accepts only
+- **Bridge** (`bridge::run` in `lib/cmd/bridge.sh`): accepts only
   `^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]* (rw|ro)$` (≤ 200 chars), seats present in
   `rig ps --nodes --rig <rig>`, identical requests within 3 s once, at most 30 per minute. It
-  re-connects every 5 s when SSH drops. `bridge_stop` kills the whole process tree (`kill_tree`).
-  `bridge_start` (from `setup`, `up`, `login`) does nothing unless the app for `OPEN_IN` is
+  re-connects every 5 s when SSH drops. `bridge::stop` kills the whole process tree (`bridge::kill_tree`).
+  `bridge::start` (from `setup`, `up`, `login`) does nothing unless the app for `OPEN_IN` is
   installed (`herdr-app` or `cmux`). It runs in the background as `omarig bridge run`, an internal
-  subcommand that `--help` doesn't list. Don't edit `bin/omarig` while the bridge runs; restart it.
+  subcommand that `--help` doesn't list. After changing anything in `bin/` or `lib/`, restart the bridge.
 - **`omarig open`**: herdr-app path reads state with `herdr-app ls` + `hc ls --json` (python3),
   one space per rig, one tab per seat, found by the ids in `~/.local/state/omarig/herdr-<vm>.json`
-  (`kv_state`; keys `space:<rig>`, `tab:<seat>[:ro]`, `tab:all@<rig>[:ro]`), never by name. Labels:
+  (`open::kv_state`; keys `space:<rig>`, `tab:<seat>[:ro]`, `tab:all@<rig>[:ro]`), never by name. Labels:
   `space_name` (`<rig>@omarig`), `short_name` (the seat, 16 characters: the first 11 and the last 4)
   and `name_suffix` (`ro`, a non-default `VM_NAME`) in `lib/common.sh`. Each tab runs
   `omarig-vm attach <seat>` over SSH (below).
@@ -148,7 +148,7 @@ web UI ─▶ daemon ─▶ cmux CLI ─────▶ vm/omarig-cmux ───
   `idle` to OSC 7501 `working`, `blocked`, `idle`, with `app=<runtime>`. `EscapeTracker` holds a
   new sequence back while the output stands inside an escape sequence or a UTF-8 character. At
   the end it sends `state=clear`. Without a terminal on both ends it just runs the attach.
-  Tabs whose attach ended (dead, or back at herdr-app's host shell, see gotchas) are closed and recreated. `OPEN_IN=cmux` path: `cmux_open`, same cmux commands as above but on the host.
+  Tabs whose attach ended (dead, or back at herdr-app's host shell, see gotchas) are closed and recreated. `OPEN_IN=cmux` path: `open::cmux_open`, same cmux commands as above but on the host.
 
 ## Web UI labels (`omarig-vm ui-labels`)
 
@@ -169,7 +169,7 @@ Re-check these after every OpenRig upgrade (`docs/dev/testing.md`):
 
 | What | Where in `@openrig/cli` | Used by |
 |---|---|---|
-| cmux CLI commands and reply keys | `daemon/dist/adapters/cmux-transport.js`, `adapters/cmux.js`, `domain/node-cmux-service.js`, `domain/cmux-layout-service.js` | `omarig-cmux`, `cmux_open` |
+| cmux CLI commands and reply keys | `daemon/dist/adapters/cmux-transport.js`, `adapters/cmux.js`, `domain/node-cmux-service.js`, `domain/cmux-layout-service.js` | `omarig-cmux`, `open::cmux_open` |
 | Tile command contains `'openrig-tile' '<seat>'` | `daemon/dist/domain/terminal/earlier-tile-attach.js` | stand-in, watcher |
 | Herdr socket `~/.config/herdr/herdr.sock`, qualified Herdr version | `daemon/dist/domain/terminal/herdr-transport.js`, `daemon/docs/reference/terminal-sessions.md` | `HERDR_VERSION`, `herdr-server.service` |
 | UI strings `"Open in cmux"`, `label:"CMUX"` etc. | `ui/dist/assets/index-*.js` | `ui-labels` |

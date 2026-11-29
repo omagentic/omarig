@@ -2,7 +2,7 @@
 # omarig shell.
 
 # Opens a shell in the VM as the agent user (or the admin with --admin), or runs a command there.
-cmd_shell() {
+shell::main() {
   if [ "${1:-}" = --admin ]; then
     shift
     require_running

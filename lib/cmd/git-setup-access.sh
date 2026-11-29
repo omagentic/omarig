@@ -1,9 +1,8 @@
 # shellcheck shell=bash
 # omarig git-setup: write access, the token, git over HTTPS and branch protection.
-# shellcheck disable=SC2016 # for the whole file: $ in single quotes is expanded inside the VM, not here
 
 # Gives the agents' account write access to a repo (after asking), unless it has it already.
-git_setup_access() {
+git_setup::access() {
   local repo=$1 bot=$2 perm out
   perm=$(gh api "repos/$repo/collaborators/$bot/permission" --jq .permission 2>/dev/null || true)
   case $perm in
@@ -28,15 +27,15 @@ git_setup_access() {
 }
 
 # Shows how to create the agents' token, reads it hidden and signs gh and git in the VM in with it.
-git_setup_token() {
+git_setup::token() {
   local me=$1 bot=$2 owner=${3%%/*} url token who inv
   shift 2
-  if [ "$(lower "$(vm_gh_login)")" = "$(lower "$bot")" ] && [ -z "$GIT_SETUP_INVITES" ] \
+  if [ "$(git_setup::lower "$(git_setup::vm_gh_login)")" = "$(git_setup::lower "$bot")" ] && [ -z "$GIT_SETUP_INVITES" ] \
     && ! confirm "  gh in the VM is already signed in as $bot. Replace its token?" n; then
-    git_setup_https
+    git_setup::https
     return
   fi
-  for inv in $GIT_SETUP_INVITES; do browser_step "$bot" "accept the invitation" "$inv"; done
+  for inv in $GIT_SETUP_INVITES; do git_setup::browser_step "$bot" "accept the invitation" "$inv"; done
   # A prefilled form (docs.github.com: "Pre-filling fine-grained personal access token
   # details using URL parameters"); only the repo selection can't be prefilled.
   url="https://github.com/settings/personal-access-tokens/new?name=omarig+$VM_NAME&description=omarig+VM+$VM_NAME&target_name=$owner&expires_in=90&contents=write&pull_requests=write"
@@ -44,12 +43,12 @@ git_setup_token() {
     echo "  The token lets the agents clone, push branches and open pull requests in $* for 90 days,"
     echo "  nothing else (no settings, no workflows). Whether they can merge depends on step 5."
   } >&2
-  if [ "$(lower "$bot")" = "$(lower "$me")" ]; then
-    browser_step "$me (your own account)" "create the token. Under \"Repository access\" choose \"Only select repositories\": $*. The rest is filled in. Generate the token and copy it" "$url"
+  if [ "$(git_setup::lower "$bot")" = "$(git_setup::lower "$me")" ]; then
+    git_setup::browser_step "$me (your own account)" "create the token. Under \"Repository access\" choose \"Only select repositories\": $*. The rest is filled in. Generate the token and copy it" "$url"
   else
-    browser_step "$bot" "create its token. Under \"Repository access\" choose \"Only select repositories\": $*. The rest is filled in. Generate the token and copy it" "$url"
+    git_setup::browser_step "$bot" "create its token. Under \"Repository access\" choose \"Only select repositories\": $*. The rest is filled in. Generate the token and copy it" "$url"
     if [ "$GIT_SETUP_ADMIN" = 1 ]; then
-      browser_step "$me (your own account)" "approve the token request of $bot ($owner asks its owners to approve members' tokens; if the list is empty, nothing is needed)" \
+      git_setup::browser_step "$me (your own account)" "approve the token request of $bot ($owner asks its owners to approve members' tokens; if the list is empty, nothing is needed)" \
         "https://github.com/organizations/$owner/settings/personal-access-token-requests"
     else
       info "  If $owner requires approval, an owner approves it at https://github.com/organizations/$owner/settings/personal-access-token-requests"
@@ -62,15 +61,15 @@ git_setup_token() {
   printf '%s\n' "$token" | vm_ssh "omarig-vm forge-login github github.com" >/dev/null \
     || die "gh in the VM didn't accept the token"
   token=""
-  who=$(vm_gh_login)
-  [ "$(lower "$who")" = "$(lower "$bot")" ] \
+  who=$(git_setup::vm_gh_login)
+  [ "$(git_setup::lower "$who")" = "$(git_setup::lower "$bot")" ] \
     || die "The token belongs to '${who:-an unknown account}', not $bot. Create it while signed in as $bot."
   info "  gh in the VM signed in as $bot"
-  git_setup_https
+  git_setup::https
 }
 
 # Checks from the VM that the agents can read and push to a repo.
-git_setup_check() {
+git_setup::check() {
   local repo=$1
   if ! vm_ssh "git ls-remote -q https://github.com/$repo HEAD" </dev/null >/dev/null 2>&1; then
     warn "  $repo: the VM can't read it yet (an invitation not accepted, the token not approved yet, or the repo not selected in the token?)"
@@ -82,7 +81,7 @@ git_setup_check() {
 }
 
 # Offers a ruleset on the default branch: only reviewed pull requests, no force-push, no deletion.
-git_setup_protect() {
+git_setup::protect() {
   local repo=$1 branch types id
   branch=$(gh api "repos/$repo" --jq .default_branch 2>/dev/null) || return 0
   if ! types=" $(gh api "repos/$repo/rules/branches/$branch" --jq '[.[].type] | join(" ")' 2>&1) "; then
@@ -125,22 +124,23 @@ JSON
 
 # Prints the login gh in the VM is signed in as, or nothing; validated, since it comes from the VM.
 # A23 (docs/security.md#attack-patterns)
-vm_gh_login() {
+git_setup::vm_gh_login() {
   local l
   l=$(vm_ssh 'gh api user --jq .login 2>/dev/null' </dev/null 2>/dev/null || true)
-  if valid_login "$l"; then echo "$l"; fi
+  if git_setup::valid_login "$l"; then echo "$l"; fi
 }
 
 # Tells which GitHub account to switch to and what to do there, then opens the page on Enter.
-browser_step() {
+git_setup::browser_step() {
   printf '\n  Switch to %s (profile picture, top right), then: %s.\n  Press Enter to open %s ' "$1" "$2" "$3" >&2
   read -r _ || true
   open_url "$3"
 }
 
 # Signs git in the VM in to github.com through gh, also for git@github.com URLs.
-git_setup_https() {
+git_setup::https() {
   # Adds only what's missing and leaves other insteadOf rules of the VM's git alone.
+  # shellcheck disable=SC2016 # $ in single quotes is expanded inside the VM, not here
   vm_ssh 'gh auth setup-git --hostname github.com || exit 1
     for v in git@github.com: ssh://git@github.com/; do
       git config --global --get-all url.https://github.com/.insteadOf 2>/dev/null | grep -qxF "$v" ||

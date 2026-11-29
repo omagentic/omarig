@@ -1,53 +1,54 @@
 # shellcheck shell=bash
 # omarig bridge: the web UI's open buttons.
-# shellcheck disable=SC2088 # for the whole file: ~ in messages is meant literally
-
-# Request file of the web UI's open buttons in the VM (bridge_run)
-BRIDGE_QUEUE='~/.local/state/omarig/open-requests'
 
 # Starts, stops or shows the bridge for the web UI's open buttons.
-cmd_bridge() {
+bridge::main() {
   case ${1:-status} in
-    start) require_running; bridge_start ;;
-    stop) bridge_stop ;;
-    run) bridge_run ;;
+    start) require_running; bridge::start ;;
+    stop) bridge::stop ;;
+    run) bridge::run ;;
     status)
       local pid
-      if pid=$(bridge_pid); then info "bridge is running (pid $pid), log: $(bridge_log_file)"
+      if pid=$(bridge::pid); then info "bridge is running (pid $pid), log: $(bridge::log_file)"
       else info "bridge is not running (omarig bridge start)"; return 1; fi ;;
     *) die "Usage: omarig bridge [start|stop|status|run]" ;;
   esac
 }
 
+# Request file of the web UI's open buttons in the VM (bridge::run). Not the first command of the
+# file, so the directive covers only this line.
+# shellcheck disable=SC2088 # ~ is the VM user's home, expanded there
+BRIDGE_QUEUE='~/.local/state/omarig/open-requests'
+
 # Starts the bridge in the background unless it runs or the OPEN_IN app is missing.
-bridge_start() {
+bridge::start() {
   command -v "$(open_in_cmd)" >/dev/null 2>&1 || return 0
   if ! have_python3; then
     warn "bridge not started: $PYTHON3_HINT. Until then the web UI's open buttons do nothing."
     return 0
   fi
   local pid
-  if pid=$(bridge_pid); then info "bridge is running (pid $pid)"; return 0; fi
-  mkdir -p "$(bridge_state_dir)"
-  nohup "$REPO_ROOT/bin/omarig" bridge run >>"$(bridge_log_file)" 2>&1 </dev/null &
-  echo $! > "$(bridge_pid_file)"
-  info "bridge started: OpenRig's open buttons open seats in $(open_in_cmd) (log: $(bridge_log_file))"
+  if pid=$(bridge::pid); then info "bridge is running (pid $pid)"; return 0; fi
+  mkdir -p "$(bridge::state_dir)"
+  nohup "$REPO_ROOT/bin/omarig" bridge run >>"$(bridge::log_file)" 2>&1 </dev/null &
+  echo $! > "$(bridge::pid_file)"
+  info "bridge started: OpenRig's open buttons open seats in $(open_in_cmd) (log: $(bridge::log_file))"
 }
 
 # Stops the bridge and its child processes.
-bridge_stop() {
+bridge::stop() {
   local pid
-  if pid=$(bridge_pid); then
-    kill_tree "$pid"
+  if pid=$(bridge::pid); then
+    bridge::kill_tree "$pid"
     info "bridge stopped"
   fi
-  rm -f "$(bridge_pid_file)"
+  rm -f "$(bridge::pid_file)"
 }
 
 # Follows the VM's request file over SSH and opens each valid request with omarig open.
 # A8, A9 (docs/security.md#attack-patterns): agents can write that file, so only the strict
 # format, only seats `rig ps` lists, never a shell, at most 30 opens a minute.
-bridge_run() {
+bridge::run() {
   command -v "$(open_in_cmd)" >/dev/null 2>&1 || die "$(open_in_cmd) is not installed (OPEN_IN=$OPEN_IN); the bridge opens seats there"
   have_python3 || die "$PYTHON3_HINT"
   local line seat rig mode last="" last_at=0 window_start=0 count=0 now
@@ -84,9 +85,9 @@ sys.exit(0 if sys.argv[1] in {e.get("canonicalSessionName") for e in json.load(s
 }
 
 # Prints the bridge's pid if it runs.
-bridge_pid() {
+bridge::pid() {
   local pid
-  pid=$(cat "$(bridge_pid_file)" 2>/dev/null) || return 1
+  pid=$(cat "$(bridge::pid_file)" 2>/dev/null) || return 1
   case $pid in ''|*[!0-9]*) return 1 ;; esac
   kill -0 "$pid" 2>/dev/null || return 1
   # After a reboot the pid may belong to another process: only this bridge counts.
@@ -95,17 +96,17 @@ bridge_pid() {
 }
 
 # Prints the bridge's log file.
-bridge_log_file() { echo "$(bridge_state_dir)/bridge-$VM_NAME.log"; }
+bridge::log_file() { echo "$(bridge::state_dir)/bridge-$VM_NAME.log"; }
 
 # Prints omarig's state directory on the host.
-bridge_state_dir() { echo "${XDG_STATE_HOME:-$HOME/.local/state}/omarig"; }
+bridge::state_dir() { echo "${XDG_STATE_HOME:-$HOME/.local/state}/omarig"; }
 
 # Prints the bridge's pid file.
-bridge_pid_file() { echo "$(bridge_state_dir)/bridge-$VM_NAME.pid"; }
+bridge::pid_file() { echo "$(bridge::state_dir)/bridge-$VM_NAME.pid"; }
 
-# kill_tree <pid>: the process and all its descendants (pgrep -P works on Linux and macOS).
-kill_tree() {
+# bridge::kill_tree <pid>: the process and all its descendants (pgrep -P works on Linux and macOS).
+bridge::kill_tree() {
   local child
-  for child in $(pgrep -P "$1" 2>/dev/null); do kill_tree "$child"; done
+  for child in $(pgrep -P "$1" 2>/dev/null); do bridge::kill_tree "$child"; done
   kill "$1" 2>/dev/null || true
 }

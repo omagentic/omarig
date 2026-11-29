@@ -4,17 +4,17 @@
 # Doctor's SSH session line: the VM's effective MaxSessions (sshd -T) against vm/omarig-sshd.conf,
 # and the ssh clients on the host that use omarig's config, each one session on the shared
 # connection (OMARIG-16). Only a number is taken from the VM's answer.
-doctor_ssh_sessions() {
+doctor::ssh_sessions() {
   local want limit used master file_age conn_age
   want=$(awk '$1 == "MaxSessions" {print $2; exit}' "$REPO_ROOT/vm/omarig-sshd.conf")
   # limactl directly, not vm_admin: with_timeout can then end it if the VM hangs.
   limit=$(with_timeout 10 limactl shell --workdir / "$VM_NAME" sudo sshd -T 2>/dev/null </dev/null \
     | awk '$1 == "maxsessions" {print $2; exit}' || true)
   case $limit in
-    ''|*[!0-9]*|0?*|???????*) hint "SSH session limit unknown (sshd -T failed)"; return ;;
+    ''|*[!0-9]*|0?*|???????*) doctor::hint "SSH session limit unknown (sshd -T failed)"; return ;;
   esac
   if [ "$limit" -lt "$want" ]; then
-    bad "SSH allows only $limit sessions per connection; many seat tabs print ssh warnings (omarig setup, then omarig down && omarig up)"
+    doctor::bad "SSH allows only $limit sessions per connection; many seat tabs print ssh warnings (omarig setup, then omarig down && omarig up)"
     return
   fi
   # sshd gives a connection the limit that applied when it opened. The shared connection's age comes
@@ -23,35 +23,35 @@ doctor_ssh_sessions() {
   master=$(with_timeout 5 ssh -F "$SSH_CONF" -O check "$SSH_ALIAS" 2>&1 </dev/null \
     | sed -n 's/^Master running (pid=\([0-9]\{1,10\}\)).*/\1/p' || true)
   conn_age=""
-  [ -z "$master" ] || conn_age=$(etime_secs "$(ps -o etime= -p "$master" 2>/dev/null || true)")
+  [ -z "$master" ] || conn_age=$(doctor::etime_secs "$(ps -o etime= -p "$master" 2>/dev/null || true)")
   if [ -n "$conn_age" ]; then
     # shellcheck disable=SC2016 # expanded in the VM, not here
     file_age=$(with_timeout 10 ssh -F "$SSH_CONF" -o BatchMode=yes "$SSH_ALIAS" \
       'echo $(( $(date +%s) - $(stat -c %Y /etc/ssh/sshd_config.d/10-omarig.conf) ))' 2>/dev/null </dev/null || true)
   fi
-  if [ -n "$conn_age" ] && num9 "$file_age" && [ "$conn_age" -gt "$file_age" ]; then
-    hint "SSH: the shared connection is older than the limit of $limit and keeps the old one; omarig down && omarig up ends it (and closes open tabs)"
+  if [ -n "$conn_age" ] && doctor::num9 "$file_age" && [ "$conn_age" -gt "$file_age" ]; then
+    doctor::hint "SSH: the shared connection is older than the limit of $limit and keeps the old one; omarig down && omarig up ends it (and closes open tabs)"
     return
   fi
-  if ! used=$(ssh_sessions_in_use); then hint "SSH: $limit sessions per connection; sessions in use unknown (ps failed)"; return; fi
+  if ! used=$(doctor::ssh_sessions_in_use); then doctor::hint "SSH: $limit sessions per connection; sessions in use unknown (ps failed)"; return; fi
   if [ $((used * 100)) -ge $((limit * 80)) ]; then
-    hint "SSH: $used of $limit sessions in use; close tabs you don't need (omarig down ends all)"
-  else ok "SSH: $used of $limit sessions in use on the shared connection"; fi
+    doctor::hint "SSH: $used of $limit sessions in use; close tabs you don't need (omarig down ends all)"
+  else doctor::ok "SSH: $used of $limit sessions in use on the shared connection"; fi
 }
 
 # Prints ps's elapsed time $1 ([[dd-]hh:]mm:ss, procps and BSD) in seconds; nothing if it isn't one.
-etime_secs() {
+doctor::etime_secs() {
   local re='^ *(([0-9]{1,5})-)?(([0-9]{1,2}):)?([0-9]{1,2}):([0-9]{2}) *$'
   [[ $1 =~ $re ]] || return 0
   echo $(( 10#${BASH_REMATCH[2]:-0} * 86400 + 10#${BASH_REMATCH[4]:-0} * 3600 + 10#${BASH_REMATCH[5]} * 60 + 10#${BASH_REMATCH[6]} ))
 }
 
 # Succeeds if $1 is a number of 1 to 9 digits (text from the VM, before any arithmetic).
-num9() { case $1 in ''|*[!0-9]*|??????????*) return 1 ;; esac; }
+doctor::num9() { case $1 in ''|*[!0-9]*|??????????*) return 1 ;; esac; }
 
 # Prints how many ssh clients on the host use omarig's SSH config (ssh -F <config> …, also with a
 # path to ssh); fails if ps fails. An upper bound: doctor's own ssh calls count too.
-ssh_sessions_in_use() {
+doctor::ssh_sessions_in_use() {
   local out
   out=$(ps -axww -o command= 2>/dev/null) || return 1
   printf '%s\n' "$out" | awk -v f=" -F $SSH_CONF " '($1 == "ssh" || $1 ~ /\/ssh$/) && index($0 " ", f) {n++} END {print n + 0}'

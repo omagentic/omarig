@@ -162,7 +162,7 @@ for sp in st["spaces"]:
             print(json.dumps({"state": state, "foreground": {"argv": fg}}))
 PY'
 
-# cmux: logs each call in $CMUX_LOG; answers just enough for cmux_open (workspace and surface refs).
+# cmux: logs each call in $CMUX_LOG; answers just enough for open::cmux_open (workspace and surface refs).
 stub cmux 'printf "%s\n" "$*" >>"$CMUX_LOG"
 case $1 in
   rpc) echo "{\"workspace_ref\":\"w1\"}" ;;
@@ -858,10 +858,10 @@ expect "host bits, IPv6: says what to use" 'has host bits set \(use the network.
 set_cfg PRIVATE_NET_ALLOW '"10.0.0.0/8 fe80::/10 192.0.2.10/32 ::/0"'
 o status
 expect_not "networks without host bits pass" 'PRIVATE_NET_ALLOW'
-# vme: vm.env as provisioning writes it (write_vm_env from lib/cmd/setup.sh after load_config).
+# vme: vm.env as provisioning writes it (setup::write_vm_env from lib/cmd/setup.sh after load_config).
 vme() {
   (cd "$REPO" && REPO_ROOT="$REPO" HOME="$WORK/home" bash -c '. lib/common.sh
-    eval "$(sed -n "/^write_vm_env() {/,/^}/p" lib/cmd/setup.sh)"; load_config; write_vm_env') >"$OUT" 2>&1
+    eval "$(sed -n "/^setup::write_vm_env() {/,/^}/p" lib/cmd/setup.sh)"; load_config; setup::write_vm_env') >"$OUT" 2>&1
 }
 set_cfg PRIVATE_NET_ALLOW '" 10.1.2.3,,192.0.2.0/24 ,  2001:db8::/32 "'
 vme

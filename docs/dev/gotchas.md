@@ -70,7 +70,7 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
 - **herdr-app runs a tab's argv as `zsh -ic '"$@"; exec "$0" -i'`.** When the command ends (detach,
   VM stopped), a host shell stays in the tab and the terminal is still "live". Whatever modes the
   seat left on stay on too: with mouse reporting on, every click shows up as text in that shell.
-  `attach_argv` resets the modes after ssh, and `herdr_state` counts a tab as live only while its
+  `open::attach_argv` resets the modes after ssh, and `open::herdr_state` counts a tab as live only while its
   foreground process (`hc get <t>` → `foreground.argv`) still contains `omarig-vm attach`. `agent`
   in `hc ls --json` names the wrapper shell, not what runs in it.
 - **A seat's Claude Code never reports its status to herdr-app by itself.** Claude Code sends OSC
@@ -102,8 +102,9 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
   `omarig self-destroy` silently skip its prompt).
 - **Non-login SSH commands read `~/.bashrc` only up to Ubuntu's interactive check**; the PATH
   block therefore sits at the very top of the agent's `.bashrc`.
-- **Don't edit `bin/omarig` while `omarig bridge run` is running.** Bash reads scripts
-  incrementally, so the running bridge executes garbage. Restart it after edits:
+- **Restart the bridge after editing `bin/` or `lib/`.** Bash reads `bin/omarig` incrementally,
+  so editing it under a running `omarig bridge run` executes garbage; the modules in `lib/` are
+  read whole when it starts, so the running bridge keeps their old code. Restart it after edits:
   `omarig bridge stop && omarig bridge start`.
 - **`pkill -f <pattern>` can kill the shell that runs it** when the pattern is in its own command
   line.

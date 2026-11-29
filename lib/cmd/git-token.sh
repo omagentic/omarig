@@ -2,7 +2,7 @@
 # omarig git-token.
 
 # Stores HTTPS git credentials for one host in the VM.
-cmd_git_token() {
+git_token::main() {
   require_running
   local host=${1:-}
   [ -n "$host" ] || die "Usage: omarig git-token <host>  (e.g. github.com)"

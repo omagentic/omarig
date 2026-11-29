@@ -9,8 +9,8 @@ print(sum(1 for r in json.load(sys.stdin) if int(r.get("runningCount") or 0) > 0
 PY
 
 # Shows the VM, the daemon and the rigs.
-cmd_status() {
-  if [ "${1:-}" = --short ]; then status_short; return 0; fi
+status::main() {
+  if [ "${1:-}" = --short ]; then status::short; return 0; fi
   [ $# -eq 0 ] || die "Usage: omarig status [--short]"
   limactl list "$VM_NAME" 2>/dev/null || die "VM $VM_NAME does not exist"
   [ "$(vm_status)" = Running ] || return 0
@@ -19,13 +19,13 @@ cmd_status() {
 }
 
 # Prints the state as one line of JSON for the bar icon: {"vm":…,"state":…,"rigs":…}.
-status_short() {
-  if [ "${1:-}" = missing ]; then PROBE_STATE=missing PROBE_RIGS=null; else status_probe; fi
+status::short() {
+  if [ "${1:-}" = missing ]; then PROBE_STATE=missing PROBE_RIGS=null; else status::probe; fi
   printf '{"vm":"%s","state":"%s","rigs":%s}\n' "$VM_NAME" "$PROBE_STATE" "$PROBE_RIGS"
 }
 
 # Sets PROBE_STATE (running, stopped, missing) and PROBE_RIGS (a number or null) without hanging.
-status_probe() {
+status::probe() {
   local out
   PROBE_RIGS=null
   case "$(vm_status)" in

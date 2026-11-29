@@ -60,7 +60,7 @@ smoke test. There is no build step.
   port forwards, no host socket forwarded into the VM (`ssh -R`). Everything between host and VM
   goes over host-initiated SSH (git, tar stream, stdin). Rationale: `docs/security.md`.
 - **Anything the host reads from the VM is untrusted.** Validate strictly, never pass it to a
-  shell (see `bridge_run` in `lib/cmd/bridge.sh`). Every such path has a row in `docs/security.md` →
+  shell (see `bridge::run` in `lib/cmd/bridge.sh`). Every such path has a row in `docs/security.md` →
   "Attack patterns".
 - **Agents in the VM have no root.** Never add sudo to `agent`; system needs go into
   `provision-system.sh` or `VM_EXTRA_PACKAGES`.
@@ -94,7 +94,11 @@ smoke test. There is no build step.
   The host CLI is the exception: one module per command under `lib/cmd/` (no shebang, a
   `# shellcheck shell=bash` line first, nothing runs when it's sourced), loaded by `bin/omarig`.
   A function goes into the module of the command that owns it; one that several commands use
-  goes into `lib/common.sh`. A module over about 250 lines is split into parts of the same command.
+  goes into `lib/common.sh`, unprefixed. A module over about 250 lines is split into parts of the
+  same command. Module functions carry the command's namespace (`-` becomes `_`): the entry is
+  `<ns>::main` (`doctor::main`), the helpers `<ns>::<name>` (`bridge::run`); a module reads
+  top-down from its `<ns>::main`, or from its first function in a part without one. A function
+  name is defined once across `lib/`; `tests/lint-scripts.py` checks the order and duplicates.
   No comments that mark the levels. `tests/lint-scripts.py` checks the order.
 - Every function starts with a one-sentence comment that says what it does. Other comments only
   where code can't say why, and short; none that retell the next line.

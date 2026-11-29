@@ -1,10 +1,9 @@
 # shellcheck shell=bash
 # omarig git-setup: the agents' account, its name on commits and its membership.
-# shellcheck disable=SC2016,SC2034 # for the whole file: $ in single quotes is expanded inside the VM, not here; GIT_SETUP_INVITES is read in git-setup-access.sh
 
 # Sets up the agents' account on a git host for repos: the name on their commits, write access,
 # the token, git over HTTPS and a protected default branch. Today GitHub, with gh on this computer.
-cmd_git_setup() {
+git_setup::main() {
   local forge=${1:-}
   case $forge in
     github) shift ;;
@@ -15,9 +14,9 @@ cmd_git_setup() {
   [ $# -gt 0 ] || die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]"
   local repo me bot own=0
   for repo in "$@"; do
-    valid_repo "$repo" || die "not a GitHub repo: $repo (expected <owner>/<repo>)"
+    git_setup::valid_repo "$repo" || die "not a GitHub repo: $repo (expected <owner>/<repo>)"
     # GitHub owner names are case-insensitive.
-    [ "$(lower "${repo%%/*}")" = "$(lower "${1%%/*}")" ] \
+    [ "$(git_setup::lower "${repo%%/*}")" = "$(git_setup::lower "${1%%/*}")" ] \
       || die "All repos must belong to one owner (one token per owner); run git-setup once per owner"
   done
   require_running
@@ -40,27 +39,28 @@ cmd_git_setup() {
   [ "$GIT_SETUP_ADMIN" = 1 ] \
     || info "You aren't an admin of every repo: git-setup does what you may (name, token, check) and says what an admin has to do."
   echo; info "1/5 The agents' GitHub account"
-  bot=$(git_setup_account "$me") || exit 1
-  [ "$(lower "$bot")" != "$(lower "$me")" ] || own=1
+  bot=$(git_setup::account "$me") || exit 1
+  [ "$(git_setup::lower "$bot")" != "$(git_setup::lower "$me")" ] || own=1
   echo; info "2/5 The name on the agents' commits"
-  git_setup_identity
+  git_setup::identity
   echo; info "3/5 Write access for $bot"
+  # shellcheck disable=SC2034 # read in git-setup-access.sh
   GIT_SETUP_INVITES=""
   if [ "$own" = 1 ]; then
     info "  your own account: nothing to invite"
   else
-    git_setup_member "${1%%/*}" "$bot"
-    for repo in "$@"; do git_setup_access "$repo" "$bot"; done
+    git_setup::member "${1%%/*}" "$bot"
+    for repo in "$@"; do git_setup::access "$repo" "$bot"; done
   fi
   echo; info "4/5 The token of $bot"
-  git_setup_token "$me" "$bot" "$@"
+  git_setup::token "$me" "$bot" "$@"
   echo; info "5/5 Check and protect"
   for repo in "$@"; do
-    git_setup_check "$repo"
+    git_setup::check "$repo"
     if [ "$own" = 1 ]; then
       warn "  $repo: no ruleset offered: with your own account, your bypass would be the agents' too"
     else
-      git_setup_protect "$repo"
+      git_setup::protect "$repo"
     fi
   done
   echo; info "Done. The agents clone, push branches and open pull requests in $* as $bot,"
@@ -68,17 +68,17 @@ cmd_git_setup() {
 }
 
 # Succeeds if the argument looks like <owner>/<repo> on GitHub.
-valid_repo() {
+git_setup::valid_repo() {
   printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$'
 }
 
 # Prints its argument in lower case (bash 3.2 has no ${var,,}).
-lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+git_setup::lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # Asks for the agents' GitHub account and checks that it exists and isn't yours; prints its login.
-git_setup_account() {
+git_setup::account() {
   local me=$1 cur bot
-  cur=$(vm_gh_login)
+  cur=$(git_setup::vm_gh_login)
   cat >&2 <<EOT
   We strongly recommend a dedicated GitHub account for the agents, not your own. GitHub allows
   one additional account for this kind of purpose (a machine account); create it at
@@ -88,7 +88,7 @@ git_setup_account() {
   selected repos they can merge pull requests and delete branches, and branch rules can't stop
   them, because your bypass is theirs too.
 
-  The next steps open GitHub pages in $(default_browser). With a dedicated account, keep both
+  The next steps open GitHub pages in $(git_setup::default_browser). With a dedicated account, keep both
   accounts there: sign in with your own, then your profile picture (top right) → "Add account"
   and sign in with the agents' account. Both stay signed in; the profile picture menu switches
   between them.
@@ -96,8 +96,8 @@ EOT
   printf '  Login of the agents'"'"' account%s: ' "${cur:+ [$cur]}" >&2
   read -r bot || bot=""
   bot=${bot:-$cur}
-  valid_login "$bot" || { warn "not a GitHub login: '$bot'"; return 1; }
-  if [ "$(lower "$bot")" = "$(lower "$me")" ]; then
+  git_setup::valid_login "$bot" || { warn "not a GitHub login: '$bot'"; return 1; }
+  if [ "$(git_setup::lower "$bot")" = "$(git_setup::lower "$me")" ]; then
     printf '  %s is your own account, so the agents will act as you (see above).\n' "$bot" >&2
     confirm "  Continue with your own account?" n || { warn "Run git-setup again and enter the agents' account."; return 1; }
   fi
@@ -107,7 +107,7 @@ EOT
 
 # Asks for the name and email on the agents' commits (yours by default, with GitHub's noreply
 # address) and sets them in config.env and the VM.
-git_setup_identity() {
+git_setup::identity() {
   local id login name def_name def_email n e
   read -r id login name <<<"$(gh api user --jq '"\(.id) \(.login) \(.name // "")"')"
   printf '%s' "$id" | grep -qE '^[0-9]+$' || die "gh returned no account id"
@@ -134,11 +134,12 @@ EOT
   if [ "$GIT_USER_NAME" = "$n" ] && [ "$GIT_USER_EMAIL" = "$e" ]; then
     info "  already set: $n <$e>"
   else
-    set_config_value GIT_USER_NAME "\"$n\""
-    set_config_value GIT_USER_EMAIL "$e"
+    git_setup::set_config_value GIT_USER_NAME "\"$n\""
+    git_setup::set_config_value GIT_USER_EMAIL "$e"
     GIT_USER_NAME=$n GIT_USER_EMAIL=$e
     info "  saved in $CONFIG_FILE: $n <$e>"
   fi
+  # shellcheck disable=SC2016 # $ in single quotes is expanded inside the VM, not here
   printf '%s\n%s\n' "$GIT_USER_NAME" "$GIT_USER_EMAIL" \
     | vm_ssh 'read -r n; read -r e; git config --global user.name "$n" && git config --global user.email "$e"'
 }
@@ -146,7 +147,7 @@ EOT
 # Makes the agents' account a member of the organization (after asking): GitHub offers an
 # organization as a fine-grained token's resource owner only to its members, and a collaborator
 # of a single repo can't push with such a token (docs.github.com, fine-grained token limitations).
-git_setup_member() {
+git_setup::member() {
   local org=$1 bot=$2 state perm scopes
   state=$(gh api "orgs/$org/memberships/$bot" --jq .state 2>/dev/null || true)
   if [ "$state" = active ]; then
@@ -168,8 +169,8 @@ git_setup_member() {
         || die "GitHub refused to invite $bot to $org: only owners of $org can invite members"
       info "  $org: invitation sent"
     fi
-    browser_step "$bot" "accept the invitation to $org" "https://github.com/orgs/$org/invitation"
-    wait_for_member "$org" "$bot"
+    git_setup::browser_step "$bot" "accept the invitation to $org" "https://github.com/orgs/$org/invitation"
+    git_setup::wait_for_member "$org" "$bot"
   fi
   perm=$(gh api "orgs/$org" --jq .default_repository_permission 2>/dev/null || true)
   case $perm in
@@ -180,7 +181,7 @@ git_setup_member() {
 }
 
 # Prints the name of the browser open_url uses, for the instructions.
-default_browser() {
+git_setup::default_browser() {
   local b
   [ "$(host_os)" = macos ] && { echo "your default browser"; return; }
   b=$(xdg-settings get default-web-browser 2>/dev/null | sed 's/\.desktop$//')
@@ -191,12 +192,12 @@ default_browser() {
 }
 
 # Succeeds if the argument looks like a GitHub login.
-valid_login() {
+git_setup::valid_login() {
   printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'
 }
 
 # Sets KEY=VALUE in config.env: replaces the line or appends it.
-set_config_value() {
+git_setup::set_config_value() {
   local key=$1 value=$2 tmp
   tmp=$(mktemp)
   if grep -q "^$key=" "$CONFIG_FILE"; then
@@ -208,7 +209,7 @@ set_config_value() {
 }
 
 # Waits until the agents' account accepted the invitation to the organization (Enter checks again).
-wait_for_member() {
+git_setup::wait_for_member() {
   local org=$1 bot=$2 a n=0
   while [ "$(gh api "orgs/$org/memberships/$bot" --jq .state 2>/dev/null)" != active ]; do
     n=$((n + 1))
