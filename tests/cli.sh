@@ -17,9 +17,6 @@ PASS=0 FAIL=0
 # The cases expect no terminal: run from one, a prompt (rigs up's question) would wait for an
 # answer. Input a case needs comes through a pipe.
 [ -t 0 ] && exec </dev/null
-# The cases expect no terminal: run from one, a prompt (rigs up's question) would wait for an
-# answer. Input a case needs comes through a pipe.
-[ -t 0 ] && exec </dev/null
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -251,7 +248,6 @@ mkdir -p "$GH_STATE"
 export HERDR_STATE="$WORK/herdr.json" HERDR_LOG="$WORK/herdr.log"
 OUT="$WORK/out"
 export LAUNCH_LOG="$WORK/launch.log"
-export LAUNCH_LOG="$WORK/launch.log"
 # o <args…>: run omarig from the copy; output in $OUT
 o() {
   # XDG_CONFIG_HOME and GIT_CONFIG_GLOBAL too: git config --global in the fake VM must never
@@ -310,11 +306,23 @@ set_cfg VM_CPUS 9999
 o setup
 expect "VM_CPUS larger than the host: stops with a hint" 'VM_CPUS=9999, but this host has'
 expect_not "VM_CPUS larger than the host: installs nothing" 'INSTALLER RAN'
-set_cfg VM_CPUS 4
+# The setup checks below must not depend on the host's size: 1 CPU and 1 GiB fit any host with
+# at least 3 GiB RAM (check_vm_size keeps 2 GiB for the host).
+set_cfg VM_CPUS 1
 set_cfg VM_MEMORY 9999GiB
 o setup
 expect "VM_MEMORY larger than the host: stops with a value" 'Lower VM_MEMORY .* \(e\.g\. [0-9]+GiB\)'
-set_cfg VM_MEMORY 12GiB
+# check_vm_size keeps 2 GiB for the host: 1 GiB less than the host's RAM is refused, 2 GiB less passes.
+if [ -r /proc/meminfo ]; then
+  host_mib=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo) / 1024 ))
+  set_cfg VM_MEMORY "$((host_mib - 1024))MiB"
+  o setup
+  expect "VM_MEMORY within 2 GiB of the host's RAM: stops" 'needs about 2 GiB for itself'
+  set_cfg VM_MEMORY "$((host_mib - 2048))MiB"
+  o setup
+  expect_not "VM_MEMORY 2 GiB below the host's RAM: passes the size check" 'needs about 2 GiB for itself'
+fi
+set_cfg VM_MEMORY 1GiB
 mkdir -p "$WORK/other/bin" "$WORK/home/.config/omarig/vms" && touch "$WORK/other/bin/omarig"
 echo "$WORK/other" >"$WORK/home/.config/omarig/vms/omarig"
 o setup
