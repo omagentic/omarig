@@ -16,6 +16,13 @@ must be green. Report the `smoke: N ok, M failed` line with every change.
 on every `shellcheck disable`, and the reading order (`main` first, then by call order, level by
 level). A function name that only appears in a string counts as a call.
 
+`tests/lint-scripts.py --google` checks the Google Shell Style Guide's rules instead of the reading
+order (OMARIG-23): lines of at most 80 characters, `main` last, function names, `readonly`
+constants, file and function headers; the list is at the top of the script. Until the product
+scripts follow the guide, `tests/smoke.sh` runs this mode only on its own throwaway files, one per
+rule. `host/install.sh --dev` installs the pinned shfmt beside shellcheck; smoke reports a missing
+or different one.
+
 ## Installer without touching the host
 
 ```bash

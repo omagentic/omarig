@@ -487,6 +487,26 @@ can make the host open tabs for existing seats, nothing more.
 **Trade-off:** shell code needs discipline. `tests/smoke.sh` therefore runs shellcheck on every
 script.
 
+## Shell style: the Google Shell Style Guide, with stated exceptions
+
+**Choice:** the product's bash follows the [Google Shell Style Guide](https://google.github.io/styleguide/shellguide.html),
+checked by shellcheck, shfmt and `tests/lint-scripts.py --google` (OMARIG-23). Where omarig deviates,
+the reason is here.
+
+**Exception: the shared helpers in `lib/common.sh` keep plain names** (`info`, `die`, `vm_ssh`,
+`load_config`, …), while the command modules' functions carry their namespace (`doctor::check_vm`).
+The guide puts `::` on a library's functions; omarig doesn't, for this one library:
+- The helpers are omarig's own small vocabulary, used on almost every line: `die "…"` and `info "…"`
+  are clear without a prefix, and `common::die` would only make every line longer.
+- A prefix would touch about 640 call sites in 35 files without changing behavior or making a line
+  easier to read. Every one of them would be a conflict with any open pull request that touches the
+  same lines.
+- Nobody else sources the file: it isn't a package with a namespace to protect.
+
+`tests/lint-scripts.py --google` knows the exception by path: a function in `lib/cmd/` without
+`<ns>::` fails, plain names in `lib/common.sh` and in the scripts' own functions (`host/`, `install.sh`)
+pass.
+
 ## VM helper: Python 3 + PyYAML
 
 **Why**

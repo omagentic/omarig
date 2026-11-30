@@ -44,6 +44,7 @@ tests/cli.sh [-v]                    # CLI against stubs: pass-through, setup ch
 tests/desktop.sh [-v]                # Omarchy hotkey and bar icon in a sandbox HOME, no host changes
 tests/vm-helper.sh [-v]              # VM helper against stubs: rigs.yaml, tools, example team
 tests/lint-scripts.py bin/omarig …   # comments, shellcheck reasons, reading order (smoke runs it for all scripts)
+tests/lint-scripts.py --google …     # the Google Shell Style Guide's rules (OMARIG-23; not yet on the product)
 host/install.sh --dev                # installs shellcheck and shfmt (static releases, no sudo)
 shellcheck -x -P lib bin/omarig      # single file (smoke runs it for all scripts)
 shellcheck -x -P lib/cmd lib/cmd/open.sh   # one command module

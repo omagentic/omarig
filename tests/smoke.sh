@@ -84,6 +84,111 @@ check "conventions check catches a function without a comment" lint_catches 'has
 check "conventions check catches a shellcheck disable without a reason" lint_catches 'without a reason' "$lintdir/no-reason.sh"
 check "conventions check catches functions out of call order" lint_catches 't::b() should come before t::a()' "$lintdir/order.sh"
 check "conventions check catches a function defined in two modules" lint_catches 't::same() is also defined in' "$lintdir/twice-a.sh" "$lintdir/twice-b.sh"
+# Succeeds if the Google mode fails on the files and names the problem ($1).
+google_catches() { local want=$1; shift; lint_catches "$want" --google "$@"; }
+# The Google mode (OMARIG-23, not yet run on the product scripts): a script that follows every rule,
+# then one copy per rule that breaks it. The good one has what the rules must leave alone: a long
+# line in a quoted heredoc and one with a URL, and `$1` inside single quotes (awk's, not bash's).
+cat >"$lintdir/good.sh" <<'SH'
+#!/usr/bin/env bash
+# Greets.
+readonly GREETING=hi
+
+# Prints the greeting for a name.
+# Arguments:
+#   $1: the name
+# Outputs:
+#   The greeting, on stdout.
+# Returns:
+#   1 if the name is empty.
+greet() {
+  [ -n "$1" ] || return 1
+  printf '%s %s\n' "${GREETING}" "$1"
+}
+
+# Prints the first word of each line of a long text.
+words() {
+  # See https://example.com/a/very/long/address/that/is/longer/than/eighty/characters/on/its/own/line
+  awk '{print $1}' <<'TXT'
+a line in a quoted heredoc that is longer than eighty characters, with $1 in it, and that is fine
+TXT
+}
+
+# Runs the script.
+# Arguments:
+#   The script's arguments.
+main() {
+  greet "$@"
+  words
+}
+
+main "$@"
+SH
+long=$(printf 'x%.0s' $(seq 1 88))
+# google_variant <name> <sed script>: a copy of good.sh changed by the sed script.
+google_variant() { sed "$2" "$lintdir/good.sh" >"$lintdir/$1.sh"; }
+google_variant long "3a # $long"
+google_variant long-ok "3a # long-line: a message that can't be split\\
+# $long"
+google_variant long-empty "3a # long-line:\\
+# $long"
+# main-first: the same functions with main moved to the top (lines 25-32 of good.sh before line 5).
+{ sed -n '1,4p;' "$lintdir/good.sh"; sed -n '25,32p' "$lintdir/good.sh"; sed -n '5,24p;33p' "$lintdir/good.sh"; } \
+  >"$lintdir/main-first.sh"
+google_variant main-call '$a echo done'
+google_variant camel 's/greet/Greet/g'
+google_variant colon 's/greet/greet:x/g'
+google_variant mutable 's/^readonly GREETING/GREETING/'
+google_variant no-arguments '6,7d'
+google_variant no-returns '10,11d'
+google_variant no-header '2d'
+google_variant out-of-order '8,9d; 11a # Outputs:\
+#   The greeting, on stdout.'
+# Succeeds if the Google mode passes the file.
+google_passes() { python3 -I "$REPO_ROOT/tests/lint-scripts.py" --google "$1" >/dev/null; }
+check "--google: a script that follows every rule passes" google_passes "$lintdir/good.sh"
+check "--google: the old mode still wants main first in the same file" lint_catches 'main() should come before greet()' "$lintdir/good.sh"
+check "--google catches a line over 80 characters" google_catches '4: 90 characters (at most 80' "$lintdir/long.sh"
+check "--google: a long line after # long-line: <reason> passes" google_passes "$lintdir/long-ok.sh"
+check "--google catches # long-line: without a reason" google_catches '`# long-line:` without a reason' "$lintdir/long-empty.sh"
+check "--google catches main not last" google_catches 'main() must be the last function' "$lintdir/main-first.sh"
+check "--google catches a line after main \"\$@\"" google_catches 'the last line must be `main "\$@"`' "$lintdir/main-call.sh"
+check "--google catches a CamelCase function name" google_catches 'function name Greet: use lower_case' "$lintdir/camel.sh"
+check "--google catches a function name with a single colon" google_catches 'function name greet:x: use lower_case' "$lintdir/colon.sh"
+check "--google catches a top-level variable that isn't readonly" google_catches 'GREETING is set at the top level' "$lintdir/mutable.sh"
+check "--google catches a function that reads \$1 without Arguments:" google_catches 'greet() reads its arguments: its header needs `Arguments:`' "$lintdir/no-arguments.sh"
+check "--google catches return 1 without Returns:" google_catches 'greet() returns a status: its header needs `Returns:`' "$lintdir/no-returns.sh"
+check "--google catches a missing file header" google_catches 'no file header' "$lintdir/no-header.sh"
+check "--google catches header sections out of order" google_catches "greet()'s header sections are out of order" "$lintdir/out-of-order.sh"
+# Namespaces: a command module needs <ns>::name; lib/common.sh keeps plain names (the maintainer's
+# exception, docs/decisions.md), and so does a script's own function.
+mkdir -p "$lintdir/lib/cmd"
+printf '# shellcheck shell=bash\n# A command.\n\n# Runs.\nt::main() { helper; }\n\n# Helps.\nhelper() { :; }\n' >"$lintdir/lib/cmd/plain.sh"
+printf '#!/usr/bin/env bash\n# Shared helpers.\n\n# Prints a line.\n# Arguments:\n#   The text.\ninfo() { printf "%%s\\n" "$*"; }\n' >"$lintdir/lib/common.sh"
+check "--google catches a module function without a namespace" google_catches 'helper() in a command module needs its namespace' "$lintdir/lib/cmd/plain.sh"
+check "--google: lib/common.sh keeps plain names (the exception)" google_passes "$lintdir/lib/common.sh"
+# A function whose body ends in `; }` (shfmt's layout of a one-line body) must not hide the next one.
+printf '%s\n' '#!/usr/bin/env bash' '# Hashes.' '' '# Prints a hash.' '# Arguments:' '#   $1: the file' \
+  'hash_of() { if true; then' '  sha256sum "$1"' 'else shasum "$1"; fi | cut -c1-64; }' '# Prints a path.' \
+  'path_of() { echo "$1"; }' >"$lintdir/lib/brace-end.sh"
+check "--google sees a function after one that ends in '; }'" google_catches 'path_of() reads its arguments' "$lintdir/lib/brace-end.sh"
+# The early review's cases: the function keyword, a script without main, a read constant, return "$rc".
+google_variant keyword 's/^greet() {$/function Greet {/; s/greet "\$@"/Greet "$@"/'
+sed -n '1,23p' "$lintdir/good.sh" >"$lintdir/no-main.sh"
+google_variant read-constant "3a read -r -d '' SNIPPET <<'TXT' || true\\
+x\\
+TXT"
+google_variant read-readonly "3a read -r -d '' SNIPPET <<'TXT' || true\\
+x\\
+TXT\\
+readonly SNIPPET"
+google_variant return-rc '10,11d; s/^  \[ -n "\$1" \] || return 1$/  local rc=0\
+  return "${rc}"/'
+check "--google catches a bad name written with the function keyword" google_catches 'function name Greet: use lower_case' "$lintdir/keyword.sh"
+check "--google catches a script with functions but no main" google_catches 'a script with functions needs a main()' "$lintdir/no-main.sh"
+check "--google catches a top-level read constant without readonly" google_catches 'SNIPPET is read at the top level' "$lintdir/read-constant.sh"
+check "--google: a read constant marked readonly passes" google_passes "$lintdir/read-readonly.sh"
+check "--google catches return \"\${rc}\" without Returns:" google_catches 'greet() returns a status: its header needs `Returns:`' "$lintdir/return-rc.sh"
 rm -rf "$lintdir"
 
 # ── 2. Render the template ───────────────────────────────────────────────────
