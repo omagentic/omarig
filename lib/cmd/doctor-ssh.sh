@@ -16,7 +16,7 @@ doctor::ssh_sessions() {
       return
       ;;
   esac
-  if [ "${limit}" -lt "${want}" ]; then
+  if [[ "${limit}" -lt "${want}" ]]; then
     doctor::bad "SSH allows only ${limit} sessions per connection; many seat tabs print ssh warnings (omarig setup, then omarig down && omarig up)"
     return
   fi
@@ -26,13 +26,13 @@ doctor::ssh_sessions() {
   master=$(with_timeout 5 ssh -F "${SSH_CONF}" -O check "${SSH_ALIAS}" 2>&1 </dev/null \
     | sed -n 's/^Master running (pid=\([0-9]\{1,10\}\)).*/\1/p' || true)
   conn_age=""
-  [ -z "${master}" ] || conn_age=$(doctor::etime_secs "$(ps -o etime= -p "${master}" 2>/dev/null || true)")
-  if [ -n "${conn_age}" ]; then
+  [[ -z "${master}" ]] || conn_age=$(doctor::etime_secs "$(ps -o etime= -p "${master}" 2>/dev/null || true)")
+  if [[ -n "${conn_age}" ]]; then
     # shellcheck disable=SC2016 # expanded in the VM, not here
     file_age=$(with_timeout 10 ssh -F "${SSH_CONF}" -o BatchMode=yes "${SSH_ALIAS}" \
       'echo $(( $(date +%s) - $(stat -c %Y /etc/ssh/sshd_config.d/10-omarig.conf) ))' 2>/dev/null </dev/null || true)
   fi
-  if [ -n "${conn_age}" ] && doctor::num9 "${file_age}" && [ "${conn_age}" -gt "${file_age}" ]; then
+  if [[ -n "${conn_age}" ]] && doctor::num9 "${file_age}" && [[ "${conn_age}" -gt "${file_age}" ]]; then
     doctor::hint "SSH: the shared connection is older than the limit of ${limit} and keeps the old one; omarig down && omarig up ends it (and closes open tabs)"
     return
   fi
@@ -40,7 +40,7 @@ doctor::ssh_sessions() {
     doctor::hint "SSH: ${limit} sessions per connection; sessions in use unknown (ps failed)"
     return
   fi
-  if [ $((used * 100)) -ge $((limit * 80)) ]; then
+  if [[ $((used * 100)) -ge $((limit * 80)) ]]; then
     doctor::hint "SSH: ${used} of ${limit} sessions in use; close tabs you don't need (omarig down ends all)"
   else doctor::ok "SSH: ${used} of ${limit} sessions in use on the shared connection"; fi
 }

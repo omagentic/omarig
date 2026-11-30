@@ -15,7 +15,7 @@ git_setup::access() {
       return
       ;;
   esac
-  [ "${GIT_SETUP_ADMIN}" = 1 ] \
+  [[ "${GIT_SETUP_ADMIN}" = 1 ]] \
     || die "${bot} can't write to ${repo}. An admin of ${repo} has to give it write access (Settings → Collaborators and teams); then run git-setup again"
   if ! confirm "  Invite ${bot} to ${repo} with write access?" y; then
     warn "  ${repo}: skipped; the agents can't push there"
@@ -37,7 +37,7 @@ git_setup::access() {
 git_setup::token() {
   local me=$1 bot=$2 owner=${3%%/*} url token who inv
   shift 2
-  if [ "$(git_setup::lower "$(git_setup::vm_gh_login)")" = "$(git_setup::lower "${bot}")" ] && [ -z "${GIT_SETUP_INVITES}" ] \
+  if [[ "$(git_setup::lower "$(git_setup::vm_gh_login)")" = "$(git_setup::lower "${bot}")" ]] && [[ -z "${GIT_SETUP_INVITES}" ]] \
     && ! confirm "  gh in the VM is already signed in as ${bot}. Replace its token?" n; then
     git_setup::https
     return
@@ -50,11 +50,11 @@ git_setup::token() {
     echo "  The token lets the agents clone, push branches and open pull requests in $* for 90 days,"
     echo "  nothing else (no settings, no workflows). Whether they can merge depends on step 5."
   } >&2
-  if [ "$(git_setup::lower "${bot}")" = "$(git_setup::lower "${me}")" ]; then
+  if [[ "$(git_setup::lower "${bot}")" = "$(git_setup::lower "${me}")" ]]; then
     git_setup::browser_step "${me} (your own account)" "create the token. Under \"Repository access\" choose \"Only select repositories\": $*. The rest is filled in. Generate the token and copy it" "${url}"
   else
     git_setup::browser_step "${bot}" "create its token. Under \"Repository access\" choose \"Only select repositories\": $*. The rest is filled in. Generate the token and copy it" "${url}"
-    if [ "${GIT_SETUP_ADMIN}" = 1 ]; then
+    if [[ "${GIT_SETUP_ADMIN}" = 1 ]]; then
       git_setup::browser_step "${me} (your own account)" "approve the token request of ${bot} (${owner} asks its owners to approve members' tokens; if the list is empty, nothing is needed)" \
         "https://github.com/organizations/${owner}/settings/personal-access-token-requests"
     else
@@ -64,12 +64,12 @@ git_setup::token() {
   printf '  Paste the token (hidden): ' >&2
   read -rs token || token=""
   echo >&2
-  [ -n "${token}" ] || die "No token entered"
+  [[ -n "${token}" ]] || die "No token entered"
   printf '%s\n' "${token}" | vm_ssh "omarig-vm forge-login github github.com" >/dev/null \
     || die "gh in the VM didn't accept the token"
   token=""
   who=$(git_setup::vm_gh_login)
-  [ "$(git_setup::lower "${who}")" = "$(git_setup::lower "${bot}")" ] \
+  [[ "$(git_setup::lower "${who}")" = "$(git_setup::lower "${bot}")" ]] \
     || die "The token belongs to '${who:-an unknown account}', not ${bot}. Create it while signed in as ${bot}."
   info "  gh in the VM signed in as ${bot}"
   git_setup::https
@@ -80,7 +80,7 @@ git_setup::check() {
   local repo=$1
   if ! vm_ssh "git ls-remote -q https://github.com/${repo} HEAD" </dev/null >/dev/null 2>&1; then
     warn "  ${repo}: the VM can't read it yet (an invitation not accepted, the token not approved yet, or the repo not selected in the token?)"
-  elif [ "$(vm_ssh "gh api repos/${repo} --jq .permissions.push" </dev/null 2>/dev/null)" != true ]; then
+  elif [[ "$(vm_ssh "gh api repos/${repo} --jq .permissions.push" </dev/null 2>/dev/null)" != true ]]; then
     warn "  ${repo}: readable, but not writable yet (accept the invitation, then run git-setup again)"
   else
     info "  ${repo}: the agents can read and push"
@@ -98,12 +98,12 @@ git_setup::protect() {
     esac
     return
   fi
-  if [ "${types#* pull_request }" != "${types}" ] && [ "${types#* non_fast_forward }" != "${types}" ] \
-    && [ "${types#* deletion }" != "${types}" ]; then
+  if [[ "${types#* pull_request }" != "${types}" ]] && [[ "${types#* non_fast_forward }" != "${types}" ]] \
+    && [[ "${types#* deletion }" != "${types}" ]]; then
     info "  ${repo}: ${branch} is protected"
     return
   fi
-  if [ "${GIT_SETUP_ADMIN}" != 1 ]; then
+  if [[ "${GIT_SETUP_ADMIN}" != 1 ]]; then
     warn "  ${repo}: ${branch} isn't protected, so the agents' account could merge into it. An admin of ${repo} can protect it (git-setup as admin, or https://github.com/${repo}/settings/rules)"
     return
   fi

@@ -16,7 +16,7 @@ up::main() {
       bridge::start
       return 0
     fi
-    [ "${i}" = 60 ] || sleep 5
+    [[ "${i}" = 60 ]] || sleep 5
   done
   die "Daemon not ready. Check: omarig shell journalctl --user -u openrig-daemon"
 }

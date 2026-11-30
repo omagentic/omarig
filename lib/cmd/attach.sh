@@ -4,12 +4,12 @@
 # Attaches this terminal to a seat in the VM.
 attach::main() {
   local seat="" ro=""
-  while [ $# -gt 0 ]; do
+  while [[ $# -gt 0 ]]; do
     case $1 in
       -r | --read-only) ro=--read-only ;;
       -*) die "unknown option: $1" ;;
       *)
-        [ -z "${seat}" ] || die "Usage: omarig attach <seat@rig> [--read-only]"
+        [[ -z "${seat}" ]] || die "Usage: omarig attach <seat@rig> [--read-only]"
         seat=$1
         ;;
     esac

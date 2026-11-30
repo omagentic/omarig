@@ -4,11 +4,11 @@
 # Shows the daemon log or its systemd journal.
 logs::main() {
   local n=100 follow="" journal=0
-  while [ $# -gt 0 ]; do
+  while [[ $# -gt 0 ]]; do
     case $1 in
       -f | --follow) follow=-f ;;
       -n)
-        [ $# -ge 2 ] || die "-n needs a number"
+        [[ $# -ge 2 ]] || die "-n needs a number"
         n=$2
         shift
         ;;
@@ -21,12 +21,12 @@ logs::main() {
   require_running
   local cmd
   # shellcheck disable=SC2086 # unquoted on purpose: $follow is empty or -f
-  if [ "${journal}" = 1 ]; then
+  if [[ "${journal}" = 1 ]]; then
     cmd=$(vm_command journalctl --user -u openrig-daemon -n "${n}" ${follow} --no-pager)
   else cmd=$(vm_command tail -n "${n}" ${follow} .openrig/daemon.log); fi
   # The log is VM output (A11): stdout and stderr go through strip_ctl. Follow mode on a terminal
   # gets a pty, so Ctrl-C reaches the remote tail.
-  if [ -n "${follow}" ] && [ -t 0 ]; then
+  if [[ -n "${follow}" ]] && [[ -t 0 ]]; then
     ssh -tt -F "${SSH_CONF}" "${SSH_ALIAS}" "${cmd}" 2>&1 | strip_ctl
   else vm_ssh "${cmd}" 2>&1 | strip_ctl; fi
 }

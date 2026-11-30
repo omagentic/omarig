@@ -69,6 +69,11 @@ if command -v shellcheck >/dev/null 2>&1; then
   check "shellcheck catches a variable without braces (SC2250)" \
     bash -c 'shellcheck -f gcc "$1" | grep -q SC2250' _ "$scdir/braces.sh"
   check "shellcheck: a test script keeps the old rules (tests/.shellcheckrc)" shellcheck "$scdir/tests/braces.sh"
+  printf '#!/usr/bin/env bash\nif [ -n "${1:-}" ]; then echo set; fi\n' >"$scdir/brackets.sh"
+  cp "$scdir/brackets.sh" "$scdir/tests/brackets.sh"
+  check "shellcheck catches [ ] instead of [[ ]] (SC2292)" \
+    bash -c 'shellcheck -f gcc "$1" | grep -q SC2292' _ "$scdir/brackets.sh"
+  check "shellcheck: a test script may keep [ ] (tests/.shellcheckrc)" shellcheck "$scdir/tests/brackets.sh"
   rm -rf "$scdir"
 else
   t_bad "shellcheck missing (host/install.sh --dev)"

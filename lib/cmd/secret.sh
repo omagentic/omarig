@@ -8,10 +8,10 @@ secret::main() {
   local usage="Usage: omarig secret set <NAME> | list | remove <NAME>"
   case ${1:-} in
     set | remove)
-      [ $# -eq 2 ] || die "${usage}"
+      [[ $# -eq 2 ]] || die "${usage}"
       secret::valid_name "$2" || die "a secret's name is A-Z, 0-9 and _, starts with a letter and has at most 64 characters"
       ;;
-    list) [ $# -eq 1 ] || die "${usage}" ;;
+    list) [[ $# -eq 1 ]] || die "${usage}" ;;
     *) die "${usage}" ;;
   esac
   case $1 in
@@ -39,16 +39,16 @@ secret::valid_name() {
 # stdin into the VM. The value never goes into argv, the environment or a message.
 secret::set() {
   local name=$1 value="" extra=""
-  if [ -t 0 ]; then
+  if [[ -t 0 ]]; then
     printf 'Value for %s (input hidden): ' "${name}" >&2
     IFS= read -rs value || true
     echo >&2
   else
     IFS= read -r value || true
-    if IFS= read -r extra || [ -n "${extra}" ]; then die "the value must be one line; stdin had more"; fi
-    [ -n "${value}" ] || die "no value on stdin: run it in a terminal (hidden prompt), or pipe the value in: <command> | omarig secret set ${name}"
+    if IFS= read -r extra || [[ -n "${extra}" ]]; then die "the value must be one line; stdin had more"; fi
+    [[ -n "${value}" ]] || die "no value on stdin: run it in a terminal (hidden prompt), or pipe the value in: <command> | omarig secret set ${name}"
   fi
-  [ -n "${value}" ] || die "No value entered"
+  [[ -n "${value}" ]] || die "No value entered"
   secret::valid_value "${value}" || {
     value=""
     die "the value must be one line of 8 to 8192 printable ASCII characters, without spaces"
@@ -72,15 +72,15 @@ secret::list() {
   local line n=0 dropped=0
   vm_lines 'omarig-vm secret-list' || die "listing the secrets in the VM failed (omarig setup updates the VM helper)"
   while IFS= read -r line; do
-    [ -n "${line}" ] || continue
+    [[ -n "${line}" ]] || continue
     if secret::valid_name "${line}"; then
       printf '%s\n' "${line}"
       n=$((n + 1))
     else dropped=$((dropped + 1)); fi
   done <<<"${VM_LINES}"
-  [ "${n}" -gt 0 ] || info "No secrets in the VM yet. Store one with: omarig secret set <NAME>"
-  [ "${dropped}" = 0 ] || warn "${dropped} line(s) from the VM weren't secret names and were left out"
-  [ "${VM_LINES_CUT}" = 0 ] || warn "the VM's answer was longer than ${SECRET_LIST_MAX} lines or ${SECRET_BYTES_MAX} bytes; the rest isn't shown"
+  [[ "${n}" -gt 0 ]] || info "No secrets in the VM yet. Store one with: omarig secret set <NAME>"
+  [[ "${dropped}" = 0 ]] || warn "${dropped} line(s) from the VM weren't secret names and were left out"
+  [[ "${VM_LINES_CUT}" = 0 ]] || warn "the VM's answer was longer than ${SECRET_LIST_MAX} lines or ${SECRET_BYTES_MAX} bytes; the rest isn't shown"
 }
 
 # Deletes a secret in the VM, or says there is none by that name.
@@ -97,6 +97,6 @@ secret::remove() {
 # Succeeds if the value is 8 to 8192 printable ASCII characters without spaces (A24).
 secret::valid_value() {
   local LC_ALL=C
-  [ "${#1}" -ge 8 ] && [ "${#1}" -le 8192 ] || return 1
+  [[ "${#1}" -ge 8 ]] && [[ "${#1}" -le 8192 ]] || return 1
   case $1 in *[![:graph:]]*) return 1 ;; esac
 }

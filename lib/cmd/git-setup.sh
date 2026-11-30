@@ -12,12 +12,12 @@ git_setup::main() {
       ;;
     *) die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]" ;;
   esac
-  [ $# -gt 0 ] || die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]"
+  [[ $# -gt 0 ]] || die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]"
   local repo me bot own=0
   for repo in "$@"; do
     git_setup::valid_repo "${repo}" || die "not a GitHub repo: ${repo} (expected <owner>/<repo>)"
     # GitHub owner names are case-insensitive.
-    [ "$(git_setup::lower "${repo%%/*}")" = "$(git_setup::lower "${1%%/*}")" ] \
+    [[ "$(git_setup::lower "${repo%%/*}")" = "$(git_setup::lower "${1%%/*}")" ]] \
       || die "All repos must belong to one owner (one token per owner); run git-setup once per owner"
   done
   require_running
@@ -35,14 +35,14 @@ git_setup::main() {
   done
   # GitHub's fine-grained tokens reach only repos of the token's resource owner, so the
   # agents' token can reach an organization's repos, not those of your personal account.
-  [ "$(gh api "users/${1%%/*}" --jq .type 2>/dev/null)" = Organization ] \
+  [[ "$(gh api "users/${1%%/*}" --jq .type 2>/dev/null)" = Organization ]] \
     || die "${1%%/*} is a personal account. The agents' token can only reach repos of an organization: move the repos into one (free), then run git-setup again"
-  [ "${GIT_SETUP_ADMIN}" = 1 ] \
+  [[ "${GIT_SETUP_ADMIN}" = 1 ]] \
     || info "You aren't an admin of every repo: git-setup does what you may (name, token, check) and says what an admin has to do."
   echo
   info "1/5 The agents' GitHub account"
   bot=$(git_setup::account "${me}") || exit 1
-  [ "$(git_setup::lower "${bot}")" != "$(git_setup::lower "${me}")" ] || own=1
+  [[ "$(git_setup::lower "${bot}")" != "$(git_setup::lower "${me}")" ]] || own=1
   echo
   info "2/5 The name on the agents' commits"
   git_setup::identity
@@ -50,7 +50,7 @@ git_setup::main() {
   info "3/5 Write access for ${bot}"
   # shellcheck disable=SC2034 # read in git-setup-access.sh
   GIT_SETUP_INVITES=""
-  if [ "${own}" = 1 ]; then
+  if [[ "${own}" = 1 ]]; then
     info "  your own account: nothing to invite"
   else
     git_setup::member "${1%%/*}" "${bot}"
@@ -63,7 +63,7 @@ git_setup::main() {
   info "5/5 Check and protect"
   for repo in "$@"; do
     git_setup::check "${repo}"
-    if [ "${own}" = 1 ]; then
+    if [[ "${own}" = 1 ]]; then
       warn "  ${repo}: no ruleset offered: with your own account, your bypass would be the agents' too"
     else
       git_setup::protect "${repo}"
@@ -107,14 +107,14 @@ EOT
     warn "not a GitHub login: '${bot}'"
     return 1
   }
-  if [ "$(git_setup::lower "${bot}")" = "$(git_setup::lower "${me}")" ]; then
+  if [[ "$(git_setup::lower "${bot}")" = "$(git_setup::lower "${me}")" ]]; then
     printf '  %s is your own account, so the agents will act as you (see above).\n' "${bot}" >&2
     confirm "  Continue with your own account?" n || {
       warn "Run git-setup again and enter the agents' account."
       return 1
     }
   fi
-  [ "$(gh api "users/${bot}" --jq .type 2>/dev/null)" = User ] || {
+  [[ "$(gh api "users/${bot}" --jq .type 2>/dev/null)" = User ]] || {
     warn "GitHub has no user ${bot}"
     return 1
   }
@@ -130,7 +130,7 @@ git_setup::identity() {
   def_name=${name:-${login}}
   def_email="${id}+${login}@users.noreply.github.com"
   # A choice from an earlier run stays the default; config.example.env's placeholder doesn't.
-  if [ -n "${GIT_USER_NAME}" ] && [ "${GIT_USER_EMAIL}" != omarig@example.invalid ]; then
+  if [[ -n "${GIT_USER_NAME}" ]] && [[ "${GIT_USER_EMAIL}" != omarig@example.invalid ]]; then
     def_name=${GIT_USER_NAME} def_email=${GIT_USER_EMAIL}
   fi
   cat >&2 <<EOT
@@ -147,7 +147,7 @@ EOT
   # config.env is sourced by bash: refuse what would end the quotes or expand.
   case "${n}${e}" in *[\"\\\$\`]*) die "Name and email can't contain \", \\, \$ or \`" ;; esac
   printf '%s' "${e}" | grep -qE '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' || die "not an email address: ${e}"
-  if [ "${GIT_USER_NAME}" = "${n}" ] && [ "${GIT_USER_EMAIL}" = "${e}" ]; then
+  if [[ "${GIT_USER_NAME}" = "${n}" ]] && [[ "${GIT_USER_EMAIL}" = "${e}" ]]; then
     info "  already set: ${n} <${e}>"
   else
     git_setup::set_config_value GIT_USER_NAME "\"${n}\""
@@ -166,11 +166,11 @@ EOT
 git_setup::member() {
   local org=$1 bot=$2 state perm scopes
   state=$(gh api "orgs/${org}/memberships/${bot}" --jq .state 2>/dev/null || true)
-  if [ "${state}" = active ]; then
+  if [[ "${state}" = active ]]; then
     info "  ${org}: ${bot} is a member"
   else
-    if [ "${state}" != pending ]; then
-      [ "${GIT_SETUP_ADMIN}" = 1 ] \
+    if [[ "${state}" != pending ]]; then
+      [[ "${GIT_SETUP_ADMIN}" = 1 ]] \
         || die "${bot} isn't a member of ${org}. An owner of ${org} has to invite it (Settings → People, or git-setup as owner); then run git-setup again"
       # Inviting needs the admin:org scope, which gh's default login doesn't have.
       # The scopes of the token gh uses now, as GitHub reports them on every API response.
@@ -199,7 +199,7 @@ git_setup::member() {
 # Prints the name of the browser open_url uses, for the instructions.
 git_setup::default_browser() {
   local b
-  [ "$(host_os)" = macos ] && {
+  [[ "$(host_os)" = macos ]] && {
     echo "your default browser"
     return
   }
@@ -231,15 +231,15 @@ git_setup::set_config_value() {
 # Waits until the agents' account accepted the invitation to the organization (Enter checks again).
 git_setup::wait_for_member() {
   local org=$1 bot=$2 a n=0
-  while [ "$(gh api "orgs/${org}/memberships/${bot}" --jq .state 2>/dev/null)" != active ]; do
+  while [[ "$(gh api "orgs/${org}/memberships/${bot}" --jq .state 2>/dev/null)" != active ]]; do
     n=$((n + 1))
-    if [ "${n}" -gt 5 ]; then
+    if [[ "${n}" -gt 5 ]]; then
       warn "  ${org}: ${bot} hasn't accepted yet; run git-setup again once it has"
       return
     fi
     printf '  Not accepted yet. Press Enter once %s has accepted (s skips): ' "${bot}" >&2
     read -r a || a=s
-    [ "${a}" != s ] || {
+    [[ "${a}" != s ]] || {
       warn "  ${org}: skipped; run git-setup again once ${bot} has accepted"
       return
     }

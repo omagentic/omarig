@@ -4,31 +4,31 @@
 # Clears the screen and prints a page: header, entries, footer.
 menu::draw() {
   local page=$1 i=0 cols=80 wide=0 title="omarig" cmd chain=' && omarig '
-  [ -t 1 ] && printf '\033[H\033[2J'
-  [ -t 1 ] && cols=${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}
-  [ "${cols}" -lt 100 ] || wide=1
-  if [ "${page}" != main ]; then title=$(menu::page_title "${page}"); fi
+  [[ -t 1 ]] && printf '\033[H\033[2J'
+  [[ -t 1 ]] && cols=${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}
+  [[ "${cols}" -lt 100 ]] || wide=1
+  if [[ "${page}" != main ]]; then title=$(menu::page_title "${page}"); fi
   case ${MENU_STATE} in
     running) printf '\n %s%s%s · VM %s · running · %s\n' "${C_B}" "${title}" "${C_0}" "${VM_NAME}" "$(menu::rigs_text)" ;;
     stopped) printf '\n %s%s%s · VM %s · stopped\n' "${C_B}" "${title}" "${C_0}" "${VM_NAME}" ;;
     *) printf '\n %s%s%s · no VM yet\n' "${C_B}" "${title}" "${C_0}" ;;
   esac
-  while [ "${i}" -lt "${#M_PAGE[@]}" ]; do
-    if [ "${M_PAGE[${i}]}" = "${page}" ] && menu::visible "${i}"; then
-      if [ "${M_MODE[${i}]}" = section ]; then
+  while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
+    if [[ "${M_PAGE[${i}]}" = "${page}" ]] && menu::visible "${i}"; then
+      if [[ "${M_MODE[${i}]}" = section ]]; then
         printf '\n %s\n' "${M_LABEL[${i}]}"
       else
         cmd=""
-        if [ "${wide}" = 1 ] && [ "${M_MODE[${i}]}" != page ]; then cmd="omarig ${M_ARGS[${i}]// && /"${chain}"}"; fi
+        if [[ "${wide}" = 1 ]] && [[ "${M_MODE[${i}]}" != page ]]; then cmd="omarig ${M_ARGS[${i}]// && /"${chain}"}"; fi
         printf '   %s  %-38s %s%s%s\n' "${M_KEY[${i}]}" "${M_LABEL[${i}]}" "${C_D}" "${cmd}" "${C_0}"
       fi
     fi
     i=$((i + 1))
   done
-  [ "${MENU_STATE}" != missing ] || printf '\n No VM yet: press m, then s to set one up\n'
-  [ "${MENU_STATE}" != stopped ] || printf '\n VM stopped: press v, then u to start it\n'
+  [[ "${MENU_STATE}" != missing ]] || printf '\n No VM yet: press m, then s to set one up\n'
+  [[ "${MENU_STATE}" != stopped ]] || printf '\n VM stopped: press v, then u to start it\n'
   printf '\n   q quit   ? help'
-  if [ "${page}" != main ]; then
+  if [[ "${page}" != main ]]; then
     if menu::has_key "${page}" h; then printf '   Backspace back'; else printf '   h or Backspace back'; fi
   fi
   printf '\n'
@@ -37,8 +37,8 @@ menu::draw() {
 # Prints the title of a category page: its label on the main page without the trailing " …".
 menu::page_title() {
   local i=0
-  while [ "${i}" -lt "${#M_PAGE[@]}" ]; do
-    if [ "${M_PAGE[${i}]}" = main ] && [ "${M_MODE[${i}]}" = page ] && [ "${M_ARGS[${i}]}" = "$1" ]; then
+  while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
+    if [[ "${M_PAGE[${i}]}" = main ]] && [[ "${M_MODE[${i}]}" = page ]] && [[ "${M_ARGS[${i}]}" = "$1" ]]; then
       printf '%s' "${M_LABEL[${i}]% …}"
       return 0
     fi
@@ -59,7 +59,7 @@ menu::rigs_text() {
 
 # Succeeds if entry <index> is shown: with no VM only the "omarig itself" page is.
 menu::visible() {
-  [ "${MENU_STATE}" = missing ] || return 0
+  [[ "${MENU_STATE}" = missing ]] || return 0
   case "${M_MODE[$1]}:${M_KEY[$1]}:${M_LABEL[$1]}" in page:m:* | section::More) return 0 ;; esac
   return 1
 }
@@ -67,8 +67,8 @@ menu::visible() {
 # Succeeds if a page has an entry with this key.
 menu::has_key() {
   local i=0
-  while [ "${i}" -lt "${#M_PAGE[@]}" ]; do
-    [ "${M_PAGE[${i}]}" = "$1" ] && [ "${M_KEY[${i}]}" = "$2" ] && return 0
+  while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
+    [[ "${M_PAGE[${i}]}" = "$1" ]] && [[ "${M_KEY[${i}]}" = "$2" ]] && return 0
     i=$((i + 1))
   done
   return 1
@@ -80,7 +80,7 @@ menu::key() {
   local c rest wait=1
   KEY=""
   # bash 3.2 (macOS) accepts only whole seconds for -t; a lone Esc then takes a second.
-  [ "${BASH_VERSINFO[0]}" -lt 4 ] || wait=0.05
+  [[ "${BASH_VERSINFO[0]}" -lt 4 ]] || wait=0.05
   IFS= read -rsn1 c || return 1
   # shellcheck disable=SC2034 # KEY is read in menu.sh and menu-actions.sh
   case ${c} in
@@ -101,11 +101,11 @@ menu::key() {
 # Shows every entry of every page with its command, from the table, and waits for a key.
 menu::help() {
   local i=0 page="" chain=' && omarig '
-  [ -t 1 ] && printf '\033[H\033[2J'
+  [[ -t 1 ]] && printf '\033[H\033[2J'
   printf '\n %sAll keys%s (on the main page, then on the page named in "More")\n' "${C_B}" "${C_0}"
-  while [ "${i}" -lt "${#M_PAGE[@]}" ]; do
-    if [ "${M_MODE[${i}]}" != section ] && [ "${M_MODE[${i}]}" != page ]; then
-      if [ "${M_PAGE[${i}]}" != "${page}" ]; then
+  while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
+    if [[ "${M_MODE[${i}]}" != section ]] && [[ "${M_MODE[${i}]}" != page ]]; then
+      if [[ "${M_PAGE[${i}]}" != "${page}" ]]; then
         page=${M_PAGE[${i}]}
         printf '\n %s\n' "$(menu::page_title "${page}")"
       fi

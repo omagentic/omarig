@@ -3,7 +3,7 @@
 #   sudo bash provision-system.sh
 set -euo pipefail
 
-if [ "$(id -u)" -ne 0 ]; then
+if [[ "$(id -u)" -ne 0 ]]; then
   echo "provision-system.sh must run as root (sudo)." >&2
   exit 1
 fi
@@ -27,7 +27,7 @@ missing=()
 for p in "${packages[@]}"; do
   dpkg-query -W -f='${Status}' "${p}" 2>/dev/null | grep -q "install ok installed" || missing+=("${p}")
 done
-if [ "${#missing[@]}" -gt 0 ]; then
+if [[ "${#missing[@]}" -gt 0 ]]; then
   echo "==> apt: installing ${missing[*]}"
   apt-get update -q
   apt-get install -y -q --no-install-recommends "${missing[@]}"
@@ -37,7 +37,7 @@ fi
 
 # sqlite3 >= 3.33 is required for `sqlite3 -json`.
 sqlite_version=$(sqlite3 --version | cut -d' ' -f1)
-if [ "$(printf '%s\n%s\n' "3.33.0" "${sqlite_version}" | sort -V | head -n1)" != "3.33.0" ]; then
+if [[ "$(printf '%s\n%s\n' "3.33.0" "${sqlite_version}" | sort -V | head -n1)" != "3.33.0" ]]; then
   echo "sqlite3 ${sqlite_version} is too old (>= 3.33 required)." >&2
   exit 1
 fi
@@ -66,13 +66,13 @@ install -d -m 0755 /etc/ssh/sshd_config.d
 ssh_dropin=/etc/ssh/sshd_config.d/10-omarig.conf
 if ! cmp -s "${here}/omarig-sshd.conf" "${ssh_dropin}"; then
   ssh_old=""
-  [ ! -e "${ssh_dropin}" ] || {
+  [[ ! -e "${ssh_dropin}" ]] || {
     ssh_old=$(mktemp)
     cp -p "${ssh_dropin}" "${ssh_old}"
   }
   install -m 0644 "${here}/omarig-sshd.conf" "${ssh_dropin}"
   if ! ssh_err=$(sshd -t 2>&1); then
-    if [ -n "${ssh_old}" ]; then mv "${ssh_old}" "${ssh_dropin}"; else rm -f "${ssh_dropin}"; fi
+    if [[ -n "${ssh_old}" ]]; then mv "${ssh_old}" "${ssh_dropin}"; else rm -f "${ssh_dropin}"; fi
     echo "sshd refused its config with ${ssh_dropin}; the previous state was restored and sshd not reloaded." >&2
     printf '%s\n' "${ssh_err}" >&2
     exit 1
@@ -80,13 +80,13 @@ if ! cmp -s "${here}/omarig-sshd.conf" "${ssh_dropin}"; then
   # A failed reload takes the file back too: the next setup then finds it changed and retries.
   # The restart brings sshd back on the old file if the failed reload fell through to a restart.
   if ! ssh_err=$(systemctl try-reload-or-restart ssh.service 2>&1); then
-    if [ -n "${ssh_old}" ]; then mv "${ssh_old}" "${ssh_dropin}"; else rm -f "${ssh_dropin}"; fi
+    if [[ -n "${ssh_old}" ]]; then mv "${ssh_old}" "${ssh_dropin}"; else rm -f "${ssh_dropin}"; fi
     systemctl restart ssh.service >/dev/null 2>&1 || true
     echo "Reloading sshd failed; ${ssh_dropin} was put back as it was and sshd restarted, so the next omarig setup tries again." >&2
     printf '%s\n' "${ssh_err}" >&2
     exit 1
   fi
-  [ -z "${ssh_old}" ] || rm -f "${ssh_old}"
+  [[ -z "${ssh_old}" ]] || rm -f "${ssh_old}"
   echo "==> sshd: $(grep -m1 '^MaxSessions' "${ssh_dropin}") (connections that are already open keep their old limit until they close)"
 fi
 
@@ -109,7 +109,7 @@ fi
 # Agents must not read the admin's home.
 chmod 0750 "${admin_home}"
 # Linger: the agent's systemd user manager (and the daemon) runs without a login.
-if [ "$(loginctl show-user "${agent}" -p Linger --value 2>/dev/null)" != yes ]; then
+if [[ "$(loginctl show-user "${agent}" -p Linger --value 2>/dev/null)" != yes ]]; then
   loginctl enable-linger "${agent}"
 fi
 
@@ -134,9 +134,9 @@ case "${allow4}${allow6}" in
 esac
 exc="${allow4}${allow4:+${allow6:+, }}${allow6}"
 el4="# @@ALLOW4@@"
-[ -z "${allow4}" ] || el4="elements = { ${allow4} }"
+[[ -z "${allow4}" ]] || el4="elements = { ${allow4} }"
 el6="# @@ALLOW6@@"
-[ -z "${allow6}" ] || el6="elements = { ${allow6} }"
+[[ -z "${allow6}" ]] || el6="elements = { ${allow6} }"
 fw_new=$(mktemp)
 sed -e "s|^\( *\)# @@ALLOW4@@\$|\1${el4}|" -e "s|^\( *\)# @@ALLOW6@@\$|\1${el6}|" "${here}/omarig-firewall.nft" >"${fw_new}"
 if ! fw_err=$(nft -c -f "${fw_new}" 2>&1); then
@@ -156,7 +156,7 @@ cmp -s "${here}/omarig-firewall.service" /etc/systemd/system/omarig-firewall.ser
   fw_changed=1
 }
 systemctl enable omarig-firewall.service >/dev/null 2>&1
-if [ "${fw_changed}" = 1 ] || ! systemctl is-active --quiet omarig-firewall.service; then
+if [[ "${fw_changed}" = 1 ]] || ! systemctl is-active --quiet omarig-firewall.service; then
   echo "==> Firewall: blocking the host loopback (192.168.5.2, fec0::2) and private networks${exc:+, except ${exc}}"
   systemctl restart omarig-firewall.service
 fi

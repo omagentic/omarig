@@ -8,11 +8,11 @@ KEY_BACK=back
 menu::main() {
   local page=main
   MENU_POPUP=0
-  while [ $# -gt 0 ]; do
+  while [[ $# -gt 0 ]]; do
     # shellcheck disable=SC2034 # MENU_POPUP is read in menu-actions.sh
     case $1 in
       --page)
-        [ $# -ge 2 ] || die "Usage: omarig menu [--page <key>] [--popup]"
+        [[ $# -ge 2 ]] || die "Usage: omarig menu [--page <key>] [--popup]"
         page=$2
         shift
         ;;
@@ -26,7 +26,7 @@ menu::main() {
   status::probe
   # shellcheck disable=SC2034 # MENU_RIGS is read in menu-view.sh
   MENU_STATE=${PROBE_STATE} MENU_RIGS=${PROBE_RIGS}
-  [ "${MENU_STATE}" != missing ] || page=main
+  [[ "${MENU_STATE}" != missing ]] || page=main
   menu::start_terminal
   menu::loop "${page}"
 }
@@ -36,7 +36,7 @@ menu::load_table() {
   M_PAGE=() M_KEY=() M_LABEL=() M_MODE=() M_CONF=() M_ARGS=()
   local p k l m c a
   while IFS='|' read -r p k l m c a; do
-    [ -n "${p}" ] || continue
+    [[ -n "${p}" ]] || continue
     M_PAGE[${#M_PAGE[@]}]=${p}
     M_KEY[${#M_KEY[@]}]=${k}
     M_LABEL[${#M_LABEL[@]}]=${l}
@@ -95,9 +95,9 @@ TABLE
 # Succeeds if the table has a page with this key (main or a category).
 menu::page_exists() {
   local i=0
-  [ "$1" = main ] && return 0
-  while [ "${i}" -lt "${#M_PAGE[@]}" ]; do
-    [ "${M_PAGE[${i}]}" = main ] && [ "${M_MODE[${i}]}" = page ] && [ "${M_ARGS[${i}]}" = "$1" ] && return 0
+  [[ "$1" = main ]] && return 0
+  while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
+    [[ "${M_PAGE[${i}]}" = main ]] && [[ "${M_MODE[${i}]}" = page ]] && [[ "${M_ARGS[${i}]}" = "$1" ]] && return 0
     i=$((i + 1))
   done
   return 1
@@ -106,7 +106,7 @@ menu::page_exists() {
 # Sets up colors and hides the cursor when stdout is a terminal; restores it on every exit path.
 menu::start_terminal() {
   C_B="" C_D="" C_0=""
-  [ -t 1 ] || return 0
+  [[ -t 1 ]] || return 0
   # shellcheck disable=SC2034 # read in menu-view.sh and menu-actions.sh
   C_B=$(tput bold 2>/dev/null || true)
   # shellcheck disable=SC2034 # read in menu-view.sh and menu-actions.sh
@@ -132,14 +132,14 @@ menu::loop() {
       "${KEY_BACK}") page=main ;;
       *)
         if menu::dispatch "${page}" "${KEY}"; then
-          [ -z "${MENU_NEXT}" ] || {
+          [[ -z "${MENU_NEXT}" ]] || {
             page=${MENU_NEXT}
             MENU_NEXT=""
           }
-          [ "${MENU_QUIT}" != 1 ] || return 0
-        elif [ "${KEY}" = h ] && [ "${page}" != main ]; then
+          [[ "${MENU_QUIT}" != 1 ]] || return 0
+        elif [[ "${KEY}" = h ]] && [[ "${page}" != main ]]; then
           page=main
-        elif [ -t 1 ]; then printf '\a'; fi
+        elif [[ -t 1 ]]; then printf '\a'; fi
         ;;
     esac
   done
@@ -147,16 +147,16 @@ menu::loop() {
 
 # Shows the cursor again.
 menu::restore_terminal() {
-  [ -t 1 ] && printf '\033[?25h'
+  [[ -t 1 ]] && printf '\033[?25h'
   return 0
 }
 
 # Runs the entry with this key on this page; fails if there is none.
 menu::dispatch() {
   local i=0 args name conf
-  while [ "${i}" -lt "${#M_PAGE[@]}" ]; do
-    if [ "${M_PAGE[${i}]}" = "$1" ] && [ "${M_KEY[${i}]}" = "$2" ] && [ "${M_MODE[${i}]}" != section ] && menu::visible "${i}"; then
-      if [ "${M_MODE[${i}]}" = page ]; then
+  while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
+    if [[ "${M_PAGE[${i}]}" = "$1" ]] && [[ "${M_KEY[${i}]}" = "$2" ]] && [[ "${M_MODE[${i}]}" != section ]] && menu::visible "${i}"; then
+      if [[ "${M_MODE[${i}]}" = page ]]; then
         MENU_NEXT=${M_ARGS[${i}]}
         return 0
       fi
@@ -175,7 +175,7 @@ menu::dispatch() {
         ;;
       esac
       conf=${M_CONF[${i}]}
-      if [ -n "${conf}" ] && ! menu::confirm "${conf/@/${name}}"; then return 0; fi
+      if [[ -n "${conf}" ]] && ! menu::confirm "${conf/@/${name}}"; then return 0; fi
       menu::run "${M_MODE[${i}]}" "${args}"
       return 0
     fi

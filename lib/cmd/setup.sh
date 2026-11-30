@@ -12,7 +12,7 @@ setup::main() {
     *) die "unknown option: ${a}" ;; esac
   done
   export OMARIG_YES=${OMARIG_YES:-0}
-  if [ ! -f "${REPO_ROOT}/config.env" ]; then
+  if [[ ! -f "${REPO_ROOT}/config.env" ]]; then
     cp "${REPO_ROOT}/config.example.env" "${REPO_ROOT}/config.env"
     info "Created ${REPO_ROOT}/config.env from the example. Its defaults work for a first run;"
     info "set RIGS_REPO_URL and the git identity of the agents' git account there later."
@@ -40,7 +40,7 @@ setup::main() {
   done
   local st
   st=$(vm_status)
-  if [ -z "${st}" ]; then
+  if [[ -z "${st}" ]]; then
     info "Creating VM ${VM_NAME} ($(vm_type), ${VM_CPUS} CPUs, ${VM_MEMORY} RAM, ${VM_DISK} disk)"
     limactl create --tty=false --name "${VM_NAME}" "${RENDERED_YAML}"
     setup::applied_state >"${STATE_DIR}/${VM_NAME}.applied"
@@ -48,7 +48,7 @@ setup::main() {
     info "VM ${VM_NAME} exists (status: ${st})"
     setup::apply_vm_config
   fi
-  [ "$(vm_status)" = Running ] || limactl start --tty=false "${VM_NAME}"
+  [[ "$(vm_status)" = Running ]] || limactl start --tty=false "${VM_NAME}"
   setup::provision
   bridge::start
   cat <<EOF
@@ -70,11 +70,11 @@ EOF
 # cloud-images.ubuntu.com. Dated release folders are removed after some months;
 # Lima would otherwise fail mid-download with its own error.
 setup::check_image() {
-  [ -z "$(vm_status)" ] || return 0
+  [[ -z "$(vm_status)" ]] || return 0
   local a url code
   case $(uname -m) in x86_64 | amd64) a=amd64 ;; *) a=arm64 ;; esac
   url=$(sed -n "s/^- location: \"\(https:.*-${a}\.img\)\"$/\1/p" "${REPO_ROOT}/lima/omarig.yaml.tmpl" | head -n 1)
-  [ -n "${url}" ] || return 0
+  [[ -n "${url}" ]] || return 0
   code=$(curl -sIL -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 "${url}" 2>/dev/null || true)
   case ${code} in
     200) ;;
@@ -94,12 +94,12 @@ setup::apply_vm_config() {
   # always reset mounts to [] (A1, docs/security.md#attack-patterns). The last applied state is kept in .state/<vm>.applied.
   local applied="${STATE_DIR}/${VM_NAME}.applied" want expr
   want=$(setup::applied_state)
-  if [ -f "${applied}" ] && [ "$(cat "${applied}")" = "${want}" ]; then
+  if [[ -f "${applied}" ]] && [[ "$(cat "${applied}")" = "${want}" ]]; then
     info "VM configuration unchanged"
     return
   fi
   info "Bringing the VM configuration in line with config.env (cpus, memory, mounts, portForwards)"
-  if [ "$(vm_status)" = Running ]; then
+  if [[ "$(vm_status)" = Running ]]; then
     confirm "This requires restarting VM ${VM_NAME}. Seats are stopped and restored on start. Restart now?" \
       || die "Aborted. The change will be applied on the next 'omarig setup'."
     limactl stop "${VM_NAME}"

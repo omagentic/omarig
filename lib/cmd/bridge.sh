@@ -68,17 +68,17 @@ bridge::run() {
       | while IFS= read -r line; do
         now=$(date +%s)
         # Strict format; anything else is ignored.
-        if [ "${#line}" -gt 200 ] || ! printf '%s\n' "${line}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]* (rw|ro)$'; then
+        if [[ "${#line}" -gt 200 ]] || ! printf '%s\n' "${line}" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]* (rw|ro)$'; then
           echo "$(date '+%F %T') ignored malformed request"
           continue
         fi
         # The same request again within 3 s (one click, several calls) opens once.
-        if [ "${line}" = "${last}" ] && [ $((now - last_at)) -lt 3 ]; then continue; fi
+        if [[ "${line}" = "${last}" ]] && [[ $((now - last_at)) -lt 3 ]]; then continue; fi
         last=${line} last_at=${now}
         # At most 30 opens per minute.
-        if [ $((now - window_start)) -ge 60 ]; then window_start=${now} count=0; fi
+        if [[ $((now - window_start)) -ge 60 ]]; then window_start=${now} count=0; fi
         count=$((count + 1))
-        if [ "${count}" -gt 30 ]; then
+        if [[ "${count}" -gt 30 ]]; then
           echo "$(date '+%F %T') rate limit, ignored: ${line}"
           continue
         fi
@@ -90,7 +90,7 @@ sys.exit(0 if sys.argv[1] in {e.get("canonicalSessionName") for e in json.load(s
           continue
         fi
         echo "$(date '+%F %T') open ${seat} (${mode})"
-        if [ "${mode}" = ro ]; then
+        if [[ "${mode}" = ro ]]; then
           "${REPO_ROOT}/bin/omarig" open "${seat}" --read-only </dev/null
         else "${REPO_ROOT}/bin/omarig" open "${seat}" </dev/null; fi
       done

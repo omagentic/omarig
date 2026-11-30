@@ -36,7 +36,7 @@ fi
 
 # ── mise ────────────────────────────────────────────────────────────────────
 have_mise=$(mise version 2>/dev/null | cut -d' ' -f1 || true)
-if [ "${have_mise}" != "${MISE_VERSION}" ]; then
+if [[ "${have_mise}" != "${MISE_VERSION}" ]]; then
   echo "==> Installing mise ${MISE_VERSION} (present: ${have_mise:-none})"
   curl -fsSL --connect-timeout 15 --retry 3 https://mise.run | MISE_VERSION="v${MISE_VERSION}" MISE_QUIET=1 sh
 fi
@@ -55,7 +55,7 @@ mise use -g --yes "herdr@${HERDR_VERSION}" >/dev/null
 
 # ── OpenRig ─────────────────────────────────────────────────────────────────
 have_rig=$(npm ls -g --depth=0 --json 2>/dev/null | jq -r '.dependencies["@openrig/cli"].version // empty')
-if [ "${have_rig}" != "${OPENRIG_VERSION}" ]; then
+if [[ "${have_rig}" != "${OPENRIG_VERSION}" ]]; then
   echo "==> Installing @openrig/cli@${OPENRIG_VERSION} (present: ${have_rig:-none})"
   # --allow-scripts: run only OpenRig's own postinstall check (Node version, SQLite binding).
   npm install -g --no-fund --no-audit --allow-scripts=@openrig/cli "@openrig/cli@${OPENRIG_VERSION}"
@@ -79,7 +79,7 @@ git config --global init.defaultBranch main
 git config --global pull.ff only
 
 # Optional HTTPS token: `omarig git-token` writes ~/.git-credentials (0600).
-if [ -s "${HOME}/.git-credentials" ]; then
+if [[ -s "${HOME}/.git-credentials" ]]; then
   git config --global credential.helper store
   chmod 600 "${HOME}/.git-credentials"
 fi
@@ -87,7 +87,7 @@ fi
 # ── The VM's own SSH key (added to the agents' machine account) ─────────────
 key="${HOME}/.ssh/id_ed25519"
 mkdir -p "${HOME}/.ssh" && chmod 700 "${HOME}/.ssh"
-if [ ! -f "${key}" ]; then
+if [[ ! -f "${key}" ]]; then
   echo "==> Generating the VM's SSH key"
   ssh-keygen -q -t ed25519 -N "" -C "omarig@$(hostname)" -f "${key}"
 fi
@@ -101,16 +101,16 @@ done
 # ── OpenRig configuration ───────────────────────────────────────────────────
 # The daemon only passes a CLAUDE_CODE_OAUTH_TOKEN set via `omarig login --token`
 # on to seats if the name is on its allowlist. A14 (docs/security.md#attack-patterns): never via a spec's env:.
-if [ "$(rig config get recovery.provider_auth_env_allowlist 2>/dev/null || true)" != "CLAUDE_CODE_OAUTH_TOKEN" ]; then
+if [[ "$(rig config get recovery.provider_auth_env_allowlist 2>/dev/null || true)" != "CLAUDE_CODE_OAUTH_TOKEN" ]]; then
   rig config set recovery.provider_auth_env_allowlist CLAUDE_CODE_OAUTH_TOKEN >/dev/null
 fi
 
 # The web UI is off by default in OpenRig. Follow UI_PORT_FORWARD: on → UI on,
 # off → UI off in the daemon as well. Takes effect on the next daemon start.
 ui_want=false
-[ "${UI_PORT_FORWARD:-on}" = on ] && ui_want=true
+[[ "${UI_PORT_FORWARD:-on}" = on ]] && ui_want=true
 ui_changed=0
-if [ "$(rig config get ui.enabled 2>/dev/null || true)" != "${ui_want}" ]; then
+if [[ "$(rig config get ui.enabled 2>/dev/null || true)" != "${ui_want}" ]]; then
   rig config set ui.enabled "${ui_want}" >/dev/null
   ui_changed=1
 fi
@@ -134,7 +134,7 @@ herdr_unit_changed=0
 for unit in herdr-server.service omarig-herdr-watch.service; do
   if ! cmp -s "${here}/${unit}" "${unit_dir}/${unit}"; then
     cp "${here}/${unit}" "${unit_dir}/${unit}"
-    [ "${unit}" = herdr-server.service ] && herdr_unit_changed=1
+    [[ "${unit}" = herdr-server.service ]] && herdr_unit_changed=1
     systemctl --user daemon-reload
   fi
   systemctl --user enable "${unit}" >/dev/null 2>&1
@@ -142,13 +142,13 @@ done
 herdr_exe=$(readlink -f "/proc/$(systemctl --user show -p MainPID --value herdr-server.service)/exe" 2>/dev/null || true)
 if ! systemctl --user is-active --quiet herdr-server.service; then
   systemctl --user start herdr-server.service
-elif [ "${herdr_unit_changed}" = 1 ] || [[ ${herdr_exe} != */herdr/${HERDR_VERSION}/* ]]; then
+elif [[ "${herdr_unit_changed}" = 1 ]] || [[ ${herdr_exe} != */herdr/${HERDR_VERSION}/* ]]; then
   echo "==> Restarting the Herdr server"
   systemctl --user restart herdr-server.service
 fi
 systemctl --user restart omarig-herdr-watch.service
 
-if [ "${ui_changed}" = 1 ] && systemctl --user is-active --quiet openrig-daemon; then
+if [[ "${ui_changed}" = 1 ]] && systemctl --user is-active --quiet openrig-daemon; then
   echo "==> Restarting the OpenRig daemon (web UI: ${ui_want})"
   systemctl --user restart openrig-daemon
 fi
@@ -166,21 +166,21 @@ ln -sfn "$(npm root -g)/@openrig/cli/daemon/specs" "${HOME}/.local/share/omarig/
 # The Herdr logo comes from the pinned Herdr release (Apache-2.0), checksum-pinned.
 logo="${HOME}/.local/share/omarig/herdr-logo-${HERDR_VERSION}.svg"
 logo_sha256=f4a8400d515fcf50112a952a5b48f5fa6e6b02b4dcb0b483ca92be39f7d7f7a1
-if [ "${OPEN_IN:-herdr}" = herdr ] && [ ! -s "${logo}" ]; then
+if [[ "${OPEN_IN:-herdr}" = herdr ]] && [[ ! -s "${logo}" ]]; then
   mkdir -p "$(dirname "${logo}")"
   if curl -fsSL --connect-timeout 15 --retry 3 "https://raw.githubusercontent.com/herdrdev/herdr/v${HERDR_VERSION}/assets/logo.svg" -o "${logo}.tmp" \
-    && [ "$(sha256sum "${logo}.tmp" | cut -d' ' -f1)" = "${logo_sha256}" ]; then
+    && [[ "$(sha256sum "${logo}.tmp" | cut -d' ' -f1)" = "${logo_sha256}" ]]; then
     mv "${logo}.tmp" "${logo}"
   else
     rm -f "${logo}.tmp"
     echo "note: Herdr logo not available (download or checksum for ${HERDR_VERSION}); keeping the cmux icon"
   fi
 fi
-omarig-vm ui-labels "${OPEN_IN:-herdr}" "$([ -s "${logo}" ] && echo "${logo}")"
+omarig-vm ui-labels "${OPEN_IN:-herdr}" "$([[ -s "${logo}" ]] && echo "${logo}")"
 
 # ── cmux stand-in: OpenRig's "Open in cmux"/"Open in terminal" → host tabs ──
 # Records which seat to open; `omarig bridge` on the host reads it over SSH.
-if [ "$(readlink "${HOME}/.local/bin/cmux" 2>/dev/null)" != "${here}/omarig-cmux" ]; then
+if [[ "$(readlink "${HOME}/.local/bin/cmux" 2>/dev/null)" != "${here}/omarig-cmux" ]]; then
   ln -sfn "${here}/omarig-cmux" "${HOME}/.local/bin/cmux"
   # The daemon detects cmux at start; this status request makes it look again.
   curl -fsS -o /dev/null --max-time 10 "http://127.0.0.1:7433/api/adapters/cmux/status" 2>/dev/null || true

@@ -43,14 +43,14 @@ main() {
 
   install_basic_tools
   install_lima
-  [ "${OS}" != linux ] || install_qemu_kvm
+  [[ "${OS}" != linux ]] || install_qemu_kvm
   install_herdr_app
   install_python3
-  [ "${want_dev}" = 0 ] || install_shellcheck
-  [ "${want_dev}" = 0 ] || install_shfmt
+  [[ "${want_dev}" = 0 ]] || install_shellcheck
+  [[ "${want_dev}" = 0 ]] || install_shfmt
   link_omarig_command
   add_ssh_include
-  [ ! -d "${HOME}/.claude" ] || install_skill
+  [[ ! -d "${HOME}/.claude" ]] || install_skill
   info "Host ready"
 }
 
@@ -63,8 +63,8 @@ install_basic_tools() {
   need_tool git                                                        # self-update, rigs push
   need_tool awk gawk                                                   # the Lima template and parsing in bin/omarig
   need_tool ssh openssh-client openssh openssh-clients openssh-clients # every access to the VM
-  [ -n "${missing}" ] || return 0
-  [ "${OS}" = macos ] && die "missing:${missing}. Install the Xcode command line tools: xcode-select --install"
+  [[ -n "${missing}" ]] || return 0
+  [[ "${OS}" = macos ]] && die "missing:${missing}. Install the Xcode command line tools: xcode-select --install"
   info "Basic tools missing:${missing}"
   pkg_install "${apt_b# }" "${pac_b# }" "${dnf_b# }" "${zyp_b# }" \
     || die "basic tools missing:${missing} (see SETUP.md)"
@@ -82,7 +82,7 @@ install_lima() {
     version_ge "${lv}" "${LIMA_MIN_VERSION}" || die "Lima ${lv} is too old, at least ${LIMA_MIN_VERSION} is required"
     return 0
   fi
-  if [ "${OS}" = macos ]; then
+  if [[ "${OS}" = macos ]]; then
     command -v brew >/dev/null 2>&1 || die "Homebrew missing (https://brew.sh), then run again"
     info "Installing Lima via Homebrew"
     brew install lima
@@ -118,9 +118,9 @@ install_qemu_kvm() {
     info "QEMU missing"
     pkg_install "${apt_q}" "${pac_q}" "${dnf_q}" "${zyp_q}" || die "Lima needs QEMU on Linux"
   fi
-  if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+  if [[ -r /dev/kvm ]] && [[ -w /dev/kvm ]]; then
     info "KVM usable (/dev/kvm)"
-  elif [ -e /dev/kvm ]; then
+  elif [[ -e /dev/kvm ]]; then
     die "No access to /dev/kvm. Fix: sudo usermod -aG kvm \$USER, then log in again"
   else
     die "/dev/kvm missing. Enable virtualization in BIOS/UEFI or load the module (kvm_intel/kvm_amd)"
@@ -131,7 +131,7 @@ install_qemu_kvm() {
 install_herdr_app() {
   if command -v herdr-app >/dev/null 2>&1; then
     info "$(herdr-app --version 2>/dev/null | head -n1) present, unchanged"
-  elif [ "${OS}" = macos ] && [ "${ARCH}" = x86_64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]; then
+  elif [[ "${OS}" = macos ]] && [[ "${ARCH}" = x86_64 ]] && [[ "$(sysctl -n hw.optional.arm64 2>/dev/null || echo 0)" != 1 ]]; then
     warn "herdr-app is not available for Intel Macs. Open seats in a terminal instead (README, cheatsheet)."
   else
     info "Installing herdr-app (https://releases.herdr.dev/app/install.sh)"
@@ -148,7 +148,7 @@ install_python3() {
     return 0
   fi
   info "python3 missing (needed by omarig open and the bridge)"
-  if [ "${OS}" = macos ]; then
+  if [[ "${OS}" = macos ]]; then
     if confirm "Run: brew install python3 ?" y; then
       brew install python3
     else warn "Skipped. Manually: brew install python3"; fi
@@ -174,7 +174,7 @@ install_shfmt() {
   if command -v shfmt >/dev/null 2>&1; then
     have=$(shfmt --version 2>/dev/null || true)
     info "shfmt ${have} present ($(command -v shfmt))"
-    [ "${have}" = "v${SHFMT_VERSION_PIN}" ] \
+    [[ "${have}" = "v${SHFMT_VERSION_PIN}" ]] \
       || warn "tests/smoke.sh expects shfmt ${SHFMT_VERSION_PIN}; another version may format differently"
   else
     install_shfmt_release || warn "shfmt not installed: tests/smoke.sh will report it"
@@ -184,9 +184,9 @@ install_shfmt() {
 # Links ~/.local/bin/omarig to this checkout.
 link_omarig_command() {
   local target="${REPO_ROOT}/bin/omarig" link="${LOCAL_BIN}/omarig"
-  if [ -L "${link}" ] && [ "$(abspath "${link}")" = "$(abspath "${target}")" ]; then
+  if [[ -L "${link}" ]] && [[ "$(abspath "${link}")" = "$(abspath "${target}")" ]]; then
     info "~/.local/bin/omarig already points to this repo"
-  elif [ -e "${link}" ] || [ -L "${link}" ]; then
+  elif [[ -e "${link}" ]] || [[ -L "${link}" ]]; then
     if confirm "~/.local/bin/omarig exists ($(readlink "${link}" || echo file)). Point it to ${target}?"; then
       ln -sfn "${target}" "${link}"
     else
@@ -206,7 +206,7 @@ link_omarig_command() {
 # everywhere (VS Code, Zed). bin/omarig itself uses `ssh -F` and doesn't need it.
 add_ssh_include() {
   local include_line="Include ~/.config/omarig/ssh/*.conf" ssh_cfg="${HOME}/.ssh/config" tmp
-  if [ -f "${ssh_cfg}" ] && grep -qxF "${include_line}" "${ssh_cfg}"; then
+  if [[ -f "${ssh_cfg}" ]] && grep -qxF "${include_line}" "${ssh_cfg}"; then
     info "~/.ssh/config already contains the include"
   elif confirm "Add the line \"${include_line}\" at the TOP of ~/.ssh/config (a backup is made, existing entries stay)?" y; then
     mkdir -p "${HOME}/.ssh" && chmod 700 "${HOME}/.ssh"
@@ -215,9 +215,9 @@ add_ssh_include() {
       echo "# omarig: SSH aliases lima-<vm>"
       echo "${include_line}"
       echo
-      if [ -f "${ssh_cfg}" ]; then cat "${ssh_cfg}"; fi
+      if [[ -f "${ssh_cfg}" ]]; then cat "${ssh_cfg}"; fi
     } >"${tmp}"
-    if [ -f "${ssh_cfg}" ]; then cp -p "${ssh_cfg}" "${ssh_cfg}.bak-omarig-$(date +%Y%m%d%H%M%S)"; fi
+    if [[ -f "${ssh_cfg}" ]]; then cp -p "${ssh_cfg}" "${ssh_cfg}.bak-omarig-$(date +%Y%m%d%H%M%S)"; fi
     chmod 600 "${tmp}"
     mv "${tmp}" "${ssh_cfg}"
     info "~/.ssh/config updated"
@@ -231,7 +231,7 @@ add_ssh_include() {
 install_skill() {
   local recorded
   mkdir -p "${HOME}/.claude/skills"
-  if [ -L "${SKILL_DST}" ]; then
+  if [[ -L "${SKILL_DST}" ]]; then
     case $(readlink "${SKILL_DST}") in
       */skills/omarig)
         install_skill_copy
@@ -239,11 +239,11 @@ install_skill() {
         ;;
       *) warn "~/.claude/skills/omarig is a link to something else; left unchanged" ;;
     esac
-  elif [ -d "${SKILL_DST}" ] && [ -f "${SKILL_DST}/${SKILL_MARKER}" ]; then
+  elif [[ -d "${SKILL_DST}" ]] && [[ -f "${SKILL_DST}/${SKILL_MARKER}" ]]; then
     recorded=$(sed -n 's/^hash=//p' "${SKILL_DST}/${SKILL_MARKER}")
-    if [ "$(skill_hash "${SKILL_DST}")" = "$(skill_hash "${SKILL_SRC}")" ]; then
+    if [[ "$(skill_hash "${SKILL_DST}")" = "$(skill_hash "${SKILL_SRC}")" ]]; then
       info "Claude Code skill omarig is up to date"
-    elif [ "$(skill_hash "${SKILL_DST}")" = "${recorded}" ]; then
+    elif [[ "$(skill_hash "${SKILL_DST}")" = "${recorded}" ]]; then
       install_skill_copy
       info "Claude Code skill omarig updated"
     elif confirm "~/.claude/skills/omarig was changed by hand. Replace it with omarig's current version?"; then
@@ -252,14 +252,14 @@ install_skill() {
     else
       warn "~/.claude/skills/omarig kept as it is (your changes)"
     fi
-  elif [ -e "${SKILL_DST}" ]; then
+  elif [[ -e "${SKILL_DST}" ]]; then
     warn "~/.claude/skills/omarig exists and is not omarig's; left unchanged"
-  elif [ -f "${SKILL_DECLINED}" ]; then
+  elif [[ -f "${SKILL_DECLINED}" ]]; then
     : # declined earlier; remove ~/.config/omarig/skill-declined to be asked again
   elif confirm "Install the Claude Code skill \"omarig\" into ~/.claude/skills/omarig?" y; then
     install_skill_copy
     info "Claude Code skill omarig installed (~/.claude/skills/omarig)"
-  elif [ -t 0 ]; then
+  elif [[ -t 0 ]]; then
     # Remember only a real "no" typed in a terminal, not a prompt that couldn't be shown.
     mkdir -p "$(dirname "${SKILL_DECLINED}")" && touch "${SKILL_DECLINED}"
     warn "Skill not installed. To be asked again: rm ~/.config/omarig/skill-declined, then omarig setup"
@@ -293,12 +293,12 @@ pkg_install() {
   elif command -v zypper >/dev/null 2>&1; then
     cmd="zypper --non-interactive install $4"
   fi
-  if [ -z "${cmd}" ]; then
+  if [[ -z "${cmd}" ]]; then
     warn "No supported package manager (apt-get, pacman, dnf, zypper). Please install yourself:"
     warn "  Debian/Ubuntu: $1 | Arch: $2 | Fedora/RHEL: $3 | openSUSE: $4"
     return 1
   fi
-  if [ "$(id -u)" = 0 ]; then
+  if [[ "$(id -u)" = 0 ]]; then
     sudo=""
   elif ! command -v sudo >/dev/null 2>&1; then
     warn "sudo missing. Run as root: ${cmd}"
@@ -335,7 +335,7 @@ install_lima_tarball() {
   fi
   want=$(awk -v f="${f}" '$2 == f {print $1}' "${tmp}/SHA256SUMS")
   have=$(sha256_of "${tmp}/${f}")
-  [ -n "${want}" ] && [ "${want}" = "${have}" ] || {
+  [[ -n "${want}" ]] && [[ "${want}" = "${have}" ]] || {
     rm -rf "${tmp}"
     die "checksum of ${f} does not match"
   }
@@ -367,7 +367,7 @@ install_shellcheck_release() {
     return 1
   fi
   have=$(sha256_of "${tmp}/${f}")
-  [ "${want}" = "${have}" ] || {
+  [[ "${want}" = "${have}" ]] || {
     rm -rf "${tmp}"
     die "checksum of ${f} does not match"
   }
@@ -389,11 +389,11 @@ install_shfmt_release() {
     warn "No shfmt release for ${os}/${arch}. Install shfmt ${v} with your package manager."
     return 1
   fi
-  if [ ! -w "${LOCAL_BIN}" ]; then
+  if [[ ! -w "${LOCAL_BIN}" ]]; then
     warn "Can't write to ~/.local/bin. Fix its permissions (chmod u+w ~/.local/bin), then run host/install.sh --dev again."
     return 1
   fi
-  if [ -d "${LOCAL_BIN}/shfmt" ]; then
+  if [[ -d "${LOCAL_BIN}/shfmt" ]]; then
     warn "~/.local/bin/shfmt is a folder. Move it away, then run host/install.sh --dev again."
     return 1
   fi
@@ -410,7 +410,7 @@ install_shfmt_release() {
     return 1
   fi
   have=$(sha256_of "${tmp}/${f}")
-  [ "${want}" = "${have}" ] || {
+  [[ "${want}" = "${have}" ]] || {
     rm -rf "${tmp}"
     die "checksum of ${f} does not match the pin in lib/common.sh; nothing installed"
   }
@@ -454,7 +454,7 @@ pacman_check() {
     return 1
   fi
   urls=$(printf '%s\n' "${urls}" | grep -E '^https?://' || true)
-  [ -n "${urls}" ] || return 0
+  [[ -n "${urls}" ]] || return 0
   command -v curl >/dev/null 2>&1 || return 0
   for u in ${urls}; do args+=(-o /dev/null "${u}"); done
   code=$(curl -sIL --max-time 20 -w '%{http_code}\n' "${args[@]}" 2>/dev/null | sort -u | grep -v '^200$' | head -n1 || true)

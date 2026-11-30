@@ -3,8 +3,8 @@
 
 # Deletes the VM after listing unpushed work and asking for its name.
 self_destroy::main() {
-  [ -n "$(vm_status)" ] || die "VM ${VM_NAME} does not exist"
-  if [ "$(vm_status)" = Running ]; then
+  [[ -n "$(vm_status)" ]] || die "VM ${VM_NAME} does not exist"
+  if [[ "$(vm_status)" = Running ]]; then
     info "Looking for unpushed work in ~/work and ~/rigs inside the VM"
     # shellcheck disable=SC2016 # $ in single quotes is expanded inside the VM, not here
     vm_ssh 'for d in ~/work/* ~/rigs; do [ -d "$d/.git" ] || continue
@@ -18,7 +18,7 @@ self_destroy::main() {
   printf 'Type the VM name to confirm (%s): ' "${VM_NAME}"
   local a=""
   read -r a || true
-  [ "${a}" = "${VM_NAME}" ] || die "Aborted"
+  [[ "${a}" = "${VM_NAME}" ]] || die "Aborted"
   bridge::stop
   ssh -F "${SSH_CONF}" -O exit "${SSH_ALIAS}" >/dev/null 2>&1 || true
   limactl delete --force "${VM_NAME}"

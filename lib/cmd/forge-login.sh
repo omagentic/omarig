@@ -5,7 +5,7 @@
 forge_login::main() {
   require_running
   local forge=${1:-} host=${2:-}
-  if [ "${forge}" = --status ]; then
+  if [[ "${forge}" = --status ]]; then
     vm_ssh 'omarig-vm forge-status'
     return
   fi
@@ -20,7 +20,7 @@ forge_login::main() {
   printf 'Token for %s (input hidden): ' "${host}"
   read -rs token
   echo
-  [ -n "${token}" ] || die "No token entered"
+  [[ -n "${token}" ]] || die "No token entered"
   printf '%s\n' "${token}" | vm_ssh "omarig-vm forge-login ${forge} ${host}"
   token=""
 }

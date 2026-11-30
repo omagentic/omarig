@@ -13,12 +13,12 @@ doctor::private_nets() {
   else doctor::bad "firewall rule for private networks missing (omarig setup)"; fi
   n4=$(doctor::fw_set_elements "$1" allow4) n6=$(doctor::fw_set_elements "$1" allow6)
   sets=$(printf '%s\n%s\n' "${n4}" "${n6}" | grep -v '^$' || true)
-  if [ -z "${sets}" ]; then
+  if [[ -z "${sets}" ]]; then
     doctor::ok "firewall exceptions: none"
   else
     shown=$(printf '%s\n' "${sets}" | head -n 8 | tr '\n' ' ')
     more=$(($(printf '%s\n' "${sets}" | wc -l) - 8))
-    [ "${more}" -le 0 ] || shown="${shown}(+${more} more)"
+    [[ "${more}" -le 0 ]] || shown="${shown}(+${more} more)"
     doctor::ok "firewall exceptions: ${shown% }"
   fi
   # The VM merges the entries the way setup does, so both sides compare in the same form.
@@ -27,14 +27,14 @@ doctor::private_nets() {
   else
     # Cut per family, like the loaded sets, so a long list doesn't differ only by the cut.
     want=$(for v in 4 6; do printf '%s\n' "${VM_LINES}" | sed -n "s/^allow${v} //p" | tr -s ', ' '\n' | doctor::addr_tokens; done)
-    [ "$(printf '%s\n' "${want}" | doctor::ip_canon)" = "$(printf '%s\n' "${sets}" | doctor::ip_canon)" ] \
+    [[ "$(printf '%s\n' "${want}" | doctor::ip_canon)" = "$(printf '%s\n' "${sets}" | doctor::ip_canon)" ]] \
       || doctor::bad "firewall exceptions differ from PRIVATE_NET_ALLOW in config.env (${PRIVATE_NET_ALLOW:-none}) (omarig setup)"
   fi
   for e in ${n4}; do doctor::ipv4_covers "${e}" 169.254.169.254 && {
     cover=${e}
     break
   }; done
-  if [ -n "${cover}" ]; then
+  if [[ -n "${cover}" ]]; then
     doctor::hint "connection test to 169.254.169.254 skipped: the exception ${cover} covers it"
     return
   fi
@@ -71,7 +71,7 @@ doctor::addr_tokens() {
 doctor::ip_canon() {
   local t a l g out
   while IFS= read -r t; do
-    [ -n "${t}" ] || continue
+    [[ -n "${t}" ]] || continue
     if ! valid_ip_or_cidr "${t}"; then
       echo "?${t}"
       continue
@@ -95,5 +95,5 @@ doctor::ipv4_covers() {
   case $1 in *:*) return 1 ;; esac
   valid_ip_or_cidr "$1" || return 1
   case $1 in */*) l=${1#*/} ;; esac
-  [ $(($(ipv4_int "${1%/*}") & $(ipv4_mask "${l}"))) = $(($(ipv4_int "$2") & $(ipv4_mask "${l}"))) ]
+  [[ $(($(ipv4_int "${1%/*}") & $(ipv4_mask "${l}"))) = $(($(ipv4_int "$2") & $(ipv4_mask "${l}"))) ]]
 }

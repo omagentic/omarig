@@ -34,7 +34,7 @@ menu::load_seats() {
   out=$(menu::vm_query "${MENU_SEATS_PY}" "rig ps --nodes --rig '$1' --json --fields canonicalSessionName") || out=""
   while IFS= read -r seat; do
     valid_seat "${seat}" || continue
-    [ "${seat#*@}" = "$1" ] || continue
+    [[ "${seat#*@}" = "$1" ]] || continue
     PICK_NAME[${#PICK_NAME[@]}]=${seat}
     PICK_INFO[${#PICK_INFO[@]}]=""
   done <<<"${out}"
@@ -43,29 +43,29 @@ menu::load_seats() {
 # Shows PICK_NAME as a numbered list, nine per page, and sets PICKED; fails on back.
 menu::pick() {
   local title=$1 n=${#PICK_NAME[@]} pg=0 i from to
-  if [ "${n}" -eq 0 ]; then
-    [ -t 1 ] && printf '\033[H\033[2J'
+  if [[ "${n}" -eq 0 ]]; then
+    [[ -t 1 ]] && printf '\033[H\033[2J'
     printf '\n No %s found. Are the teams running? (omarig rigs up)\n\n Press any key to go back ' "$2"
     menu::key || true
     return 1
   fi
-  if [ "${n}" -eq 1 ]; then
+  if [[ "${n}" -eq 1 ]]; then
     PICKED=${PICK_NAME[0]}
     return 0
   fi
   while :; do
     from=$((pg * 9))
     to=$((from + 9))
-    [ "${to}" -le "${n}" ] || to=${n}
-    [ -t 1 ] && printf '\033[H\033[2J'
+    [[ "${to}" -le "${n}" ]] || to=${n}
+    [[ -t 1 ]] && printf '\033[H\033[2J'
     printf '\n %s%s%s\n' "${C_B}" "${title}" "${C_0}"
     i=${from}
-    while [ "${i}" -lt "${to}" ]; do
+    while [[ "${i}" -lt "${to}" ]]; do
       printf '   %s  %-24s %s%s%s\n' "$((i - from + 1))" "${PICK_NAME[${i}]}" "${C_D}" "${PICK_INFO[${i}]}" "${C_0}"
       i=$((i + 1))
     done
     printf '\n   Backspace back'
-    [ "${n}" -le 9 ] || printf '   ] next page   [ previous page'
+    [[ "${n}" -le 9 ]] || printf '   ] next page   [ previous page'
     printf '\n'
     menu::key || return 1
     case ${KEY} in
@@ -74,9 +74,9 @@ menu::pick() {
         MENU_QUIT=1
         return 1
         ;;
-      ']') [ "${to}" -ge "${n}" ] || pg=$((pg + 1)) ;;
-      '[') [ "${pg}" -eq 0 ] || pg=$((pg - 1)) ;;
-      [1-9]) if [ $((from + KEY - 1)) -lt "${to}" ]; then
+      ']') [[ "${to}" -ge "${n}" ]] || pg=$((pg + 1)) ;;
+      '[') [[ "${pg}" -eq 0 ]] || pg=$((pg - 1)) ;;
+      [1-9]) if [[ $((from + KEY - 1)) -lt "${to}" ]]; then
         PICKED=${PICK_NAME[$((from + KEY - 1))]}
         return 0
       fi ;;
@@ -92,14 +92,14 @@ menu::load_rigs() {
   out=$(menu::vm_query "${MENU_RIGS_PY}" "rig ps --json") || out=""
   while IFS=$'\t' read -r name run total; do
     printf '%s' "${name}" | grep -qE "${MENU_NAME_RE}" || continue
-    [ "${name}" != kernel ] || continue
+    [[ "${name}" != kernel ]] || continue
     info=""
     case "${run}${total}" in "" | *[!0-9]*) ;; *) info="${run} of ${total} agents running" ;; esac
     PICK_NAME[${#PICK_NAME[@]}]=${name}
     PICK_INFO[${#PICK_INFO[@]}]=${info}
   done <<<"${out}"
   while IFS=$'\t' read -r name run total; do
-    [ "${name}" = kernel ] || continue
+    [[ "${name}" = kernel ]] || continue
     PICK_NAME[${#PICK_NAME[@]}]=kernel
     PICK_INFO[${#PICK_INFO[@]}]="OpenRig's own team"
   done <<<"${out}"
@@ -116,20 +116,20 @@ menu::confirm() {
   printf '\n %s [y/N] ' "$1"
   menu::key || return 1
   printf '\n'
-  [ "${KEY}" = y ]
+  [[ "${KEY}" = y ]]
 }
 
 # Runs omarig with the arguments (several commands joined by &&), by the entry's run mode.
 menu::run() {
   local mode=$1 rest=$2 part rc=0
   menu::restore_terminal
-  [ -t 1 ] && printf '\033[H\033[2J'
-  if [ "${mode}" = take ]; then
+  [[ -t 1 ]] && printf '\033[H\033[2J'
+  if [[ "${mode}" = take ]]; then
     set -f
     # shellcheck disable=SC2086 # unquoted on purpose: the words of one validated command line
     set -- ${rest}
     set +f
-    if [ "${MENU_POPUP}" = 1 ] && command -v omarchy-launch-tui >/dev/null 2>&1; then
+    if [[ "${MENU_POPUP}" = 1 ]] && command -v omarchy-launch-tui >/dev/null 2>&1; then
       # The command gets a normal terminal window of its own (not the floating menu's app id).
       # The launcher stays in the foreground until that window is closed, so it is detached
       # (setsid -f) and ignores the hangup that comes when the menu's window closes right after.
@@ -144,7 +144,7 @@ menu::run() {
     fi
     exec "${REPO_ROOT}/bin/omarig" "$@"
   fi
-  while [ -n "${rest}" ] && [ "${rc}" -eq 0 ]; do
+  while [[ -n "${rest}" ]] && [[ "${rc}" -eq 0 ]]; do
     case ${rest} in *" && "*)
       part=${rest%% && *}
       rest=${rest#* && }
@@ -156,14 +156,14 @@ menu::run() {
     esac
     menu::run_one "${part}" || rc=$?
   done
-  if [ "${mode}" = close ] && [ "${rc}" -eq 0 ]; then
+  if [[ "${mode}" = close ]] && [[ "${rc}" -eq 0 ]]; then
     MENU_QUIT=1
     return 0
   fi
   printf '\n Press any key to return to the menu '
   # shellcheck disable=SC2034 # read in menu.sh
   menu::key || MENU_QUIT=1
-  [ -t 1 ] && printf '\033[?25l'
+  [[ -t 1 ]] && printf '\033[?25l'
   return 0
 }
 
@@ -173,5 +173,5 @@ menu::run_one() {
   # shellcheck disable=SC2086 # unquoted on purpose: the words of one validated command line
   set -- $1
   set +f
-  if [ -t 0 ]; then "${REPO_ROOT}/bin/omarig" "$@"; else "${REPO_ROOT}/bin/omarig" "$@" </dev/null; fi
+  if [[ -t 0 ]]; then "${REPO_ROOT}/bin/omarig" "$@"; else "${REPO_ROOT}/bin/omarig" "$@" </dev/null; fi
 }

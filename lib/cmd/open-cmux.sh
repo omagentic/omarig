@@ -8,11 +8,11 @@ open::cmux_open() {
   shift 2
   title=$(space_name "${rig}")
   ws=$(open::cmux_state get "workspace:${rig}")
-  if [ -n "${ws}" ] && ! cmux list-workspaces --json 2>/dev/null | grep -qF "\"${ws}\""; then ws=""; fi
-  if [ -z "${ws}" ]; then
+  if [[ -n "${ws}" ]] && ! cmux list-workspaces --json 2>/dev/null | grep -qF "\"${ws}\""; then ws=""; fi
+  if [[ -z "${ws}" ]]; then
     out=$(cmux rpc workspace.create "{\"title\":$(open::json_str "${title}")}") || die "cmux: creating a workspace failed"
     ws=$(open::cmux_ref workspace "${out}")
-    [ -n "${ws}" ] || die "cmux did not return a workspace: ${out}"
+    [[ -n "${ws}" ]] || die "cmux did not return a workspace: ${out}"
     open::cmux_state set "workspace:${rig}" "${ws}"
     # A new workspace comes with one empty surface: use it for the first seat.
     first=$(open::cmux_ref surface "$(cmux list-panels --workspace "${ws}" --json 2>/dev/null || true)")
@@ -20,16 +20,16 @@ open::cmux_open() {
   for seat in "$@"; do
     key="${seat}${ro:+:ro}"
     surf=$(open::cmux_state get "surface:${key}")
-    if [ -n "${surf}" ] && cmux focus-panel --panel "${surf}" --workspace "${ws}" >/dev/null 2>&1; then
+    if [[ -n "${surf}" ]] && cmux focus-panel --panel "${surf}" --workspace "${ws}" >/dev/null 2>&1; then
       info "already open: ${key}"
       continue
     fi
-    if [ -n "${first}" ]; then
+    if [[ -n "${first}" ]]; then
       surf=${first} first=""
     else
       out=$(cmux new-surface --type terminal --workspace "${ws}" --json) || die "cmux: creating a surface failed"
       surf=$(open::cmux_ref surface "${out}")
-      [ -n "${surf}" ] || die "cmux did not return a surface: ${out}"
+      [[ -n "${surf}" ]] || die "cmux did not return a surface: ${out}"
     fi
     attach="ssh -F '${SSH_CONF}' -t ${SSH_ALIAS} rig terminal attach ${seat}${ro:+ --read-only}"
     cmux send --surface "${surf}" --workspace "${ws}" "${attach}

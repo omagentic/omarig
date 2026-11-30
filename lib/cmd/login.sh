@@ -4,7 +4,7 @@
 # Signs Claude Code in the VM in, interactively or with a token, and restarts the daemon.
 login::main() {
   require_running
-  if [ "${1:-}" = --token ]; then
+  if [[ "${1:-}" = --token ]]; then
     if command -v claude >/dev/null 2>&1; then
       info "On the host: claude setup-token (browser sign-in, then the token is shown)"
       claude setup-token || die "claude setup-token failed"
@@ -16,14 +16,14 @@ login::main() {
     printf 'Paste the token (input hidden): '
     read -rs token
     echo
-    [ -n "${token}" ] || die "No token entered"
+    [[ -n "${token}" ]] || die "No token entered"
     printf '%s\n' "${token}" | vm_ssh 'omarig-vm login-token'
     token=""
     warn "Seats that are already running keep their environment until their next launch (see README)."
-  elif [ "${1:-}" = --status ]; then
+  elif [[ "${1:-}" = --status ]]; then
     vm_ssh 'claude auth status'
     return
-  elif [ -z "${1:-}" ]; then
+  elif [[ -z "${1:-}" ]]; then
     info "Interactive sign-in inside the VM. Open the URL in your host browser and paste the code here."
     vm_ssh_t claude auth login
     vm_ssh 'claude auth status' || true

@@ -35,14 +35,14 @@ main() {
   done
   case $(uname -s) in Linux | Darwin) ;; *) fail "unsupported operating system: $(uname -s)" ;; esac
 
-  if [ -d "${dir}/.git" ]; then
-    [ -f "${dir}/bin/omarig" ] || fail "${dir} is a git repository but not omarig. Set OMARIG_DIR to another path."
+  if [[ -d "${dir}/.git" ]]; then
+    [[ -f "${dir}/bin/omarig" ]] || fail "${dir} is a git repository but not omarig. Set OMARIG_DIR to another path."
     say "Updating omarig in ${dir}"
     git -C "${dir}" fetch --quiet origin "${ref}"
     git -C "${dir}" checkout --quiet "${ref}"
     git -C "${dir}" merge --quiet --ff-only FETCH_HEAD \
       || fail "local changes or commits in ${dir} block the update. Resolve them, then run the installer again."
-  elif [ -e "${dir}" ] && [ -n "$(ls -A "${dir}" 2>/dev/null)" ]; then
+  elif [[ -e "${dir}" ]] && [[ -n "$(ls -A "${dir}" 2>/dev/null)" ]]; then
     fail "${dir} exists and is not an omarig clone. Set OMARIG_DIR to another path."
   else
     say "Cloning omarig (${ref}) into ${dir}"
@@ -50,18 +50,18 @@ main() {
     git clone --quiet --branch "${ref}" "${repo}" "${dir}"
   fi
 
-  if [ ! -f "${dir}/config.env" ]; then
+  if [[ ! -f "${dir}/config.env" ]]; then
     cp "${dir}/config.example.env" "${dir}/config.env"
     say "Created ${dir}/config.env from the example"
   fi
 
   # Prompts in host/install.sh read from the terminal: stdin is this script here.
   local args=()
-  [ "${OMARIG_YES:-0}" = 1 ] && args+=(--yes)
-  if [ -r /dev/tty ] && { : </dev/tty; } 2>/dev/null; then
+  [[ "${OMARIG_YES:-0}" = 1 ]] && args+=(--yes)
+  if [[ -r /dev/tty ]] && { : </dev/tty; } 2>/dev/null; then
     "${dir}/host/install.sh" "${args[@]+"${args[@]}"}" </dev/tty
   else
-    if [ "${OMARIG_YES:-0}" != 1 ]; then
+    if [[ "${OMARIG_YES:-0}" != 1 ]]; then
       printf '\nNote: no terminal available, so questions are answered with "no" and the steps\n'
       printf 'they guard are skipped (see the warnings). Run omarig setup in a terminal later,\n'
       printf 'or set OMARIG_YES=1 to answer yes.\n\n'

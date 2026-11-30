@@ -18,7 +18,7 @@ doctor::main() {
       doctor::ok "$(python3 --version 2>&1) (omarig open, bridge)"
     else doctor::bad "python3 missing: omarig open and the bridge need it (host/install.sh)"; fi
   fi
-  if [ -f "${SSH_CONF}" ]; then doctor::ok "SSH config ${SSH_CONF}"; else doctor::bad "SSH config missing (omarig setup)"; fi
+  if [[ -f "${SSH_CONF}" ]]; then doctor::ok "SSH config ${SSH_CONF}"; else doctor::bad "SSH config missing (omarig setup)"; fi
   if ssh -G "${SSH_ALIAS}" 2>/dev/null | grep -qi "^hostname 127.0.0.1"; then
     doctor::ok "ssh ${SSH_ALIAS} (include in ~/.ssh/config)"
   else doctor::hint "ssh ${SSH_ALIAS} not directly usable (include missing in ~/.ssh/config, see SETUP.md)"; fi
@@ -26,7 +26,7 @@ doctor::main() {
   echo "VM"
   local st
   st=$(vm_status)
-  if [ "${st}" = Running ]; then doctor::ok "VM ${VM_NAME} is running"; else
+  if [[ "${st}" = Running ]]; then doctor::ok "VM ${VM_NAME} is running"; else
     doctor::bad "VM ${VM_NAME}: ${st:-does not exist}"
     doctor::summary
     return
@@ -39,7 +39,7 @@ doctor::main() {
   echo "Isolation"
   local mounts
   mounts=$(vm_ssh "awk '\$3 ~ /^(9p|virtiofs|fuse.sshfs|sshfs|nfs|cifs)\$/ {print \$2\" \"\$3\" \"\$4}' /proc/mounts")
-  if [ -z "${mounts}" ]; then doctor::ok "no host mounts in the VM (9p/virtiofs/sshfs/nfs/cifs)"; else doctor::bad "unexpected mounts: ${mounts}"; fi
+  if [[ -z "${mounts}" ]]; then doctor::ok "no host mounts in the VM (9p/virtiofs/sshfs/nfs/cifs)"; else doctor::bad "unexpected mounts: ${mounts}"; fi
   local mcfg
   mcfg=$(limactl list --format '{{json .Config.Mounts}}' "${VM_NAME}")
   case ${mcfg} in null | '[]') doctor::ok "Lima config has no mounts" ;; *) doctor::bad "Lima config contains mounts: ${mcfg} (omarig setup)" ;; esac
@@ -49,7 +49,7 @@ doctor::main() {
   local who groups
   who=$(vm_ssh 'id -un' 2>/dev/null || true)
   groups=$(vm_ssh 'id -nG' 2>/dev/null || true)
-  if [ "${who}" = "${AGENT_USER}" ] && ! vm_ssh 'sudo -n true' >/dev/null 2>&1 \
+  if [[ "${who}" = "${AGENT_USER}" ]] && ! vm_ssh 'sudo -n true' >/dev/null 2>&1 \
     && ! printf ' %s ' "${groups}" | grep -qE ' (sudo|admin|wheel|lxd|docker|incus) '; then
     doctor::ok "seats run as '${AGENT_USER}' without sudo or admin groups"
   else doctor::bad "agent user '${who:-?}' has privileges (groups: ${groups}) or ssh does not log in as ${AGENT_USER}"; fi
@@ -75,19 +75,19 @@ doctor::main() {
   esac
   local p6
   p6=$(host_ipv6_port)
-  if [ -z "${p6}" ]; then
+  if [[ -z "${p6}" ]]; then
     doctor::hint "connection test to the host's localhost over IPv6 skipped: nothing on the host listens on ::1"
   elif vm_ssh "timeout 3 bash -c '</dev/tcp/fec0::2/${p6}' 2>/dev/null"; then
     doctor::bad "VM reaches the host's localhost over IPv6 ([fec0::2]:${p6})"
   else doctor::ok "VM cannot reach the host's localhost over IPv6 (tested [fec0::2]:${p6})"; fi
   local pf
   pf=$(limactl list --format '{{json .Config.PortForwards}}' "${VM_NAME}")
-  if [ "${UI_PORT_FORWARD}" = on ]; then
-    if printf '%s' "${pf}" | grep -q "\"hostPort\":${UI_HOST_PORT}" && [ "$(printf '%s' "${pf}" | grep -o '"ignore":true' | wc -l | tr -d ' ')" = 2 ]; then
+  if [[ "${UI_PORT_FORWARD}" = on ]]; then
+    if printf '%s' "${pf}" | grep -q "\"hostPort\":${UI_HOST_PORT}" && [[ "$(printf '%s' "${pf}" | grep -o '"ignore":true' | wc -l | tr -d ' ')" = 2 ]]; then
       doctor::ok "only VM port ${UI_PORT} forwarded (to host port ${UI_HOST_PORT})"
     else doctor::bad "unexpected port rules: ${pf}"; fi
   else
-    if ! printf '%s' "${pf}" | grep -q '"guestPort"' && [ "$(printf '%s' "${pf}" | grep -o '"ignore":true' | wc -l | tr -d ' ')" = 2 ]; then
+    if ! printf '%s' "${pf}" | grep -q '"guestPort"' && [[ "$(printf '%s' "${pf}" | grep -o '"ignore":true' | wc -l | tr -d ' ')" = 2 ]]; then
       doctor::ok "no port forwarding"
     else doctor::bad "unexpected port rules: ${pf}"; fi
   fi
@@ -112,15 +112,15 @@ doctor::main() {
   if vm_ssh 'systemctl --user is-active --quiet herdr-server && systemctl --user is-active --quiet omarig-herdr-watch'; then
     doctor::ok "Herdr server and watcher running (web UI \"Open in herdr\" → omarig bridge)"
   else doctor::bad "Herdr server or omarig-herdr-watch not running in the VM (omarig setup)"; fi
-  if [ "${OPEN_IN}" = herdr ]; then
+  if [[ "${OPEN_IN}" = herdr ]]; then
     # shellcheck disable=SC2016 # $ in single quotes is expanded inside the VM, not here
     if vm_ssh 'head -c 20 "$(npm root -g)"/@openrig/cli/ui/dist/assets/index-*.js | grep -q omarig-ui-labels'; then
       doctor::ok "web UI buttons labelled \"Open in herdr\""
     else doctor::hint "web UI buttons still say \"Open in cmux\" (omarig setup; after an OpenRig update the labels may no longer match)"; fi
   fi
-  if [ "${UI_PORT_FORWARD}" = on ] && [ "${daemon}" = 0 ]; then
+  if [[ "${UI_PORT_FORWARD}" = on ]] && [[ "${daemon}" = 0 ]]; then
     doctor::hint "web UI is checked once the daemon runs"
-  elif [ "${UI_PORT_FORWARD}" = on ]; then
+  elif [[ "${UI_PORT_FORWARD}" = on ]]; then
     local owner
     owner=$(host_port_owner "${UI_HOST_PORT}")
     case ${owner} in
@@ -140,7 +140,7 @@ doctor::main() {
   echo "Agents' git account"
   local who
   who=$(vm_ssh 'omarig-vm forge-status' 2>/dev/null || true)
-  if [ -n "${who}" ]; then
+  if [[ -n "${who}" ]]; then
     while IFS= read -r l; do
       case ${l} in *"NOT signed in"*) doctor::bad "${l}" ;; *) doctor::ok "${l}" ;; esac
     done <<<"${who}"
@@ -154,7 +154,7 @@ doctor::main() {
   if rigs=$(vm_ssh "rig ps --json" 2>/dev/null); then
     printf '%s' "${rigs}" | vm_ssh "python3 -c 'import json,sys
 for r in json.load(sys.stdin): print(\"  \", r[\"name\"], r[\"status\"], str(r.get(\"runningCount\"))+\"/\"+str(r.get(\"nodeCount\")), \"seats running\")'"
-  elif [ "${daemon:-0}" = 0 ]; then
+  elif [[ "${daemon:-0}" = 0 ]]; then
     doctor::hint "no rigs yet (daemon not running)"
   else doctor::bad "rig ps --json failed"; fi
   doctor::summary
@@ -175,7 +175,7 @@ doctor::hint() { printf '  note  %s\n' "$*"; }
 # Prints doctor's result and exits 1 if a check failed.
 doctor::summary() {
   echo
-  if [ "${FAILS}" -eq 0 ]; then echo "doctor: all good"; else
+  if [[ "${FAILS}" -eq 0 ]]; then echo "doctor: all good"; else
     echo "doctor: ${FAILS} failed"
     exit 1
   fi
@@ -193,16 +193,16 @@ doctor::secrets() {
     if [[ ${line} =~ ${re_dir} ]]; then
       dir=${BASH_REMATCH[1]}
       # shellcheck disable=SC2088 # ~ in the message is meant literally
-      [ $((8#${dir})) -eq $((8#700)) ] || doctor::bad "~/.config/omarig/secrets has mode ${dir}, expected 700 (omarig shell chmod 700 .config/omarig/secrets)"
+      [[ $((8#${dir})) -eq $((8#700)) ]] || doctor::bad "~/.config/omarig/secrets has mode ${dir}, expected 700 (omarig shell chmod 700 .config/omarig/secrets)"
     elif [[ ${line} =~ ${re_file} ]]; then
       stored=$((stored + 1))
-      [ $((8#${BASH_REMATCH[2]})) -eq $((8#600)) ] || doctor::bad "secret ${BASH_REMATCH[1]} has mode ${BASH_REMATCH[2]}, expected 600 (omarig secret set ${BASH_REMATCH[1]} writes it again)"
+      [[ $((8#${BASH_REMATCH[2]})) -eq $((8#600)) ]] || doctor::bad "secret ${BASH_REMATCH[1]} has mode ${BASH_REMATCH[2]}, expected 600 (omarig secret set ${BASH_REMATCH[1]} writes it again)"
     elif [[ ${line} =~ ${re_missing} ]]; then
       doctor::hint "secret ${BASH_REMATCH[1]} is declared in rigs.yaml but not set (omarig secret set ${BASH_REMATCH[1]})"
     fi
   done <<<"${VM_LINES}"
-  [ "${VM_LINES_CUT}" = 0 ] || doctor::bad "secrets: the VM's answer was longer than ${SECRET_LIST_MAX} lines or ${SECRET_BYTES_MAX} bytes; only the start was checked"
-  if [ "${stored}" -gt 0 ]; then
+  [[ "${VM_LINES_CUT}" = 0 ]] || doctor::bad "secrets: the VM's answer was longer than ${SECRET_LIST_MAX} lines or ${SECRET_BYTES_MAX} bytes; only the start was checked"
+  if [[ "${stored}" -gt 0 ]]; then
     doctor::ok "${stored} secret(s) stored (names: omarig secret list)"
-  elif [ -z "${dir}" ]; then doctor::hint "no secrets stored (optional: omarig secret set <NAME>)"; fi
+  elif [[ -z "${dir}" ]]; then doctor::hint "no secrets stored (optional: omarig secret set <NAME>)"; fi
 }

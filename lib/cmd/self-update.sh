@@ -11,7 +11,7 @@ self_update::main() {
   git -C "${REPO_ROOT}" pull --ff-only \
     || die "git pull failed (local commits or changes in ${REPO_ROOT}?). Resolve it, then run omarig self-update again"
   after=$(git -C "${REPO_ROOT}" rev-parse HEAD)
-  if [ "${before}" = "${after}" ]; then
+  if [[ "${before}" = "${after}" ]]; then
     info "omarig is up to date ($(git -C "${REPO_ROOT}" describe --always))"
   else info "omarig updated: $(git -C "${REPO_ROOT}" log --oneline "${before}..${after}" | wc -l | tr -d ' ') new commit(s)"; fi
   # The new code runs setup (this process still has the old script loaded).

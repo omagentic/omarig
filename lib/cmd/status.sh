@@ -10,20 +10,20 @@ PY
 
 # Shows the VM, the daemon and the rigs.
 status::main() {
-  if [ "${1:-}" = --short ]; then
+  if [[ "${1:-}" = --short ]]; then
     status::short
     return 0
   fi
-  [ $# -eq 0 ] || die "Usage: omarig status [--short]"
+  [[ $# -eq 0 ]] || die "Usage: omarig status [--short]"
   limactl list "${VM_NAME}" 2>/dev/null || die "VM ${VM_NAME} does not exist"
-  [ "$(vm_status)" = Running ] || return 0
+  [[ "$(vm_status)" = Running ]] || return 0
   echo
   vm_ssh 'rig status 2>&1 | head -n 20; echo; rig ps'
 }
 
 # Prints the state as one line of JSON for the bar icon: {"vm":…,"state":…,"rigs":…}.
 status::short() {
-  if [ "${1:-}" = missing ]; then PROBE_STATE=missing PROBE_RIGS=null; else status::probe; fi
+  if [[ "${1:-}" = missing ]]; then PROBE_STATE=missing PROBE_RIGS=null; else status::probe; fi
   printf '{"vm":"%s","state":"%s","rigs":%s}\n' "${VM_NAME}" "${PROBE_STATE}" "${PROBE_RIGS}"
 }
 
@@ -45,5 +45,5 @@ status::probe() {
   # A22 (docs/security.md#attack-patterns): a number only; nothing else the VM sends is passed on.
   out=$(with_timeout "${STATUS_TIMEOUT}" ssh -F "${SSH_CONF}" -o BatchMode=yes "${SSH_ALIAS}" \
     "rig ps --json 2>/dev/null | python3 -c $(printf '%q' "${MENU_COUNT_PY}")" </dev/null 2>/dev/null) || out=""
-  case ${out} in "" | *[!0-9]*) ;; *) [ "${#out}" -gt 4 ] || PROBE_RIGS=${out} ;; esac
+  case ${out} in "" | *[!0-9]*) ;; *) [[ "${#out}" -gt 4 ]] || PROBE_RIGS=${out} ;; esac
 }

@@ -9,9 +9,9 @@ desktop::main() {
     add | remove) ;;
     *) die "Usage: omarig ${what} add|remove" ;;
   esac
-  [ $# -eq 1 ] || die "Usage: omarig ${what} add|remove"
+  [[ $# -eq 1 ]] || die "Usage: omarig ${what} add|remove"
   export VM_NAME OMARIG_MENU_KEY
-  for target in $(if [ "${what}" = desktop ]; then echo hotkey bar-icon; else echo "${what}"; fi); do
+  for target in $(if [[ "${what}" = desktop ]]; then echo hotkey bar-icon; else echo "${what}"; fi); do
     "${REPO_ROOT}/host/desktop.sh" "${target}" "$1" || exit $?
   done
 }

@@ -3,7 +3,7 @@
 set -euo pipefail
 
 self=$0
-while [ -L "${self}" ]; do
+while [[ -L "${self}" ]]; do
   t=$(readlink "${self}")
   case ${t} in /*) self=${t} ;; *) self="$(dirname "${self}")/${t}" ;; esac
 done
@@ -13,8 +13,8 @@ REPO_ROOT=$(cd "$(dirname "${self}")/.." && pwd -P)
 
 # The commands, one module each; a module only defines functions and constants.
 for module in "${REPO_ROOT}"/lib/cmd/*.sh; do
-  [ -f "${module}" ] || die "lib/cmd is missing from this checkout (${REPO_ROOT}). Restore it: git -C \"${REPO_ROOT}\" checkout -- lib/cmd"
-  [ -r "${module}" ] || die "${module} can't be loaded. Restore it: git -C \"${REPO_ROOT}\" checkout -- lib/cmd"
+  [[ -f "${module}" ]] || die "lib/cmd is missing from this checkout (${REPO_ROOT}). Restore it: git -C \"${REPO_ROOT}\" checkout -- lib/cmd"
+  [[ -r "${module}" ]] || die "${module} can't be loaded. Restore it: git -C \"${REPO_ROOT}\" checkout -- lib/cmd"
   # shellcheck source=/dev/null # the modules are linted one by one; a glob can't be followed
   . "${module}" || die "${module} can't be loaded. Restore it: git -C \"${REPO_ROOT}\" checkout -- lib/cmd"
 done
@@ -22,7 +22,7 @@ done
 # Dispatches the command line to the commands' <ns>::main functions.
 main() {
   local cmd=${1:-}
-  [ $# -gt 0 ] && shift
+  [[ $# -gt 0 ]] && shift
   case ${cmd} in
     "" | -h | --help | help)
       help::usage
@@ -43,7 +43,7 @@ main() {
   esac
   command -v limactl >/dev/null 2>&1 || export PATH="${HOME}/.local/bin:${PATH}"
   if ! command -v limactl >/dev/null 2>&1; then
-    [ "${cmd} ${1:-}" != "status --short" ] || {
+    [[ "${cmd} ${1:-}" != "status --short" ]] || {
       status::short missing
       exit 0
     }
@@ -52,13 +52,13 @@ main() {
   case ${cmd} in
     up) up::main ;;
     down) down::main ;;
-    status) if [ "${1:-}" = --short ]; then status::main "$@"; else filtered status::main "$@"; fi ;;
+    status) if [[ "${1:-}" = --short ]]; then status::main "$@"; else filtered status::main "$@"; fi ;;
     menu) menu::main "$@" ;;
     shell) shell::main "$@" ;;
     rig) rig::main "$@" ;;
     attach) attach::main "$@" ;;
     dashboard)
-      [ $# -eq 0 ] || die "Usage: omarig dashboard"
+      [[ $# -eq 0 ]] || die "Usage: omarig dashboard"
       attach::main operator-human@kernel
       ;;
     logs) logs::main "$@" ;;
