@@ -21,6 +21,8 @@ in the VM as ~/.local/bin/omarig-vm.
   omarig-vm secret-list              Names of the stored secrets, never values
   omarig-vm secret-remove <NAME>     Delete a secret
   omarig-vm secret-check             Modes and the secrets rigs.yaml declares, for `omarig doctor`
+  omarig-vm compact-check            Compaction settings, Claude seats' context use and policies
+                                     that deny compaction, for `omarig doctor`
   omarig-vm firewall-allow [-]       PRIVATE_NET_ALLOW from vm.env (or with -, from stdin),
                                      validated, as the firewall's exception sets (for
                                      provision-system.sh; - for `omarig doctor`)
@@ -36,6 +38,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 import yaml
 
@@ -965,6 +968,97 @@ def cmd_secret_check():
                 print(f"missing {n}")
 
 
+# ── Seat context and compaction ────────────────────────────────────────────
+# A28 (docs/security.md#attack-patterns): `omarig doctor` prints what this sends about the seats. Only
+# lines of a fixed shape leave the VM, with seat names after A21's pattern (SEAT_RE, at most 200
+# characters) and whole numbers in range; the host checks every line again.
+SEAT_NAME_MAX = 200
+COMPACT_KEY = "policies.claude_compaction"
+COMPACT_SEATS_MAX = 200
+# OpenRig's terminal policy (`rig seat status --json` → terminalPolicy.rules.<actor>.compaction): `allow`,
+# `deny`, or for a peer under help-within-instructions `named helpers only`.
+COMPACT_POLICY_WORDS = {"deny": "deny", "named helpers only": "helpers"}
+# Seconds all of compact-check's `rig` calls together may take, so a daemon that stalls can't hold up
+# doctor: a call with no time left isn't made; seats left over get no policy line.
+COMPACT_CHECK_SECONDS = 20
+
+
+def rig_out(args, timeout=30):
+    """The stdout of `rig <args>`, or None if it failed, couldn't start or took longer than `timeout` s
+    (not started when `timeout` isn't positive)."""
+    if timeout <= 0:
+        return None
+    try:
+        res = subprocess.run(["rig", *args], capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return res.stdout if res.returncode == 0 else None
+
+
+def used_percent(usage):
+    """A seat's used share of its context window as a whole number 0-100, or None."""
+    pct = usage.get("usedPercentage")
+    if isinstance(pct, bool) or not isinstance(pct, (int, float)) or not 0 <= pct <= 100:
+        return None
+    return int(pct)
+
+
+def cmd_compact_check():
+    """Lines for `omarig doctor`: `setting enabled <true|false>`, `setting threshold <1-100>`,
+    `seat <name> <0-100> <fresh|stale>` per Claude seat with a known context use (at most 200), and
+    `policy <name> <peer|openrig> <deny|helpers>` per seat whose policy restricts compaction, as far as
+    COMPACT_CHECK_SECONDS allow for all calls together. Fails when `rig ps --nodes` does or gets no
+    time. Every rig and the kernel (`-A`): the
+    setting is VM-wide, and over SSH there is no seat whose rig `rig ps --nodes` could default to."""
+    deadline = time.monotonic() + COMPACT_CHECK_SECONDS
+    enabled = (rig_out(["config", "get", f"{COMPACT_KEY}.enabled"], deadline - time.monotonic()) or "").strip()
+    if enabled in ("true", "false"):
+        print(f"setting enabled {enabled}")
+    threshold = (rig_out(["config", "get", f"{COMPACT_KEY}.threshold_percent"], deadline - time.monotonic())
+                 or "").strip()
+    if re.fullmatch(r"[1-9][0-9]?|100", threshold):
+        print(f"setting threshold {threshold}")
+    out = rig_out(["ps", "--nodes", "-A", "--json", "--fields", "logicalId,canonicalSessionName,runtime,contextUsage"],
+                  deadline - time.monotonic())
+    if out is None:
+        die("rig ps --nodes -A failed or took too long")
+    try:
+        data = json.loads(out)
+    except ValueError:
+        die("rig ps --nodes returned no JSON")
+    entries = data.get("entries") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        die("rig ps --nodes returned no list of seats")
+    seats = []
+    for e in entries:
+        if len(seats) >= COMPACT_SEATS_MAX:
+            break
+        if not isinstance(e, dict) or e.get("runtime") != "claude-code":
+            continue
+        name, usage = e.get("canonicalSessionName"), e.get("contextUsage")
+        if not isinstance(name, str) or len(name) > SEAT_NAME_MAX or not SEAT_RE.fullmatch(name) \
+                or not isinstance(usage, dict) or usage.get("availability") != "known":
+            continue
+        pct = used_percent(usage)
+        if pct is None:
+            continue
+        seats.append(name)
+        print(f"seat {name} {pct} {'fresh' if usage.get('fresh') is True else 'stale'}")
+    for name in seats:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        try:
+            rules = json.loads(rig_out(["seat", "status", name, "--json"], left) or "")["terminalPolicy"]["rules"]
+        except (ValueError, TypeError, KeyError):
+            continue
+        for actor in ("peer", "openrig"):
+            rule = rules.get(actor) if isinstance(rules, dict) else None
+            word = COMPACT_POLICY_WORDS.get(rule.get("compaction")) if isinstance(rule, dict) else None
+            if word:
+                print(f"policy {name} {actor} {word}")
+
+
 # ── Firewall exceptions ────────────────────────────────────────────────────
 # A4 (docs/security.md#attack-patterns): PRIVATE_NET_ALLOW opens addresses in the firewall that
 # blocks private networks. provision-system.sh runs as root and renders what this prints into the
@@ -1307,6 +1401,7 @@ def main():
         "secret-list": cmd_secret_list,
         "secret-remove": cmd_secret_remove,
         "secret-check": cmd_secret_check,
+        "compact-check": cmd_compact_check,
         "firewall-allow": cmd_firewall_allow,
         "attach": cmd_attach,
     }

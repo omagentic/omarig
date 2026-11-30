@@ -246,7 +246,7 @@ and what it does, including what runs underneath.
 | Command | Purpose / description |
 |---|---|
 | `omarig setup` | **Set up or re-provision**<br>Installs missing host tools (asks first where it needs sudo), creates the VM or brings an existing one in line with `config.env`, copies the provisioning scripts into the VM and runs them. Steps that are already done are skipped, so you can run it any time |
-| `omarig doctor` | **Check everything**<br>Runs every check: host tools, isolation (mounts, SSH agent, firewall, ports), daemon, Claude sign-in, the agents' git account and rigs. Prints one `ok` or `FAIL` line per check; each `FAIL` names the fix |
+| `omarig doctor` | **Check everything**<br>Runs every check: host tools, isolation (mounts, SSH agent, firewall, ports), daemon, Claude sign-in, the agents' git account, secrets, seat context (compaction) and rigs. Prints one `ok` or `FAIL` line per check; each `FAIL` names the fix |
 | `omarig self-update` | **Update omarig**<br>`git pull --ff-only` in the omarig repo, then `omarig setup` (also refreshes the Claude Code skill; starts the VM if it's stopped) |
 | `omarig self-destroy` | **Delete the VM**<br>Lists unpushed work in the VM, asks you to type the VM name, then deletes the VM with everything in it |
 
@@ -907,6 +907,24 @@ Notes:
   existing rigs with `rig seat set-permissions` (see [Shared directories](#shared-directories-for-the-agents)).
 - `shared_dirs` is applied to each seat of the rig, in its harness's format, in the working copy of the spec too.
 
+### Seat compaction
+
+Claude seats compact once they have used `SEAT_COMPACT_PERCENT` (default `40`) of their context
+window: OpenRig asks an idle seat to write a restore map, compacts it, and has it read the map back.
+Codex seats compact by themselves. The setting applies to every rig in the VM and the kernel, and
+each `omarig setup` writes it again: a value you set by hand with `rig config set` is replaced. To
+keep your own, set `SEAT_COMPACT_PERCENT=0`. `omarig doctor` shows under "Seat context":
+- whether the VM's setting matches `config.env`;
+- every Claude seat 20 or more points above the threshold. OpenRig compacts only an idle seat, so a
+  seat in a long task can run past it; a note, not a failure;
+- seats whose terminal policy refuses compaction.
+
+A seat with `no-peer-interventions` or `help-within-instructions` refuses `rig compact` from other
+seats, the lead included. To allow the lead, run in the VM
+`rig seat set-terminal-policy <seat> --preset help-within-instructions --helper <lead> --reason "…"`,
+or go back to `--preset full-control`. The command replaces the seat's whole choice: name every
+helper and exception it should keep. `help-within-instructions` refuses every other seat.
+
 ---
 
 ## Troubleshooting
@@ -1155,7 +1173,10 @@ conveniences, and the others are [planned](#next-steps).
 **Tested with stubs on Linux (Ubuntu, x86_64, no VM), 2026-11-30: seat compaction (`SEAT_COMPACT_PERCENT`):**
 - `tests/cli.sh`: good values reach `vm.env`; `abc`, `101`, `-5`, `04`, `00`, `4 0`, `1e2` and shell syntax stop every command, `setup` included, before anything runs
 - `tests/vm-helper.sh`: the provisioning block against a stubbed `rig`: `0` makes no `rig config` call, `40` sets the threshold and then switches it on, a second run sets nothing, a value switched off by hand is switched on again, a failing `rig config get` doesn't stop provisioning
-- Not yet run for real: `omarig setup` twice and `rig config get policies.claude_compaction.threshold_percent` in the VM; an automatic compaction of an idle seat
+- `omarig-vm compact-check` against a real OpenRig 0.7.13 (read-only, inside an OpenRig VM): both settings and one line per Claude seat
+- `tests/cli.sh`: doctor's "Seat context" against stubbed answers: the threshold + 20 margin, stale samples, the VM's setting against `config.env`, policies, the daemon down, and hostile lines (shell syntax, ESC sequences, numbers out of range, extra words, 1100 lines): none is printed, a cut answer is named, never a failure
+- `tests/vm-helper.sh`: `compact-check` against a stubbed `rig` with hostile names and numbers, other runtimes, invalid JSON, the daemon down and 250 seats
+- Not yet run for real: `omarig setup` twice and `rig config get policies.claude_compaction.threshold_percent` in the VM; `omarig doctor` on the real VM and its run time with every seat; an automatic compaction of an idle seat
 
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
