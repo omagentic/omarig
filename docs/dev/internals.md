@@ -173,5 +173,5 @@ Re-check these after every OpenRig upgrade (`docs/dev/testing.md`):
 | Tile command contains `'openrig-tile' '<seat>'` | `daemon/dist/domain/terminal/earlier-tile-attach.js` | stand-in, watcher |
 | Herdr socket `~/.config/herdr/herdr.sock`, qualified Herdr version | `daemon/dist/domain/terminal/herdr-transport.js`, `daemon/docs/reference/terminal-sessions.md` | `HERDR_VERSION`, `herdr-server.service` |
 | UI strings `"Open in cmux"`, `label:"CMUX"` etc. | `ui/dist/assets/index-*.js` | `ui-labels` |
-| `ui.enabled`, `recovery.provider_auth_env_allowlist` config keys | `rig config get` | `provision-user.sh` |
+| `ui.enabled`, `recovery.provider_auth_env_allowlist`, `policies.claude_compaction.enabled` and `.threshold_percent` (integer 1–100) config keys; the compaction keys are read on every context sample | `rig config get`; `dist/config-store.js`, `daemon/dist/domain/user-settings/settings-store.js` (`resolveClaudeCompactionPolicy`) | `provision-user.sh` |
 | `GET /api/ps` (`name`, `rigId`), `GET /api/rigs/:rigId/nodes` (`canonicalSessionName`, `runtime`, `agentActivity.state`: `running`, `needs_input`, `idle`, `unknown`), the port in `rig status --json` | `dist/commands/ps.js` (`ALLOWED_AGENT_ACTIVITY_STATES`), `daemon/docs/reference/daemon-http-clients.md`, `agent-state-taxonomy.md` | `omarig-vm attach` |

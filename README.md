@@ -495,6 +495,7 @@ settings that are easy to miss. omarig sets them, and `omarig doctor` checks the
 | `rig` over SSH | a non-login SSH command doesn't find `rig` or `claude` | PATH set for non-interactive shells, so `ssh lima-omarig rig ps` and herdr tabs just work |
 | Node version | requires Node 22 or 24; other versions break the SQLite binding | Node pinned via mise; OpenRig's own install check is allowed to run (npm blocks install scripts by default) |
 | Seat permissions | set per spec | `permission_policy` from `rigs.yaml` is applied to a working copy of the spec; the repo stays unchanged. `shared_dirs` from `rigs.yaml` grants the same directories to every seat (Claude rules, Codex writable roots) |
+| Context compaction | automatic compaction of Claude seats is off (`policies.claude_compaction`); switched on, it waits until 80 % of a context window of up to 1M tokens | on at 40 % (`SEAT_COMPACT_PERCENT`), so idle seats don't carry hundreds of thousands of tokens into every turn |
 | Restoring rigs | `rig up <spec>` for an existing name archives the old rig | `omarig rigs up` restores existing rigs with `--existing` and only launches new ones from their spec |
 | Isolation | runs wherever you install it, with your user's rights | VM without mounts, firewall against the host's localhost, agents without root, their own git identity |
 
@@ -723,6 +724,7 @@ Copy `config.example.env` to `config.env`. `config.env` is listed in `.gitignore
 | `UI_PORT_FORWARD` | `on` | `on` = OpenRig web UI enabled and reachable on the host; `off` = UI disabled, no port forwarding at all |
 | `UI_HOST_PORT` | `17433` | Host port for the web UI. Not 7433, so it doesn't clash with an OpenRig daemon running on the host |
 | `PRIVATE_NET_ALLOW` | empty | Private addresses the agents may reach anyway, e.g. an internal git server or mirror: IPv4 or IPv6 addresses or CIDR networks, separated by spaces or commas (`192.0.2.10 198.51.100.0/24 2001:db8::/32`). Everything else in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10` and `fec0::/10` stays blocked. Each exception is open to every agent; the host's loopback stays blocked even if an exception covers it. No host names. Apply with `omarig setup` |
+| `SEAT_COMPACT_PERCENT` | `40` | Claude seats compact themselves at this share of their context window: OpenRig's automatic compaction, for every rig in the VM, once a seat is idle. `omarig setup` replaces a value you set by hand with `rig config set`; `0` leaves OpenRig's setting alone, so set `0` to keep your own. Going back to `0` doesn't switch the compaction off again (`omarig shell rig config set policies.claude_compaction.enabled false` does). Codex seats compact by themselves. Apply with `omarig setup` |
 | `OMARIG_MENU_KEY` | empty | Omarchy only: the Hyprland hotkey for `omarig menu`, written as in a Hyprland binding, with `+` between all keys. Empty means `SUPER + ALT + O` for the default VM; a second VM gets a hotkey only if you set one in its `config.env` |
 | `OPEN_IN` | `herdr` | Where `omarig open` and the web UI's open buttons open seats on the host: `herdr` (herdr-app), or `cmux` (macOS, not yet fully covered, see [cmux on macOS](#opening-seats-in-cmux-on-macos-open_incmux-not-yet-fully-covered)) |
 
@@ -1149,6 +1151,11 @@ conveniences, and the others are [planned](#next-steps).
 - every product script reformatted (shfmt), `${var}` and `[[ ]]`, lines wrapped at 80, `main` last, `readonly` constants, function headers; `tests/smoke.sh` checks each rule and shows that it catches its case
 - unchanged behaviour: bash's own normalized form of every script compared before and after each step; `omarig --help`, every command's `--help`, `status`, `status --short` and `doctor` against stubs byte-identical to before, exit codes too; `tests/cli.sh` unchanged and green
 - Not yet run for real: `omarig setup` twice, `doctor`, `open`, `menu`, `hotkey` and `bar-icon` on Omarchy, `tests/smoke.sh --herdr --restart`; macOS (bash 3.2)
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no VM), 2026-11-30: seat compaction (`SEAT_COMPACT_PERCENT`):**
+- `tests/cli.sh`: good values reach `vm.env`; `abc`, `101`, `-5`, `04`, `00`, `4 0`, `1e2` and shell syntax stop every command, `setup` included, before anything runs
+- `tests/vm-helper.sh`: the provisioning block against a stubbed `rig`: `0` makes no `rig config` call, `40` sets the threshold and then switches it on, a second run sets nothing, a value switched off by hand is switched on again, a failing `rig config get` doesn't stop provisioning
+- Not yet run for real: `omarig setup` twice and `rig config get policies.claude_compaction.threshold_percent` in the VM; an automatic compaction of an idle seat
 
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument

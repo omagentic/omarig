@@ -874,6 +874,29 @@ set_cfg PRIVATE_NET_ALLOW '""'
 vme
 expect "vm.env: empty by default" "^PRIVATE_NET_ALLOW=''$"
 
+echo "seat compaction (SEAT_COMPACT_PERCENT)"
+vme
+expect "vm.env: 40 by default" "^SEAT_COMPACT_PERCENT='40'$"
+set_cfg SEAT_COMPACT_PERCENT ''
+vme
+expect "vm.env: empty means the default" "^SEAT_COMPACT_PERCENT='40'$"
+for good in 0 1 40 99 100; do
+  set_cfg SEAT_COMPACT_PERCENT "$good"
+  vme
+  expect "SEAT_COMPACT_PERCENT=$good: written to vm.env" "^SEAT_COMPACT_PERCENT='$good'$"
+done
+for bad in abc 101 -5 04 '"4 0"' 1e2 00 '"40 "' "'\$(id)'"; do
+  set_cfg SEAT_COMPACT_PERCENT "$bad"
+  o status
+  expect "SEAT_COMPACT_PERCENT=$bad: stops with the rule" '^omarig: SEAT_COMPACT_PERCENT must be 0 or a whole number from 1 to 100$'
+  expect "SEAT_COMPACT_PERCENT=$bad: nothing runs" '^exit=1$'
+  expect_not "SEAT_COMPACT_PERCENT=$bad: nothing reaches the VM" 'argv:|omarig-vm:|limactl shell'
+  o setup
+  expect "SEAT_COMPACT_PERCENT=$bad: setup stops before installing" '^omarig: SEAT_COMPACT_PERCENT must be'
+  expect_not "SEAT_COMPACT_PERCENT=$bad: setup installs nothing" 'INSTALLER RAN'
+done
+set_cfg SEAT_COMPACT_PERCENT 40
+
 echo "doctor: SSH sessions on the shared connection (OMARIG-16)"
 o doctor
 expect "sessions: limit and clients counted" 'ok    SSH: 3 of 100 sessions in use on the shared connection$'

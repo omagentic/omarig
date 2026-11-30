@@ -454,6 +454,61 @@ rm -f "$DROPIN"
 RELOAD_BAD=1 ps_ssh
 expect_not "reload fails for a new drop-in: removed again" '.' <(ls "$SSHD/etc/ssh/sshd_config.d")
 
+echo "Seat compaction provisioning (vm/provision-user.sh, stubbed rig)"
+# The compaction block of provision-user.sh. The rig stub keeps `rig config` values in files under
+# $RCFG (OpenRig's defaults when there is none: false, 80) and logs every call; GET_FAIL makes
+# `rig config get` fail.
+RCFG="$WORK/rigcfg"
+sed -n '/^# Claude seats compact at SEAT_COMPACT_PERCENT/,/^# ── Daemon autostart/p' "$REPO_ROOT/vm/provision-user.sh" >"$WORK/compact-block.sh"
+expect "the block was found in provision-user.sh" 'policies\.claude_compaction' "$WORK/compact-block.sh"
+stub rig "echo \"rig \$*\" >> '$CALLS'
+[ \"\$1\" = config ] || exit 0
+case \"\$2\" in
+  get) [ -z \"\${GET_FAIL:-}\" ] || { echo 'error' >&2; exit 1; }
+    if [ -f '$RCFG/'\"\$3\" ]; then cat '$RCFG/'\"\$3\"
+    else case \"\$3\" in *.enabled) echo false ;; *.threshold_percent) echo 80 ;; esac; fi ;;
+  set) printf '%s\n' \"\$4\" > '$RCFG/'\"\$3\" ;;
+esac"
+# pc <vm.env line>: run the block with that vm.env line; output in $OUT, calls in $CALLS
+pc() {
+  : >"$CALLS"
+  printf '%s\n' "$1" >"$WORK/compact-vm.env"
+  PATH="$WORK/bin:/usr/bin:/bin" bash -c "set -euo pipefail; . '$WORK/compact-vm.env'; . '$WORK/compact-block.sh'" >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- compaction block: $1"; cat "$OUT" "$CALLS"; }
+  return 0
+}
+mkdir -p "$RCFG"
+pc "SEAT_COMPACT_PERCENT='0'"
+expect "0: runs" '^exit=0$'
+expect_not "0: no rig config call at all" '.' "$CALLS"
+pc "SEAT_COMPACT_PERCENT='40'"
+expect "40: runs" '^exit=0$'
+expect "40: threshold set" '^rig config set policies\.claude_compaction\.threshold_percent 40$' "$CALLS"
+expect "40: switched on" '^rig config set policies\.claude_compaction\.enabled true$' "$CALLS"
+expect "40: the threshold comes before switching on" 'threshold_percent' <(grep ' set ' "$CALLS" | head -n 1)
+expect_not "40: no output" '.' <(grep -v '^exit=' "$OUT")
+pc "SEAT_COMPACT_PERCENT='40'"
+expect "second run: runs" '^exit=0$'
+expect_not "second run: nothing set (idempotent)" ' set ' "$CALLS"
+expect "second run: both keys read" 'config get policies\.claude_compaction\.enabled' "$CALLS"
+pc "SEAT_COMPACT_PERCENT='55'"
+expect "55: the threshold changes" '^rig config set policies\.claude_compaction\.threshold_percent 55$' "$CALLS"
+expect_not "55: enabled is already true, not set again" 'set policies\.claude_compaction\.enabled' "$CALLS"
+printf 'false\n' >"$RCFG/policies.claude_compaction.enabled"
+pc "SEAT_COMPACT_PERCENT='55'"
+expect "switched off by hand: switched on again" '^rig config set policies\.claude_compaction\.enabled true$' "$CALLS"
+expect_not "switched off by hand: the threshold stays" 'set policies\.claude_compaction\.threshold' "$CALLS"
+pc "SEAT_COMPACT_PERCENT='0'"
+expect_not "back to 0: no rig config call" '.' "$CALLS"
+expect "back to 0: OpenRig keeps what it had" '^true$' "$RCFG/policies.claude_compaction.enabled"
+pc "OPEN_IN='herdr'"
+expect "an older vm.env without the setting: the default 40" '^rig config set policies\.claude_compaction\.threshold_percent 40$' "$CALLS"
+rm -f "$RCFG"/*
+GET_FAIL=1 pc "SEAT_COMPACT_PERCENT='40'"
+expect "rig config get fails: provisioning goes on" '^exit=0$'
+expect "rig config get fails: both keys set" '^rig config set policies\.claude_compaction\.enabled true$' "$CALLS"
+
 echo "shared_dirs (OMARIG-17)"
 # A rig stub that also reports team-a as stopped (TEAM_STOPPED=1) and fails set-permissions (SP_FAIL=1).
 stub rig "echo \"rig \$*\" >> '$CALLS'

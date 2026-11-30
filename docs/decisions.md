@@ -55,6 +55,7 @@ in the [README](../README.md#the-idea).
 - [Cleaning the VM's output: a byte-wise awk filter](#cleaning-the-vms-output-a-byte-wise-awk-filter)
 
 - [Shared directories: one list in `rigs.yaml`, native rules per harness](#shared-directories-one-list-in-rigsyaml-native-rules-per-harness)
+- [Compact seats at 40 percent](#compact-seats-at-40-percent)
 - [Dependencies omarig inherits](#dependencies-omarig-inherits)
 
 ---
@@ -853,6 +854,36 @@ Codex's `codex_permissions.writable_roots`. Existing rigs get the change through
   rules edited by hand on such a seat are lost. Running seats keep their rules until restarted.
 - Removing a Codex seat's shared directory doesn't reset its sandbox (omarig doesn't run `set-permissions --mode
   inherit`); the note says so.
+
+## Compact seats at 40 percent
+
+**Choice:** `omarig setup` switches on OpenRig's automatic compaction for Claude seats
+(`policies.claude_compaction.enabled`) at `SEAT_COMPACT_PERCENT` of the context window
+(`threshold_percent`), 40 by default. `0` leaves both keys as they are.
+
+**Why**
+- Tokens: with OpenRig's default (off; 80 % once switched on, of a window of up to 1M tokens) seats
+  carried 400k to 860k tokens into every turn.
+- 40 and not 25: the policy compacts only an idle seat, on a fresh sample, but a lower threshold
+  makes it likelier that a seat reaches it in the middle of a long task and loses detail it still
+  needs (the maintainer decided).
+- omarig owns the setting, like `ui.enabled`: one line in `config.env`, applied on every `setup`,
+  instead of a manual `rig config set` in the VM that a rebuilt VM forgets. The daemon reads both
+  keys on every context sample, so no restart is needed.
+- Claude seats only: OpenRig's policy never acts on Codex seats, which compact by themselves
+  (OpenRig's agent startup guide, "Codex compaction and sizing").
+
+**Alternatives considered**
+- Leaving it to each team: every team would have to find the two keys; the setting is VM-wide
+  anyway (every rig, the kernel too).
+- Compaction per member in the rig spec (`compaction_strategy`): it lives in the team's repo, per
+  member, and OpenRig's docs don't describe what triggers it.
+
+**Trade-offs**
+- Each compaction costs one preparation turn (the seat writes its restore map) and the reads after
+  it.
+- A value set by hand in the VM is overwritten by the next `setup` unless `SEAT_COMPACT_PERCENT=0`.
+  Going back to `0` doesn't switch the policy off again.
 
 ## Dependencies omarig inherits
 
