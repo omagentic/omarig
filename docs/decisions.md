@@ -493,6 +493,38 @@ script.
 checked by shellcheck, shfmt and `tests/lint-scripts.py --google` (OMARIG-23). Where omarig deviates,
 the reason is here.
 
+**Why**
+- One widespread, documented convention instead of house rules: contributors know it or can look
+  it up, and the tools check most of it, so a review talks about the code, not its layout.
+- `main` last and headers with `Globals:`, `Arguments:`, `Outputs:`, `Returns:` make the state a
+  function touches visible, which the later split of large functions (OMARIG-21) builds on.
+
+**Exception: bash, although the scripts are longer than 100 lines.** The guide says a script that
+grows past about 100 lines should be rewritten in a structured language. omarig's host side stays
+bash (see "Host tooling" above): it must run with what every Linux and macOS host has, bash 3.2,
+curl and ssh, before anything else is installed. The split into one module per command
+(`lib/cmd/`, OMARIG-20) keeps each file small, which is the guide's concern.
+
+**Exception: `#!/usr/bin/env bash` instead of `#!/bin/bash`.** NixOS has no `/bin/bash`, and on
+macOS `env` finds Homebrew's newer bash before the system's 3.2. The bash 3.2 rule below holds
+either way.
+
+**Exception: bash 3.2 comes first.** The guide names no bash version and recommends features of
+bash 4 such as `readarray`. macOS ships bash 3.2, so omarig uses what 3.2 has (process
+substitution and `while read` instead of `readarray`; no associative arrays, no `${var,,}`).
+
+**Smaller deviations, each for a reason:**
+- The tests (`tests/*.sh`) keep the older rules (`main` first; no `${var}` or `[[ ]]` requirement):
+  the maintainer's decision, so a test change doesn't have to restyle a whole test file.
+- A constant stays where it is defined instead of moving to the top of its file when a shellcheck
+  directive goes with it: a directive before a file's first command applies to the whole file.
+- `export NAME=…` at the top level isn't made `readonly`: it is environment for the commands the
+  script runs (`PATH`, `DEBIAN_FRONTEND`), not a constant.
+- A line over 80 characters is allowed under `# long-line: <reason>` when the string can't be split
+  without changing the code (a printf format, an awk or python program, a command for the VM);
+  the guide allows long strings that can't sensibly be split, and the comment makes each one
+  reviewable.
+
 **Exception: the shared helpers in `lib/common.sh` keep plain names** (`info`, `die`, `vm_ssh`,
 `load_config`, …), while the command modules' functions carry their namespace (`doctor::check_vm`).
 The guide puts `::` on a library's functions; omarig doesn't, for this one library:

@@ -26,7 +26,7 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | `tests/smoke.sh` | Smoke test: shellcheck, template variants, installer test, VM checks |
 | `tests/installer.sh` | `host/install.sh` against stubbed package managers in a sandbox HOME: every distro family and the failure paths |
 | `tests/vm-helper.sh` | `vm/omarig-vm` against stubbed rig/mise: rigs.yaml validation, tools, example team |
-| `tests/lint-scripts.py` | Conventions shellcheck doesn't check: a comment above every function, reasons on `shellcheck disable`, reading order from `main` |
+| `tests/lint-scripts.py` | Conventions shellcheck and shfmt don't check: with `--google` the Google Shell Style Guide's rules for the product (line length, `main` last, names, `readonly`, headers), without it the tests' older order (`main` first); in both a comment above every function and reasons on `shellcheck disable` |
 | `tests/desktop.sh` | `host/desktop.sh` in a sandbox HOME against stubbed omarchy/hyprctl: hotkey block, taken key, Hyprland errors, bar plugin |
 | `tests/cli.sh` | `bin/omarig` from a repo copy against stubbed ssh/limactl/herdr-app: argument pass-through, setup checks, tab names and reuse |
 | `config.example.env` | All settings with defaults; the user's copy `config.env` is git-ignored |
@@ -43,8 +43,8 @@ tests/installer.sh [-v]              # installer on apt/pacman/dnf/zypper + fail
 tests/cli.sh [-v]                    # CLI against stubs: pass-through, setup checks, herdr-app tabs, keyboard menu
 tests/desktop.sh [-v]                # Omarchy hotkey and bar icon in a sandbox HOME, no host changes
 tests/vm-helper.sh [-v]              # VM helper against stubs: rigs.yaml, tools, example team
-tests/lint-scripts.py bin/omarig …   # comments, shellcheck reasons, reading order (smoke runs it for all scripts)
-tests/lint-scripts.py --google …     # the Google Shell Style Guide's rules (OMARIG-23; not yet on the product)
+tests/lint-scripts.py --google bin/omarig …   # the product's Google style rules (smoke runs it)
+tests/lint-scripts.py tests/cli.sh …         # the tests' older rules: comments, reasons, main first
 host/install.sh --dev                # installs shellcheck and shfmt (static releases, no sudo)
 shellcheck -x -P lib bin/omarig      # single file (smoke runs it for all scripts)
 shellcheck -x -P lib/cmd lib/cmd/open.sh   # one command module
@@ -89,20 +89,38 @@ smoke test. There is no build step.
 - Bash must run on bash 3.2 (macOS): no associative arrays, no `${var,,}`, no `mapfile`.
   shellcheck must pass; file-level directives go before the first command.
 - VM-side helpers are Python 3 (stdlib, plus PyYAML in `omarig-vm`).
-- Scripts read top-down: `main` first, then the functions it calls in call order, then the
-  functions those call (level by level), so a reader goes from the overview into the details.
-  The last line is `main "$@"`. One file per script; `lib/common.sh` holds what several share.
-  The host CLI is the exception: one module per command under `lib/cmd/` (no shebang, a
-  `# shellcheck shell=bash` line first, nothing runs when it's sourced), loaded by `bin/omarig`.
-  A function goes into the module of the command that owns it; one that several commands use
-  goes into `lib/common.sh`, unprefixed. A module over about 250 lines is split into parts of the
-  same command. Module functions carry the command's namespace (`-` becomes `_`): the entry is
-  `<ns>::main` (`doctor::main`), the helpers `<ns>::<name>` (`bridge::run`); a module reads
-  top-down from its `<ns>::main`, or from its first function in a part without one. A function
-  name is defined once across `lib/`; `tests/lint-scripts.py` checks the order and duplicates.
-  No comments that mark the levels. `tests/lint-scripts.py` checks the order.
+- The product's bash (`bin/`, `lib/`, `host/`, `vm/`, `install.sh`) follows the
+  [Google Shell Style Guide](https://google.github.io/styleguide/shellguide.html); `tests/*.sh`
+  keep the older rules (last bullet of this list). `tests/smoke.sh` checks it: shellcheck with
+  `.shellcheckrc` (`${var}` braces, `[[ ]]`), shfmt with `.editorconfig` (layout), and
+  `tests/lint-scripts.py --google` (the rest). In short:
+  - Lines are at most 80 characters. A string that can't be split without changing the code gets
+    `# long-line: <reason>` above its command.
+  - `main` is the last function and `main "$@"` the last line; the other functions follow in the
+    order `main` calls them, then the functions those call, level by level. No comments that mark
+    the levels.
+  - A function's comment starts with one sentence on what it does, then the sections that apply:
+    `Globals:`, `Arguments:`, `Outputs:`, `Returns:`. Every file starts with a comment that says
+    what it is for.
+  - Names are lower_case. A top-level constant is `readonly` and UPPER_CASE; a value that changes
+    is lower_case. Settings from `config.env` stay UPPER_CASE.
+  - Stated deviations (`docs/decisions.md`, "Shell style"): `#!/usr/bin/env bash`, bash 3.2 before
+    newer features such as `readarray`, plain names for `lib/common.sh`'s helpers, and bash
+    although the scripts are longer than the guide's 100 lines.
+- One file per script; `lib/common.sh` holds what several share. The host CLI is the exception:
+  one module per command under `lib/cmd/` (no shebang, a `# shellcheck shell=bash` line first,
+  nothing runs when it's sourced), loaded by `bin/omarig`. A function goes into the module of the
+  command that owns it; one that several commands use goes into `lib/common.sh`, unprefixed. A
+  module over about 250 lines is split into parts of the same command. Module functions carry the
+  command's namespace (`-` becomes `_`): the entry is `<ns>::main` (`doctor::main`), the last
+  function of the module, the helpers `<ns>::<name>` (`bridge::run`) in call order from it; a part
+  without `<ns>::main` reads from its first function. A function name is defined once across
+  `lib/`; `tests/lint-scripts.py` checks the order and duplicates.
 - Every function starts with a one-sentence comment that says what it does. Other comments only
   where code can't say why, and short; none that retell the next line.
+- The tests (`tests/*.sh`) keep the older rules: `main` first, then the functions it calls in
+  call order, level by level; the last line is `main "$@"`. `tests/lint-scripts.py` without
+  `--google` checks that.
 - Every `# shellcheck disable=` says why on the same line:
   `# shellcheck disable=SC2086 # unquoted on purpose: $ro is empty or --read-only`.
 - Every script is idempotent; rerunning `setup` must be safe and quick.

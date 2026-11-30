@@ -12,16 +12,16 @@ The VM checks expect a set-up VM: `omarig setup`, `omarig login`, `omarig rigs p
 rigs up` with the example team (`templates/team-rigs`). `omarig doctor` is part of the run and
 must be green. Report the `smoke: N ok, M failed` line with every change.
 
-`tests/lint-scripts.py` checks what shellcheck doesn't: a comment above every function, a reason
-on every `shellcheck disable`, and the reading order (`main` first, then by call order, level by
-level). A function name that only appears in a string counts as a call.
-
-`tests/lint-scripts.py --google` checks the Google Shell Style Guide's rules instead of the reading
-order (OMARIG-23): lines of at most 80 characters, `main` last, function names, `readonly`
-constants, file and function headers; the list is at the top of the script. Until the product
-scripts follow the guide, `tests/smoke.sh` runs this mode only on its own throwaway files, one per
-rule. `host/install.sh --dev` installs the pinned shfmt beside shellcheck; smoke reports a missing
-or different one.
+The product scripts follow the Google Shell Style Guide (OMARIG-23). `tests/smoke.sh` checks them
+three ways: shfmt (`.editorconfig` has the flags), shellcheck (`.shellcheckrc` turns on `${var}`
+braces and `[[ ]]`), and `tests/lint-scripts.py --google`: lines of at most 80 characters, `main`
+last, function names, `readonly` constants, file and function headers (the list is at the top of
+the script; `--rules=` checks only some). Smoke also shows that each of these catches its case, in
+throwaway files. The tests keep the older rules (`tests/.shellcheckrc`, and the lint without
+`--google`: a comment above every function, a reason on every `shellcheck disable`, `main` first
+and then by call order). A function name that only appears in a string counts as a call.
+`host/install.sh --dev` installs the pinned shellcheck and shfmt; smoke reports a missing or
+different shfmt.
 
 ## Installer without touching the host
 

@@ -53,10 +53,19 @@ A fixed value of a documented interface is fine when its source is cited next to
 - Pinned versions; downloads omarig adds itself are checksum-verified.
 - Scripts stay idempotent: a second `omarig setup` is quick and changes nothing.
 - Bash runs on 3.2 (no associative arrays, `${var,,}`, `mapfile`); shellcheck passes.
-- Reading order: `main` first, new functions placed at the level where they are first called.
-  Every function has a one-sentence comment on what it does; other comments are short and say
-  why. Every `shellcheck disable` names its reason on the same line. `tests/lint-scripts.py`
-  (part of `tests/smoke.sh`) checks all three.
+- The product's bash follows the Google Shell Style Guide (AGENTS.md, Conventions):
+  `tests/smoke.sh` checks layout (shfmt), `${var}` and `[[ ]]` (shellcheck), and line length,
+  `main` last, names, `readonly` constants and the header sections (`tests/lint-scripts.py
+  --google`). The tests keep `main` first. Every `shellcheck disable` names its reason on the same
+  line. What no machine checks, and the reviewer does:
+  - the header says what the function does, and its `Globals:`, `Arguments:`, `Outputs:` and
+    `Returns:` are right (the lint only sees that a section is there);
+  - names say what a thing is; a comment sits at each tricky spot and says why;
+  - a `# long-line:` reason is real: the string can't be split without changing the code;
+  - return values are checked where a failure matters (shellcheck sees only part of it);
+  - a builtin instead of an external command, an array instead of a string list, where it helps;
+  - a script that grows past a few hundred lines is split, or the question of another language is
+    raised (the guide's 100-line rule, a stated deviation).
 - A command's code is in its module under `lib/cmd/` (the command that owns a function holds it),
   its functions carry the command's namespace (`<ns>::main`, `<ns>::<name>`); a helper several
   commands use is in `lib/common.sh`, unprefixed; no module is much over 250 lines.
