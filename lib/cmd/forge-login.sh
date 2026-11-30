@@ -2,6 +2,11 @@
 # omarig forge-login.
 
 # Signs gh or glab in the VM in with the machine account's token.
+# Arguments:
+#   $1: the forge (optional)
+#   $2: the host (optional)
+# Outputs:
+#   Its result to stdout; warnings and the error it stops with to stderr.
 forge_login::main() {
   require_running
   local forge=${1:-} host=${2:-}

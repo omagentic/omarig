@@ -33,6 +33,10 @@ readonly KEY_DECLINED="${HOME}/.config/omarig/menu-key-declined"
 readonly BAR_DECLINED="${HOME}/.config/omarig/bar-declined"
 
 # Prints the desktop omarig knows how to extend (omarchy) or none.
+# Globals:
+#   BINDINGS (read)
+# Outputs:
+#   Its result to stdout.
 desktop_env() {
   if [[ "$(uname -s)" = Linux ]] && command -v omarchy >/dev/null 2>&1 \
     && [[ -f "${BINDINGS}" ]]; then
@@ -42,6 +46,14 @@ desktop_env() {
 
 # Offers, adds or removes the Hyprland binding for `omarig menu` (mode: offer,
 # add, remove).
+# Globals:
+#   BINDINGS, KEY_DECLINED, MENU_KEY, REPO_ROOT, VM_NAME (read)
+# Arguments:
+#   $1: the mode
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
+# Returns:
+#   0 on success, else the status of the step that failed.
 omarchy_hotkey() {
   local mode=$1 key=${MENU_KEY:-SUPER + ALT + O} cmd mark bound
   # The path of this checkout, so the hotkey runs the omarig that was set up
@@ -103,6 +115,14 @@ omarchy_hotkey() {
 }
 
 # Offers, adds or removes the bar plugin (mode: offer, add, remove).
+# Globals:
+#   BAR_DECLINED, BAR_MARKER, PLUGINS_DIR, REPO_ROOT, VM_NAME (read)
+# Arguments:
+#   $1: the mode
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
+# Returns:
+#   0 on success, 1 otherwise.
 omarchy_bar() {
   local mode=$1 id=omarig.bar tmp dst rendered recorded
   [[ "${VM_NAME}" = omarig ]] || id=omarig.bar-${VM_NAME}
@@ -160,6 +180,14 @@ omarchy_bar() {
 
 # Takes the marked block out of the bindings file (backup first, restored if
 # Hyprland objects).
+# Globals:
+#   BINDINGS, KEY_DECLINED, VM_NAME (read)
+# Arguments:
+#   $1: the mark
+# Outputs:
+#   Progress lines to stdout.
+# Returns:
+#   0 on success, 1 otherwise.
 remove_binding() {
   local mark=$1 backup
   mkdir -p "$(dirname "${KEY_DECLINED}")" && touch "${KEY_DECLINED}"
@@ -180,6 +208,8 @@ remove_binding() {
 # Prints what an Omarchy key binding does if the key is taken (empty if free or
 # unknown). The binding format is "SUPER + ALT + O"; Omarchy lists it as "SUPER
 # ALT + O".
+# Arguments:
+#   $1: passed to awk
 key_binding() {
   # long-line: one quoted awk program
   omarchy menu keybindings --print 2>/dev/null \
@@ -190,6 +220,16 @@ key_binding() {
 
 # Appends the marked block, reloads Hyprland and restores the backup if it
 # reports errors.
+# Globals:
+#   BINDINGS (read)
+# Arguments:
+#   $1: the key
+#   $2: the command
+#   $3: the mark
+# Outputs:
+#   Progress lines to stdout.
+# Returns:
+#   0 on success, 1 otherwise.
 add_binding() {
   local key=$1 cmd=$2 mark=$3 backup
   backup="${BINDINGS}.omarig-backup-$(date +%Y%m%d%H%M%S)"
@@ -207,6 +247,13 @@ LUA
 
 # Disables and deletes the bar plugin if it is omarig's copy; an edited copy
 # only after asking.
+# Globals:
+#   BAR_DECLINED, BAR_MARKER (read)
+# Arguments:
+#   $1: the id
+#   $2: the destination
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
 remove_plugin() {
   local id=$1 dst=$2 recorded
   mkdir -p "$(dirname "${BAR_DECLINED}")" && touch "${BAR_DECLINED}"
@@ -234,6 +281,13 @@ remove_plugin() {
 
 # Writes the plugin files for one VM into <dir>, with the placeholders filled
 # in.
+# Globals:
+#   BAR_SRC, REPO_ROOT, VM_NAME (read)
+# Arguments:
+#   $1: the folder to write into
+#   $2: the plugin's id
+# Outputs:
+#   The error it stops with to stderr.
 render_plugin() {
   local f
   mkdir -p "$1"
@@ -247,6 +301,12 @@ render_plugin() {
 }
 
 # Hash over relative paths and contents of a plugin folder, without the marker.
+# Globals:
+#   BAR_MARKER (read)
+# Arguments:
+#   $1: passed to cd
+# Outputs:
+#   Its result to stdout.
 tree_hash() {
   (cd "$1" && find . -type f ! -name "${BAR_MARKER}" \
     | LC_ALL=C sort | while IFS= read -r f; do
@@ -255,6 +315,11 @@ tree_hash() {
 }
 
 # Copies a rendered plugin to its place with a marker of what was installed.
+# Globals:
+#   BAR_MARKER, PLUGINS_DIR, REPO_ROOT (read)
+# Arguments:
+#   $1: the rendered plugin folder
+#   $2: where it goes
 install_plugin() {
   mkdir -p "${PLUGINS_DIR}"
   rm -rf "$2"
@@ -268,6 +333,10 @@ install_plugin() {
 # Enables the plugin and puts it in the bar's right section, unless it is
 # already enabled. The shell notices a new plugin folder a moment after it is
 # copied, so a first try may fail.
+# Arguments:
+#   $1: passed to grep
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
 enable_plugin() {
   local try out=""
   if omarchy plugin list --json 2>/dev/null \
@@ -289,6 +358,14 @@ enable_plugin() {
 
 # Reloads Hyprland and restores the backup (given as $1) if it reports errors;
 # fails then.
+# Globals:
+#   BINDINGS (read)
+# Arguments:
+#   $1: the backup of the bindings file
+# Outputs:
+#   Warnings to stderr.
+# Returns:
+#   0 on success, 1 otherwise.
 check_hyprland() {
   local errors
   command -v hyprctl >/dev/null 2>&1 && hyprctl reload >/dev/null 2>&1 \
@@ -305,6 +382,10 @@ check_hyprland() {
 
 # Restarts the Omarchy shell so it loads a new or changed plugin (the bar
 # flickers once).
+# Outputs:
+#   Warnings to stderr.
+# Returns:
+#   0 on success, else the status of the step that failed.
 restart_shell() {
   command -v omarchy-restart-shell >/dev/null 2>&1 || return 0
   omarchy-restart-shell >/dev/null 2>&1 \
@@ -313,6 +394,14 @@ restart_shell() {
 
 # Parses the arguments, detects the desktop and runs the step for it; a failing
 # step only warns.
+# Globals:
+#   OMARIG_YES (changed)
+# Arguments:
+#   $1: hotkey or bar-icon (or -h, --help)
+#   $2: offer, add or remove
+#   $@: --yes (optional, after the two)
+# Outputs:
+#   Warnings and the error it stops with to stderr.
 main() {
   local what=${1:-} mode=${2:-} a env
   case ${what} in

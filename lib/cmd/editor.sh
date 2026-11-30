@@ -2,6 +2,13 @@
 # omarig editor.
 
 # Opens a VM directory in VS Code or Zed over SSH.
+# Globals:
+#   AGENT_USER, SSH_ALIAS (read)
+# Arguments:
+#   $1: the app (optional, default vscode)
+#   $2: the folder (optional, default /home/${AGENT_USER}/work)
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 editor::main() {
   local app=${1:-vscode} dir=${2:-/home/${AGENT_USER}/work}
   case ${dir} in /*) ;; *) dir="/home/${AGENT_USER}/work/${dir}" ;; esac

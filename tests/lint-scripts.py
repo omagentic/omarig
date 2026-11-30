@@ -58,7 +58,7 @@ URL = re.compile(r"https?://")
 LONG_LINE = re.compile(r"^\s*# long-line:(.*)$")
 HEREDOC = re.compile(r"<<(-?)\s*(['\"]?)([A-Za-z_][A-Za-z_0-9]*)\2")
 CONSTANT = re.compile(r"^([A-Z][A-Z0-9_]*)\+?=")
-ARGS = re.compile(r"\$(?:[1-9@*#]|\{[1-9@*#]\})|\$\{[1-9]")
+ARGS = re.compile(r"(?<!\\)\$(?:[1-9@*#]|\{[1-9@*#]\})|(?<!\\)\$\{[1-9]")
 RETURNS = re.compile(r"\breturn\s+(?:[1-9]|\"?\$)|(?:\|\||&&)\s*return\b")
 # A constant read from a heredoc at the top level (read -r -d '' NAME <<'PY'); it needs `readonly NAME` after.
 READ_CONSTANT = re.compile(r"^read\s+(?:-\S+\s+(?:''\s+)?)*([A-Z][A-Z0-9_]*)\b")
@@ -364,29 +364,53 @@ def headers(path, lines, fns):
 
 def code_only(lines, docs, first, last):
     """A function's lines without comments, single-quoted strings ('…' and $'…') and quoted heredoc
-    bodies (`docs`, from heredoc_lines): what bash itself expands."""
+    bodies (`docs`, from heredoc_lines): what bash itself expands. A $( ) inside double quotes is
+    code again, with its own quotes."""
     text = "\n".join("" if docs.get(i) else lines[i] for i in range(first, last + 1))
-    out, i, quote = [], 0, None
+    out, i, stack = [], 0, ["c"]       # c: code, ": double quotes, (: inside $( ) (code)
     while i < len(text):
-        c = text[i]
-        if quote == "'":
+        c, top = text[i], stack[-1]
+        if top == "'":
             if c == "'":
-                quote = None
+                stack.pop()
             i += 1
             continue
         if c == "\\" and i + 1 < len(text):
             out.append(text[i:i + 2])
             i += 2
             continue
-        if quote is None and c == "'":
-            quote = "'"
-        elif c == '"':
-            quote = None if quote == '"' else ('"' if quote is None else quote)
+        if top == '"':
+            if c == '"':
+                stack.pop()
+            elif text.startswith("$(", i) and not text.startswith("$((", i):
+                stack.append("(")
+                out.append("$(")
+                i += 2
+                continue
             out.append(c)
-        elif quote is None and c == "#" and (i == 0 or text[i - 1] in " \t\n;"):
+            i += 1
+            continue
+        # code (top level or inside $( ))
+        if c == "'":
+            stack.append("'")
+        elif c == '"':
+            stack.append('"')
+            out.append(c)
+        elif c == "#" and (i == 0 or text[i - 1] in " \t\n;"):
             while i < len(text) and text[i] != "\n":
                 i += 1
             continue
+        elif text.startswith("$(", i) and not text.startswith("$((", i):
+            stack.append("(")
+            out.append("$(")
+            i += 2
+            continue
+        elif c == "(" and top == "(":
+            stack.append("(")
+            out.append(c)
+        elif c == ")" and top == "(":
+            stack.pop()
+            out.append(c)
         else:
             out.append(c)
         i += 1

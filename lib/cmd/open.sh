@@ -2,10 +2,14 @@
 # omarig open: herdr-app tabs, attach commands and their state on the host.
 
 # Prints the file with this VM's herdr-app space and tab ids.
+# Globals:
+#   VM_NAME (read)
 open::herdr_state_file() { echo "$(bridge::state_dir)/herdr-${VM_NAME}.json"; }
 
 # open::kv_state <file> get <key> | set <key> <value>: a small JSON object on
 # the host
+# Arguments:
+#   $@: all arguments
 open::kv_state() {
   python3 -c '
 import json, os, sys
@@ -28,6 +32,10 @@ else:
 # herdr-app leaves a host shell in the tab. A tab from before omarig-vm attach
 # counts as ended, so omarig open replaces it with one that reports the seat's
 # status.
+# Arguments:
+#   $1: id
+# Returns:
+#   0 on success, else the status of the step that failed.
 open::herdr_state() {
   local ls_json
   ls_json=$(herdr-app ls 2>/dev/null) || return 0
@@ -54,6 +62,10 @@ for sp in json.loads(ls_json).get("spaces", []):
 }
 
 # Prints its argument as a JSON string literal.
+# Arguments:
+#   $1: the text
+# Outputs:
+#   Its result to stdout.
 open::json_str() {
   # JSON string literal for herdr-app arguments.
   local v=${1//\\/\\\\}
@@ -67,6 +79,13 @@ open::json_str() {
 # stopped), herdr-app leaves a host shell in the tab: reset the modes the seat
 # turned on (mouse, bracketed paste, alternate screen), or every click lands in
 # that shell as text.
+# Globals:
+#   SSH_ALIAS, SSH_CONF, VM_NAME (read)
+# Arguments:
+#   $1: the seat (<pod>-<member>@<rig>)
+#   $2: 1 to attach read-only, empty otherwise
+# Outputs:
+#   Its result to stdout.
 open::attach_argv() {
   local cmd=omarig script
   [[ "${VM_NAME}" = omarig ]] || cmd="omarig-${VM_NAME}"
@@ -82,6 +101,12 @@ open::attach_argv() {
 
 # Opens a rig's seats (or one seat) on the host: herdr-app tabs, cmux, or attach
 # commands.
+# Globals:
+#   VM_LINES (read)
+# Arguments:
+#   $@: <rig> or <seat@rig>, and --read-only or --panes
+# Outputs:
+#   The error it stops with to stderr.
 open::main() {
   require_running
   local target="" ro="" panes=0 a

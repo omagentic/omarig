@@ -2,6 +2,13 @@
 # The keyboard menu's drawing, key reading and help page.
 
 # Clears the screen and prints a page: header, entries, footer.
+# Globals:
+#   C_0, C_B, C_D, MENU_STATE, M_ARGS, M_KEY, M_LABEL, M_MODE, M_PAGE, VM_NAME
+#   (read)
+# Arguments:
+#   $1: the page
+# Outputs:
+#   Its result to stdout.
 menu::draw() {
   local page=$1 i=0 cols=80 wide=0 title="omarig" cmd chain=' && omarig '
   [[ -t 1 ]] && printf '\033[H\033[2J'
@@ -47,6 +54,12 @@ menu::draw() {
 
 # Prints the title of a category page: its label on the main page without the
 # trailing " …".
+# Globals:
+#   M_ARGS, M_LABEL, M_MODE, M_PAGE (read)
+# Arguments:
+#   $1: the category (the page's key on the main page)
+# Outputs:
+#   Its result to stdout.
 menu::page_title() {
   local i=0
   while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
@@ -61,6 +74,8 @@ menu::page_title() {
 }
 
 # Prints "N rigs running" for the header.
+# Globals:
+#   MENU_RIGS (read)
 menu::rigs_text() {
   case ${MENU_RIGS} in
     null) printf 'rigs unknown' ;;
@@ -72,6 +87,13 @@ menu::rigs_text() {
 
 # Succeeds if entry <index> is shown: with no VM only the "omarig itself" page
 # is.
+# Globals:
+#   MENU_STATE, M_KEY, M_LABEL, M_MODE (read)
+# Arguments:
+#   $1: index
+# Returns:
+#   0 if entry <index> is shown: with no VM only the "omarig itself" page is, 1
+#     otherwise.
 menu::visible() {
   [[ "${MENU_STATE}" = missing ]] || return 0
   case "${M_MODE[$1]}:${M_KEY[$1]}:${M_LABEL[$1]}" in
@@ -83,6 +105,13 @@ menu::visible() {
 }
 
 # Succeeds if a page has an entry with this key.
+# Globals:
+#   M_KEY, M_PAGE (read)
+# Arguments:
+#   $1: the page
+#   $2: the key
+# Returns:
+#   0 if a page has an entry with this key, 1 otherwise.
 menu::has_key() {
   local i=0
   while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
@@ -94,6 +123,11 @@ menu::has_key() {
 
 # Reads one key press into KEY: a character, KEY_BACK for Backspace or a lone
 # Esc, "" for anything to ignore (Enter, arrow keys). Fails at the end of input.
+# Globals:
+#   KEY_BACK (read)
+#   KEY (changed)
+# Returns:
+#   0 on success, 1 otherwise.
 menu::key() {
   local c rest wait=1
   KEY=""
@@ -119,6 +153,10 @@ menu::key() {
 
 # Shows every entry of every page with its command, from the table, and waits
 # for a key.
+# Globals:
+#   C_0, C_B, C_D, M_ARGS, M_KEY, M_LABEL, M_MODE, M_PAGE (read)
+# Outputs:
+#   Its result to stdout.
 menu::help() {
   local i=0 page="" chain=' && omarig '
   [[ -t 1 ]] && printf '\033[H\033[2J'

@@ -2,6 +2,10 @@
 # omarig git-token.
 
 # Stores HTTPS git credentials for one host in the VM.
+# Arguments:
+#   $1: the host (optional)
+# Outputs:
+#   Progress lines and text to stdout; the error it stops with to stderr.
 git_token::main() {
   require_running
   local host=${1:-}

@@ -5,6 +5,12 @@
 readonly RIGS_DEV_REPO=".local/state/omarig/rigs-dev.git"
 
 # Pushes a local clone of the team rigs repo into the VM over git and SSH.
+# Globals:
+#   RIGS_DEV_REPO, RIGS_LOCAL_PATH, SSH_ALIAS, SSH_CONF (read)
+# Arguments:
+#   $1: the source (optional, default ${RIGS_LOCAL_PATH})
+# Outputs:
+#   Progress lines to stdout; warnings and the error it stops with to stderr.
 rigs::push() {
   local src=${1:-${RIGS_LOCAL_PATH}}
   [[ -n "${src}" ]] \
@@ -32,6 +38,12 @@ rigs::push() {
 
 # rigs up: the team's rigs, or omarig's example team while there is no team rigs
 # repo yet.
+# Globals:
+#   CONFIG_FILE, RIGS_REPO_URL (read)
+# Arguments:
+#   $1: --example (optional)
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 rigs::up() {
   local example=0
   case "${1:-}" in
@@ -58,6 +70,11 @@ rigs::up() {
 }
 
 # Dispatches rigs pull, push and up.
+# Arguments:
+#   $1: pull, push or up (optional)
+#   $@: the rest (after shift)
+# Outputs:
+#   The error it stops with to stderr.
 rigs::main() {
   require_running
   case "${1:-}" in

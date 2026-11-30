@@ -2,6 +2,10 @@
 # omarig attach.
 
 # Attaches this terminal to a seat in the VM.
+# Arguments:
+#   $1: the seat
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 attach::main() {
   local seat="" ro=""
   while [[ $# -gt 0 ]]; do

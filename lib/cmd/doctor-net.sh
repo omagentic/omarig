@@ -5,6 +5,12 @@
 # listed table ($1): the reject rules for both families, the exception sets
 # against PRIVATE_NET_ALLOW, and one real connection attempt. The listing comes
 # from the VM: only fixed text is matched and only address tokens are printed.
+# Globals:
+#   PRIVATE_NET_ALLOW, VM_LINES (read)
+# Arguments:
+#   $1: the omarig nftables table, as nft lists it
+# Outputs:
+#   Check results and text to stdout.
 doctor::private_nets() {
   local sets want n4 n6 shown more rc e v cover=""
   # long-line: printf's format string is one argument
@@ -74,6 +80,11 @@ doctor::private_nets() {
 
 # Prints the addresses and networks in set $2 of the listed table $1, one per
 # line (doctor::addr_tokens drops keywords and anything else from the VM).
+# Arguments:
+#   $1: the listed table
+#   $2: the set's name
+# Outputs:
+#   Its result to stdout.
 doctor::fw_set_elements() {
   # long-line: printf's format string is one argument
   printf '%s\n' "$1" | awk -v s="$2" '
@@ -96,6 +107,8 @@ doctor::addr_tokens() {
 # prefix, IPv6 with all eight groups. nft and Python may write the same network
 # differently (/32, "::"). Anything invalid comes out marked with "?", so it
 # never equals a valid entry.
+# Outputs:
+#   Its result to stdout.
 doctor::ip_canon() {
   local t a l g out
   while IFS= read -r t; do
@@ -121,6 +134,12 @@ doctor::ip_canon() {
 
 # Succeeds if IPv4 network or address $1 (from the VM, so checked first)
 # contains address $2.
+# Arguments:
+#   $1: the network or address
+#   $2: the address
+# Returns:
+#   0 if IPv4 network or address $1 (from the VM, so checked first) contains
+#     address $2, 1 otherwise.
 doctor::ipv4_covers() {
   local l=32
   case $1 in *:*) return 1 ;; esac

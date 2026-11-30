@@ -17,6 +17,10 @@ PY
 readonly MENU_SEATS_PY
 
 # Picks a rig, then one of its seats, and sets PICKED to <seat>@<rig>.
+# Globals:
+#   PICKED (read)
+# Returns:
+#   0 on success, 1 otherwise.
 menu::pick_seat() {
   menu::pick_rig "Which team?" || return 1
   menu::load_seats "${PICKED}"
@@ -24,6 +28,8 @@ menu::pick_seat() {
 }
 
 # Picks a rig and sets PICKED; fails if the user goes back or there is no rig.
+# Arguments:
+#   $1: passed to menu::load_rigs
 menu::pick_rig() {
   menu::load_rigs
   menu::pick "$1" rigs
@@ -31,6 +37,11 @@ menu::pick_rig() {
 
 # Loads the seats of one rig into PICK_NAME as <seat>@<rig>; names from the VM
 # are validated (A21, docs/security.md#attack-patterns).
+# Globals:
+#   MENU_SEATS_PY (read)
+#   PICK_INFO, PICK_NAME (changed)
+# Arguments:
+#   $1: seat
 menu::load_seats() {
   PICK_NAME=() PICK_INFO=()
   local out seat
@@ -46,6 +57,16 @@ menu::load_seats() {
 
 # Shows PICK_NAME as a numbered list, nine per page, and sets PICKED; fails on
 # back.
+# Globals:
+#   C_0, C_B, C_D, KEY, KEY_BACK, PICK_INFO, PICK_NAME (read)
+#   MENU_QUIT, PICKED (changed)
+# Arguments:
+#   $1: the title
+#   $2: what the list holds (for the message when it is empty)
+# Outputs:
+#   Its result to stdout.
+# Returns:
+#   0 on success, 1 otherwise.
 menu::pick() {
   local title=$1 n=${#PICK_NAME[@]} pg=0 i from to
   if [[ "${n}" -eq 0 ]]; then
@@ -94,6 +115,11 @@ menu::pick() {
 # Loads the VM's rigs into PICK_NAME and PICK_INFO, the kernel last. The names
 # come from the VM and are untrusted: only plain names are kept. A21
 # (docs/security.md#attack-patterns).
+# Globals:
+#   MENU_NAME_RE, MENU_RIGS_PY (read)
+#   PICK_INFO, PICK_NAME (changed)
+# Outputs:
+#   Progress lines and text to stdout.
 menu::load_rigs() {
   PICK_NAME=() PICK_INFO=()
   local out name run total info
@@ -121,12 +147,23 @@ menu::load_rigs() {
 
 # Runs a command in the VM and filters its JSON output through a Python snippet
 # there; prints the snippet's lines. Fails if the VM is unreachable.
+# Arguments:
+#   $1: passed to python3
+#   $2: passed to vm_ssh
 menu::vm_query() {
   vm_ssh "$2 2>/dev/null | python3 -c $(printf '%q' "$1")" </dev/null \
     2>/dev/null
 }
 
 # Asks a yes/no question with one key; anything but y means no.
+# Globals:
+#   KEY (read)
+# Arguments:
+#   $1: the question
+# Outputs:
+#   Its result to stdout.
+# Returns:
+#   0 on success, 1 otherwise.
 menu::confirm() {
   printf '\n %s [y/N] ' "$1"
   menu::key || return 1
@@ -136,6 +173,14 @@ menu::confirm() {
 
 # Runs omarig with the arguments (several commands joined by &&), by the entry's
 # run mode.
+# Globals:
+#   MENU_POPUP, REPO_ROOT (read)
+#   MENU_QUIT (changed)
+# Arguments:
+#   $1: the mode
+#   $2: the rest
+# Outputs:
+#   Its result to stdout.
 menu::run() {
   local mode=$1 rest=$2 part rc=0
   menu::restore_terminal
@@ -188,6 +233,10 @@ menu::run() {
 
 # Runs one omarig command line (words split on spaces); without a terminal on
 # stdin it gets none.
+# Globals:
+#   REPO_ROOT (read)
+# Arguments:
+#   $1: one omarig command line, its words split on spaces
 menu::run_one() {
   set -f
   # shellcheck disable=SC2086 # unquoted on purpose: the words of one validated command line

@@ -2,6 +2,12 @@
 # omarig self-update.
 
 # Pulls the latest omarig and runs setup with the new code.
+# Globals:
+#   REPO_ROOT (read)
+# Arguments:
+#   $@: all arguments
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 self_update::main() {
   git -C "${REPO_ROOT}" rev-parse --git-dir >/dev/null 2>&1 \
     || die \

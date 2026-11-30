@@ -17,6 +17,12 @@ set -euo pipefail
 
 # Everything runs from main(), called on the last line: a download cut off
 # halfway can't execute a partial script.
+# Globals:
+#   OMARIG_DIR, OMARIG_REF, OMARIG_REPO, OMARIG_YES (read)
+# Arguments:
+#   None (the script's arguments are not used)
+# Outputs:
+#   Progress lines and text to stdout; the error it stops with to stderr.
 main() {
   local dir=${OMARIG_DIR:-${HOME}/.local/share/omarig}
   local ref=${OMARIG_REF:-main}

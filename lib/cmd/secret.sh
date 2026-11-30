@@ -6,6 +6,13 @@ readonly SECRET_NAME_RE='^[A-Z][A-Z0-9_]{0,63}$'
 
 # Succeeds if the argument is a secret's name: A-Z, 0-9 and _, a letter first,
 # at most 64 (A24).
+# Globals:
+#   SECRET_NAME_RE (read)
+# Arguments:
+#   $1: the name
+# Returns:
+#   0 if the argument is a secret's name: A-Z, 0-9 and _, a letter first, at
+#     most 64 (A24), 1 otherwise.
 secret::valid_name() {
   [[ $1 =~ ${SECRET_NAME_RE} ]]
 }
@@ -13,6 +20,10 @@ secret::valid_name() {
 # Reads a secret's value (hidden prompt, or one line on stdin), checks it and
 # sends it over SSH stdin into the VM. The value never goes into argv, the
 # environment or a message.
+# Arguments:
+#   $1: the name
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 secret::set() {
   local name=$1 value="" extra=""
   if [[ -t 0 ]]; then
@@ -55,6 +66,11 @@ secret::set() {
 
 # Prints the names of the secrets in the VM, dropping every line that isn't a
 # valid name (A24).
+# Globals:
+#   SECRET_BYTES_MAX, SECRET_LIST_MAX, VM_LINES, VM_LINES_CUT (read)
+# Outputs:
+#   Progress lines and text to stdout; warnings and the error it stops with to
+#     stderr.
 secret::list() {
   local line n=0 dropped=0
   vm_lines 'omarig-vm secret-list' \
@@ -78,6 +94,10 @@ secret::list() {
 }
 
 # Deletes a secret in the VM, or says there is none by that name.
+# Arguments:
+#   $1: the name
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 secret::remove() {
   local name=$1 out
   out=$(vm_ssh "omarig-vm secret-remove ${name}") || true
@@ -92,6 +112,11 @@ secret::remove() {
 
 # Succeeds if the value is 8 to 8192 printable ASCII characters without spaces
 # (A24).
+# Arguments:
+#   $1: the value
+# Returns:
+#   0 if the value is 8 to 8192 printable ASCII characters without spaces (A24),
+#     1 otherwise.
 secret::valid_value() {
   local LC_ALL=C
   [[ "${#1}" -ge 8 ]] && [[ "${#1}" -le 8192 ]] || return 1
@@ -100,6 +125,11 @@ secret::valid_value() {
 
 # Dispatches secret set, list and remove; checks the arguments before anything
 # reaches the VM.
+# Arguments:
+#   $1: set, remove or list (optional)
+#   $2: passed to secret::valid_name
+# Outputs:
+#   The error it stops with to stderr.
 secret::main() {
   local usage="Usage: omarig secret set <NAME> | list | remove <NAME>"
   case ${1:-} in

@@ -22,6 +22,12 @@ readonly SKILL_MARKER=".omarig-skill"
 readonly SKILL_DECLINED="${HOME}/.config/omarig/skill-declined"
 
 # Installs curl, tar, ssh, git and awk if one is missing.
+# Globals:
+#   OS (read)
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
+# Returns:
+#   0 on success, else the status of the step that failed.
 install_basic_tools() {
   # Package names per manager, in pkg_install's order: apt pacman dnf zypper.
   local missing="" apt_b="" pac_b="" dnf_b="" zyp_b="" c
@@ -49,6 +55,10 @@ install_basic_tools() {
 }
 
 # Installs Lima if it's missing, or checks the installed version.
+# Globals:
+#   LIMA_MIN_VERSION, OS (read)
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 install_lima() {
   local lv
   if command -v limactl >/dev/null 2>&1; then
@@ -69,6 +79,10 @@ install_lima() {
 }
 
 # Installs QEMU if it's missing and checks access to /dev/kvm.
+# Globals:
+#   ARCH (read)
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 install_qemu_kvm() {
   local qemu_bin apt_q pac_q dnf_q zyp_q
   case ${ARCH} in
@@ -108,6 +122,10 @@ install_qemu_kvm() {
 }
 
 # Installs herdr-app if it's missing and available for this machine.
+# Globals:
+#   ARCH, OS (read)
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
 install_herdr_app() {
   if command -v herdr-app >/dev/null 2>&1; then
     info "$(herdr-app --version 2>/dev/null | head -n1) present, unchanged"
@@ -124,6 +142,12 @@ install_herdr_app() {
 # Installs python3 when seats open on the host (herdr-app or cmux) and it's
 # missing. Runs it instead of looking it up: macOS has a /usr/bin/python3 stub
 # without the Xcode tools.
+# Globals:
+#   OS (read)
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
+# Returns:
+#   0 on success, else the status of the step that failed.
 install_python3() {
   command -v herdr-app >/dev/null 2>&1 || command -v cmux >/dev/null 2>&1 \
     || return 0
@@ -145,6 +169,8 @@ install_python3() {
 }
 
 # Installs shellcheck for --dev if it's missing.
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
 install_shellcheck() {
   if command -v shellcheck >/dev/null 2>&1; then
     info "shellcheck $(shellcheck --version | awk '/^version/ {print $2}')" \
@@ -157,6 +183,10 @@ install_shellcheck() {
 
 # Installs shfmt for --dev if it's missing; another version than the pin is
 # kept, with a warning.
+# Globals:
+#   SHFMT_VERSION_PIN (read)
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
 install_shfmt() {
   local have
   if command -v shfmt >/dev/null 2>&1; then
@@ -173,6 +203,10 @@ install_shfmt() {
 }
 
 # Links ~/.local/bin/omarig to this checkout.
+# Globals:
+#   LOCAL_BIN, ORIG_PATH, REPO_ROOT (read)
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
 link_omarig_command() {
   local target="${REPO_ROOT}/bin/omarig" link="${LOCAL_BIN}/omarig"
   if [[ -L "${link}" ]] \
@@ -199,6 +233,8 @@ link_omarig_command() {
 # Adds the include for omarig's SSH configs to ~/.ssh/config, so `ssh lima-<vm>`
 # works everywhere (VS Code, Zed). bin/omarig itself uses `ssh -F` and doesn't
 # need it.
+# Outputs:
+#   Progress lines and text to stdout; warnings to stderr.
 add_ssh_include() {
   local include_line="Include ~/.config/omarig/ssh/*.conf" \
     ssh_cfg="${HOME}/.ssh/config" tmp
@@ -229,6 +265,10 @@ add_ssh_include() {
 # Installs or updates the Claude Code skill as a copy; a copy changed by hand is
 # only replaced after asking (the marker records the hash of what omarig
 # installed).
+# Globals:
+#   SKILL_DECLINED, SKILL_DST, SKILL_MARKER, SKILL_SRC (read)
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
 install_skill() {
   local recorded
   mkdir -p "${HOME}/.claude/skills"
@@ -282,6 +322,14 @@ install_skill() {
 # need_tool <command> [<package> | <apt> <pacman> <dnf> <zypper>]: notes a
 # missing tool and its package name per package manager (default: the command's
 # name) in the caller's locals.
+# Arguments:
+#   $1: command
+#   $2: the package for apt (optional, default $1)
+#   $3: the package for pacman (optional, default ${2:-$1})
+#   $4: the package for dnf (optional, default ${2:-$1})
+#   $5: the package for zypper (optional, default ${2:-$1})
+# Returns:
+#   0 on success, else the status of the step that failed.
 need_tool() {
   command -v "$1" >/dev/null 2>&1 && return 0
   local apt=${2:-$1} pac=${3:-${2:-$1}} dnf=${4:-${2:-$1}} zyp=${5:-${2:-$1}}
@@ -294,6 +342,15 @@ need_tool() {
 
 # pkg_install <apt packages> <pacman packages> <dnf packages> <zypper packages>
 # Supported: apt-get, pacman, dnf, zypper (SETUP.md).
+# Arguments:
+#   $1: apt packages
+#   $2: pacman packages
+#   $3: dnf packages
+#   $4: zypper packages
+# Outputs:
+#   Warnings to stderr.
+# Returns:
+#   0 on success, 1 otherwise.
 pkg_install() {
   local cmd="" sudo=sudo
   if command -v apt-get >/dev/null 2>&1; then
@@ -338,6 +395,10 @@ pkg_install() {
 }
 
 # Downloads the pinned Lima release, checks it and unpacks it into ~/.local.
+# Globals:
+#   ARCH, LIMA_VERSION_PIN (read)
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 install_lima_tarball() {
   local v=${LIMA_VERSION_PIN} tmp f url want have
   f="lima-${v}-$(uname -s)-${ARCH}.tar.gz"
@@ -365,6 +426,12 @@ install_lima_tarball() {
 # Installs the pinned static shellcheck release into ~/.local/bin: the same
 # everywhere, no sudo (Arch's package pulls in ~200 MiB of Haskell libraries;
 # RHEL needs EPEL).
+# Globals:
+#   ARCH, LOCAL_BIN, OS, SHELLCHECK_VERSION_PIN (read)
+# Outputs:
+#   Progress lines to stdout; warnings and the error it stops with to stderr.
+# Returns:
+#   0 on success, 1 otherwise.
 install_shellcheck_release() {
   local v=${SHELLCHECK_VERSION_PIN} os arch want have tmp f
   case ${OS} in linux) os=linux ;; macos) os=darwin ;; *) os=${OS} ;; esac
@@ -415,6 +482,12 @@ install_shellcheck_release() {
 
 # Installs the pinned static shfmt release (one binary, 3.4 to 3.6 MB) into
 # ~/.local/bin, no sudo.
+# Globals:
+#   ARCH, LOCAL_BIN, OS, SHFMT_VERSION_PIN (read)
+# Outputs:
+#   Progress lines to stdout; warnings and the error it stops with to stderr.
+# Returns:
+#   0 on success, 1 otherwise.
 install_shfmt_release() {
   local v=${SHFMT_VERSION_PIN} os arch want have tmp f
   case ${OS} in linux) os=linux ;; macos) os=darwin ;; *) os=${OS} ;; esac
@@ -474,6 +547,8 @@ install_shfmt_release() {
 
 # Copies the skill into ~/.claude/skills/omarig with a marker of what was
 # installed.
+# Globals:
+#   REPO_ROOT, SKILL_DST, SKILL_MARKER, SKILL_SRC (read)
 install_skill_copy() {
   local tmp
   tmp=$(mktemp -d "${HOME}/.claude/skills/.omarig-skill.XXXXXX")
@@ -487,6 +562,12 @@ install_skill_copy() {
 }
 
 # skill_hash <dir>: hash over relative paths and contents, without the marker
+# Globals:
+#   SKILL_MARKER (read)
+# Arguments:
+#   $1: dir
+# Outputs:
+#   Its result to stdout.
 skill_hash() {
   (cd "$1" && find . -type f ! -name "${SKILL_MARKER}" \
     | LC_ALL=C sort | while IFS= read -r f; do
@@ -498,6 +579,12 @@ skill_hash() {
 # database older than the mirror, the files it names are gone (404) and pacman
 # fails halfway; this asks the mirror first (HEAD requests, no sudo) and gives
 # one clear instruction instead.
+# Arguments:
+#   $1: packages
+# Outputs:
+#   Warnings and the error it stops with to stderr.
+# Returns:
+#   0 on success, 1 otherwise.
 pacman_check() {
   local urls code synced fix="sudo pacman -Syu" args=() u
   command -v omarchy-update >/dev/null 2>&1 && fix="omarchy-update"
@@ -536,6 +623,13 @@ pacman_check() {
 }
 
 # Parses the options and runs the installation steps in order.
+# Globals:
+#   LOCAL_BIN (read)
+#   ARCH, OMARIG_YES, ORIG_PATH, OS (changed)
+# Arguments:
+#   $@: --yes, --dev or -h/--help
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 main() {
   local want_dev=0 a
   for a in "$@"; do

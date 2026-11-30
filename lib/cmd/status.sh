@@ -12,6 +12,12 @@ readonly MENU_COUNT_PY
 
 # Prints the state as one line of JSON for the bar icon:
 # {"vm":…,"state":…,"rigs":…}.
+# Globals:
+#   PROBE_RIGS, PROBE_STATE, VM_NAME (read)
+# Arguments:
+#   $1: missing when the VM doesn't exist (optional)
+# Outputs:
+#   Its result to stdout.
 status::short() {
   if [[ "${1:-}" = missing ]]; then
     PROBE_STATE=missing PROBE_RIGS=null
@@ -24,6 +30,9 @@ status::short() {
 
 # Sets PROBE_STATE (running, stopped, missing) and PROBE_RIGS (a number or null)
 # without hanging.
+# Globals:
+#   MENU_COUNT_PY, SSH_ALIAS, SSH_CONF, STATUS_TIMEOUT (read)
+#   PROBE_RIGS, PROBE_STATE (changed)
 status::probe() {
   local out
   PROBE_RIGS=null
@@ -53,6 +62,14 @@ status::probe() {
 }
 
 # Shows the VM, the daemon and the rigs.
+# Globals:
+#   VM_NAME (read)
+# Arguments:
+#   $1: --short for the bar icon's one line (optional)
+# Outputs:
+#   Its result to stdout; the error it stops with to stderr.
+# Returns:
+#   0 on success, else the status of the step that failed.
 status::main() {
   if [[ "${1:-}" = --short ]]; then
     status::short

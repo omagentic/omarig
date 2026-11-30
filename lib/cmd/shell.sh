@@ -3,6 +3,13 @@
 
 # Opens a shell in the VM as the agent user (or the admin with --admin), or runs
 # a command there.
+# Globals:
+#   VM_NAME (read)
+# Arguments:
+#   $1: --admin for the admin shell (optional)
+#   $@: a command to run in the VM instead of a shell (optional)
+# Outputs:
+#   Warnings to stderr.
 shell::main() {
   if [[ "${1:-}" = --admin ]]; then
     shift

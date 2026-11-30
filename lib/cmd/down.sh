@@ -2,6 +2,10 @@
 # omarig down.
 
 # Stops the bridge and the VM.
+# Globals:
+#   SSH_ALIAS, SSH_CONF, VM_NAME (read)
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 down::main() {
   bridge::stop
   case "$(vm_status)" in

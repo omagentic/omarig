@@ -2,6 +2,12 @@
 # omarig logs.
 
 # Shows the daemon log or its systemd journal.
+# Globals:
+#   SSH_ALIAS, SSH_CONF (read)
+# Arguments:
+#   $@: -f or --follow, -n <lines>, --journal
+# Outputs:
+#   The error it stops with to stderr.
 logs::main() {
   local n=100 follow="" journal=0
   while [[ $# -gt 0 ]]; do

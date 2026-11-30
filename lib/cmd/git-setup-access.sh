@@ -4,6 +4,14 @@
 
 # Gives the agents' account write access to a repo (after asking), unless it has
 # it already.
+# Globals:
+#   GIT_SETUP_ADMIN, GIT_SETUP_INVITES (read)
+# Arguments:
+#   $1: the repo
+#   $2: the agents' account
+#   $@: all arguments
+# Outputs:
+#   Progress lines to stdout; warnings and the error it stops with to stderr.
 git_setup::access() {
   local repo=$1 bot=$2 perm out
   perm=$(gh api "repos/${repo}/collaborators/${bot}/permission" --jq \
@@ -41,6 +49,15 @@ git_setup::access() {
 
 # Shows how to create the agents' token, reads it hidden and signs gh and git in
 # the VM in with it.
+# Globals:
+#   GIT_SETUP_ADMIN, GIT_SETUP_INVITES, VM_NAME (read)
+# Arguments:
+#   $1: your own GitHub login
+#   $2: the agents' account
+#   $3: the first repo, <org>/<repo> (its owner is read)
+#   $@: the repos (after shift 2)
+# Outputs:
+#   Progress lines and text to stdout; the error it stops with to stderr.
 git_setup::token() {
   local me=$1 bot=$2 owner=${3%%/*} url token who inv
   shift 2
@@ -96,6 +113,10 @@ git_setup::token() {
 }
 
 # Checks from the VM that the agents can read and push to a repo.
+# Arguments:
+#   $1: the repo
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
 git_setup::check() {
   local repo=$1
   if ! vm_ssh "git ls-remote -q https://github.com/${repo} HEAD" </dev/null >/dev/null 2>&1; then
@@ -112,6 +133,14 @@ git_setup::check() {
 
 # Offers a ruleset on the default branch: only reviewed pull requests, no
 # force-push, no deletion.
+# Globals:
+#   GIT_SETUP_ADMIN (read)
+# Arguments:
+#   $1: the repo
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
+# Returns:
+#   0 on success, else the status of the step that failed.
 git_setup::protect() {
   local repo=$1 branch types id
   branch=$(gh api "repos/${repo}" --jq .default_branch 2>/dev/null) || return 0
@@ -165,6 +194,8 @@ JSON
 
 # Prints the login gh in the VM is signed in as, or nothing; validated, since it
 # comes from the VM. A23 (docs/security.md#attack-patterns)
+# Outputs:
+#   Its result to stdout.
 git_setup::vm_gh_login() {
   local l
   l=$(vm_ssh 'gh api user --jq .login 2>/dev/null' </dev/null 2>/dev/null \
@@ -174,6 +205,12 @@ git_setup::vm_gh_login() {
 
 # Tells which GitHub account to switch to and what to do there, then opens the
 # page on Enter.
+# Arguments:
+#   $1: the account to switch to
+#   $2: what to do there
+#   $3: the URL to open
+# Outputs:
+#   Messages to stderr.
 git_setup::browser_step() {
   # long-line: printf's format string is one argument
   printf '\n  Switch to %s (profile picture, top right), then: %s.\n  Press Enter to open %s ' "$1" "$2" "$3" >&2
@@ -182,6 +219,8 @@ git_setup::browser_step() {
 }
 
 # Signs git in the VM in to github.com through gh, also for git@github.com URLs.
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 git_setup::https() {
   # Adds only what's missing and leaves other insteadOf rules of the VM's git
   # alone.

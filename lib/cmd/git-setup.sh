@@ -2,15 +2,29 @@
 # omarig git-setup: the agents' account, its name on commits and its membership.
 
 # Succeeds if the argument looks like <owner>/<repo> on GitHub.
+# Arguments:
+#   $1: owner
+# Outputs:
+#   Its result to stdout.
+# Returns:
+#   0 if the argument looks like <owner>/<repo> on GitHub, 1 otherwise.
 git_setup::valid_repo() {
   printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$'
 }
 
 # Prints its argument in lower case (bash 3.2 has no ${var,,}).
+# Arguments:
+#   $1: the text
 git_setup::lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # Asks for the agents' GitHub account and checks that it exists and isn't yours;
 # prints its login.
+# Arguments:
+#   $1: your own GitHub login
+# Outputs:
+#   Its result to stdout; warnings to stderr.
+# Returns:
+#   0 on success, 1 otherwise.
 git_setup::account() {
   local me=$1 cur bot
   cur=$(git_setup::vm_gh_login)
@@ -53,6 +67,10 @@ EOT
 
 # Asks for the name and email on the agents' commits (yours by default, with
 # GitHub's noreply address) and sets them in config.env and the VM.
+# Globals:
+#   CONFIG_FILE, GIT_USER_EMAIL, GIT_USER_NAME (read)
+# Outputs:
+#   Progress lines and text to stdout; the error it stops with to stderr.
 git_setup::identity() {
   local id login name def_name def_email n e
   read -r id login name \
@@ -105,6 +123,13 @@ EOT
 # offers an organization as a fine-grained token's resource owner only to its
 # members, and a collaborator of a single repo can't push with such a token
 # (docs.github.com, fine-grained token limitations).
+# Globals:
+#   GIT_SETUP_ADMIN (read)
+# Arguments:
+#   $1: the organization
+#   $2: the agents' account
+# Outputs:
+#   Progress lines to stdout; warnings and the error it stops with to stderr.
 git_setup::member() {
   local org=$1 bot=$2 state perm scopes
   state=$(gh api "orgs/${org}/memberships/${bot}" --jq .state 2>/dev/null \
@@ -151,6 +176,8 @@ git_setup::member() {
 }
 
 # Prints the name of the browser open_url uses, for the instructions.
+# Outputs:
+#   Its result to stdout.
 git_setup::default_browser() {
   local b
   [[ "$(host_os)" = macos ]] && {
@@ -165,11 +192,22 @@ git_setup::default_browser() {
 }
 
 # Succeeds if the argument looks like a GitHub login.
+# Arguments:
+#   $1: the login to check
+# Outputs:
+#   Its result to stdout.
+# Returns:
+#   0 if the argument looks like a GitHub login, 1 otherwise.
 git_setup::valid_login() {
   printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'
 }
 
 # Sets KEY=VALUE in config.env: replaces the line or appends it.
+# Globals:
+#   CONFIG_FILE (read)
+# Arguments:
+#   $1: the key
+#   $2: the value
 git_setup::set_config_value() {
   local key=$1 value=$2 tmp
   tmp=$(mktemp)
@@ -186,6 +224,11 @@ git_setup::set_config_value() {
 
 # Waits until the agents' account accepted the invitation to the organization
 # (Enter checks again).
+# Arguments:
+#   $1: the organization
+#   $2: the agents' account
+# Outputs:
+#   Progress lines and text to stdout; warnings to stderr.
 git_setup::wait_for_member() {
   local org=$1 bot=$2 a n=0
   while [[ "$(gh api "orgs/${org}/memberships/${bot}" --jq .state \
@@ -210,6 +253,15 @@ git_setup::wait_for_member() {
 # Sets up the agents' account on a git host for repos: the name on their
 # commits, write access, the token, git over HTTPS and a protected default
 # branch. Today GitHub, with gh on this computer.
+# Globals:
+#   GIT_USER_NAME (read)
+#   GIT_SETUP_ADMIN, GIT_SETUP_INVITES (changed)
+# Arguments:
+#   $1: the forge (optional)
+#   $@: the rest (after shift)
+# Outputs:
+#   Progress lines and text to stdout; warnings and the error it stops with to
+#     stderr.
 git_setup::main() {
   local forge=${1:-}
   case ${forge} in

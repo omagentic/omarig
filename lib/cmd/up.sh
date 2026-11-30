@@ -2,6 +2,10 @@
 # omarig up.
 
 # Starts the VM and waits for the OpenRig daemon.
+# Globals:
+#   VM_DAEMON_CHECK, VM_NAME (read)
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 up::main() {
   case "$(vm_status)" in
     Running) info "VM ${VM_NAME} is already running" ;;

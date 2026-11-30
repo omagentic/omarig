@@ -2,6 +2,10 @@
 # omarig ui.
 
 # Opens the OpenRig web UI in the host's browser.
+# Globals:
+#   SSH_ALIAS, UI_HOST_PORT, UI_PORT, UI_PORT_FORWARD (read)
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 ui::main() {
   require_running
   [[ "${UI_PORT_FORWARD}" = on ]] \

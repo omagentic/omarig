@@ -3,6 +3,11 @@
 
 # Signs Claude Code in the VM in, interactively or with a token, and restarts
 # the daemon.
+# Arguments:
+#   $1: passed to require_running (optional)
+# Outputs:
+#   Progress lines and text to stdout; warnings and the error it stops with to
+#     stderr.
 login::main() {
   require_running
   if [[ "${1:-}" = --token ]]; then

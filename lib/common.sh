@@ -14,6 +14,10 @@ readonly SHELLCHECK_VERSION_PIN="0.11.0"
 # SHA256 per <os.arch> (shellcheck_sha256 <os.arch>) of the file
 # `shellcheck-v<pin>.<os.arch>.tar.gz`, from the release's asset digests
 # (github.com/koalaman/shellcheck/releases/tag/v0.11.0)
+# Arguments:
+#   $1: linux.x86_64, linux.aarch64, darwin.aarch64 or darwin.x86_64
+# Returns:
+#   0 on success, 1 otherwise.
 shellcheck_sha256() {
   case $1 in
     linux.x86_64) echo \
@@ -33,6 +37,10 @@ shellcheck_sha256() {
 readonly SHFMT_VERSION_PIN="3.14.1"
 # SHA256 per <os>_<arch> (shfmt_sha256 <os>_<arch>) of shfmt_v<pin>_<os>_<arch>,
 # from the release's asset digests (github.com/mvdan/sh/releases/tag/v3.14.1)
+# Arguments:
+#   $1: linux_amd64, linux_arm64, darwin_arm64 or darwin_amd64
+# Returns:
+#   0 on success, 1 otherwise.
 shfmt_sha256() {
   case $1 in
     linux_amd64) echo \
@@ -59,16 +67,32 @@ readonly SECRET_LIST_MAX=1000
 readonly SECRET_BYTES_MAX=262144
 
 # Prints a progress line.
+# Arguments:
+#   $*: the words of the message, joined by spaces
+# Outputs:
+#   Progress lines to stdout.
 info() { printf '==> %s\n' "$*"; }
 # Prints a warning to stderr.
+# Arguments:
+#   $*: the words of the message, joined by spaces
+# Outputs:
+#   Warnings to stderr.
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
 # Prints an error to stderr and exits.
+# Arguments:
+#   $*: the words of the message, joined by spaces
+# Outputs:
+#   The error it stops with to stderr.
 die() {
   printf 'omarig: %s\n' "$*" >&2
   exit 1
 }
 
 # SHA-256 of a file / of stdin (sha256sum on Linux, shasum on macOS)
+# Arguments:
+#   $1: the file
+# Outputs:
+#   The hash to stdout.
 sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum "$1"
@@ -77,6 +101,8 @@ sha256_of() {
   fi | cut -d' ' -f1
 }
 # Prints the SHA-256 of stdin.
+# Outputs:
+#   The hash to stdout.
 sha256_stdin() {
   if command -v sha256sum >/dev/null 2>&1; then
     sha256sum
@@ -86,6 +112,10 @@ sha256_stdin() {
 }
 
 # Absolute path without `readlink -f` (missing on older macOS).
+# Arguments:
+#   $1: the path
+# Outputs:
+#   Its result to stdout.
 abspath() {
   local p=$1
   while [[ -L "${p}" ]]; do
@@ -97,6 +127,8 @@ abspath() {
 }
 
 # Prints linux or macos.
+# Outputs:
+#   The error it stops with to stderr.
 host_os() {
   case "$(uname -s)" in
     Linux) echo linux ;;
@@ -115,6 +147,8 @@ readonly PYTHON3_HINT="python3 is needed on the host for this. Install it with h
 
 # mib_of <size>: a Lima size (12GiB, 512MiB, 2TiB; G/M/T accepted) in MiB, or
 # empty
+# Arguments:
+#   $1: size
 mib_of() {
   case $1 in
     *[0-9]TiB | *[0-9]T) echo $((${1%%[A-Za-z]*} * 1024 * 1024)) ;;
@@ -126,6 +160,10 @@ mib_of() {
 
 # check_vm_size: VM_CPUS and VM_MEMORY fit this host. Catches it before Lima
 # starts QEMU/vz, which would otherwise fail mid-boot with its own errors.
+# Globals:
+#   CONFIG_FILE, VM_CPUS, VM_MEMORY (read)
+# Outputs:
+#   The error it stops with to stderr.
 check_vm_size() {
   local cpus mem_mib want_mib spare=2048
   if [[ "$(host_os)" = macos ]]; then
@@ -160,6 +198,10 @@ check_vm_size() {
 
 # claim_vm_name: VM_NAME belongs to this checkout. ~/.config/omarig/vms/<vm>
 # records the owning checkout; a checkout that no longer exists gives it up.
+# Globals:
+#   CONFIG_FILE, OMARIG_CFG_DIR, REPO_ROOT, VM_NAME (read)
+# Outputs:
+#   The error it stops with to stderr.
 claim_vm_name() {
   local f="${OMARIG_CFG_DIR}/vms/${VM_NAME}" owner
   owner=$(cat "${f}" 2>/dev/null || true)
@@ -175,6 +217,10 @@ claim_vm_name() {
 
 # ui_port_user <port>: the other Lima VM whose config forwards this host port,
 # if any
+# Globals:
+#   VM_NAME (read)
+# Arguments:
+#   $1: port
 ui_port_user() {
   # long-line: one quoted awk program
   limactl list --format '{{.Name}} {{json .Config.PortForwards}}' 2>/dev/null | tr -d ' ' \
@@ -182,6 +228,12 @@ ui_port_user() {
 }
 
 # check_ui_port: UI_HOST_PORT is free, or already this VM's forward.
+# Globals:
+#   CONFIG_FILE, UI_HOST_PORT, UI_PORT_FORWARD (read)
+# Outputs:
+#   The error it stops with to stderr.
+# Returns:
+#   0 on success, else the status of the step that failed.
 check_ui_port() {
   [[ "${UI_PORT_FORWARD}" = on ]] || return 0
   local other owner p free=""
@@ -206,6 +258,12 @@ check_ui_port() {
 
 # link_vm_command: ~/.local/bin/omarig-<vm> for a VM with a non-default name, so
 # every VM has its own command (`omarig` stays the default checkout's).
+# Globals:
+#   REPO_ROOT, VM_NAME (read)
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
+# Returns:
+#   0 on success, else the status of the step that failed.
 link_vm_command() {
   [[ "${VM_NAME}" != omarig ]] || return 0
   local link="${HOME}/.local/bin/omarig-${VM_NAME}" \
@@ -229,12 +287,18 @@ link_vm_command() {
 # ── Names of seats on the host (herdr-app tabs, cmux workspaces) ─────────────
 # space_name <rig>: the herdr space or cmux workspace of a rig, the team first:
 # <rig>@omarig.
+# Arguments:
+#   $1: rig
 space_name() { printf '%s@omarig%s' "$1" "$(name_suffix)"; }
 
 # short_name <name>: a seat's tab name, at most 16 characters, about what a tab
 # shows when many are open. Longer names keep the first 11 and the last 4
 # (architecture-reviewer → architectur…ewer), so numbered and role-suffixed
 # seats stay apart.
+# Arguments:
+#   $1: the s
+# Outputs:
+#   Its result to stdout.
 short_name() {
   local s=$1
   if [[ "${#s}" -le 16 ]]; then
@@ -244,6 +308,12 @@ short_name() {
 
 # name_suffix [ro]: " (ro)", " (<vm>)", " (ro, <vm>)" or nothing. The VM name
 # only appears for a non-default VM_NAME, so the default stays short.
+# Globals:
+#   VM_NAME (read)
+# Arguments:
+#   $1: vm (optional)
+# Outputs:
+#   Its result to stdout.
 name_suffix() {
   local parts=""
   [[ -z "${1:-}" ]] || parts="ro"
@@ -252,12 +322,24 @@ name_suffix() {
 }
 
 # Version comparison: version_ge 2.3.0 2.0.0 → true
+# Arguments:
+#   $1: the version
+#   $2: the version it must reach
 version_ge() {
   [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n \
     | head -n1)" = "$2" ]]
 }
 
 # Asks a yes/no question and succeeds on yes.
+# Globals:
+#   OMARIG_YES (read)
+# Arguments:
+#   $1: the question
+#   $2: the answer for a plain Enter, y or n (optional, default n)
+# Outputs:
+#   Its result to stdout.
+# Returns:
+#   0 on success, 1 otherwise.
 confirm() {
   # confirm "question" [y|n] → 0 on yes. The second argument is the answer for a
   # plain Enter: y for the recommended, reversible step (installing what's
@@ -287,6 +369,15 @@ confirm() {
 readonly PIN_VARS="OPENRIG_VERSION NODE_VERSION MISE_VERSION GH_VERSION GLAB_VERSION TASK_VERSION HERDR_VERSION"
 
 # Loads versions.env and config.env, fills in defaults and validates the values.
+# Globals:
+#   GIT_USER_NAME, LIMA_HOME, PIN_VARS, REPO_ROOT (read)
+#   CONFIG_FILE, GIT_USER_EMAIL, LIMA_HOME_DIR, OMARIG_CFG_DIR, OMARIG_MENU_KEY,
+#   OPEN_IN, PINNED, PRIVATE_NET_ALLOW, RENDERED_YAML, RIGS_LOCAL_PATH,
+#   RIGS_REPO_REF, RIGS_REPO_URL, SSH_ALIAS, SSH_CONF, STATE_DIR, UI_HOST_PORT,
+#   UI_PORT_FORWARD, VM_CPUS, VM_DISK, VM_EXTRA_PACKAGES, VM_MEMORY, VM_NAME
+#   (changed)
+# Outputs:
+#   The error it stops with to stderr.
 load_config() {
   CONFIG_FILE="${REPO_ROOT}/config.env"
   [[ -f "${CONFIG_FILE}" ]] \
@@ -380,6 +471,10 @@ load_config() {
 # and CIDR networks, separated by spaces or commas) and normalizes it to single
 # spaces for vm.env. The VM checks it again (omarig-vm firewall-allow); this one
 # stops every command early, with the bad entry named.
+# Globals:
+#   PRIVATE_NET_ALLOW (changed)
+# Outputs:
+#   The error it stops with to stderr.
 check_private_net_allow() {
   # LC_ALL=C: bash 3.2 matches the ranges below by the locale's collation
   # otherwise.
@@ -413,6 +508,10 @@ check_private_net_allow() {
 }
 
 # Succeeds if $1 is an IPv4 or IPv6 address, optionally with a /prefix.
+# Arguments:
+#   $1: the text to check
+# Returns:
+#   0 if $1 is an IPv4 or IPv6 address, optionally with a /prefix, 1 otherwise.
 valid_ip_or_cidr() {
   local addr=${1%/*} len=""
   case $1 in */) return 1 ;; */*) len=${1#*/} ;; esac
@@ -424,6 +523,12 @@ valid_ip_or_cidr() {
 
 # Succeeds if $1 is empty (no prefix) or a number from 0 to $2 without leading
 # zeros.
+# Arguments:
+#   $1: the prefix length to check (text, maybe empty)
+#   $2: the largest allowed length
+# Returns:
+#   0 if $1 is empty (no prefix) or a number from 0 to $2 without leading zeros,
+#     1 otherwise.
 valid_prefix() {
   case $1 in
     '') return 0 ;;
@@ -434,6 +539,11 @@ valid_prefix() {
 
 # Succeeds if $1 is a dotted IPv4 address: four numbers from 0 to 255, no
 # leading zeros.
+# Arguments:
+#   $1: the text to check
+# Returns:
+#   0 if $1 is a dotted IPv4 address: four numbers from 0 to 255, no leading
+#     zeros, 1 otherwise.
 valid_ipv4() {
   local o n=0 IFS=.
   case $1 in .* | *. | *..* | *[!0-9.]*) return 1 ;; esac
@@ -447,6 +557,11 @@ valid_ipv4() {
 
 # Succeeds if $1 is an IPv6 address in hex groups: eight, or fewer with one
 # "::".
+# Arguments:
+#   $1: passed to ipv6_groups
+# Returns:
+#   0 if $1 is an IPv6 address in hex groups: eight, or fewer with one "::", 1
+#     otherwise.
 valid_ipv6() {
   local l r
   case $1 in *[!0-9A-Fa-f:]* | *:::* | *::*::*) return 1 ;; esac
@@ -461,6 +576,10 @@ valid_ipv6() {
 
 # Prints how many 1-4 digit hex groups $1 has, separated by single colons (0 if
 # empty, -1 if invalid).
+# Arguments:
+#   $1: the text to count
+# Outputs:
+#   Its result to stdout.
 ipv6_groups() {
   local g n=0 IFS=:
   [[ -n "$1" ]] || {
@@ -484,6 +603,10 @@ ipv6_groups() {
 }
 
 # Prints a valid dotted IPv4 address as a 32-bit number.
+# Arguments:
+#   $1: a dotted IPv4 address, already checked by valid_ipv4
+# Outputs:
+#   Its result to stdout.
 ipv4_int() {
   local IFS=.
   # shellcheck disable=SC2086 # split on purpose: the four octets, already validated
@@ -492,14 +615,26 @@ ipv4_int() {
 }
 
 # Prints the mask of an IPv4 prefix length $1 as a 32-bit number.
+# Arguments:
+#   $1: the prefix length, 0 to 32
 ipv4_mask() { echo $(($1 == 0 ? 0 : (0xffffffff << (32 - $1)) & 0xffffffff)); }
 
 # Succeeds if IPv4 address $1 has no bits set beyond prefix length $2.
+# Arguments:
+#   $1: passed to ipv4_int
+#   $2: passed to ipv4_mask
+# Returns:
+#   0 if IPv4 address $1 has no bits set beyond prefix length $2, 1 otherwise.
 no_host_bits4() {
   [[ $(($(ipv4_int "$1") & ~$(ipv4_mask "$2") & 0xffffffff)) = 0 ]]
 }
 
 # Prints the network address of IPv4 address $1 with prefix length $2.
+# Arguments:
+#   $1: passed to n
+#   $2: passed to ipv4_mask
+# Outputs:
+#   Its result to stdout.
 ipv4_network() {
   local n
   n=$(($(ipv4_int "$1") & $(ipv4_mask "$2")))
@@ -508,6 +643,12 @@ ipv4_network() {
 
 # Succeeds if IPv6 address $1 (valid, maybe with "::") has no bits set beyond
 # prefix length $2.
+# Arguments:
+#   $1: the IPv6 address
+#   $2: the prefix length
+# Returns:
+#   0 if IPv6 address $1 (valid, maybe with "::") has no bits set beyond prefix
+#     length $2, 1 otherwise.
 no_host_bits6() {
   local g i=0 bits groups IFS=:
   groups=$(ipv6_expand "$1")
@@ -524,6 +665,10 @@ no_host_bits6() {
 
 # Prints a valid IPv6 address as its eight hex groups separated by colons ("::"
 # filled with 0s).
+# Arguments:
+#   $1: passed to echo
+# Outputs:
+#   Its result to stdout.
 ipv6_expand() {
   local l r fill="" n
   case $1 in
@@ -543,6 +688,10 @@ ipv6_expand() {
 # warn_pin_overrides: config.env lines that override a pin from versions.env. An
 # older config.env still has all pins; this says so instead of silently keeping
 # them.
+# Globals:
+#   PINNED, PIN_VARS (read)
+# Outputs:
+#   Warnings to stderr.
 warn_pin_overrides() {
   local v p
   for v in ${PIN_VARS}; do
@@ -558,6 +707,10 @@ warn_pin_overrides() {
 
 # A5 (docs/security.md#attack-patterns): Lima's automatic forwards off; only the
 # web UI, on the host's 127.0.0.1.
+# Globals:
+#   UI_HOST_PORT, UI_PORT, UI_PORT_FORWARD (read)
+# Outputs:
+#   Its result to stdout.
 port_forwards_json() {
   # long-line: one quoted value
   local ignore_all='{"guestIP": "127.0.0.1", "guestPortRange": [1, 65535], "proto": "any", "ignore": true}, {"guestIP": "0.0.0.0", "guestIPMustBeZero": false, "guestPortRange": [1, 65535], "proto": "any", "ignore": true}'
@@ -570,12 +723,18 @@ port_forwards_json() {
 }
 
 # Prints Lima's VM type for this host: vz on macOS, qemu on Linux.
+# Outputs:
+#   Its result to stdout.
 vm_type() {
   if [[ "$(host_os)" = macos ]]; then echo vz; else echo qemu; fi
 }
 
 # Renders the Lima template with the values from config.env into
 # .state/<vm>.yaml.
+# Globals:
+#   RENDERED_YAML, REPO_ROOT, STATE_DIR, VM_CPUS, VM_DISK, VM_MEMORY (read)
+# Outputs:
+#   The error it stops with to stderr.
 render_lima_yaml() {
   mkdir -p "${STATE_DIR}"
   local p
@@ -599,6 +758,9 @@ render_lima_yaml() {
 # Writes the SSH config for the alias lima-<vm>; our options come before Lima's
 # file because ssh uses the first value it finds. A2
 # (docs/security.md#attack-patterns): no agent or X11 forwarding.
+# Globals:
+#   AGENT_USER, LIMA_HOME_DIR, OMARIG_CFG_DIR, SSH_ALIAS, SSH_CONF, VM_NAME
+#   (read)
 write_ssh_conf() {
   mkdir -p "${OMARIG_CFG_DIR}/ssh"
   chmod 700 "${OMARIG_CFG_DIR}" "${OMARIG_CFG_DIR}/ssh"
@@ -623,22 +785,36 @@ EOF
 }
 
 # Prints the VM's status (Running, Stopped) or nothing if it doesn't exist.
+# Globals:
+#   VM_NAME (read)
 vm_status() {
   limactl list --format '{{.Status}}' "${VM_NAME}" 2>/dev/null || true
 }
 
 # Runs a command in the VM as the agent user.
+# Globals:
+#   SSH_ALIAS, SSH_CONF (read)
+# Arguments:
+#   $@: all arguments
 vm_ssh() {
   ssh -F "${SSH_CONF}" "${SSH_ALIAS}" "$@"
 }
 
 # Like vm_ssh, with a terminal (interactive commands).
+# Globals:
+#   SSH_ALIAS, SSH_CONF (read)
+# Arguments:
+#   $@: all arguments
 vm_ssh_t() {
   ssh -t -F "${SSH_CONF}" "${SSH_ALIAS}" "$@"
 }
 
 # As Lima's default user (sudo), for provisioning only. vm_ssh is the agent
 # user.
+# Globals:
+#   VM_NAME (read)
+# Arguments:
+#   $@: all arguments
 vm_admin() {
   limactl shell --workdir / "${VM_NAME}" "$@"
 }
@@ -695,6 +871,8 @@ AWK
 }
 
 # Name of the process listening on 127.0.0.1:<port> on the host (empty if none).
+# Arguments:
+#   $1: port
 host_port_owner() {
   if [[ "$(host_os)" = macos ]]; then
     lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR == 2 {print $1}'
@@ -722,6 +900,10 @@ host_ipv6_port() {
 readonly VM_DAEMON_CHECK='rig ps --json >/dev/null 2>&1'
 
 # Stops with a hint unless the VM is running.
+# Globals:
+#   VM_NAME (read)
+# Outputs:
+#   The error it stops with to stderr.
 require_running() {
   [[ "$(vm_status)" = Running ]] \
     || die "VM ${VM_NAME} is not running (status: $(vm_status)). Start it:" \
@@ -730,6 +912,10 @@ require_running() {
 
 # Runs a command with its stdout and stderr through strip_ctl (A11) and returns
 # the command's status (awk's, if the command succeeded and the filter failed).
+# Arguments:
+#   $@: all arguments
+# Returns:
+#   0 on success, else the status of the step that failed.
 filtered() {
   local errexit=0 statuses
   case $- in *e*) errexit=1 ;; esac
@@ -749,6 +935,8 @@ filtered() {
 # vm_exec <command> [args…]: runs one command in the VM as the agent user (see
 # vm_command). A TTY only when this terminal is interactive, so output can be
 # piped on the host.
+# Arguments:
+#   $@: all arguments, passed on to vm_command
 vm_exec() {
   local cmd
   cmd=$(vm_command "$@")
@@ -758,6 +946,10 @@ vm_exec() {
 # Succeeds if the argument looks like <member>@<rig>. Matches the whole string
 # (a grep matches line by line, so "a@b<newline>evil" would pass); LC_ALL=C
 # keeps the classes to ASCII (A10).
+# Arguments:
+#   $1: member
+# Returns:
+#   0 if the argument looks like <member>@<rig>, 1 otherwise.
 valid_seat() {
   local LC_ALL=C re='^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$'
   [[ $1 =~ ${re} ]]
@@ -765,6 +957,10 @@ valid_seat() {
 
 # Prints a command line for the VM's shell: the arguments, each quoted (ssh
 # joins them into one string).
+# Arguments:
+#   $@: all arguments
+# Outputs:
+#   Its result to stdout.
 vm_command() {
   local cmd="" a
   for a in "$@"; do cmd="${cmd} $(printf '%q' "${a}")"; done
@@ -773,6 +969,10 @@ vm_command() {
 
 # Opens a URL in the host's default browser, in its own session (closing the
 # terminal doesn't kill it).
+# Arguments:
+#   $1: the URL
+# Outputs:
+#   Progress lines to stdout.
 open_url() {
   if [[ "$(host_os)" = macos ]]; then
     open "$1"
@@ -787,6 +987,11 @@ open_url() {
 # SECRET_BYTES_MAX bytes of its output in VM_LINES (the VM's output is untrusted
 # and may never end). VM_LINES_CUT is 1 if more came. Fails if the command
 # failed; its status comes through a file, not the output.
+# Globals:
+#   SECRET_BYTES_MAX, SECRET_LIST_MAX (read)
+#   VM_LINES, VM_LINES_CUT (changed)
+# Arguments:
+#   $1: passed to vm_ssh
 vm_lines() {
   local st n LC_ALL=C
   st=$(mktemp "${TMPDIR:-/tmp}/omarig-status.XXXXXX")
@@ -814,6 +1019,10 @@ vm_lines() {
 }
 
 # Prints the host app that OPEN_IN names (herdr-app or cmux).
+# Globals:
+#   OPEN_IN (read)
+# Outputs:
+#   Its result to stdout.
 open_in_cmd() {
   if [[ "${OPEN_IN}" = cmux ]]; then
     echo cmux
@@ -824,6 +1033,12 @@ open_in_cmd() {
 
 # with_timeout <seconds> <command…>: runs an external command, kills it after
 # the time.
+# Arguments:
+#   $1: the seconds
+#   $@: the command and its arguments (after shift)
+# Returns:
+#   The command's status; 143 if it had to be killed after the time
+#   (SIGTERM).
 with_timeout() {
   local secs=$1 pid watchdog rc=0
   shift

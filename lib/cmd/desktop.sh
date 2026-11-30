@@ -3,6 +3,13 @@
 
 # Adds or removes the menu's hotkey, the bar icon, or both (desktop) on the
 # desktop this runs on.
+# Globals:
+#   REPO_ROOT (read)
+# Arguments:
+#   $1: hotkey, bar-icon or desktop (the command)
+#   $2: add or remove
+# Outputs:
+#   The error it stops with to stderr.
 desktop::main() {
   local what=$1 target
   shift

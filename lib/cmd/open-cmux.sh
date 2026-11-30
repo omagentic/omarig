@@ -4,6 +4,14 @@
 # Opens seats in cmux: one workspace per rig, one surface per seat, reused when
 # still there. Uses only the cmux commands OpenRig's own cmux adapter uses
 # (tested against cmux 0.63/0.64).
+# Globals:
+#   SSH_ALIAS, SSH_CONF (read)
+# Arguments:
+#   $1: the rig
+#   $2: 1 to attach read-only, empty otherwise
+#   $@: the seats (after shift 2)
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 open::cmux_open() {
   local rig=$1 ro=$2 ws out seat key surf first="" attach title
   shift 2
@@ -52,10 +60,15 @@ open::cmux_open() {
 }
 
 # Reads or writes one cmux handle in this VM's cmux state file.
+# Arguments:
+#   $@: all arguments, passed on to open::cmux_state
 open::cmux_state() { open::kv_state "$(open::cmux_state_file)" "$@"; }
 
 # open::cmux_ref <workspace|surface> <reply>: the handle in a cmux reply, read
 # like OpenRig does
+# Arguments:
+#   $1: workspace|surface
+#   $2: reply
 open::cmux_ref() {
   # long-line: one quoted python3 program
   python3 -c '
@@ -81,4 +94,6 @@ else:
 }
 
 # Prints the file with this VM's cmux workspace and surface handles.
+# Globals:
+#   VM_NAME (read)
 open::cmux_state_file() { echo "$(bridge::state_dir)/cmux-${VM_NAME}.json"; }

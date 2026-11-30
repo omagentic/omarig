@@ -27,6 +27,13 @@ for module in "${REPO_ROOT}"/lib/cmd/*.sh; do
 done
 
 # Dispatches the command line to the commands' <ns>::main functions.
+# Globals:
+#   SSH_CONF (read)
+# Arguments:
+#   $1: the command (optional)
+#   $@: the rest (after shift), passed on to the command that $1 chooses
+# Outputs:
+#   The error it stops with to stderr.
 main() {
   local cmd=${1:-}
   [[ $# -gt 0 ]] && shift

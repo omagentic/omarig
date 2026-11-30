@@ -2,6 +2,11 @@
 # omarig self-destroy.
 
 # Deletes the VM after listing unpushed work and asking for its name.
+# Globals:
+#   SSH_ALIAS, SSH_CONF, STATE_DIR, VM_NAME (read)
+# Outputs:
+#   Progress lines and text to stdout; warnings and the error it stops with to
+#     stderr.
 self_destroy::main() {
   [[ -n "$(vm_status)" ]] || die "VM ${VM_NAME} does not exist"
   if [[ "$(vm_status)" = Running ]]; then

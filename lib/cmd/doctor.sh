@@ -5,18 +5,34 @@
 fails=0
 
 # Prints a passed doctor check.
+# Arguments:
+#   $*: the words of the message, joined by spaces
+# Outputs:
+#   Check results to stdout.
 doctor::ok() { printf '  ok    %s\n' "$*"; }
 
 # Prints a failed doctor check and counts it.
+# Arguments:
+#   $*: the words of the message, joined by spaces
+# Outputs:
+#   Check results and text to stdout.
 doctor::bad() {
   printf '  FAIL  %s\n' "$*"
   fails=$((fails + 1))
 }
 
 # Prints a doctor note that is not a failure.
+# Arguments:
+#   $*: the words of the message, joined by spaces
+# Outputs:
+#   Check results to stdout.
 doctor::hint() { printf '  note  %s\n' "$*"; }
 
 # Prints doctor's result and exits 1 if a check failed.
+# Globals:
+#   fails (read)
+# Outputs:
+#   Its result to stdout.
 doctor::summary() {
   echo
   if [[ "${fails}" -eq 0 ]]; then echo "doctor: all good"; else
@@ -28,6 +44,10 @@ doctor::summary() {
 # Doctor's secrets section: modes 0700/0600 (failures) and secrets rigs.yaml
 # declares that are missing (notes). Only lines that match the expected form are
 # used (A24).
+# Globals:
+#   SECRET_BYTES_MAX, SECRET_LIST_MAX, VM_LINES, VM_LINES_CUT (read)
+# Outputs:
+#   Check results to stdout.
 doctor::secrets() {
   local line stored=0 dir="" re_dir='^dir ([0-7]{1,4})$' \
     re_file='^file ([A-Z][A-Z0-9_]{0,63}) ([0-7]{1,4})$' \
@@ -70,6 +90,11 @@ doctor::secrets() {
 
 # Checks host, isolation, daemon, sign-in, machine account and rigs, and counts
 # failures.
+# Globals:
+#   AGENT_USER, LIMA_MIN_VERSION, OPEN_IN, SSH_ALIAS, SSH_CONF, UI_HOST_PORT,
+#   UI_PORT, UI_PORT_FORWARD, VM_DAEMON_CHECK, VM_NAME (read)
+# Outputs:
+#   Progress lines and check results and text to stdout.
 doctor::main() {
   echo "Host"
   local lv

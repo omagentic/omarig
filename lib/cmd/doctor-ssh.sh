@@ -5,6 +5,10 @@
 # vm/omarig-sshd.conf, and the ssh clients on the host that use omarig's config,
 # each one session on the shared connection (OMARIG-16). Only a number is taken
 # from the VM's answer.
+# Globals:
+#   REPO_ROOT, SSH_ALIAS, SSH_CONF, VM_NAME (read)
+# Outputs:
+#   Check results to stdout.
 doctor::ssh_sessions() {
   local want limit used master file_age conn_age
   want=$(awk '$1 == "MaxSessions" {print $2; exit}' \
@@ -68,6 +72,12 @@ doctor::ssh_sessions() {
 
 # Prints ps's elapsed time $1 ([[dd-]hh:]mm:ss, procps and BSD) in seconds;
 # nothing if it isn't one.
+# Arguments:
+#   $1: ps's elapsed time
+# Outputs:
+#   Its result to stdout.
+# Returns:
+#   0 on success, else the status of the step that failed.
 doctor::etime_secs() {
   local re='^ *(([0-9]{1,5})-)?(([0-9]{1,2}):)?([0-9]{1,2}):([0-9]{2}) *$'
   [[ $1 =~ ${re} ]] || return 0
@@ -77,11 +87,22 @@ doctor::etime_secs() {
 
 # Succeeds if $1 is a number of 1 to 9 digits (text from the VM, before any
 # arithmetic).
+# Arguments:
+#   $1: the text to check
+# Returns:
+#   0 if $1 is a number of 1 to 9 digits (text from the VM, before any
+#     arithmetic), 1 otherwise.
 doctor::num9() { case $1 in '' | *[!0-9]* | ??????????*) return 1 ;; esac }
 
 # Prints how many ssh clients on the host use omarig's SSH config (ssh -F
 # <config> …, also with a path to ssh); fails if ps fails. An upper bound:
 # doctor's own ssh calls count too.
+# Globals:
+#   SSH_CONF (read)
+# Outputs:
+#   Its result to stdout.
+# Returns:
+#   0 on success, 1 otherwise.
 doctor::ssh_sessions_in_use() {
   local out
   out=$(ps -axww -o command= 2>/dev/null) || return 1
