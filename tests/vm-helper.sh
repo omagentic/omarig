@@ -48,10 +48,15 @@ expect_not() {
   if grep -qE -- "$2" "${3:-$OUT}"; then FAIL=$((FAIL + 1)); printf '  FAIL  %s (unexpected /%s/)\n' "$1" "$2"
   else PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; fi
 }
-# team <rigs.yaml body>: a team rigs repo in ~/rigs with the example's spec and agents
+# old_cwds: the example's spec in ~/rigs as before the team home: every seat in ~/work/example-project.
+old_cwds() {
+  sed -i 's|cwd: "@seat"|cwd: "~/work/example-project"|' "$WORK/home/rigs/rigs/example-team/rig.yaml"
+}
+# team <rigs.yaml body>: a team rigs repo in ~/rigs with the example's spec (old cwds) and agents
 team() {
   rm -rf "$WORK/home/rigs"
   cp -R "$REPO_ROOT/templates/team-rigs" "$WORK/home/rigs"
+  old_cwds
   printf 'version: 1\n%s\nrigs:\n  - name: team-a\n    spec: rigs/example-team/rig.yaml\n' "$1" >"$WORK/home/rigs/rigs.yaml"
 }
 
@@ -59,7 +64,7 @@ echo "Example team"
 h rigs-up --example
 expect "starts the example team" 'rig up .*example-team/rig.yaml --name example-team --yes' "$CALLS"
 expect "project repo without url: empty local repo" 'no url in rigs.yaml, creating an empty local repo'
-if [ -d "$WORK/home/work/example-project/.git" ]; then PASS=$((PASS + 1)); echo "  ok    local repo exists"
+if [ -d "$WORK/home/work/projects/example-project/repo/.git" ]; then PASS=$((PASS + 1)); echo "  ok    local repo exists"
 else FAIL=$((FAIL + 1)); echo "  FAIL  local repo exists"; fi
 expect_not "no tools: mise is not called" 'mise use' "$CALLS"
 h rigs-up --bogus
@@ -646,10 +651,11 @@ for pod in spec.get("pods", []):
                           "claude": m.get("claude_permissions"), "codex": m.get("codex_permissions")}, sort_keys=True))
 PY
 }
-# shared_rigs <rigs.yaml shared part>: a team repo with the example spec and this list.
+# shared_rigs <rigs.yaml shared part>: a team repo with the example spec (old cwds) and this list.
 shared_rigs() {
   rm -rf "$WORK/home/rigs"
   cp -R "$REPO_ROOT/templates/team-rigs" "$WORK/home/rigs"
+  old_cwds
   printf 'version: 1\n%s\nrigs:\n  - name: team-a\n    spec: rigs/example-team/rig.yaml\n' "$1" >"$WORK/home/rigs/rigs.yaml"
   rm -rf "$WORK/home/.local/state/omarig"
 }
@@ -1088,13 +1094,14 @@ PY
 expect "codex: envelope for the implementer, read-only envelope kept, other runtime untouched" '^codex as specified$' "$WORK/check.txt"
 expect "other runtimes: one note line names the seat" 'shared_dirs apply to Claude Code and Codex seats only; not to: dev-review'
 
-echo "  unchanged: --example has no shared directories"
+echo "  --example: the team home's directories, nothing else"
 h rigs-up --example
 expect "--example: starts" 'rig up .*example-team' "$CALLS"
 expect_not "--example: no shared_dirs note" 'shared_dirs'
-if grep -q 'claude_permissions\|codex_permissions' "$WORK/home/.local/state/omarig/rigs/example-team/rigs/example-team/rig.yaml"; then
-  FAIL=$((FAIL + 1)); echo "  FAIL  --example: the staged spec has no permission fields"
-else PASS=$((PASS + 1)); echo "  ok    --example: the staged spec has no permission fields"; fi
+if grep -q 'codex_permissions' "$WORK/home/.local/state/omarig/rigs/example-team/rigs/example-team/rig.yaml" \
+   || ! grep -q 'claude_permissions' "$WORK/home/.local/state/omarig/rigs/example-team/rigs/example-team/rig.yaml"; then
+  FAIL=$((FAIL + 1)); echo "  FAIL  --example: the staged spec has the team home's Claude rules, no Codex envelope"
+else PASS=$((PASS + 1)); echo "  ok    --example: the staged spec has the team home's Claude rules, no Codex envelope"; fi
 
 echo "  existing rigs: changed permissions reach the seats, once"
 shared_rigs "shared_dirs:
@@ -1207,7 +1214,8 @@ $G -C "$WORK/home/work/old" config --list --local >"$WORK/old-config"
 claude_team() {
   rm -rf "$WORK/home/rigs"
   cp -R "$REPO_ROOT/templates/team-rigs" "$WORK/home/rigs"
-  sed -i '0,/cwd: "~\/work\/example-project"/s//cwd: "~\/work\/fresh\/sub"/' "$WORK/home/rigs/rigs/example-team/rig.yaml"
+  old_cwds
+  sed -i '0,/cwd: "[^"]*"/s//cwd: "~\/work\/fresh\/sub"/' "$WORK/home/rigs/rigs/example-team/rig.yaml"
   printf 'version: 1\nrepos:\n  - name: proj\n    url: %s\n  - name: fresh\n  - name: old\n  - name: own\n    url: %s\nrigs:\n  - name: team-a\n    spec: rigs/example-team/rig.yaml\n' \
     "$WORK/src/proj" "$WORK/src/own" >"$WORK/home/rigs/rigs.yaml"
 }
@@ -1256,6 +1264,399 @@ expect "a broken repo: one line" 'Note: ~/work/fresh is not a usable git reposit
 expect "a broken repo: the rig still starts" 'rig up .*--name team-a --yes' "$CALLS"
 expect_not "failure paths: no traceback" 'Traceback'
 rm -rf "$WORK/home/work" "$WORK/home/rigs"
+
+echo "team home (OMARIG-26)"
+# The rig stub reports example-team as running when EXAMPLE_RUNNING is set, as stopped when EXAMPLE_STOPPED is.
+stub rig "echo \"rig \$*\" >> '$CALLS'
+if [ \"\$1 \$2\" = 'ps --json' ]; then
+  if [ -n \"\${EXAMPLE_RUNNING:-}\" ]; then echo '[{\"name\":\"kernel\",\"status\":\"running\"},{\"name\":\"example-team\",\"status\":\"running\"}]'
+  elif [ -n \"\${EXAMPLE_STOPPED:-}\" ]; then echo '[{\"name\":\"kernel\",\"status\":\"running\"},{\"name\":\"example-team\",\"status\":\"stopped\"}]'
+  else echo '[{\"name\":\"kernel\",\"status\":\"running\"}]'; fi
+fi
+exit 0"
+RH=$(cd "$WORK/home" && pwd -P)
+# th_team: the template as the team repo (team_home: ~/work), nothing made yet.
+th_team() {
+  rm -rf "$WORK/home/work" "$WORK/home/rigs" "$WORK/home/.local/state/omarig"
+  cp -R "$REPO_ROOT/templates/team-rigs" "$WORK/home/rigs"
+}
+# no_layout_keys: drops team_home, project_dirs and every seat_shared_dirs from the team repo's rigs.yaml.
+no_layout_keys() {
+  python3 - "$WORK/home/rigs/rigs.yaml" <<'PY'
+import sys, yaml
+data = yaml.safe_load(open(sys.argv[1]))
+data.pop("team_home", None)
+data.pop("project_dirs", None)
+for rig in data.get("rigs") or []:
+    rig.pop("seat_shared_dirs", None)
+yaml.safe_dump(data, open(sys.argv[1], "w"), sort_keys=False)
+PY
+}
+# th_list: the team home's folders and files with their modes.
+th_list() {
+  (cd "$WORK/home/work" && find . -path '*/.git' -prune -o -printf '%p %m\n' | sort)
+}
+SPEC_STAGED="$WORK/home/.local/state/omarig/rigs/example-team/rigs/example-team/rig.yaml"
+RULES_STAGED="$(dirname "$SPEC_STAGED")/omarig-team-rules.md"
+RULES_SRC="$REPO_ROOT/templates/team-rigs/team-home/AGENTS.md"
+# rig_startup: the rig-level startup files of the staged spec, as Python data.
+rig_startup() {
+  python3 -c 'import sys, yaml; print((yaml.safe_load(open(sys.argv[1])).get("startup") or {}).get("files"))' "$SPEC_STAGED"
+}
+# deny_rules: every Claude deny rule of the staged spec, one per line.
+deny_rules() {
+  python3 -c 'import sys, yaml; [print(r) for p in yaml.safe_load(open(sys.argv[1]))["pods"] for m in p["members"] for r in m["claude_permissions"]["deny"]]' "$SPEC_STAGED"
+}
+# member <seat> <python expression on m>: prints the expression for one member of the staged spec.
+member() {
+  python3 - "$SPEC_STAGED" "$1" "$2" <<'PY'
+import sys, yaml
+spec = yaml.safe_load(open(sys.argv[1]))
+for pod in spec["pods"]:
+    for m in pod["members"]:
+        if f"{pod['id']}-{m['id']}" == sys.argv[2]:
+            print(eval(sys.argv[3], {"m": m}))
+PY
+}
+# set_members <spec> <python statement on m and seat>…: runs each statement for every member of a spec.
+set_members() {
+  python3 - "$@" <<'PY'
+import sys, yaml
+p = sys.argv[1]
+spec = yaml.safe_load(open(p))
+for pod in spec["pods"]:
+    for m in pod["members"]:
+        for stmt in sys.argv[2:]:
+            exec(stmt, {"m": m, "seat": f"{pod['id']}-{m['id']}"})
+yaml.safe_dump(spec, open(p, "w"), sort_keys=False)
+PY
+}
+# set_manifest <python statement on data>: edits the team repo's rigs.yaml.
+set_manifest() {
+  python3 - "$WORK/home/rigs/rigs.yaml" "$1" <<'PY'
+import sys, yaml
+data = yaml.safe_load(open(sys.argv[1]))
+exec(sys.argv[2], {"data": data})
+yaml.safe_dump(data, open(sys.argv[1], "w"), sort_keys=False)
+PY
+}
+th_team
+h rigs-up
+for d in . projects seats projects/example-project projects/example-project/repo projects/example-project/specs \
+         projects/example-project/reviews seats/example-team seats/example-team/orch-lead seats/example-team/spec-req \
+         seats/example-team/dev-impl seats/example-team/dev-review; do
+  expect "folder $d: made, owner only" '^700$' <(stat -c %a "$WORK/home/work/$d" 2>&1)
+done
+expect "the repo is cloned into projects/<name>/repo" '^ok$' <([ -d "$WORK/home/work/projects/example-project/repo/.git" ] && echo ok)
+expect "OMARIG-15 applies to that clone" '^/CLAUDE\.md$' "$WORK/home/work/projects/example-project/repo/.git/info/exclude"
+expect "no ~/work/<name> clone besides it" '^ok$' <([ ! -e "$WORK/home/work/example-project" ] && echo ok)
+expect "project_dirs: only repo, specs and reviews in the project" '^repo reviews specs$' <(find "$WORK/home/work/projects/example-project" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | paste -sd' ')
+expect "the rules: a rig startup file of the staged spec, merged as guidance, required" \
+  "^\[\{'path': 'omarig-team-rules.md', 'delivery_hint': 'guidance_merge', 'required': True\}\]\$" <(rig_startup)
+expect "the rules: copied beside the staged spec, the team repo's text" '^ok$' <(cmp -s "$RULES_SRC" "$RULES_STAGED" && echo ok)
+expect "the rules: the culture file stays (OpenRig delivers both)" '^culture_file: CULTURE\.md$' "$SPEC_STAGED"
+expect "no team file in the team home (Codex wouldn't read it, Claude would get it twice)" '^ok$' \
+  <([ ! -e "$WORK/home/work/AGENTS.md" ] && [ ! -e "$WORK/home/work/CLAUDE.md" ] && echo ok)
+expect "the rules: every task names its project" 'queue item .* names its project' "$RULES_STAGED"
+expect "the rules: read the project's instructions first" "read its own \`AGENTS.md\` and \`CLAUDE.md\`" "$RULES_STAGED"
+expect "the rules: results only in the project's result folders" "Work results go only into the project's result folders" "$RULES_STAGED"
+expect "the rules: a seat folder is throwaway" 'can be thrown away' "$RULES_STAGED"
+expect_not "the template's culture, roles and rules name no project" 'example-project' \
+  <(cat "$WORK/home/rigs/rigs/example-team/CULTURE.md" "$WORK/home/rigs/agents"/*/guidance/role.md "$RULES_SRC")
+expect_not "the template's culture and rules name no result folder (project_dirs is the team's)" 'specs|reviews/' \
+  <(cat "$WORK/home/rigs/rigs/example-team/CULTURE.md" "$RULES_SRC")
+expect "the lead names the project in every task" 'Every queue item you send names the project' "$WORK/home/rigs/agents/lead/guidance/role.md"
+for seat in orch-lead spec-req dev-impl dev-review; do
+  expect "$seat starts in its own seat folder" "^$RH/work/seats/example-team/$seat\$" <(member "$seat" 'm["cwd"]')
+done
+expect_not "the template's seats: no note about starting outside" 'start outside their team-home folder'
+P="$RH/work/projects/example-project"
+expect "dev-impl reads the repo, specs and reviews" '^3$' <(member dev-impl 'sum(r.startswith("Read(/") and "/example-project/" in r for r in m["claude_permissions"]["allow"])')
+expect "dev-impl writes none of them (denies)" '^3$' <(member dev-impl 'sum(r.startswith("Edit(/") for r in m["claude_permissions"]["deny"])')
+expect "spec-req writes specs only" "^\['Edit\(/$P/specs/\*\*\)'\]\$" <(member spec-req '[r for r in m["claude_permissions"]["allow"] if r.startswith("Edit(")]')
+expect "dev-review writes reviews only" "^\['Edit\(/$P/reviews/\*\*\)'\]\$" <(member dev-review '[r for r in m["claude_permissions"]["allow"] if r.startswith("Edit(")]')
+expect "orch-lead reads only" '^\[\]$' <(member orch-lead '[r for r in m["claude_permissions"]["allow"] if r.startswith("Edit(")]')
+expect "no seat gets the whole team home or another seat's folder" '^ok$' \
+  <(grep -qE "(Read|Edit)\(/$RH/work/(\*\*|seats)" "$SPEC_STAGED" || echo ok)
+expect "the team repo's spec is unchanged" '^ok$' <(cmp -s "$REPO_ROOT/templates/team-rigs/rigs/example-team/rig.yaml" "$WORK/home/rigs/rigs/example-team/rig.yaml" && echo ok)
+th_list >"$WORK/th1"
+h rigs-up
+expect "second run: folders, modes and team files unchanged" '^ok$' <(th_list | cmp -s - "$WORK/th1" && echo ok)
+expect_not "second run: nothing created or written" 'created .*folder|written from|updated from'
+echo "  the team rules: kept current for an existing rig"
+EXAMPLE_RUNNING=1 h rigs-up
+expect_not "existing rig, same text: no note about the rules" 'team rules'
+printf '\n6. One more rule.\n' >>"$WORK/home/rigs/team-home/AGENTS.md"
+EXAMPLE_RUNNING=1 h rigs-up
+expect "existing rig, changed text: the staged copy is updated" '^ok$' <(cmp -s "$WORK/home/rigs/team-home/AGENTS.md" "$RULES_STAGED" && echo ok)
+expect "existing rig, changed text: said once" 'Note: example-team: the team rules are updated in the staged copy; its seats read them at their next start or restore'
+printf '\n7. And another.\n' >>"$WORK/home/rigs/team-home/AGENTS.md"
+EXAMPLE_STOPPED=1 h rigs-up
+expect "stopped rig, changed text: the staged copy is updated before the restore" '^ok$' <(cmp -s "$WORK/home/rigs/team-home/AGENTS.md" "$RULES_STAGED" && echo ok)
+expect "stopped rig, changed text: said" 'Note: example-team: the team rules are updated in the staged copy'
+expect "stopped rig: restored with its conversations" 'rig up example-team --existing --yes' "$CALLS"
+EXAMPLE_STOPPED=1 h rigs-up
+expect_not "stopped rig, same text: no note about the rules" 'team rules'
+expect "existing rig: the team repo's spec stays unchanged" '^ok$' <(cmp -s "$REPO_ROOT/templates/team-rigs/rigs/example-team/rig.yaml" "$WORK/home/rigs/rigs/example-team/rig.yaml" && echo ok)
+# set_staged <python statement on d>: edits the staged spec, as a rig launched from it would have it.
+set_staged() {
+  python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); exec(sys.argv[2]); yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)' "$SPEC_STAGED" "$1"
+}
+set_staged 'd.pop("startup")'
+EXAMPLE_RUNNING=1 h rigs-up
+expect "a rig launched without the rules: named with the way to get them" \
+  'Note: example-team was launched without the team rules \(team-home/AGENTS\.md\); its seats get them when the rig is created again \(`omarig rig down example-team --delete`, then `omarig rigs up`'
+expect_not "a rig launched without the rules: no rig call for it" 'rig (down|seat|handover)' "$CALLS"
+EXAMPLE_RUNNING=1 h rigs-up
+expect "a rig launched without the rules: named again at the next run" 'Note: example-team was launched without the team rules'
+echo "  the team rules: never written through, optional"
+th_team && ln -s "$WORK/elsewhere" "$WORK/home/rigs/rigs/example-team/omarig-team-rules.md"
+h rigs-up
+expect "a symlink at the rules' name in the team repo: replaced by the rules" '^ok$' <([ ! -L "$RULES_STAGED" ] && cmp -s "$RULES_SRC" "$RULES_STAGED" && echo ok)
+expect "a symlink at the rules' name: nothing written through it" '^ok$' <([ ! -e "$WORK/elsewhere" ] && echo ok)
+th_team && mkdir "$WORK/home/rigs/rigs/example-team/omarig-team-rules.md"
+h rigs-up
+expect "a folder at the rules' name: refused with the fix" 'the team repo has a folder named omarig-team-rules\.md beside its rig spec; .*Rename it'
+expect_not "a folder at the rules' name: nothing started" '^rig up' "$CALLS"
+th_team && rm "$WORK/home/rigs/team-home/AGENTS.md"
+h rigs-up
+expect "a team repo without team-home/AGENTS.md: no startup file added" '^None$' <(rig_startup)
+expect "a team repo without team-home/AGENTS.md: the rig still starts" 'rig up .*--name example-team --yes' "$CALLS"
+expect "a team repo without team-home/AGENTS.md: said, with the fix" 'Note: team_home is set, but the team repo has no team-home/AGENTS\.md: the seats get no team rules\. Add the file'
+echo "  project_dirs: the team's own folders"
+th_team
+set_manifest 'data["project_dirs"] = ["drafts", "notes"]; [r.pop("seat_shared_dirs") for r in data["rigs"]]'
+h rigs-up
+expect "other names: their folders, owner only" '^700 700$' <(stat -c %a "$WORK/home/work/projects/example-project/drafts" "$WORK/home/work/projects/example-project/notes" | paste -sd' ')
+expect "other names: no specs or reviews" '^drafts notes repo$' <(find "$WORK/home/work/projects/example-project" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | paste -sd' ')
+expect "other names: shared read-write with every seat" '^4$' <(grep -c "Edit(/$RH/work/projects/example-project/drafts/\*\*)" "$SPEC_STAGED")
+expect "other names: the repo stays read-only for every seat" '^4$' <(deny_rules | grep -c "Edit(/$RH/work/projects/example-project/repo/\*\*)")
+th_team
+set_manifest 'data.pop("project_dirs"); [r.pop("seat_shared_dirs") for r in data["rigs"]]'
+h rigs-up
+expect "no project_dirs: the project has only its repo" '^repo$' <(ls "$WORK/home/work/projects/example-project")
+expect "no project_dirs: only the repo is shared" '^ok$' <(grep -qE "/example-project/(specs|reviews)" "$SPEC_STAGED" || echo ok)
+th_team
+set_manifest 'data.pop("project_dirs")'
+h rigs-up
+expect "no project_dirs, the template's seat_shared_dirs: refused, names project_dirs" 'seat orch.lead, entry 2: the directory is not in the team.s shared_dirs .*projects/<name>/repo and the folders in project_dirs'
+expect_not "no project_dirs, the template's seat_shared_dirs: nothing started" '^rig up' "$CALLS"
+# bad_dirs <name> <python value> <pattern>: a bad project_dirs is refused before any folder.
+bad_dirs() {
+  th_team
+  set_manifest "data['project_dirs'] = $2"
+  h rigs-up
+  expect "$1" "$3"
+  expect_not "$1: no traceback" 'Traceback'
+  expect_not "$1: nothing started" '^rig up' "$CALLS"
+  expect "$1: nothing made" '^ok$' <([ ! -e "$WORK/home/work" ] && echo ok)
+}
+bad_dirs "project_dirs: a text, not a list" "'specs'" 'rigs.yaml: `project_dirs:` must be a list of folder names'
+bad_dirs "project_dirs: a path" "['specs/x']" 'rigs.yaml: project_dirs: entry 1 must be a plain folder name'
+bad_dirs "project_dirs: .." "['specs', '..']" 'rigs.yaml: project_dirs: entry 2 must be a plain folder name'
+bad_dirs "project_dirs: a dot folder" "['.hidden']" 'rigs.yaml: project_dirs: entry 1 must be a plain folder name'
+bad_dirs "project_dirs: a number" "[7]" 'rigs.yaml: project_dirs: entry 1 must be a plain folder name'
+bad_dirs "project_dirs: 65 characters" "['a' * 65]" 'rigs.yaml: project_dirs: entry 1 must be a plain folder name'
+bad_dirs "project_dirs: repo" "['specs', 'repo']" 'rigs.yaml: project_dirs: `repo` is the project.s checkout'
+bad_dirs "project_dirs: a duplicate" "['specs', 'reviews', 'specs']" 'rigs.yaml: project_dirs: duplicate folder name: specs'
+bad_dirs "project_dirs: 17 folders" "[f'd{i}' for i in range(17)]" 'rigs.yaml: project_dirs: at most 16 folders \(got 17\)'
+th_team
+no_layout_keys
+set_manifest 'data["project_dirs"] = ["specs"]'
+old_cwds
+h rigs-up
+expect "project_dirs without team_home: refused with the fix" 'rigs.yaml: `project_dirs:` needs a team_home.*Add e\.g\. team_home: ~/work, or delete project_dirs'
+expect_not "project_dirs without team_home: nothing started" '^rig up' "$CALLS"
+echo "  explicit cwd, Codex, the old clone"
+th_team
+set_members "$WORK/home/rigs/rigs/example-team/rig.yaml" \
+  'if seat == "orch-lead": m["cwd"] = "~/elsewhere"' \
+  'if seat == "spec-req": del m["cwd"]' \
+  'if seat == "dev-review": m["runtime"] = "codex"'
+git init -q "$WORK/home/work/example-project"
+h rigs-up
+expect "a member with its own cwd keeps it" "^~/elsewhere\$" <(member orch-lead 'm["cwd"]')
+expect "a member without cwd gets its seat folder" "^$RH/work/seats/example-team/spec-req\$" <(member spec-req 'm["cwd"]')
+expect "a member starting outside its seat folder: named in one note (S1)" \
+  'Note: example-team: orch-lead start outside their team-home folder \(their own cwd: in rigs/example-team/rig\.yaml\)\..*cwd: "@seat"'
+expect "the note names no other seat" '^1$' <(grep -c 'start outside' "$OUT")
+expect "a Codex seat: its read-write directory as a writable root" "^\['$P/reviews'\]\$" <(member dev-review 'm["codex_permissions"]["writable_roots"]')
+expect "a clone from before team_home: one note, left as it is" 'Note: ~/work/example-project is from before team_home; rigs up uses ~/work/projects/example-project/repo from now on'
+expect "a clone from before team_home: its exclude is kept up too (N2)" '^/CLAUDE\.md$' "$WORK/home/work/example-project/.git/info/exclude"
+echo "  a running rig: told how to move it, nothing changed"
+th_team
+EXAMPLE_RUNNING=1 h rigs-up
+expect "running rig: the note with the commands" 'Note: example-team runs with its old working directories\. .*rig seat set-cwd .*rig handover .*--source rebuild'
+expect_not "running rig: no seat is moved, stopped or handed over" 'rig (seat set-cwd|handover|down|seat launch|seat stop)' "$CALLS"
+expect "running rig: the folders are made anyway" '^700$' <(stat -c %a "$WORK/home/work/seats/example-team/dev-impl")
+expect "running rig: the note names the new folder" "set-cwd orch-lead@example-team --cwd $RH/work/seats/example-team/orch-lead "
+echo "  no team_home: the layout of before (AK7)"
+th_team
+no_layout_keys
+sed -i 's|cwd: "@seat"|cwd: "~/work/example-project"|' "$WORK/home/rigs/rigs/example-team/rig.yaml"
+h rigs-up
+expect "no team_home: the repo in ~/work/<name>" '^ok$' <([ -d "$WORK/home/work/example-project/.git" ] && echo ok)
+expect "no team_home: no projects/ or seats/" '^ok$' <([ ! -e "$WORK/home/work/projects" ] && [ ! -e "$WORK/home/work/seats" ] && echo ok)
+expect "no team_home: no team files" '^ok$' <([ ! -e "$WORK/home/work/AGENTS.md" ] && [ ! -e "$WORK/home/work/CLAUDE.md" ] && echo ok)
+expect "no team_home: no team rules in the staged spec" '^ok$' <([ ! -e "$RULES_STAGED" ] && ! grep -q omarig-team-rules "$SPEC_STAGED" && echo ok)
+expect "no team_home: the cwds as the spec says" '^4$' <(grep -c 'cwd: ~/work/example-project' "$SPEC_STAGED")
+echo "  another team_home, two rigs, colliding ids (S1, S2)"
+th_team
+no_layout_keys
+set_manifest 'data["team_home"] = "~/team"'
+h rigs-up
+for seat in orch-lead spec-req dev-impl dev-review; do
+  expect "team_home ~/team: $seat starts in its folder there" "^$RH/team/seats/example-team/$seat\$" <(member "$seat" 'm["cwd"]')
+done
+expect "team_home ~/team: nothing in ~/work/seats" '^ok$' <([ ! -e "$WORK/home/work/seats" ] && echo ok)
+rm -rf "$WORK/home/team"
+th_team
+set_manifest 'data["rigs"].append(dict(data["rigs"][0], name="second-team"))'
+h rigs-up
+SPEC2="$WORK/home/.local/state/omarig/rigs/second-team/rigs/example-team/rig.yaml"
+expect "two rigs, same seat ids: the first rig's folder" "^$RH/work/seats/example-team/dev-impl\$" <(member dev-impl 'm["cwd"]')
+expect "two rigs, same seat ids: the second rig's own folder" "cwd: $RH/work/seats/second-team/dev-impl\$" "$SPEC2"
+expect "two rigs: both folders made, owner only" '^700 700$' <(stat -c %a "$WORK/home/work/seats/example-team/dev-impl" "$WORK/home/work/seats/second-team/dev-impl" | paste -sd' ')
+th_team
+no_layout_keys
+set_manifest 'data["team_home"] = "~/work"'
+set_members "$WORK/home/rigs/rigs/example-team/rig.yaml" 'm["cwd"] = "@seat"'
+python3 - "$WORK/home/rigs/rigs/example-team/rig.yaml" <<'PY'
+import sys, yaml
+p = sys.argv[1]
+spec = yaml.safe_load(open(p))
+member = dict(spec["pods"][0]["members"][0])
+spec["pods"].append({"id": "a-b", "label": "A", "members": [dict(member, id="c")]})
+spec["pods"].append({"id": "a", "label": "B", "members": [dict(member, id="b-c")]})
+yaml.safe_dump(spec, open(p, "w"), sort_keys=False)
+PY
+h rigs-up
+expect "two seats joining to one folder name: refused, both named (S2)" 'the seats a-b\.c and a\.b-c would share the seat folder a-b-c'
+expect "joining ids: nothing made" '^ok$' <([ ! -e "$WORK/home/work" ] && echo ok)
+expect_not "joining ids: nothing started" '^rig up' "$CALLS"
+echo "  share paths relative to team_home (R2-1)"
+th_team
+set_manifest 'data["team_home"] = "~/team"'
+h rigs-up
+expect_not "the template under ~/team: no refusal" 'omarig-vm:'
+PT="$RH/team/projects/example-project"
+expect "the template under ~/team: spec-req writes specs there" "^\['Edit\(/$PT/specs/\*\*\)'\]\$" <(member spec-req '[r for r in m["claude_permissions"]["allow"] if r.startswith("Edit(")]')
+expect "the template under ~/team: dev-review writes reviews there" "^\['Edit\(/$PT/reviews/\*\*\)'\]\$" <(member dev-review '[r for r in m["claude_permissions"]["allow"] if r.startswith("Edit(")]')
+expect "the template under ~/team: nothing under ~/work" '^ok$' <(grep -q "$RH/work/" "$SPEC_STAGED" || echo ok)
+rm -rf "$WORK/home/team"
+th_team
+h rigs-up
+cp "$SPEC_STAGED" "$WORK/staged-relative"
+th_team
+sed -i 's|path: projects/example-project/|path: ~/work/projects/example-project/|' "$WORK/home/rigs/rigs.yaml"
+h rigs-up
+expect "absolute share paths still work: the same staged spec as the relative ones" '^ok$' <(cmp -s "$SPEC_STAGED" "$WORK/staged-relative" && echo ok)
+th_team
+set_manifest 'data["shared_dirs"] = [{"path": "notes", "access": "read-write"}]; [r.pop("seat_shared_dirs") for r in data["rigs"]]'
+h rigs-up
+expect "shared_dirs: a relative path is made under team_home" '^700$' <(stat -c %a "$WORK/home/work/notes" 2>&1)
+expect "shared_dirs: a relative path is granted there" "Edit\(/$RH/work/notes/\*\*\)" "$SPEC_STAGED"
+th_team
+set_manifest 'data["shared_dirs"] = [{"path": "projects/example-project/specs", "access": "read"}]; [r.pop("seat_shared_dirs") for r in data["rigs"]]'
+h rigs-up
+PW="$RH/work/projects/example-project"
+expect "a project_dirs folder listed as read: the team's entry wins, no seat writes it" '^ok$' <(python3 - "$SPEC_STAGED" "$PW" <<'PY'
+import sys, yaml
+spec, pw = yaml.safe_load(open(sys.argv[1])), sys.argv[2]
+ms = [m for pod in spec["pods"] for m in pod["members"]]
+ok = all(f"Read(/{pw}/specs/**)" in m["claude_permissions"]["allow"]
+         and f"Edit(/{pw}/specs/**)" not in m["claude_permissions"]["allow"]
+         and f"Edit(/{pw}/specs/**)" in m["claude_permissions"]["deny"]
+         and f"Edit(/{pw}/reviews/**)" in m["claude_permissions"]["allow"] for m in ms)
+print("ok" if ms and ok else "no")
+PY
+)
+th_team
+set_manifest 'data["rigs"][0]["seat_shared_dirs"]["dev.impl"] = [{"path": "~/elsewhere/specs"}]'
+h rigs-up
+expect "a seat's path outside team_home: the message names team_home" 'seat dev.impl, entry 1: the directory is not in the team.s shared_dirs \(it lies outside team_home, ~/work\)\..*write them relative to team_home, e\.g\. path: projects/<name>/repo'
+expect_not "a seat's path outside team_home: nothing started" '^rig up' "$CALLS"
+th_team
+set_manifest 'data["rigs"][0]["seat_shared_dirs"]["dev.impl"] = [{"path": "projects/other/repo"}]'
+h rigs-up
+expect "a seat's path inside team_home but not listed: says inside" 'seat dev.impl, entry 1: the directory is not in the team.s shared_dirs \(it lies inside team_home, ~/work\)'
+for bad in "../x" "projects/../x" "~x" ".hidden"; do
+  th_team
+  set_manifest "data['rigs'][0]['seat_shared_dirs']['dev.impl'] = [{'path': '$bad'}]"
+  h rigs-up
+  expect "a relative path $bad: refused" 'seat dev.impl, entry 1: (write the path plainly|the path must start with|no part of the path may start with)'
+  expect_not "a relative path $bad: nothing started" '^rig up' "$CALLS"
+done
+team ""
+sed -i 's|^version: 1$|version: 1\nshared_dirs:\n  - path: notes|' "$WORK/home/rigs/rigs.yaml"
+h rigs-up
+expect "a relative path without team_home: refused, names team_home" 'entry 1: the path must start with ~/ or be absolute .*relative to team_home, and rigs\.yaml has none'
+echo "  @seat without team_home"
+th_team
+no_layout_keys
+h rigs-up
+expect "cwd: @seat without team_home: refused with the fix" 'rig example-team: a member has cwd: "@seat" .*but rigs.yaml has no team_home\. Add e\.g\. team_home: ~/work'
+expect "@seat without team_home: nothing made" '^ok$' <([ ! -e "$WORK/home/work" ] && echo ok)
+expect_not "@seat without team_home: nothing started" '^rig up' "$CALLS"
+echo "  bad team_home: one message, nothing made"
+# bad_home <name> <value> <pattern>
+bad_home() {
+  th_team
+  sed -i "s|^team_home: .*|team_home: $2|" "$WORK/home/rigs/rigs.yaml"
+  h rigs-up
+  expect "$1" "$3"
+  expect_not "$1: no traceback" 'Traceback'
+  expect_not "$1: nothing started" '^rig up' "$CALLS"
+  expect "$1: nothing made" '^ok$' <([ ! -e "$WORK/home/work/seats" ] && echo ok)
+}
+bad_home "relative team_home refused" "work" 'rigs.yaml: team_home: the path must start with ~/'
+bad_home "/ refused" "/" 'rigs.yaml: team_home: write the path plainly'
+bad_home "the home itself refused" "$WORK/home" 'rigs.yaml: team_home: the directory must be strictly below your home directory'
+# shellcheck disable=SC2088 # the ~ is YAML text that omarig expands, not a shell tilde
+bad_home "a dot directory refused" "~/.work" 'rigs.yaml: team_home: no part of the path may start with'
+# shellcheck disable=SC2088 # the ~ is YAML text that omarig expands, not a shell tilde
+bad_home ".. refused" "~/work/../x" 'rigs.yaml: team_home: write the path plainly'
+# shellcheck disable=SC2088 # the ~ is YAML text that omarig expands, not a shell tilde
+bad_home "201 characters refused" "~/$(printf 'a%.0s' $(seq 1 200))" 'rigs.yaml: team_home: the path may use only'
+bad_home "a list refused" "[a, b]" 'rigs.yaml: `team_home:` must be a path'
+bad_home "an unquoted ~ refused, not read as no team home (N2)" "~" 'rigs.yaml: `team_home:` has no path'
+bad_home "an empty team_home refused (N2)" "" 'rigs.yaml: `team_home:` has no path'
+mkdir -p "$WORK/outside" && ln -sfn "$WORK/outside" "$WORK/home/out"
+# shellcheck disable=SC2088 # the ~ is YAML text that omarig expands, not a shell tilde
+bad_home "a symlink out of the home refused" "~/out" 'rigs.yaml: team_home: the directory must be strictly below your home directory'
+th_team && echo x >"$WORK/home/afile" && sed -i 's|^team_home: .*|team_home: ~/afile|' "$WORK/home/rigs/rigs.yaml"
+h rigs-up
+expect "a file as team_home refused" 'rigs.yaml: team_home: the path exists and is not a directory'
+th_team && mkdir -p "$WORK/home/work" && ln -sfn "$WORK/outside" "$WORK/home/work/seats"
+h rigs-up
+expect "a symlinked seats/ pointing out of the home: stops (A27)" 'team_home: ~/work/seats is not a plain directory'
+expect "a symlinked seats/: nothing written outside" '^ok$' <([ -z "$(ls -A "$WORK/outside")" ] && echo ok)
+expect_not "a symlinked seats/: nothing started" '^rig up' "$CALLS"
+expect "a symlinked seats/: no other folder made before the stop (S3)" '^seats$' <(ls "$WORK/home/work")
+th_team && mkdir -p "$WORK/home/work/projects" && ln -sfn "$WORK/outside" "$WORK/home/work/projects/example-project"
+set_manifest '[r.pop("seat_shared_dirs") for r in data["rigs"]]'   # those entries would refuse the link first
+h rigs-up
+expect "a symlinked project folder: stops (A27)" 'team_home: ~/work/projects/example-project is not a plain directory'
+expect "a symlinked project folder: no seats/ made before the stop (S3)" '^projects$' <(ls "$WORK/home/work")
+expect "a symlinked project folder: nothing written outside" '^ok$' <([ -z "$(ls -A "$WORK/outside")" ] && echo ok)
+th_team && mkdir -p "$WORK/home/work/projects/example-project" && ln -sfn "$WORK/outside" "$WORK/home/work/projects/example-project/specs"
+set_manifest '[r.pop("seat_shared_dirs") for r in data["rigs"]]'   # those entries would refuse the link first
+h rigs-up
+expect "a symlinked project_dirs folder: stops (A27)" 'team_home: ~/work/projects/example-project/specs is not a plain directory'
+expect_not "a symlinked project_dirs folder: nothing started" '^rig up' "$CALLS"
+expect "a symlinked project_dirs folder: nothing written outside" '^ok$' <([ -z "$(ls -A "$WORK/outside")" ] && echo ok)
+th_team && sed -i '0,/- id: lead/s//- id: "le\/ad"/' "$WORK/home/rigs/rigs/example-team/rig.yaml"
+python3 - "$WORK/home/rigs/rigs.yaml" <<'PY'
+import sys, yaml
+data = yaml.safe_load(open(sys.argv[1]))
+for rig in data["rigs"]:
+    rig.pop("seat_shared_dirs", None)
+yaml.safe_dump(data, open(sys.argv[1], "w"), sort_keys=False)
+PY
+h rigs-up
+expect "a seat id with / refused before any folder (A27)" 'rig spec: a pod or member id may use only letters'
+expect "a seat id with /: no seat folder" '^ok$' <([ ! -e "$WORK/home/work/seats" ] && echo ok)
+rm -rf "$WORK/home/work" "$WORK/home/rigs" "$WORK/home/out" "$WORK/home/afile"
 
 echo
 echo "vm-helper: $PASS ok, $FAIL failed"

@@ -75,7 +75,16 @@ SHARED_ACCESS = ("read", "read-write")
 SHARED_KEYS = {"path", "access"}
 SHARED_PATH_RE = re.compile(r"[A-Za-z0-9._/~+@-]{1,200}")
 SHARED_MAX = 16
+# project_dirs (A27): the folders omarig makes in every project beside its `repo`, by plain name.
+PROJECT_DIRS_MAX = 16
+# The team rules: team-home/AGENTS.md in the team repo, copied beside a staged spec as RULES_FILE and
+# delivered by OpenRig as a rig startup file (see add_team_rules).
+RULES_SRC = os.path.join("team-home", "AGENTS.md")
+RULES_FILE = "omarig-team-rules.md"
 EXCLUDE_DIR_RE = re.compile(r"[A-Za-z0-9._/-]{1,200}")   # what a CLAUDE.md line in .git/info/exclude may name
+# A member's `cwd:` that omarig replaces with the seat's folder in the team home, so the spec names no
+# team_home path (OpenRig wants a cwd for every member; it would resolve this one in the rig root).
+SEAT_CWD = "@seat"
 SHARED_STATE = os.path.join(HOME, ".local", "state", "omarig", "shared-dirs")
 # Folder beside a staged spec with one note per seat, sent to the seat at its start (see add_seat_note).
 NOTE_DIR = "shared-dirs"
@@ -207,7 +216,7 @@ def load_manifest(root):
                 f"`{t.rsplit('@', 1)[1]}` (list them: mise ls-remote {t.rsplit('@', 1)[0]})")
     seen = set()
     for r in repos:
-        if not NAME_RE.match(str(r.get("name", ""))):
+        if not NAME_RE.fullmatch(str(r.get("name", ""))):
             die(f"rigs.yaml: a repo needs a `name` ([A-Za-z0-9._-]): {r}")
         if r["name"] in seen:
             die(f"rigs.yaml: duplicate repo name: {r['name']}")
@@ -215,7 +224,7 @@ def load_manifest(root):
     seen = set()
     for r in rigs:
         name, spec = str(r.get("name", "")), str(r.get("spec", ""))
-        if not NAME_RE.match(name) or not spec:
+        if not NAME_RE.fullmatch(name) or not spec:
             die(f"rigs.yaml: a rig needs `name` and `spec`: {r}")
         if name == "kernel":
             die("rigs.yaml: `kernel` is created by `rig start` itself and does not belong in the team repo.")
@@ -229,8 +238,68 @@ def load_manifest(root):
         if name in seen:
             die(f"rigs.yaml: duplicate rig name: {name}")
         seen.add(name)
-    shared = manifest_shared(data, root, rigs)
-    return repos, rigs, [str(t) for t in tools], secrets, shared
+    team_home = manifest_team_home(data)
+    project_dirs = manifest_project_dirs(data, team_home)
+    derived = team_home_shared(team_home, repos, project_dirs) if team_home else []
+    shared = manifest_shared(data, root, rigs, derived, team_home)
+    return repos, rigs, [str(t) for t in tools], secrets, shared, team_home, project_dirs
+
+
+def manifest_team_home(data):
+    """rigs.yaml's `team_home` (OMARIG-26, A27): None without the key (the old layout, unchanged), else the
+    checked real path, strictly below the home directory like a shared directory."""
+    if "team_home" not in data:
+        return None
+    raw = data["team_home"]
+    if raw is None:
+        # YAML reads an empty value and an unquoted `~` as null; neither may mean "the old layout".
+        die("rigs.yaml: `team_home:` has no path (an unquoted `~` is empty in YAML, and the home itself is "
+            "never the team home). Write e.g. team_home: ~/work, or delete the line for the old layout.")
+    if not isinstance(raw, str):
+        die("rigs.yaml: `team_home:` must be a path, e.g. team_home: ~/work")
+    path = home_path(raw, "team_home", "e.g. team_home: ~/work")
+    if os.path.lexists(path) and not os.path.isdir(path):
+        die("rigs.yaml: team_home: the path exists and is not a directory. Move it, or choose another team_home.")
+    return path
+
+
+def manifest_project_dirs(data, team_home):
+    """rigs.yaml's `project_dirs` (A27): the folders made in every project beside its `repo`, as plain names.
+    None without the key; refused without a team home, as they go below it."""
+    raw = data.get("project_dirs")
+    if raw is None:
+        return []
+    if not team_home:
+        die("rigs.yaml: `project_dirs:` needs a team_home: the folders go into <team_home>/projects/<name>/. "
+            "Add e.g. team_home: ~/work, or delete project_dirs.")
+    if not isinstance(raw, list):
+        die("rigs.yaml: `project_dirs:` must be a list of folder names, e.g. project_dirs: [specs, reviews]")
+    if len(raw) > PROJECT_DIRS_MAX:
+        die(f"rigs.yaml: project_dirs: at most {PROJECT_DIRS_MAX} folders (got {len(raw)})")
+    out = []
+    for i, name in enumerate(raw, 1):
+        if not isinstance(name, str) or len(name) > 64 or not NAME_RE.fullmatch(name):
+            die(f"rigs.yaml: project_dirs: entry {i} must be a plain folder name: letters, digits and . _ -, "
+                "starting with a letter or digit, at most 64 characters, e.g. specs")
+        if name == "repo":
+            die("rigs.yaml: project_dirs: `repo` is the project's checkout, which omarig makes itself; "
+                "list only the other folders")
+        if name in out:
+            die(f"rigs.yaml: project_dirs: duplicate folder name: {name}")
+        out.append(name)
+    return out
+
+
+def team_home_shared(team_home, repos, project_dirs):
+    """The shared directories the team-home layout gives every seat, per project: its checkout to read and
+    the folders of project_dirs to write. Siblings, never projects/ itself: a read parent would deny writing
+    them."""
+    out = []
+    for r in repos:
+        base = os.path.join(team_home, "projects", r["name"])
+        out.append({"path": os.path.join(base, "repo"), "access": "read"})
+        out += [{"path": os.path.join(base, d), "access": "read-write"} for d in project_dirs]
+    return out
 
 
 def manifest_secrets(data):
@@ -249,11 +318,13 @@ def manifest_secrets(data):
     return seen
 
 
-def manifest_shared(data, root, rigs):
+def manifest_shared(data, root, rigs, derived=(), team_home=None):
     """`shared_dirs` (the team's list) and `seat_shared_dirs` (a rig's restrictions), validated (A26).
 
     Returns (team, restrictions): team is a list of {path, access}; restrictions maps a rig name to
-    {"<pod>.<member>": [{path, access}]}. Every error names the entry and what to do.
+    {"<pod>.<member>": [{path, access}]}. `derived` (the team-home layout's directories) is added to
+    the team's list; an entry the team writes for the same path wins. With a team home, a path without
+    ~/ or / is relative to it (projects/<name>/repo). Every error names the entry.
     """
     raw = data.get("shared_dirs")
     if raw is None:
@@ -264,11 +335,14 @@ def manifest_shared(data, root, rigs):
         die(f"rigs.yaml: shared_dirs: at most {SHARED_MAX} entries (got {len(raw)})")
     team, seen = [], {}
     for i, entry in enumerate(raw, 1):
-        path, access = normalize_shared_dir(entry, f"entry {i}")
+        path, access = normalize_shared_dir(entry, f"entry {i}", team_home)
         if path in seen:
             die(f"rigs.yaml: shared_dirs: entries {seen[path]} and {i} name the same directory; keep one")
         seen[path] = i
         team.append({"path": path, "access": access})
+    for d in derived:
+        if d["path"] not in seen:
+            team.append(d)
     access_of = {d["path"]: d["access"] for d in team}
     restrictions = {}
     for rig in rigs:
@@ -290,10 +364,9 @@ def manifest_shared(data, root, rigs):
             lst = []
             for j, entry in enumerate(entries, 1):
                 where = f"rig {name}, seat {key}, entry {j}"
-                path, access = normalize_shared_dir(entry, where)
+                path, access = normalize_shared_dir(entry, where, team_home)
                 if path not in access_of:
-                    die(f"rigs.yaml: {where}: the directory is not in the team's shared_dirs; "
-                        "a seat can only keep or restrict what the team lists")
+                    die(f"rigs.yaml: {where}: {unlisted(path, team_home)}")
                 if access == "read-write" and access_of[path] == "read":
                     die(f"rigs.yaml: {where}: the team lists this directory as read; a seat can't raise its access")
                 lst.append({"path": path, "access": access})
@@ -301,10 +374,23 @@ def manifest_shared(data, root, rigs):
     return team, restrictions
 
 
-def normalize_shared_dir(entry, where):
-    """One shared_dirs entry, checked (A26): an absolute path strictly below the agent's home, no dot
-    components, not the team repo or the staging folder, symlinks resolved. Returns (path, access).
-    Messages name the entry by its number and never echo the value."""
+def unlisted(path, team_home):
+    """Why a seat_shared_dirs path is refused that the team's list doesn't have; with a team home, the
+    message names it, since its folders are where the paths usually point."""
+    if not team_home:
+        return "the directory is not in the team's shared_dirs; a seat can only keep or restrict what the team lists"
+    where = "inside" if path.startswith(team_home + os.sep) else "outside"
+    return (f"the directory is not in the team's shared_dirs (it lies {where} team_home, {shown(team_home)}). "
+            "A seat can only keep or restrict what the team lists: the team home gives each project "
+            "projects/<name>/repo and the folders in project_dirs; write them relative to team_home, e.g. "
+            "path: projects/<name>/repo")
+
+
+def normalize_shared_dir(entry, where, team_home=None):
+    """One shared_dirs entry, checked (A26): an absolute path (or, with a team home, one relative to it)
+    strictly below the agent's home, no dot components, not the team repo or the staging folder,
+    symlinks resolved. Returns (path, access). Messages name the entry by its number and never echo
+    the value."""
     if not isinstance(entry, dict):
         die(f"rigs.yaml: shared_dirs: {where} must be a mapping with `path` and optional `access`, "
             "e.g. path: ~/work/specs")
@@ -317,34 +403,48 @@ def normalize_shared_dir(entry, where):
     access = entry.get("access", "read")
     if not isinstance(access, str) or access not in SHARED_ACCESS:
         die(f"rigs.yaml: shared_dirs: {where}: access must be `read` (the default) or `read-write`")
+    example = "e.g. ~/work/specs, or with team_home: projects/<name>/specs"
+    return home_path(path, f"shared_dirs: {where}", example, team_home or ""), access
+
+
+def home_path(path, where, example, base=None):
+    """A directory path from rigs.yaml, checked (A26, A27): letters, digits and . _ / ~ + @ - only, absolute,
+    ~/ or (with a `base`, the team home) relative to the base, strictly below the agent's home, no dot
+    components, not the team repo or the staging folder, symlinks resolved. Returns the real path.
+    Messages name `where` and never echo the value. `base` "" means relative paths need a team home."""
     if not SHARED_PATH_RE.fullmatch(path):
-        die(f"rigs.yaml: shared_dirs: {where}: the path may use only letters, digits and . _ / ~ + @ -, "
+        die(f"rigs.yaml: {where}: the path may use only letters, digits and . _ / ~ + @ -, "
             "at most 200 characters")
     if path.startswith("~/"):
         absolute = HOME + path[1:]
     elif path.startswith("/"):
         absolute = path
+    elif base and not path.startswith("~"):
+        absolute = base + "/" + path
+    elif base == "" and not path.startswith("~"):
+        die(f"rigs.yaml: {where}: the path must start with ~/ or be absolute ({example}); a path without "
+            "them is relative to team_home, and rigs.yaml has none")
     else:
-        die(f"rigs.yaml: shared_dirs: {where}: the path must start with ~/ (e.g. ~/work/specs) or be absolute")
+        die(f"rigs.yaml: {where}: the path must start with ~/ ({example}) or be absolute")
     parts = absolute.split("/")[1:]
     if any(p in ("", ".", "..") for p in parts):
-        die(f"rigs.yaml: shared_dirs: {where}: write the path plainly: no `..`, `.` or empty parts, no trailing /")
+        die(f"rigs.yaml: {where}: write the path plainly: no `..`, `.` or empty parts, no trailing /")
     if any(p.startswith(".") for p in parts):
-        die(f"rigs.yaml: shared_dirs: {where}: no part of the path may start with `.` "
+        die(f"rigs.yaml: {where}: no part of the path may start with `.` "
             "(secrets, state and git data live in dot directories)")
     real = os.path.realpath(absolute)
     home = os.path.realpath(HOME)
     if real == home or os.path.commonpath([home, real]) != home:
-        die(f"rigs.yaml: shared_dirs: {where}: the directory must be strictly below your home directory; "
+        die(f"rigs.yaml: {where}: the directory must be strictly below your home directory; "
             "`~` and `/` (and anything outside home) are never shared")
     if any(p.startswith(".") for p in os.path.relpath(real, home).split(os.sep)):
-        die(f"rigs.yaml: shared_dirs: {where}: the directory is reached through a dot directory (a symlink?); "
+        die(f"rigs.yaml: {where}: the directory is reached through a dot directory (a symlink?); "
             "use the real path")
     for forbidden, what in ((os.path.realpath(RIGS_CLONE), "the team repo"),
                             (os.path.realpath(STAGING), "omarig's staging folder")):
         if real == forbidden or real.startswith(forbidden + os.sep) or forbidden.startswith(real + os.sep):
-            die(f"rigs.yaml: shared_dirs: {where}: that overlaps {what}; agents change the team repo through git only")
-    return real, access
+            die(f"rigs.yaml: {where}: that overlaps {what}; agents change the team repo through git only")
+    return real
 
 
 def load_spec(path):
@@ -660,50 +760,88 @@ def install_tools(tools):
 
 
 # ── rigs-up ─────────────────────────────────────────────────────────────────
-def clone_repos(repos):
+def refuse_seat_cwd(rigs, root):
+    """Stops before anything is done when a spec says `cwd: "@seat"` but rigs.yaml has no team_home: OpenRig
+    would start that seat in a folder named @seat inside the team repo's copy."""
+    for rig, m in spec_members(rigs, root):
+        if m.get("cwd") == SEAT_CWD:
+            die(f"rig {rig['name']}: a member has cwd: \"{SEAT_CWD}\" (its seat folder in the team home), but "
+                "rigs.yaml has no team_home. Add e.g. team_home: ~/work, or give the member its own cwd.")
+
+
+def clone_repos(repos, team_home=None):
+    """Clones the repos of rigs.yaml into ~/work/<name>, or with a team home into
+    <team_home>/projects/<name>/repo; an existing clone is never overwritten."""
     os.makedirs(WORK, exist_ok=True)
     for r in repos:
-        dest = os.path.join(WORK, r["name"])
+        dest = repo_dest(r, team_home)
+        old = os.path.join(WORK, r["name"])
+        if team_home and old != dest and os.path.isdir(os.path.join(old, ".git")):
+            say(f"Note: {shown(old)} is from before team_home; rigs up uses {shown(dest)} from now on "
+                "(the old clone is left as it is)")
         if os.path.isdir(os.path.join(dest, ".git")):
             # Never overwrite ongoing team work: existing clones are left untouched.
-            say(f"==> ~/work/{r['name']} present (unchanged)")
+            say(f"==> {shown(dest)} present (unchanged)")
             continue
         if not r.get("url"):
             # No remote: an empty local repo, e.g. for the example team. Work stays in the VM
             # until a remote is added (git remote add origin …).
-            say(f"==> ~/work/{r['name']}: no url in rigs.yaml, creating an empty local repo")
+            say(f"==> {shown(dest)}: no url in rigs.yaml, creating an empty local repo")
             run(["git", "init", "-q", "-b", str(r.get("ref") or "main"), dest])
             continue
         cmd = ["git", "clone"]
         if r.get("ref"):
             cmd += ["--branch", str(r["ref"])]
-        say(f"==> Cloning {r['url']} into ~/work/{r['name']}")
+        say(f"==> Cloning {r['url']} into {shown(dest)}")
         run(cmd + [r["url"], dest])
 
 
-def exclude_openrig_files(repos, rigs, root):
+def repo_dest(repo, team_home):
+    """Where a repo of rigs.yaml lives: ~/work/<name>, or <team_home>/projects/<name>/repo."""
+    if team_home:
+        return os.path.join(team_home, "projects", repo["name"], "repo")
+    return os.path.join(WORK, repo["name"])
+
+
+def shown(path):
+    """A path for messages: ~/… below the home directory, else as it is."""
+    for home in (HOME, os.path.realpath(HOME)):
+        if path.startswith(home + os.sep):
+            return "~/" + os.path.relpath(path, home)
+    return path
+
+
+def exclude_openrig_files(repos, rigs, root, team_home=None):
     """Keeps OpenRig's CLAUDE.md out of the commits of every repo in rigs.yaml (OMARIG-15).
 
     OpenRig writes its guidance block into a seat's working directory; in a project repo that is an
     untracked CLAUDE.md that a seat could commit. This adds `/CLAUDE.md` to the repo's
     .git/info/exclude, and `/<dir>/CLAUDE.md` for a seat whose cwd is a directory inside the repo.
-    Only that file changes; a repo that tracks the file itself is left alone. A hygiene step: any
-    failure prints one line and rigs up goes on.
+    Only that file changes; a repo that tracks the file itself is left alone. With a team home, a clone
+    from before it (~/work/<name>) is kept up too: a rig that wasn't moved yet still runs there. A hygiene
+    step: any failure prints one line and rigs up goes on.
     """
     cwds = member_cwds(rigs, root)
     for r in repos:
-        dest = os.path.join(WORK, r["name"])
-        if os.path.isdir(dest):
-            real = os.path.realpath(dest)
-            subs = sorted({os.path.relpath(c, real) for c in cwds if c.startswith(real + os.sep)})
-            exclude_claude_md(dest, f"~/work/{r['name']}", subs)
+        dests = [repo_dest(r, team_home)]
+        if team_home and os.path.isdir(os.path.join(WORK, r["name"], ".git")):
+            dests.append(os.path.join(WORK, r["name"]))
+        for dest in dict.fromkeys(dests):
+            if os.path.isdir(dest):
+                real = os.path.realpath(dest)
+                subs = sorted({os.path.relpath(c, real) for c in cwds if c.startswith(real + os.sep)})
+                exclude_claude_md(dest, shown(dest), subs)
 
 
 def member_cwds(rigs, root):
-    """The working directories the rig specs give their members, `~` expanded and symlinks resolved.
-    A spec that can't be read is skipped here: this only adds exclude lines, and the steps that need
-    the spec report it themselves."""
-    out = set()
+    """The working directories the rig specs give their members, `~` expanded and symlinks resolved."""
+    return {p for _rig, m in spec_members(rigs, root) for p in [expand_cwd(m.get("cwd"))] if p}
+
+
+def spec_members(rigs, root):
+    """(rig entry, member) for every member of the rig specs. A spec that can't be read is skipped here: the
+    callers only add exclude lines or look for one value, and the steps that need the spec report it."""
+    out = []
     for rig in rigs:
         try:
             with open(os.path.join(root, rig["spec"])) as fh:
@@ -713,14 +851,8 @@ def member_cwds(rigs, root):
         if not isinstance(data, dict):
             continue
         for pod in data.get("pods") or []:
-            if not isinstance(pod, dict):
-                continue
-            for m in pod.get("members") or []:
-                cwd = m.get("cwd") if isinstance(m, dict) else None
-                if isinstance(cwd, str) and cwd:
-                    path = HOME + cwd[1:] if cwd == "~" or cwd.startswith("~/") else cwd
-                    if os.path.isabs(path):
-                        out.add(os.path.realpath(path))
+            if isinstance(pod, dict):
+                out += [(rig, m) for m in pod.get("members") or [] if isinstance(m, dict)]
     return out
 
 
@@ -770,6 +902,141 @@ def exclude_claude_md(repo, shown, subs):
     say(f"==> {shown}: {', '.join(add)} added to .git/info/exclude (OpenRig's guidance file stays out of commits)")
 
 
+def ensure_team_home(team_home, repos, rigs, root, project_dirs):
+    """Creates the team-home layout (OMARIG-26): projects/<name>/repo and the folders of project_dirs per repo
+    and seats/<rig>/<pod>-<member> per seat of the rigs, owner only (0700), existing folders left alone. Every
+    folder already there is checked before the first one is made, and each new one after it exists: one
+    reached through a symlink stops the run (A27)."""
+    dirs = [team_home, os.path.join(team_home, "projects"), os.path.join(team_home, "seats")]
+    for r in repos:
+        base = os.path.join(team_home, "projects", r["name"])
+        dirs += [base] + [os.path.join(base, d) for d in ["repo"] + project_dirs]
+    for rig in rigs:
+        seats = seat_folders(os.path.join(root, rig["spec"]))
+        dirs += [os.path.join(team_home, "seats", rig["name"])] + [seat_dir(team_home, rig["name"], s) for s in seats]
+    dirs = list(dict.fromkeys(dirs))
+    for d in dirs:
+        if os.path.lexists(d):
+            plain_dir(d)
+    made = 0
+    for d in dirs:
+        if not os.path.lexists(d):
+            try:
+                os.mkdir(d, 0o700)
+            except OSError as e:
+                die(f"team_home: can't create {shown(d)} ({e.strerror}). Fix the folder or choose another "
+                    "team_home in rigs.yaml, then run `omarig rigs up` again.")
+            made += 1
+            plain_dir(d)
+    if made:
+        say(f"==> team_home {shown(team_home)}: created {made} folder(s) (owner only)")
+
+
+def seat_folders(spec_path):
+    """The seats of a rig spec as <pod>-<member> folder names; an id that isn't a plain name stops, and so do
+    two seats whose ids join to the same name (`a-b` + `c` and `a` + `b-c`)."""
+    out = {}
+    for pod in load_spec(spec_path).get("pods") or []:
+        for m in pod.get("members") or []:
+            pod_id, member_id = pod.get("id"), m.get("id")
+            if not (isinstance(pod_id, str) and isinstance(member_id, str)
+                    and NAME_RE.fullmatch(pod_id) and NAME_RE.fullmatch(member_id)):
+                die("rig spec: a pod or member id may use only letters, digits, . _ - and must start with a "
+                    "letter or digit. Fix the spec in the team repo.")
+            name = f"{pod_id}-{member_id}"
+            if name in out:
+                die(f"rig spec {shown(spec_path)}: the seats {out[name]} and {pod_id}.{member_id} would share the "
+                    f"seat folder {name}; rename one of them in the team repo.")
+            out[name] = f"{pod_id}.{member_id}"
+    return list(out)
+
+
+def seat_dir(team_home, rig, seat):
+    """A seat's own folder in the team home: <team_home>/seats/<rig>/<pod>-<member>, so two rigs with the same
+    seat ids don't share one."""
+    return os.path.join(team_home, "seats", rig, seat)
+
+
+def plain_dir(path):
+    """Stops the run unless the path is a directory reached without a symbolic link (A27)."""
+    if os.path.islink(path) or not os.path.isdir(path) or os.path.realpath(path) != path:
+        die(f"team_home: {shown(path)} is not a plain directory (a file or a symbolic link is in the way). "
+            "Move it, then run `omarig rigs up` again.")
+
+
+def set_seat_cwds(data, team_home, rig):
+    """Gives every member without `cwd:`, or with `cwd: "@seat"`, its seat folder in the team home as working
+    directory, in a loaded spec (the staged copy). A member with another `cwd:` keeps it. Returns True if
+    anything changed."""
+    changed = False
+    for pod in data.get("pods") or []:
+        for m in pod.get("members") or []:
+            if not m.get("cwd") or m.get("cwd") == SEAT_CWD:
+                m["cwd"] = seat_dir(team_home, rig, f"{pod.get('id')}-{m.get('id')}")
+                changed = True
+    return changed
+
+
+def outside_note(rig, root, rig_entry, team_home):
+    """Names, once per rig, the seats that start outside their team-home folder because their spec gives
+    them another `cwd:` (a path left over from another team_home stays visible)."""
+    out = [f"{pod.get('id')}-{m.get('id')}"
+           for pod in load_spec(os.path.join(root, rig_entry["spec"])).get("pods") or []
+           for m in pod.get("members") or []
+           if seat_cwd(m, team_home, rig, f"{pod.get('id')}-{m.get('id')}")
+           != seat_dir(team_home, rig, f"{pod.get('id')}-{m.get('id')}")]
+    if out:
+        say(f"Note: {rig}: {', '.join(out)} start outside their team-home folder (their own cwd: in "
+            f"{rig_entry['spec']}). Right for a seat that must start there; otherwise write cwd: \"{SEAT_CWD}\" "
+            f"and omarig starts it in {shown(os.path.join(team_home, 'seats', rig))}/<pod>-<member>.")
+
+
+def seat_cwd(m, team_home, rig, seat):
+    """Where a member of a spec starts with a team home: its seat folder, or its own `cwd:` expanded (None for
+    a relative one)."""
+    cwd = m.get("cwd")
+    if not cwd or cwd == SEAT_CWD:
+        return seat_dir(team_home, rig, seat)
+    return expand_cwd(cwd)
+
+
+def old_cwd_note(rig, root, rig_entry, team_home):
+    """Tells once how to move an existing rig's seats to their team-home folders, when the staged copy it
+    was launched from (or its absence) shows other working directories than the team home gives them
+    now. Changes no seat (AK6)."""
+    seats = os.path.join(team_home, "seats", rig)
+    team_spec = load_spec(os.path.join(root, rig_entry["spec"]))
+    staged = os.path.join(STAGING, rig, rig_entry["spec"])
+    have = {}
+    if os.path.isfile(staged):
+        data = load_spec(staged)
+        have = {f"{pod.get('id')}-{m.get('id')}": expand_cwd(m.get("cwd"))
+                for pod in data.get("pods") or [] for m in pod.get("members") or []}
+    moving = []
+    for pod in team_spec.get("pods") or []:
+        for m in pod.get("members") or []:
+            seat = f"{pod.get('id')}-{m.get('id')}"
+            want = seat_cwd(m, team_home, rig, seat)
+            if want and want.startswith(seats + os.sep) and have.get(seat) != want:
+                moving.append((seat, want))
+    if not moving:
+        return
+    seat, want = moving[0]
+    say(f"Note: {rig} runs with its old working directories. To move a seat to its team-home folder: "
+        f"`rig seat set-cwd {seat}@{rig} --cwd {want} --reason \"team home\"`, then "
+        f"`rig handover {seat}@{rig} --source rebuild --reason \"team home\"` (it carries the durable context; "
+        f"a blank conversation is `rig seat launch {seat}@{rig} --fresh --stop`). Don't `rig down` between the two "
+        "steps: that resumes the old conversation in the old directory. See docs/team-layout.md.")
+
+
+def expand_cwd(cwd):
+    """A member's cwd with `~` expanded and symlinks resolved, or None when it has none."""
+    if not isinstance(cwd, str) or not cwd:
+        return None
+    path = HOME + cwd[1:] if cwd == "~" or cwd.startswith("~/") else cwd
+    return os.path.realpath(path) if os.path.isabs(path) else None
+
+
 def rig_states():
     res = run(["rig", "ps", "--json"], capture=True)
     try:
@@ -783,8 +1050,9 @@ def rig_states():
     return out
 
 
-def stage(root, rig, team=(), restrictions=None, keep=()):
-    """Copy of the team repo per rig, with permission_policy and the shared directories applied to it.
+def stage(root, rig, team=(), restrictions=None, keep=(), team_home=None):
+    """Copy of the team repo per rig, with permission_policy, the shared directories and (with a team
+    home) the seats' working directories and the team rules applied to it.
 
     The spec file in the repo stays unchanged. Relative paths (agent_ref local:,
     culture_file) keep working because the whole repo is copied. Returns the staged spec path
@@ -796,23 +1064,83 @@ def stage(root, rig, team=(), restrictions=None, keep=()):
     shutil.copytree(root, dest, ignore=shutil.ignore_patterns(".git"), symlinks=True)
     spec = os.path.join(dest, rig["spec"])
     pol = rig.get("permission_policy")
-    if not pol and not team:
+    if not pol and not team and not team_home:
         return spec, []
     data = load_spec(spec)
     notes = {}
     plan = apply_shared(data, os.path.dirname(spec), team, restrictions or {}, keep, notes)
+    moved = set_seat_cwds(data, team_home, rig["name"]) if team_home else False
+    rules = add_team_rules(data, root, os.path.dirname(spec)) if team_home else False
     if notes:
         note_dir = os.path.join(os.path.dirname(spec), NOTE_DIR)
         os.makedirs(note_dir, exist_ok=True)
         for seat, text in notes.items():
             with open(os.path.join(note_dir, f"{seat}.md"), "w") as fh:
                 fh.write(text)
-    if pol or plan or notes:
+    if pol or plan or notes or moved or rules:
         if pol:
             data["permission_policy"] = pol
         with open(spec, "w") as fh:
             yaml.safe_dump(data, fh, sort_keys=False, allow_unicode=True)
     return spec, plan
+
+
+def add_team_rules(data, root, spec_dir):
+    """Gives every seat of a staged spec the team rules (team-home/AGENTS.md of the team repo): copied beside
+    the spec and added as a rig startup file. OpenRig delivers it like the rig's culture file, to Claude Code
+    as a block in the CLAUDE.md of the seat's folder and to Codex as launch instructions or a block in its
+    AGENTS.md, at a fresh start and at a restore. Returns True if the spec has it now."""
+    src = os.path.join(root, RULES_SRC)
+    if not os.path.isfile(src):
+        return False
+    copy_rules(src, os.path.join(spec_dir, RULES_FILE))
+    startup = data.get("startup") if isinstance(data.get("startup"), dict) else {}
+    files = [f for f in startup.get("files") or [] if not (isinstance(f, dict) and f.get("path") == RULES_FILE)]
+    # guidance_merge: the same text for every seat, so a file seats with one working directory share is right.
+    files.append({"path": RULES_FILE, "delivery_hint": "guidance_merge", "required": True})
+    startup["files"] = files
+    data["startup"] = startup
+    return True
+
+
+def copy_rules(src, dest):
+    """Copies the team rules into a staged folder; whatever the team repo has at that name is replaced, and
+    never written through (A27). Returns True if the text there changed."""
+    with open(src, "rb") as fh:
+        text = fh.read()
+    if os.path.isfile(dest) and not os.path.islink(dest):
+        with open(dest, "rb") as fh:
+            if fh.read() == text:
+                return False
+    if os.path.isdir(dest) and not os.path.islink(dest):
+        die(f"the team repo has a folder named {RULES_FILE} beside its rig spec; omarig needs that name "
+            "for the team rules. Rename it, then run `omarig rigs up` again.")
+    if os.path.lexists(dest):
+        os.unlink(dest)
+    fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(text)
+    return True
+
+
+def refresh_team_rules(rig, root, rig_entry):
+    """Keeps the team rules of an existing rig current: rewrites the copy beside the staged spec it was
+    launched from, which OpenRig delivers again at the next fresh start or restore. A rig launched without
+    them is named, at every run, with the way to get them; the team repo is not written."""
+    src = os.path.join(root, RULES_SRC)
+    staged = os.path.join(STAGING, rig, rig_entry["spec"])
+    if not os.path.isfile(src) or not os.path.isfile(staged):
+        return
+    startup = load_spec(staged).get("startup")
+    files = startup.get("files") or [] if isinstance(startup, dict) else []
+    if not any(isinstance(f, dict) and f.get("path") == RULES_FILE for f in files):
+        say(f"Note: {rig} was launched without the team rules (team-home/AGENTS.md); its seats get them when the "
+            f"rig is created again (`omarig rig down {rig} --delete`, then `omarig rigs up`; new conversations, "
+            "the old rig can't be restored).")
+        return
+    if copy_rules(src, os.path.join(os.path.dirname(staged), RULES_FILE)):
+        say(f"Note: {rig}: the team rules are updated in the staged copy; its seats read them at their next "
+            "start or restore.")
 
 
 def cmd_rigs_up(args=()):
@@ -824,33 +1152,48 @@ def cmd_rigs_up(args=()):
         die("usage: omarig-vm rigs-up [--example]")
     else:
         root = rigs_root()
-    repos, rigs, tools, secrets, shared = load_manifest(root)
+    repos, rigs, tools, secrets, shared, team_home, project_dirs = load_manifest(root)
     team, restrictions = shared
+    if not team_home:
+        refuse_seat_cwd(rigs, root)
     report_missing_secrets(secrets)
+    if team_home and not os.path.isfile(os.path.join(root, RULES_SRC)):
+        say(f"Note: team_home is set, but the team repo has no {RULES_SRC}: the seats get no team rules. "
+            "Add the file (the template has one), then run `omarig rigs up` again.")
+    if team_home:
+        ensure_team_home(team_home, repos, rigs, root, project_dirs)
     ensure_shared_dirs(team)
     install_tools(tools)
-    clone_repos(repos)
-    exclude_openrig_files(repos, rigs, root)
+    clone_repos(repos, team_home)
+    exclude_openrig_files(repos, rigs, root, team_home)
     states = rig_states()
     if "kernel" not in states:
         say("Note: kernel rig not found. Is the daemon running? (`omarig doctor`)")
     failed = []
     for rig in rigs:
         name = rig["name"]
+        if team_home:
+            outside_note(name, root, rig, team_home)
         st = states.get(name)
         if st and (st.get("status") == "running" or (st.get("runningCount") or 0) > 0):
             say(f"==> {name}: already running, skipped")
+            if team_home:
+                old_cwd_note(name, root, rig, team_home)
+                refresh_team_rules(name, root, rig)
             if not apply_existing(name, root, rig, team, restrictions.get(name)):
                 failed.append(name)
             continue
         if st:
             say(f"==> {name}: exists (status {st.get('status')}), restoring with conversations")
+            if team_home:
+                old_cwd_note(name, root, rig, team_home)
+                refresh_team_rules(name, root, rig)
             if not apply_existing(name, root, rig, team, restrictions.get(name)):
                 failed.append(name)
             res = run(["rig", "up", name, "--existing", "--yes"], check=False)
         else:
             say(f"==> {name}: launching from {rig['spec']}")
-            spec, _ = stage(root, rig, team, restrictions.get(name))
+            spec, _ = stage(root, rig, team, restrictions.get(name), team_home=team_home)
             run(["rig", "spec", "validate", spec])
             run(["rig", "requirements", spec])
             run(["rig", "up", spec, "--name", name, "--plan", "--yes"])

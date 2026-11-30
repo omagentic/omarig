@@ -58,7 +58,24 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
   the rig page at ≥ 1024 px width for a local host selection.
 - **Repeated `rig terminal open --provider herdr` selects an existing workspace** with the same
   plan instead of creating one; the watcher closes workspaces for that reason.
-- **OpenRig writes an untracked `CLAUDE.md` into seat working directories.**
+- **OpenRig writes an untracked `CLAUDE.md` into seat working directories.** In a project repo
+  `rigs up` keeps it out of commits through `.git/info/exclude` (`/CLAUDE.md`, and `/<dir>/CLAUDE.md`
+  for a seat that starts inside the repo); a repo that tracks its own `CLAUDE.md` gets OpenRig's block
+  in that file, which an exclude can't stop. A linked worktree shares `info/exclude` with its main
+  repo (git's rule, `git rev-parse --git-path info/exclude`), so the main repo gets the line too.
+- **Which instruction files Claude Code loads** (2.1.332, own tests under the home directory, and
+  <https://code.claude.com/docs/en/memory.md>): every `CLAUDE.md` above the working directory at start;
+  one in a directory below it only once Claude reads a file there; never one in a sibling directory,
+  even after reading a file in it. An `@AGENTS.md` import from outside the working directory is an
+  "external import" that needs an approval, so an unattended seat doesn't expand it. An `AGENTS.md`
+  isn't read once a `CLAUDE.md` exists in or above the working directory. So the team rules reach a
+  seat as an OpenRig startup file, not as an import (docs/team-layout.md).
+- **Test instruction files under the home directory, not `/tmp`:** in a tree under `/tmp` Claude Code
+  loaded no `CLAUDE.md` at all; the same tree under `$HOME` worked (no explanation found).
+- **Codex reads `AGENTS.md` only from the git root down to its working directory**, and only the working
+  directory's when it finds no git root (<https://learn.chatgpt.com/docs/agent-configuration/agents-md>,
+  from the docs, not run). A seat folder isn't a repo, so a Codex seat there reads no file in the team
+  home; it gets the rules as an OpenRig startup file, like the culture.
 
 ## Herdr
 

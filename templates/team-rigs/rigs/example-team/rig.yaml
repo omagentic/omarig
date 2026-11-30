@@ -14,8 +14,10 @@ pods:
         agent_ref: "local:../../agents/lead"   # relative to this file
         profile: default
         runtime: claude-code
-        # Working directory: git clone from rigs.yaml (OpenRig expands `~` itself).
-        cwd: "~/work/example-project"
+        # Working directory: "@seat" is the seat's own folder in the team home
+        # (<team_home>/seats/<rig>/<pod>-<member>, team_home in rigs.yaml), made by omarig. It follows
+        # team_home; a path here instead (OpenRig expands `~`) stays as written.
+        cwd: "@seat"
 
   - id: spec
     label: Specification
@@ -24,7 +26,7 @@ pods:
         agent_ref: "local:../../agents/requirements"
         profile: default
         runtime: claude-code
-        cwd: "~/work/example-project"
+        cwd: "@seat"
 
   - id: dev
     label: Development
@@ -33,12 +35,12 @@ pods:
         agent_ref: "local:../../agents/implementer"
         profile: default
         runtime: claude-code
-        cwd: "~/work/example-project"
+        cwd: "@seat"
       - id: review
         agent_ref: "local:../../agents/reviewer"
         profile: default
         runtime: claude-code
-        cwd: "~/work/example-project"
+        cwd: "@seat"
     edges:
       # The reviewer sees the implementer's work but doesn't answer to it.
       - kind: can_observe

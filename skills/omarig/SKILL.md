@@ -65,6 +65,7 @@ guessing.
 | `RIGS_REPO_URL`, `RIGS_REPO_REF` | `omarig setup`, then `omarig rigs pull` |
 | `OMARIG_MENU_KEY` | `omarig setup` (on Omarchy it asks before adding the hotkey; interactive, the user runs it); to take the hotkey or bar icon out: `omarig hotkey remove`, `omarig bar-icon remove` |
 | `RIGS_LOCAL_PATH` | nothing; used by the next `omarig rigs push` |
+| `team_home:` or `project_dirs:` in the team's `rigs.yaml` | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; running rigs keep their directories (see "A team home") |
 | `secrets:` in the team's `rigs.yaml` (names only) | the user stores each value: `! omarig secret set <NAME>`; `omarig rigs up` and `doctor` name the missing ones |
 | `VM_DISK`, `VM_NAME` | only for a new VM; explain and don't apply silently. A second VM means a second checkout with its own `VM_NAME` and `UI_HOST_PORT`; its command is `omarig-<vm>` |
 
@@ -98,6 +99,26 @@ Languages and CLIs the agents need go into the team rigs repo (`rigs.yaml`, `too
 by `omarig rigs up` with mise; system packages that need root go into `VM_EXTRA_PACKAGES`. Follow
 [references/tools.md](references/tools.md): pick the VM, find its team rigs repo, choose a fixed
 version, edit, apply.
+
+## A team home: a folder per project and per seat
+
+When the user wants results per project, seats that don't share a start folder, or no OpenRig files in
+their project repos, set `team_home: ~/work` in the team's `rigs.yaml` (the template does). Then `omarig rigs
+push` and `omarig rigs up`: omarig clones each repo to `~/work/projects/<name>/repo`, makes the folders
+`project_dirs` names beside it and `~/work/seats/<rig>/<pod>-<member>` per seat (where the seat starts; `cwd: "@seat"`
+in the spec names it and follows `team_home`), shares them per
+seat (`seat_shared_dirs` restricts; with `team_home` write its paths relative to it, `path: projects/<name>/specs`,
+so they follow `team_home`), and hands the team rules from `team-home/AGENTS.md` to every Claude and Codex
+seat at its start (a startup file in the staged spec). `project_dirs` lists the result folders by plain
+name; without it a project has only `repo`. Teams start from the template, which sets `[specs, reviews]`;
+for a team that doesn't write software, ask which folders its work needs and set those, and change the
+`seat_shared_dirs` paths and the folder each role writes to (the requirements and reviewer roles) to match;
+the rules and the culture name no folder. A seat without an entry under `seat_shared_dirs` gets the whole
+list: every project's `repo` to read and its `project_dirs` folders to read and write. To make a `project_dirs`
+folder read-only for everyone, list it under `shared_dirs` with `access: read`; that entry wins. For the user's
+own project, change `repos:` and the `seat_shared_dirs` paths; the culture, roles and rules name no
+project, and each task names its project. A running rig keeps its directories; `rigs up` prints how to move a seat (`rig seat set-cwd`,
+then `rig handover … --source rebuild`): show it to the user, don't run it. Details: `docs/team-layout.md`.
 
 ## Giving agents a directory
 
