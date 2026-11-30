@@ -919,6 +919,11 @@ keep your own, set `SEAT_COMPACT_PERCENT=0`. `omarig doctor` shows under "Seat c
   seat in a long task can run past it; a note, not a failure;
 - seats whose terminal policy refuses compaction.
 
+Compacting right after a task is cheaper than waiting for the threshold: the seat is idle and its
+work is in its row. The example team's `CULTURE.md` therefore has the lead run `rig compact <seat>`
+on a seat that has closed its row and is idle, one seat at a time and in the background (it waits up
+to 3 minutes for the restore map). Put the same rule into your own team's culture if you want it.
+
 A seat with `no-peer-interventions` or `help-within-instructions` refuses `rig compact` from other
 seats, the lead included. To allow the lead, run in the VM
 `rig seat set-terminal-policy <seat> --preset help-within-instructions --helper <lead> --reason "…"`,

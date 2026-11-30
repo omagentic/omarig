@@ -872,6 +872,14 @@ Codex's `codex_permissions.writable_roots`. Existing rigs get the change through
   keys on every context sample, so no restart is needed.
 - Claude seats only: OpenRig's policy never acts on Codex seats, which compact by themselves
   (OpenRig's agent startup guide, "Codex compaction and sizing").
+- After each task, the lead compacts the idle seat (`rig compact <seat>`, a rule in the example
+  team's `CULTURE.md`), not the seat itself. `rig compact` waits up to 180 s for the seat to be idle
+  and to write its restore map. Run by the seat on itself, it occupies the seat's own turn, so, as
+  OpenRig's code reads (not tried), the map can't be written until the command gives up; it would only work run in the background with the
+  turn ended, which every seat would have to remember. The lead already knows when a row is closed.
+  OpenRig allows a peer's compaction by default (`full-control`), so omarig writes no terminal
+  policy: setting one replaces a team's whole choice, and `help-within-instructions` would refuse
+  every other peer.
 
 **Alternatives considered**
 - Leaving it to each team: every team would have to find the two keys; the setting is VM-wide
