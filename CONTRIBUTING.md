@@ -27,7 +27,7 @@ its full output, and what you expected.
 
 ```bash
 git clone https://github.com/omagentic/omarig.git && cd omarig
-host/install.sh --dev        # host dependencies plus shellcheck (static release, no sudo)
+host/install.sh --dev        # host dependencies plus shellcheck and shfmt (static releases, no sudo)
 tests/smoke.sh               # static checks, installer and CLI tests; VM checks if a VM runs
 bin/omarig setup             # creates config.env from the example, then the VM
 ```
@@ -56,9 +56,12 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
 
 - Everything in the repo is English: docs, CLI output, comments, commit messages.
 - Bash runs on bash 3.2 (macOS): no associative arrays, no `${var,,}`, no `mapfile`.
-- Scripts read top-down: `main` first, then the functions in the order they are called, level by
-  level. Every function gets a one-sentence comment on what it does; other comments are short and
-  explain why. A `# shellcheck disable=` says why on the same line.
+- The product's bash follows the [Google Shell Style Guide](https://google.github.io/styleguide/shellguide.html):
+  80-character lines, `main` last, `readonly` constants, a header on every function (what it does,
+  then `Globals:`, `Arguments:`, `Outputs:`, `Returns:` where they apply). `tests/smoke.sh` checks
+  it with shellcheck, shfmt and `tests/lint-scripts.py --google`; `host/install.sh --dev`
+  installs the pinned tools. The tests keep `main` first. A `# shellcheck disable=` says why on
+  the same line.
 - The host CLI's commands live in `lib/cmd/`, one module per command; `bin/omarig` loads them.
   Their functions carry the command's namespace (`doctor::main`, `bridge::run`). A helper several
   commands use goes into `lib/common.sh`, without a namespace.

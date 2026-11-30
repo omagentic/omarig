@@ -2,9 +2,13 @@
 # The help text (omarig --help).
 
 # Prints the help text.
+# Globals:
+#   REPO_ROOT (read)
+# Outputs:
+#   Its result to stdout.
 help::usage() {
   cat <<EOF
-omarig – OpenRig isolated in a Lima VM ($REPO_ROOT)
+omarig – OpenRig isolated in a Lima VM (${REPO_ROOT})
 
 Usage: omarig <command> [options]
 

@@ -1,0 +1,12 @@
+# Formatting of the product's shell scripts (OMARIG-23, the Google Shell Style Guide): shfmt reads
+# these keys (tests/smoke.sh runs `shfmt -d` on the same files). tests/*.sh and the team template's
+# hook are not formatted: there is no section for them, so don't run shfmt on them (it would use
+# its own default, tabs).
+root = true
+
+[{bin/omarig,install.sh,lib/**.sh,host/*.sh,vm/*.sh}]
+indent_style = space
+indent_size = 2
+shell_variant = bash
+binary_next_line = true
+switch_case_indent = true

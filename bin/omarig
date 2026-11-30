@@ -3,48 +3,79 @@
 set -euo pipefail
 
 self=$0
-while [ -L "$self" ]; do
-  t=$(readlink "$self")
-  case $t in /*) self=$t ;; *) self="$(dirname "$self")/$t" ;; esac
+while [[ -L "${self}" ]]; do
+  t=$(readlink "${self}")
+  case ${t} in /*) self=${t} ;; *) self="$(dirname "${self}")/${t}" ;; esac
 done
-REPO_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
+REPO_ROOT=$(cd "$(dirname "${self}")/.." && pwd -P)
+readonly REPO_ROOT
 # shellcheck source=../lib/common.sh
-. "$REPO_ROOT/lib/common.sh"
+. "${REPO_ROOT}/lib/common.sh"
 
 # The commands, one module each; a module only defines functions and constants.
-for module in "$REPO_ROOT"/lib/cmd/*.sh; do
-  [ -f "$module" ] || die "lib/cmd is missing from this checkout ($REPO_ROOT). Restore it: git -C \"$REPO_ROOT\" checkout -- lib/cmd"
-  [ -r "$module" ] || die "$module can't be loaded. Restore it: git -C \"$REPO_ROOT\" checkout -- lib/cmd"
+for module in "${REPO_ROOT}"/lib/cmd/*.sh; do
+  [[ -f "${module}" ]] \
+    || die "lib/cmd is missing from this checkout (${REPO_ROOT}). Restore it:" \
+      "git -C \"${REPO_ROOT}\" checkout -- lib/cmd"
+  [[ -r "${module}" ]] \
+    || die "${module} can't be loaded. Restore it: git -C \"${REPO_ROOT}\"" \
+      "checkout -- lib/cmd"
   # shellcheck source=/dev/null # the modules are linted one by one; a glob can't be followed
-  . "$module" || die "$module can't be loaded. Restore it: git -C \"$REPO_ROOT\" checkout -- lib/cmd"
+  . "${module}" \
+    || die "${module} can't be loaded. Restore it: git -C \"${REPO_ROOT}\"" \
+      "checkout -- lib/cmd"
 done
 
 # Dispatches the command line to the commands' <ns>::main functions.
+# Globals:
+#   SSH_CONF (read)
+# Arguments:
+#   $1: the command (optional)
+#   $@: the rest (after shift), passed on to the command that $1 chooses
+# Outputs:
+#   The error it stops with to stderr.
 main() {
   local cmd=${1:-}
-  [ $# -gt 0 ] && shift
-  case $cmd in
-    ""|-h|--help|help) help::usage; exit 0 ;;
-    setup) setup::main "$@"; exit 0 ;;
+  [[ $# -gt 0 ]] && shift
+  case ${cmd} in
+    "" | -h | --help | help)
+      help::usage
+      exit 0
+      ;;
+    setup)
+      setup::main "$@"
+      exit 0
+      ;;
     self-update) self_update::main "$@" ;;
-    update|destroy) die "'omarig $cmd' is now 'omarig self-$cmd'" ;;
+    update | destroy) die "'omarig ${cmd}' is now 'omarig self-${cmd}'" ;;
   esac
   load_config
-  case $cmd in hotkey|bar-icon|desktop) desktop::main "$cmd" "$@"; exit 0 ;; esac
-  command -v limactl >/dev/null 2>&1 || export PATH="$HOME/.local/bin:$PATH"
+  case ${cmd} in hotkey | bar-icon | desktop)
+    desktop::main "${cmd}" "$@"
+    exit 0
+    ;;
+  esac
+  command -v limactl >/dev/null 2>&1 || export PATH="${HOME}/.local/bin:${PATH}"
   if ! command -v limactl >/dev/null 2>&1; then
-    [ "$cmd ${1:-}" != "status --short" ] || { status::short missing; exit 0; }
+    [[ "${cmd} ${1:-}" != "status --short" ]] || {
+      status::short missing
+      exit 0
+    }
     die "limactl missing. Run first: omarig setup"
   fi
-  case $cmd in
+  case ${cmd} in
     up) up::main ;;
     down) down::main ;;
-    status) if [ "${1:-}" = --short ]; then status::main "$@"; else filtered status::main "$@"; fi ;;
+    status) if [[ "${1:-}" = --short ]]; then status::main "$@"; else filtered \
+      status::main "$@"; fi ;;
     menu) menu::main "$@" ;;
     shell) shell::main "$@" ;;
     rig) rig::main "$@" ;;
     attach) attach::main "$@" ;;
-    dashboard) [ $# -eq 0 ] || die "Usage: omarig dashboard"; attach::main operator-human@kernel ;;
+    dashboard)
+      [[ $# -eq 0 ]] || die "Usage: omarig dashboard"
+      attach::main operator-human@kernel
+      ;;
     logs) logs::main "$@" ;;
     editor) editor::main "$@" ;;
     login) login::main "$@" ;;
@@ -58,8 +89,11 @@ main() {
     bridge) bridge::main "$@" ;;
     doctor) filtered doctor::main ;;
     self-destroy) self_destroy::main ;;
-    ssh-config) echo "$SSH_CONF" ;;
-    *) help::usage >&2; die "unknown command: $cmd" ;;
+    ssh-config) echo "${SSH_CONF}" ;;
+    *)
+      help::usage >&2
+      die "unknown command: ${cmd}"
+      ;;
   esac
 }
 

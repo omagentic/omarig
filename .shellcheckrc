@@ -1,0 +1,5 @@
+# shellcheck's optional checks for the product's scripts (OMARIG-23, the Google Shell Style Guide):
+# braces around every variable, and [[ ]] instead of [ ] or test. tests/ keeps its old rules
+# (tests/.shellcheckrc).
+enable=require-variable-braces
+enable=require-double-brackets

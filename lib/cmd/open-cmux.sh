@@ -1,49 +1,76 @@
 # shellcheck shell=bash
 # omarig open in cmux.
 
-# Opens seats in cmux: one workspace per rig, one surface per seat, reused when still there.
-# Uses only the cmux commands OpenRig's own cmux adapter uses (tested against cmux 0.63/0.64).
+# Opens seats in cmux: one workspace per rig, one surface per seat, reused when
+# still there. Uses only the cmux commands OpenRig's own cmux adapter uses
+# (tested against cmux 0.63/0.64).
+# Globals:
+#   SSH_ALIAS, SSH_CONF (read)
+# Arguments:
+#   $1: the rig
+#   $2: 1 to attach read-only, empty otherwise
+#   $@: the seats (after shift 2)
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
 open::cmux_open() {
   local rig=$1 ro=$2 ws out seat key surf first="" attach title
   shift 2
-  title=$(space_name "$rig")
-  ws=$(open::cmux_state get "workspace:$rig")
-  if [ -n "$ws" ] && ! cmux list-workspaces --json 2>/dev/null | grep -qF "\"$ws\""; then ws=""; fi
-  if [ -z "$ws" ]; then
-    out=$(cmux rpc workspace.create "{\"title\":$(open::json_str "$title")}") || die "cmux: creating a workspace failed"
-    ws=$(open::cmux_ref workspace "$out")
-    [ -n "$ws" ] || die "cmux did not return a workspace: $out"
-    open::cmux_state set "workspace:$rig" "$ws"
+  title=$(space_name "${rig}")
+  ws=$(open::cmux_state get "workspace:${rig}")
+  if [[ -n "${ws}" ]] && ! cmux list-workspaces --json 2>/dev/null \
+    | grep -qF "\"${ws}\""; then
+    ws=""
+  fi
+  if [[ -z "${ws}" ]]; then
+    out=$(cmux rpc workspace.create "{\"title\":$(open::json_str \
+      "${title}")}") || die "cmux: creating a workspace failed"
+    ws=$(open::cmux_ref workspace "${out}")
+    [[ -n "${ws}" ]] || die "cmux did not return a workspace: ${out}"
+    open::cmux_state set "workspace:${rig}" "${ws}"
     # A new workspace comes with one empty surface: use it for the first seat.
-    first=$(open::cmux_ref surface "$(cmux list-panels --workspace "$ws" --json 2>/dev/null || true)")
+    first=$(open::cmux_ref surface "$(cmux list-panels --workspace "${ws}" \
+      --json 2>/dev/null || true)")
   fi
   for seat in "$@"; do
-    key="$seat${ro:+:ro}"
-    surf=$(open::cmux_state get "surface:$key")
-    if [ -n "$surf" ] && cmux focus-panel --panel "$surf" --workspace "$ws" >/dev/null 2>&1; then
-      info "already open: $key"
+    key="${seat}${ro:+:ro}"
+    surf=$(open::cmux_state get "surface:${key}")
+    if [[ -n "${surf}" ]] \
+      && cmux focus-panel --panel "${surf}" --workspace "${ws}" >/dev/null \
+        2>&1; then
+      info "already open: ${key}"
       continue
     fi
-    if [ -n "$first" ]; then surf=$first first=""
+    if [[ -n "${first}" ]]; then
+      surf=${first} first=""
     else
-      out=$(cmux new-surface --type terminal --workspace "$ws" --json) || die "cmux: creating a surface failed"
-      surf=$(open::cmux_ref surface "$out")
-      [ -n "$surf" ] || die "cmux did not return a surface: $out"
+      out=$(cmux new-surface --type terminal --workspace "${ws}" --json) \
+        || die "cmux: creating a surface failed"
+      surf=$(open::cmux_ref surface "${out}")
+      [[ -n "${surf}" ]] || die "cmux did not return a surface: ${out}"
     fi
-    attach="ssh -F '$SSH_CONF' -t $SSH_ALIAS rig terminal attach $seat${ro:+ --read-only}"
-    cmux send --surface "$surf" --workspace "$ws" "$attach
+    # long-line: one quoted value
+    attach="ssh -F '${SSH_CONF}' -t ${SSH_ALIAS} rig terminal attach ${seat}${ro:+ --read-only}"
+    cmux send --surface "${surf}" --workspace "${ws}" "${attach}
 " >/dev/null || die "cmux: sending the attach command failed"
-    cmux focus-panel --panel "$surf" --workspace "$ws" >/dev/null 2>&1 || true
-    open::cmux_state set "surface:$key" "$surf"
-    info "opened $seat${ro:+ (read-only)} in cmux (workspace $title)"
+    cmux focus-panel --panel "${surf}" --workspace "${ws}" >/dev/null 2>&1 \
+      || true
+    open::cmux_state set "surface:${key}" "${surf}"
+    info "opened ${seat}${ro:+ (read-only)} in cmux (workspace ${title})"
   done
 }
 
 # Reads or writes one cmux handle in this VM's cmux state file.
+# Arguments:
+#   $@: all arguments, passed on to open::cmux_state
 open::cmux_state() { open::kv_state "$(open::cmux_state_file)" "$@"; }
 
-# open::cmux_ref <workspace|surface> <reply>: the handle in a cmux reply, read like OpenRig does
+# open::cmux_ref <workspace|surface> <reply>: the handle in a cmux reply, read
+# like OpenRig does
+# Arguments:
+#   $1: workspace|surface
+#   $2: reply
 open::cmux_ref() {
+  # long-line: one quoted python3 program
   python3 -c '
 import json, re, sys
 kind, raw = sys.argv[1], sys.argv[2]
@@ -67,4 +94,6 @@ else:
 }
 
 # Prints the file with this VM's cmux workspace and surface handles.
-open::cmux_state_file() { echo "$(bridge::state_dir)/cmux-$VM_NAME.json"; }
+# Globals:
+#   VM_NAME (read)
+open::cmux_state_file() { echo "$(bridge::state_dir)/cmux-${VM_NAME}.json"; }

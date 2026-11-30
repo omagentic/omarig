@@ -487,6 +487,58 @@ can make the host open tabs for existing seats, nothing more.
 **Trade-off:** shell code needs discipline. `tests/smoke.sh` therefore runs shellcheck on every
 script.
 
+## Shell style: the Google Shell Style Guide, with stated exceptions
+
+**Choice:** the product's bash follows the [Google Shell Style Guide](https://google.github.io/styleguide/shellguide.html),
+checked by shellcheck, shfmt and `tests/lint-scripts.py --google` (OMARIG-23). Where omarig deviates,
+the reason is here.
+
+**Why**
+- One widespread, documented convention instead of house rules: contributors know it or can look
+  it up, and the tools check most of it, so a review talks about the code, not its layout.
+- `main` last and headers with `Globals:`, `Arguments:`, `Outputs:`, `Returns:` make the state a
+  function touches visible, which the later split of large functions (OMARIG-21) builds on.
+
+**Exception: bash, although the scripts are longer than 100 lines.** The guide says a script that
+grows past about 100 lines should be rewritten in a structured language. omarig's host side stays
+bash (see "Host tooling" above): it must run with what every Linux and macOS host has, bash 3.2,
+curl and ssh, before anything else is installed. The split into one module per command
+(`lib/cmd/`, OMARIG-20) keeps each file small, which is the guide's concern.
+
+**Exception: `#!/usr/bin/env bash` instead of `#!/bin/bash`.** NixOS has no `/bin/bash`, and on
+macOS `env` finds Homebrew's newer bash before the system's 3.2. The bash 3.2 rule below holds
+either way.
+
+**Exception: bash 3.2 comes first.** The guide names no bash version and recommends features of
+bash 4 such as `readarray`. macOS ships bash 3.2, so omarig uses what 3.2 has (process
+substitution and `while read` instead of `readarray`; no associative arrays, no `${var,,}`).
+
+**Smaller deviations, each for a reason:**
+- The tests (`tests/*.sh`) keep the older rules (`main` first; no `${var}` or `[[ ]]` requirement):
+  the maintainer's decision, so a test change doesn't have to restyle a whole test file.
+- A constant stays where it is defined instead of moving to the top of its file when a shellcheck
+  directive goes with it: a directive before a file's first command applies to the whole file.
+- `export NAME=…` at the top level isn't made `readonly`: it is environment for the commands the
+  script runs (`PATH`, `DEBIAN_FRONTEND`), not a constant.
+- A line over 80 characters is allowed under `# long-line: <reason>` when the string can't be split
+  without changing the code (a printf format, an awk or python program, a command for the VM);
+  the guide allows long strings that can't sensibly be split, and the comment makes each one
+  reviewable.
+
+**Exception: the shared helpers in `lib/common.sh` keep plain names** (`info`, `die`, `vm_ssh`,
+`load_config`, …), while the command modules' functions carry their namespace (`doctor::check_vm`).
+The guide puts `::` on a library's functions; omarig doesn't, for this one library:
+- The helpers are omarig's own small vocabulary, used on almost every line: `die "…"` and `info "…"`
+  are clear without a prefix, and `common::die` would only make every line longer.
+- A prefix would touch about 640 call sites in 35 files without changing behavior or making a line
+  easier to read. Every one of them would be a conflict with any open pull request that touches the
+  same lines.
+- Nobody else sources the file: it isn't a package with a namespace to protect.
+
+`tests/lint-scripts.py --google` knows the exception by path: a function in `lib/cmd/` without
+`<ns>::` fails, plain names in `lib/common.sh` and in the scripts' own functions (`host/`, `install.sh`)
+pass.
+
 ## VM helper: Python 3 + PyYAML
 
 **Why**
@@ -569,10 +621,30 @@ verifying a signature. Whoever can push to `main` can run code on every host tha
 | Lima (2.3.0), Ubuntu image (digest), Node, mise, OpenRig | pinned | Reproducible: every team gets the same environment, and problems can be reproduced |
 | Claude Code | latest | The harness follows the model and the API. Fixes there matter more than reproducibility |
 | shellcheck (0.11.0, `--dev` only) | pinned, official static release | Same version for every contributor on every OS, no sudo. The package-manager route was dropped: on Arch it pulls in ~200 MiB of Haskell libraries and fails on an outdated package database, RHEL needs EPEL, Debian ships old versions |
+| shfmt (3.14.1, `--dev` only) | pinned, official static release | A formatter's output changes between versions, so only one version gives every contributor the same result. Same route as shellcheck: one binary, no sudo (see "Shell formatter: shfmt") |
 
 Upgrades are deliberate: omarig changes a pin in `versions.env` (or `lib/common.sh` and the
 template) after the checklist in `docs/dev/testing.md`, and `omarig self-update` brings it to
 every host. The pins are not part of `config.env`: a copy there would never change again.
+
+## Shell formatter: shfmt
+
+**Choice:** shfmt (`mvdan/sh`, [BSD-3-Clause](https://github.com/mvdan/sh/blob/master/LICENSE)),
+pinned to 3.14.1, installed by `host/install.sh --dev` from the project's GitHub release (one static
+binary, 3.4 to 3.6 MB depending on the platform, checked against the SHA256 in `lib/common.sh`, over
+HTTPS only).
+
+**Why**
+- The Google Shell Style Guide (OMARIG-23) fixes indentation and layout. A formatter makes that
+  mechanical: `tests/smoke.sh` can check it, and nobody formats by hand or discusses it in a review.
+- shellcheck checks but doesn't format, so a formatter is needed besides it. shfmt has a full bash
+  parser and is the one editors run for shell scripts (VS Code's shell-format extension, vim's ALE),
+  so contributors can format on save with the same tool the smoke test uses.
+- A static Go binary, no runtime: the same route as shellcheck, no sudo and no package manager,
+  where versions differ by distribution.
+
+**Trade-off:** one more download for contributors (not for users: `--dev` only). The asset digests
+come from GitHub's release page; there is no signature check.
 
 ## Keyboard menu: bash and one key press
 

@@ -44,9 +44,18 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 [ -n "$PORT" ] || { echo "installer test: could not start the local HTTP server"; exit 1; }
 
+# The pinned shfmt checksum for this machine's architecture (the sum-ok option reports it).
+SHFMT_PIN=$(bash -c '. "$1/lib/common.sh"; case $(uname -m) in aarch64|arm64) a=arm64 ;; *) a=amd64 ;; esac
+  shfmt_sha256 "linux_$a"' _ "$REPO_ROOT")
 # run_case <name> <tools to hide, comma-separated> <stubbed package managers> [options]
 # options: root (id -u reports 0), stale (pacman -Sp names a URL that 404s),
-#          offline (pacman -Sp names an unreachable URL)
+#          offline (pacman -Sp names an unreachable URL), dev (runs --dev, shellcheck present),
+#          shfmt / shfmt-old (shfmt 3.14.1 / 3.8.0 present), curl-fail (curl fails like with
+#          no network), curl-junk (curl saves a wrong file), ro-bin (~/.local/bin not writable),
+#          sum-ok (sha256sum reports the pinned shfmt checksum), bin-folder (~/.local/bin/shfmt is
+#          a folder), curl-int (SIGTERM stops the run during the download), dev-sc (runs
+#          --dev without a shellcheck, so its download runs). Each case has its own TMPDIR, so a
+#          temp folder left behind shows.
 run_case() {
   local name=$1 hide=",$2," pms=",$3," opts=" ${4:-} " d f b
   d="$WORK/$name"
@@ -85,7 +94,24 @@ run_case() {
     fi
   done
   case $opts in *" root "*) stub id '[ "$1" = -u ] && echo 0 || exec /usr/bin/id "$@"' ;; esac
-  HOME="$d/home" PATH="$d/bin" OMARIG_YES=1 /usr/bin/bash "$REPO_ROOT/host/install.sh" >"$d/out" 2>&1
+  local args=""
+  case $opts in
+    *" dev "*) args=--dev; stub shellcheck 'echo "version: 0.11.0"' ;;
+    *" dev-sc "*) args=--dev; stub shfmt 'echo v3.14.1' ;;
+  esac
+  case $opts in *" shfmt "*) stub shfmt 'echo v3.14.1' ;; *" shfmt-old "*) stub shfmt 'echo v3.8.0' ;; esac
+  case $opts in
+    *" curl-fail "*) stub curl "echo \"curl \$*\" >> '$d/calls'; exit 22" ;;
+    *" curl-junk "*) stub curl "echo \"curl \$*\" >> '$d/calls'
+      while [ \$# -gt 0 ]; do [ \"\$1\" = -o ] && { echo junk > \"\$2\"; exit 0; }; shift; done" ;;
+  esac
+  case $opts in *" ro-bin "*) mkdir -p "$d/home/.local/bin" && chmod 555 "$d/home/.local/bin" ;; esac
+  case $opts in *" sum-ok "*) stub sha256sum "echo '$SHFMT_PIN  '\"\$1\"" ;; esac
+  case $opts in *" curl-int "*) stub curl "echo \"curl \$*\" >> '$d/calls'; kill -TERM \$PPID; sleep 2; exit 143" ;; esac
+  case $opts in *" bin-folder "*) mkdir -p "$d/home/.local/bin/shfmt/old" ;; esac
+  mkdir -p "$d/tmp"
+  # shellcheck disable=SC2086 # $args is empty or one option
+  HOME="$d/home" PATH="$d/bin" TMPDIR="$d/tmp" OMARIG_YES=1 /usr/bin/bash "$REPO_ROOT/host/install.sh" $args >"$d/out" 2>&1
   echo "exit=$?" >>"$d/out"
   touch "$d/calls"
   CASE_DIR=$d
@@ -156,6 +182,54 @@ expect "user without sudo: stops" out '^exit=1$'
 run_case nopython python3 pacman stale
 expect "python3 missing, install impossible: warns, doesn't stop" out "python3 still missing"
 expect "python3 missing, install impossible: finishes" out '^exit=0$'
+
+echo "Developer tools (--dev): shfmt"
+run_case dev-present - pacman "dev shfmt"
+expect "shfmt present: reported" out '==> shfmt v3\.14\.1 present'
+expect_not "shfmt present: nothing downloaded" calls '^curl '
+expect "shfmt present: finishes" out '^exit=0$'
+run_case dev-old - pacman "dev shfmt-old"
+expect "another shfmt version: kept, with a warning" out 'tests/smoke.sh expects shfmt 3\.14\.1'
+expect_not "another shfmt version: nothing downloaded" calls '^curl '
+run_case dev-offline - pacman "dev curl-fail"
+expect "shfmt download fails: one line that names the fix" out 'Download of shfmt_v3\.14\.1_linux_[a-z0-9]* failed \(network\?\)\. Run host/install\.sh --dev again later'
+expect "shfmt download fails: smoke will report it" out 'shfmt not installed: tests/smoke\.sh will report it'
+expect "shfmt download fails: the rest finishes" out '^exit=0$'
+expect "shfmt download fails: from the pinned release" calls "^curl -fsSL --proto =https --proto-redir =https https://github\\.com/mvdan/sh/releases/download/v3\\.14\\.1/shfmt_v3\\.14\\.1_linux_"
+run_case dev-badsum - pacman "dev curl-junk"
+expect "shfmt with a wrong checksum: stops and says so" out 'checksum of shfmt_v3\.14\.1_linux_[a-z0-9]* does not match the pin in lib/common\.sh; nothing installed'
+expect "shfmt with a wrong checksum: stops" out '^exit=1$'
+[ ! -e "$CASE_DIR/home/.local/bin/shfmt" ] && echo none >"$CASE_DIR/installed" || echo present >"$CASE_DIR/installed"
+expect "shfmt with a wrong checksum: nothing installed" installed '^none$'
+run_case dev-robin - pacman "dev ro-bin"
+expect ".local/bin not writable: caught before the download, names the fix" out "Can't write to ~/\.local/bin\. Fix its permissions \(chmod u\+w ~/\.local/bin\)"
+expect_not ".local/bin not writable: nothing downloaded" calls '^curl '
+chmod 755 "$CASE_DIR/home/.local/bin"
+run_case dev-install - pacman "dev curl-junk sum-ok"
+expect "shfmt with a matching checksum: installed" out '==> shfmt 3\.14\.1 installed \(~/\.local/bin/shfmt\)'
+stat -c %a "$CASE_DIR/home/.local/bin/shfmt" >"$CASE_DIR/mode" 2>&1
+expect "shfmt with a matching checksum: in ~/.local/bin, executable" mode '^755$'
+ls -A "$CASE_DIR/tmp" >"$CASE_DIR/left"
+expect_not "shfmt installed: no temp folder left" left '.'
+expect "shfmt installed: the rest finishes" out '^exit=0$'
+run_case dev-nosum sha256sum,shasum pacman "dev curl-junk"
+expect "no checksum tool: the run stops" out '^exit=[1-9]'
+ls -A "$CASE_DIR/tmp" >"$CASE_DIR/left"
+expect_not "no checksum tool: no temp folder left" left '.'
+[ ! -e "$CASE_DIR/home/.local/bin/shfmt" ] && echo none >"$CASE_DIR/installed" || echo present >"$CASE_DIR/installed"
+expect "no checksum tool: nothing installed" installed '^none$'
+run_case dev-int - pacman "dev curl-int"
+expect "interrupted during the download: the run stops" out '^exit=[1-9]'
+ls -A "$CASE_DIR/tmp" >"$CASE_DIR/left"
+expect_not "interrupted during the download: the temp folder is removed (EXIT trap)" left '.'
+run_case dev-sc-int shellcheck pacman "dev-sc curl-int"
+expect "shellcheck interrupted during the download: the run stops" out '^exit=[1-9]'
+expect "shellcheck interrupted: it was the shellcheck download" calls '^curl .*koalaman/shellcheck/releases/download/'
+ls -A "$CASE_DIR/tmp" >"$CASE_DIR/left"
+expect_not "shellcheck interrupted: the temp folder is removed (EXIT trap)" left '.'
+run_case dev-folder - pacman "dev bin-folder"
+expect "a folder named shfmt in .local/bin: caught before the download, names the fix" out 'shfmt is a folder\. Move it away, then run host/install\.sh --dev again'
+expect_not "a folder named shfmt in .local/bin: nothing downloaded" calls '^curl '
 
 echo
 echo "installer: $PASS ok, $FAIL failed"
