@@ -22,13 +22,13 @@ menu::main() {
     shift
   done
   menu::load_table
-  menu::page_exists "$page" || page=main
+  menu::page_exists "${page}" || page=main
   status::probe
   # shellcheck disable=SC2034 # MENU_RIGS is read in menu-view.sh
-  MENU_STATE=$PROBE_STATE MENU_RIGS=$PROBE_RIGS
-  [ "$MENU_STATE" != missing ] || page=main
+  MENU_STATE=${PROBE_STATE} MENU_RIGS=${PROBE_RIGS}
+  [ "${MENU_STATE}" != missing ] || page=main
   menu::start_terminal
-  menu::loop "$page"
+  menu::loop "${page}"
 }
 
 # Reads the entry table once into parallel arrays.
@@ -36,13 +36,13 @@ menu::load_table() {
   M_PAGE=() M_KEY=() M_LABEL=() M_MODE=() M_CONF=() M_ARGS=()
   local p k l m c a
   while IFS='|' read -r p k l m c a; do
-    [ -n "$p" ] || continue
-    M_PAGE[${#M_PAGE[@]}]=$p
-    M_KEY[${#M_KEY[@]}]=$k
-    M_LABEL[${#M_LABEL[@]}]=$l
-    M_MODE[${#M_MODE[@]}]=$m
-    M_CONF[${#M_CONF[@]}]=$c
-    M_ARGS[${#M_ARGS[@]}]=$a
+    [ -n "${p}" ] || continue
+    M_PAGE[${#M_PAGE[@]}]=${p}
+    M_KEY[${#M_KEY[@]}]=${k}
+    M_LABEL[${#M_LABEL[@]}]=${l}
+    M_MODE[${#M_MODE[@]}]=${m}
+    M_CONF[${#M_CONF[@]}]=${c}
+    M_ARGS[${#M_ARGS[@]}]=${a}
   done <<'TABLE'
 main||Work with teams|section||
 main|o|Open a team in herdr-app|close||open <rig>
@@ -96,8 +96,8 @@ TABLE
 menu::page_exists() {
   local i=0
   [ "$1" = main ] && return 0
-  while [ "$i" -lt "${#M_PAGE[@]}" ]; do
-    [ "${M_PAGE[$i]}" = main ] && [ "${M_MODE[$i]}" = page ] && [ "${M_ARGS[$i]}" = "$1" ] && return 0
+  while [ "${i}" -lt "${#M_PAGE[@]}" ]; do
+    [ "${M_PAGE[${i}]}" = main ] && [ "${M_MODE[${i}]}" = page ] && [ "${M_ARGS[${i}]}" = "$1" ] && return 0
     i=$((i + 1))
   done
   return 1
@@ -123,21 +123,21 @@ menu::loop() {
   local page=$1
   MENU_NEXT="" MENU_QUIT=0
   while :; do
-    menu::draw "$page"
+    menu::draw "${page}"
     menu::key || return 0
-    case $KEY in
+    case ${KEY} in
       "") ;;
       q) return 0 ;;
       '?') menu::help ;;
-      "$KEY_BACK") page=main ;;
+      "${KEY_BACK}") page=main ;;
       *)
-        if menu::dispatch "$page" "$KEY"; then
-          [ -z "$MENU_NEXT" ] || {
-            page=$MENU_NEXT
+        if menu::dispatch "${page}" "${KEY}"; then
+          [ -z "${MENU_NEXT}" ] || {
+            page=${MENU_NEXT}
             MENU_NEXT=""
           }
-          [ "$MENU_QUIT" != 1 ] || return 0
-        elif [ "$KEY" = h ] && [ "$page" != main ]; then
+          [ "${MENU_QUIT}" != 1 ] || return 0
+        elif [ "${KEY}" = h ] && [ "${page}" != main ]; then
           page=main
         elif [ -t 1 ]; then printf '\a'; fi
         ;;
@@ -154,29 +154,29 @@ menu::restore_terminal() {
 # Runs the entry with this key on this page; fails if there is none.
 menu::dispatch() {
   local i=0 args name conf
-  while [ "$i" -lt "${#M_PAGE[@]}" ]; do
-    if [ "${M_PAGE[$i]}" = "$1" ] && [ "${M_KEY[$i]}" = "$2" ] && [ "${M_MODE[$i]}" != section ] && menu::visible "$i"; then
-      if [ "${M_MODE[$i]}" = page ]; then
-        MENU_NEXT=${M_ARGS[$i]}
+  while [ "${i}" -lt "${#M_PAGE[@]}" ]; do
+    if [ "${M_PAGE[${i}]}" = "$1" ] && [ "${M_KEY[${i}]}" = "$2" ] && [ "${M_MODE[${i}]}" != section ] && menu::visible "${i}"; then
+      if [ "${M_MODE[${i}]}" = page ]; then
+        MENU_NEXT=${M_ARGS[${i}]}
         return 0
       fi
-      args=${M_ARGS[$i]}
+      args=${M_ARGS[${i}]}
       name=""
-      case $args in *"<seat>"*)
+      case ${args} in *"<seat>"*)
         menu::pick_seat || return 0
-        args=${args//<seat>/$PICKED}
-        name=$PICKED
+        args=${args//<seat>/${PICKED}}
+        name=${PICKED}
         ;;
       esac
-      case $args in *"<rig>"*)
+      case ${args} in *"<rig>"*)
         menu::pick_rig "Which team?" || return 0
-        args=${args//<rig>/$PICKED}
-        name=$PICKED
+        args=${args//<rig>/${PICKED}}
+        name=${PICKED}
         ;;
       esac
-      conf=${M_CONF[$i]}
-      if [ -n "$conf" ] && ! menu::confirm "${conf/@/$name}"; then return 0; fi
-      menu::run "${M_MODE[$i]}" "$args"
+      conf=${M_CONF[${i}]}
+      if [ -n "${conf}" ] && ! menu::confirm "${conf/@/${name}}"; then return 0; fi
+      menu::run "${M_MODE[${i}]}" "${args}"
       return 0
     fi
     i=$((i + 1))

@@ -4,7 +4,7 @@
 # Prints the help text.
 help::usage() {
   cat <<EOF
-omarig – OpenRig isolated in a Lima VM ($REPO_ROOT)
+omarig – OpenRig isolated in a Lima VM (${REPO_ROOT})
 
 Usage: omarig <command> [options]
 

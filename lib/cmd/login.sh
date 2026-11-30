@@ -16,8 +16,8 @@ login::main() {
     printf 'Paste the token (input hidden): '
     read -rs token
     echo
-    [ -n "$token" ] || die "No token entered"
-    printf '%s\n' "$token" | vm_ssh 'omarig-vm login-token'
+    [ -n "${token}" ] || die "No token entered"
+    printf '%s\n' "${token}" | vm_ssh 'omarig-vm login-token'
     token=""
     warn "Seats that are already running keep their environment until their next launch (see README)."
   elif [ "${1:-}" = --status ]; then

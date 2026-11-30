@@ -8,11 +8,11 @@ secret::main() {
   local usage="Usage: omarig secret set <NAME> | list | remove <NAME>"
   case ${1:-} in
     set | remove)
-      [ $# -eq 2 ] || die "$usage"
+      [ $# -eq 2 ] || die "${usage}"
       secret::valid_name "$2" || die "a secret's name is A-Z, 0-9 and _, starts with a letter and has at most 64 characters"
       ;;
-    list) [ $# -eq 1 ] || die "$usage" ;;
-    *) die "$usage" ;;
+    list) [ $# -eq 1 ] || die "${usage}" ;;
+    *) die "${usage}" ;;
   esac
   case $1 in
     set)
@@ -32,7 +32,7 @@ secret::main() {
 
 # Succeeds if the argument is a secret's name: A-Z, 0-9 and _, a letter first, at most 64 (A24).
 secret::valid_name() {
-  [[ $1 =~ $SECRET_NAME_RE ]]
+  [[ $1 =~ ${SECRET_NAME_RE} ]]
 }
 
 # Reads a secret's value (hidden prompt, or one line on stdin), checks it and sends it over SSH
@@ -40,31 +40,31 @@ secret::valid_name() {
 secret::set() {
   local name=$1 value="" extra=""
   if [ -t 0 ]; then
-    printf 'Value for %s (input hidden): ' "$name" >&2
+    printf 'Value for %s (input hidden): ' "${name}" >&2
     IFS= read -rs value || true
     echo >&2
   else
     IFS= read -r value || true
-    if IFS= read -r extra || [ -n "$extra" ]; then die "the value must be one line; stdin had more"; fi
-    [ -n "$value" ] || die "no value on stdin: run it in a terminal (hidden prompt), or pipe the value in: <command> | omarig secret set $name"
+    if IFS= read -r extra || [ -n "${extra}" ]; then die "the value must be one line; stdin had more"; fi
+    [ -n "${value}" ] || die "no value on stdin: run it in a terminal (hidden prompt), or pipe the value in: <command> | omarig secret set ${name}"
   fi
-  [ -n "$value" ] || die "No value entered"
-  secret::valid_value "$value" || {
+  [ -n "${value}" ] || die "No value entered"
+  secret::valid_value "${value}" || {
     value=""
     die "the value must be one line of 8 to 8192 printable ASCII characters, without spaces"
   }
   local out
-  out=$(printf '%s\n' "$value" | vm_ssh "omarig-vm secret-set $name") || {
+  out=$(printf '%s\n' "${value}" | vm_ssh "omarig-vm secret-set ${name}") || {
     value=""
-    die "storing $name in the VM failed"
+    die "storing ${name} in the VM failed"
   }
   value=""
-  case $out in
-    "stored $name") info "$name stored in the VM (~/.config/omarig/secrets/$name, 0600)" ;;
-    "replaced $name") info "$name replaced in the VM (the old value is gone)" ;;
-    *) die "storing $name in the VM: unexpected answer (omarig setup updates the VM helper)" ;;
+  case ${out} in
+    "stored ${name}") info "${name} stored in the VM (~/.config/omarig/secrets/${name}, 0600)" ;;
+    "replaced ${name}") info "${name} replaced in the VM (the old value is gone)" ;;
+    *) die "storing ${name} in the VM: unexpected answer (omarig setup updates the VM helper)" ;;
   esac
-  info "Seats read it with: omarig-vm secret-get $name"
+  info "Seats read it with: omarig-vm secret-get ${name}"
 }
 
 # Prints the names of the secrets in the VM, dropping every line that isn't a valid name (A24).
@@ -72,25 +72,25 @@ secret::list() {
   local line n=0 dropped=0
   vm_lines 'omarig-vm secret-list' || die "listing the secrets in the VM failed (omarig setup updates the VM helper)"
   while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    if secret::valid_name "$line"; then
-      printf '%s\n' "$line"
+    [ -n "${line}" ] || continue
+    if secret::valid_name "${line}"; then
+      printf '%s\n' "${line}"
       n=$((n + 1))
     else dropped=$((dropped + 1)); fi
-  done <<<"$VM_LINES"
-  [ "$n" -gt 0 ] || info "No secrets in the VM yet. Store one with: omarig secret set <NAME>"
-  [ "$dropped" = 0 ] || warn "$dropped line(s) from the VM weren't secret names and were left out"
-  [ "$VM_LINES_CUT" = 0 ] || warn "the VM's answer was longer than $SECRET_LIST_MAX lines or $SECRET_BYTES_MAX bytes; the rest isn't shown"
+  done <<<"${VM_LINES}"
+  [ "${n}" -gt 0 ] || info "No secrets in the VM yet. Store one with: omarig secret set <NAME>"
+  [ "${dropped}" = 0 ] || warn "${dropped} line(s) from the VM weren't secret names and were left out"
+  [ "${VM_LINES_CUT}" = 0 ] || warn "the VM's answer was longer than ${SECRET_LIST_MAX} lines or ${SECRET_BYTES_MAX} bytes; the rest isn't shown"
 }
 
 # Deletes a secret in the VM, or says there is none by that name.
 secret::remove() {
   local name=$1 out
-  out=$(vm_ssh "omarig-vm secret-remove $name") || true
-  case $out in
-    "removed $name") info "$name removed from the VM" ;;
-    "missing $name") die "there is no secret $name in the VM (omarig secret list)" ;;
-    *) die "removing $name from the VM failed (omarig setup updates the VM helper)" ;;
+  out=$(vm_ssh "omarig-vm secret-remove ${name}") || true
+  case ${out} in
+    "removed ${name}") info "${name} removed from the VM" ;;
+    "missing ${name}") die "there is no secret ${name} in the VM (omarig secret list)" ;;
+    *) die "removing ${name} from the VM failed (omarig setup updates the VM helper)" ;;
   esac
 }
 

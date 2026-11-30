@@ -5,16 +5,16 @@
 setup::main() {
   local inst_args=""
   for a in "$@"; do
-    case $a in --yes)
+    case ${a} in --yes)
       OMARIG_YES=1
       inst_args="--yes"
       ;;
-    *) die "unknown option: $a" ;; esac
+    *) die "unknown option: ${a}" ;; esac
   done
   export OMARIG_YES=${OMARIG_YES:-0}
-  if [ ! -f "$REPO_ROOT/config.env" ]; then
-    cp "$REPO_ROOT/config.example.env" "$REPO_ROOT/config.env"
-    info "Created $REPO_ROOT/config.env from the example. Its defaults work for a first run;"
+  if [ ! -f "${REPO_ROOT}/config.env" ]; then
+    cp "${REPO_ROOT}/config.example.env" "${REPO_ROOT}/config.env"
+    info "Created ${REPO_ROOT}/config.env from the example. Its defaults work for a first run;"
     info "set RIGS_REPO_URL and the git identity of the agents' git account there later."
   fi
   # Everything that can stop setup is checked before host/install.sh installs anything.
@@ -25,8 +25,8 @@ setup::main() {
   warn_pin_overrides
   setup::check_image
   # shellcheck disable=SC2086 # unquoted on purpose: $inst_args is empty or --yes
-  "$REPO_ROOT/host/install.sh" $inst_args
-  export PATH="$HOME/.local/bin:$PATH"
+  "${REPO_ROOT}/host/install.sh" ${inst_args}
+  export PATH="${HOME}/.local/bin:${PATH}"
   render_lima_yaml
   write_ssh_conf
   link_vm_command
@@ -35,20 +35,20 @@ setup::main() {
   local extra
   for extra in hotkey bar-icon; do
     # shellcheck disable=SC2086 # unquoted on purpose: $inst_args is empty or --yes
-    "$REPO_ROOT/host/desktop.sh" $extra offer $inst_args \
-      || warn "The $extra step failed; omarig itself is set up (host/desktop.sh shows why)"
+    "${REPO_ROOT}/host/desktop.sh" ${extra} offer ${inst_args} \
+      || warn "The ${extra} step failed; omarig itself is set up (host/desktop.sh shows why)"
   done
   local st
   st=$(vm_status)
-  if [ -z "$st" ]; then
-    info "Creating VM $VM_NAME ($(vm_type), $VM_CPUS CPUs, $VM_MEMORY RAM, $VM_DISK disk)"
-    limactl create --tty=false --name "$VM_NAME" "$RENDERED_YAML"
-    setup::applied_state >"$STATE_DIR/$VM_NAME.applied"
+  if [ -z "${st}" ]; then
+    info "Creating VM ${VM_NAME} ($(vm_type), ${VM_CPUS} CPUs, ${VM_MEMORY} RAM, ${VM_DISK} disk)"
+    limactl create --tty=false --name "${VM_NAME}" "${RENDERED_YAML}"
+    setup::applied_state >"${STATE_DIR}/${VM_NAME}.applied"
   else
-    info "VM $VM_NAME exists (status: $st)"
+    info "VM ${VM_NAME} exists (status: ${st})"
     setup::apply_vm_config
   fi
-  [ "$(vm_status)" = Running ] || limactl start --tty=false "$VM_NAME"
+  [ "$(vm_status)" = Running ] || limactl start --tty=false "${VM_NAME}"
   setup::provision
   bridge::start
   cat <<EOF
@@ -73,40 +73,40 @@ setup::check_image() {
   [ -z "$(vm_status)" ] || return 0
   local a url code
   case $(uname -m) in x86_64 | amd64) a=amd64 ;; *) a=arm64 ;; esac
-  url=$(sed -n "s/^- location: \"\(https:.*-$a\.img\)\"$/\1/p" "$REPO_ROOT/lima/omarig.yaml.tmpl" | head -n 1)
-  [ -n "$url" ] || return 0
-  code=$(curl -sIL -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 "$url" 2>/dev/null || true)
-  case $code in
+  url=$(sed -n "s/^- location: \"\(https:.*-${a}\.img\)\"$/\1/p" "${REPO_ROOT}/lima/omarig.yaml.tmpl" | head -n 1)
+  [ -n "${url}" ] || return 0
+  code=$(curl -sIL -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 "${url}" 2>/dev/null || true)
+  case ${code} in
     200) ;;
-    404 | 410) die "the pinned Ubuntu image is no longer on cloud-images.ubuntu.com ($url). Update omarig (omarig self-update), then run omarig setup again." ;;
+    404 | 410) die "the pinned Ubuntu image is no longer on cloud-images.ubuntu.com (${url}). Update omarig (omarig self-update), then run omarig setup again." ;;
     *) die "cloud-images.ubuntu.com is not reachable (HTTP ${code:-none}). Creating the VM downloads the Ubuntu image from there: check the network, then run omarig setup again." ;;
   esac
 }
 
 # Prints the VM settings that setup::apply_vm_config compares (cpus, memory, port forwards).
 setup::applied_state() {
-  printf '%s|%s|[]|%s' "$VM_CPUS" "$VM_MEMORY" "$(port_forwards_json)"
+  printf '%s|%s|[]|%s' "${VM_CPUS}" "${VM_MEMORY}" "$(port_forwards_json)"
 }
 
 # Brings an existing VM's Lima config in line with config.env.
 setup::apply_vm_config() {
   # Bring an existing VM in line with config.env (cpus, memory, portForwards) and
   # always reset mounts to [] (A1, docs/security.md#attack-patterns). The last applied state is kept in .state/<vm>.applied.
-  local applied="$STATE_DIR/$VM_NAME.applied" want expr
+  local applied="${STATE_DIR}/${VM_NAME}.applied" want expr
   want=$(setup::applied_state)
-  if [ -f "$applied" ] && [ "$(cat "$applied")" = "$want" ]; then
+  if [ -f "${applied}" ] && [ "$(cat "${applied}")" = "${want}" ]; then
     info "VM configuration unchanged"
     return
   fi
   info "Bringing the VM configuration in line with config.env (cpus, memory, mounts, portForwards)"
   if [ "$(vm_status)" = Running ]; then
-    confirm "This requires restarting VM $VM_NAME. Seats are stopped and restored on start. Restart now?" \
+    confirm "This requires restarting VM ${VM_NAME}. Seats are stopped and restored on start. Restart now?" \
       || die "Aborted. The change will be applied on the next 'omarig setup'."
-    limactl stop "$VM_NAME"
+    limactl stop "${VM_NAME}"
   fi
-  expr=".cpus = $VM_CPUS | .memory = \"$VM_MEMORY\" | .mounts = [] | .portForwards = $(port_forwards_json)"
-  limactl edit --tty=false "$VM_NAME" --set "$expr"
-  printf '%s' "$want" >"$applied"
+  expr=".cpus = ${VM_CPUS} | .memory = \"${VM_MEMORY}\" | .mounts = [] | .portForwards = $(port_forwards_json)"
+  limactl edit --tty=false "${VM_NAME}" --set "${expr}"
+  printf '%s' "${want}" >"${applied}"
 }
 
 # Copies the provisioning files into the VM and runs the system and user provisioning.
@@ -116,49 +116,49 @@ setup::provision() {
   require_running
   info "Copying provisioning scripts into the VM"
   # A fixed temp dir under .state: emptied on every run, so a failed run leaves nothing behind.
-  local tmp="$STATE_DIR/provision.tmp"
-  rm -rf "$tmp" && mkdir -p "$tmp"
-  cp "$REPO_ROOT"/vm/* "$tmp/"
+  local tmp="${STATE_DIR}/provision.tmp"
+  rm -rf "${tmp}" && mkdir -p "${tmp}"
+  cp "${REPO_ROOT}"/vm/* "${tmp}/"
   # omarig's example team, for `omarig rigs up` without a team rigs repo of your own.
-  cp -R "$REPO_ROOT/templates/team-rigs" "$tmp/example"
-  setup::write_vm_env >"$tmp/vm.env"
+  cp -R "${REPO_ROOT}/templates/team-rigs" "${tmp}/example"
+  setup::write_vm_env >"${tmp}/vm.env"
   # No file sharing: transfer via tar over SSH. COPYFILE_DISABLE: no ._ files (macOS).
   # Root-owned under /opt, so the agent user can read but not change them. Unpacked
   # next to it and swapped in with mv: a broken transfer leaves the old files in place
   # (the systemd units point there).
-  COPYFILE_DISABLE=1 tar -C "$tmp" -cf - . | vm_admin sudo sh -c "set -e; rm -rf $VM_DIR.new $VM_DIR.old; mkdir -p $VM_DIR.new
-    tar -xf - --no-same-owner -C $VM_DIR.new
-    chmod -R a+rX,go-w $VM_DIR.new
-    chmod 755 $VM_DIR.new/*.sh $VM_DIR.new/omarig-vm $VM_DIR.new/omarig-cmux $VM_DIR.new/omarig-herdr-watch
-    if [ -e $VM_DIR ]; then mv $VM_DIR $VM_DIR.old; fi
-    mv $VM_DIR.new $VM_DIR
-    rm -rf $VM_DIR.old"
-  rm -rf "$tmp"
+  COPYFILE_DISABLE=1 tar -C "${tmp}" -cf - . | vm_admin sudo sh -c "set -e; rm -rf ${VM_DIR}.new ${VM_DIR}.old; mkdir -p ${VM_DIR}.new
+    tar -xf - --no-same-owner -C ${VM_DIR}.new
+    chmod -R a+rX,go-w ${VM_DIR}.new
+    chmod 755 ${VM_DIR}.new/*.sh ${VM_DIR}.new/omarig-vm ${VM_DIR}.new/omarig-cmux ${VM_DIR}.new/omarig-herdr-watch
+    if [ -e ${VM_DIR} ]; then mv ${VM_DIR} ${VM_DIR}.old; fi
+    mv ${VM_DIR}.new ${VM_DIR}
+    rm -rf ${VM_DIR}.old"
+  rm -rf "${tmp}"
   info "System provisioning (as admin)"
-  vm_admin sudo bash "$VM_DIR/provision-system.sh"
-  info "User provisioning (as $AGENT_USER)"
-  vm_ssh "bash $VM_DIR/provision-user.sh"
+  vm_admin sudo bash "${VM_DIR}/provision-system.sh"
+  info "User provisioning (as ${AGENT_USER})"
+  vm_ssh "bash ${VM_DIR}/provision-user.sh"
 }
 
 # Prints vm.env: the settings provisioning reads in the VM.
 setup::write_vm_env() {
   cat <<EOF
 # Generated by omarig setup – do not edit by hand.
-NODE_VERSION='$NODE_VERSION'
-OPENRIG_VERSION='$OPENRIG_VERSION'
-MISE_VERSION='$MISE_VERSION'
-GH_VERSION='$GH_VERSION'
-GLAB_VERSION='$GLAB_VERSION'
-TASK_VERSION='$TASK_VERSION'
-HERDR_VERSION='$HERDR_VERSION'
-GIT_USER_NAME='$GIT_USER_NAME'
-GIT_USER_EMAIL='$GIT_USER_EMAIL'
-RIGS_REPO_URL='$RIGS_REPO_URL'
-RIGS_REPO_REF='$RIGS_REPO_REF'
-UI_PORT_FORWARD='$UI_PORT_FORWARD'
-AGENT_USER='$AGENT_USER'
-VM_EXTRA_PACKAGES='$VM_EXTRA_PACKAGES'
-OPEN_IN='$OPEN_IN'
-PRIVATE_NET_ALLOW='$PRIVATE_NET_ALLOW'
+NODE_VERSION='${NODE_VERSION}'
+OPENRIG_VERSION='${OPENRIG_VERSION}'
+MISE_VERSION='${MISE_VERSION}'
+GH_VERSION='${GH_VERSION}'
+GLAB_VERSION='${GLAB_VERSION}'
+TASK_VERSION='${TASK_VERSION}'
+HERDR_VERSION='${HERDR_VERSION}'
+GIT_USER_NAME='${GIT_USER_NAME}'
+GIT_USER_EMAIL='${GIT_USER_EMAIL}'
+RIGS_REPO_URL='${RIGS_REPO_URL}'
+RIGS_REPO_REF='${RIGS_REPO_REF}'
+UI_PORT_FORWARD='${UI_PORT_FORWARD}'
+AGENT_USER='${AGENT_USER}'
+VM_EXTRA_PACKAGES='${VM_EXTRA_PACKAGES}'
+OPEN_IN='${OPEN_IN}'
+PRIVATE_NET_ALLOW='${PRIVATE_NET_ALLOW}'
 EOF
 }

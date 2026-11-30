@@ -59,6 +59,17 @@ if command -v shellcheck >/dev/null 2>&1; then
   for f in $scripts; do
     check "shellcheck $f" shellcheck -x -P "$REPO_ROOT/$(dirname "$f")" "$REPO_ROOT/$f"
   done
+  # The optional checks of .shellcheckrc must catch their case in a product script, and
+  # tests/.shellcheckrc must keep them out of the tests (throwaway copies of both files).
+  scdir=$(mktemp -d)
+  cp "$REPO_ROOT/.shellcheckrc" "$scdir/"
+  mkdir "$scdir/tests" && cp "$REPO_ROOT/tests/.shellcheckrc" "$scdir/tests/"
+  printf '#!/usr/bin/env bash\nx=1\necho "$x"\n' >"$scdir/braces.sh"
+  cp "$scdir/braces.sh" "$scdir/tests/braces.sh"
+  check "shellcheck catches a variable without braces (SC2250)" \
+    bash -c 'shellcheck -f gcc "$1" | grep -q SC2250' _ "$scdir/braces.sh"
+  check "shellcheck: a test script keeps the old rules (tests/.shellcheckrc)" shellcheck "$scdir/tests/braces.sh"
+  rm -rf "$scdir"
 else
   t_bad "shellcheck missing (host/install.sh --dev)"
 fi

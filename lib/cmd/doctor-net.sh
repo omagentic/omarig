@@ -12,39 +12,39 @@ doctor::private_nets() {
     doctor::ok "firewall blocks private networks (LAN, VPN, link-local)"
   else doctor::bad "firewall rule for private networks missing (omarig setup)"; fi
   n4=$(doctor::fw_set_elements "$1" allow4) n6=$(doctor::fw_set_elements "$1" allow6)
-  sets=$(printf '%s\n%s\n' "$n4" "$n6" | grep -v '^$' || true)
-  if [ -z "$sets" ]; then
+  sets=$(printf '%s\n%s\n' "${n4}" "${n6}" | grep -v '^$' || true)
+  if [ -z "${sets}" ]; then
     doctor::ok "firewall exceptions: none"
   else
-    shown=$(printf '%s\n' "$sets" | head -n 8 | tr '\n' ' ')
-    more=$(($(printf '%s\n' "$sets" | wc -l) - 8))
-    [ "$more" -le 0 ] || shown="$shown(+$more more)"
+    shown=$(printf '%s\n' "${sets}" | head -n 8 | tr '\n' ' ')
+    more=$(($(printf '%s\n' "${sets}" | wc -l) - 8))
+    [ "${more}" -le 0 ] || shown="${shown}(+${more} more)"
     doctor::ok "firewall exceptions: ${shown% }"
   fi
   # The VM merges the entries the way setup does, so both sides compare in the same form.
-  if ! vm_lines 'omarig-vm firewall-allow -' <<<"$PRIVATE_NET_ALLOW"; then
+  if ! vm_lines 'omarig-vm firewall-allow -' <<<"${PRIVATE_NET_ALLOW}"; then
     doctor::bad "firewall exceptions: the VM could not check PRIVATE_NET_ALLOW (omarig setup)"
   else
     # Cut per family, like the loaded sets, so a long list doesn't differ only by the cut.
-    want=$(for v in 4 6; do printf '%s\n' "$VM_LINES" | sed -n "s/^allow$v //p" | tr -s ', ' '\n' | doctor::addr_tokens; done)
-    [ "$(printf '%s\n' "$want" | doctor::ip_canon)" = "$(printf '%s\n' "$sets" | doctor::ip_canon)" ] \
+    want=$(for v in 4 6; do printf '%s\n' "${VM_LINES}" | sed -n "s/^allow${v} //p" | tr -s ', ' '\n' | doctor::addr_tokens; done)
+    [ "$(printf '%s\n' "${want}" | doctor::ip_canon)" = "$(printf '%s\n' "${sets}" | doctor::ip_canon)" ] \
       || doctor::bad "firewall exceptions differ from PRIVATE_NET_ALLOW in config.env (${PRIVATE_NET_ALLOW:-none}) (omarig setup)"
   fi
-  for e in $n4; do doctor::ipv4_covers "$e" 169.254.169.254 && {
-    cover=$e
+  for e in ${n4}; do doctor::ipv4_covers "${e}" 169.254.169.254 && {
+    cover=${e}
     break
   }; done
-  if [ -n "$cover" ]; then
-    doctor::hint "connection test to 169.254.169.254 skipped: the exception $cover covers it"
+  if [ -n "${cover}" ]; then
+    doctor::hint "connection test to 169.254.169.254 skipped: the exception ${cover} covers it"
     return
   fi
   rc=0
   vm_ssh "timeout 3 bash -c '</dev/tcp/169.254.169.254/80' 2>/dev/null" </dev/null || rc=$?
-  case $rc in
+  case ${rc} in
     0) doctor::bad "VM reaches the link-local network (169.254.169.254:80, cloud metadata)" ;;
     1) doctor::ok "connection to 169.254.169.254 (link-local, cloud metadata) refused" ;;
     124) doctor::hint "connection test to 169.254.169.254 timed out, which proves nothing (the rules are checked above)" ;;
-    *) doctor::hint "connection test to 169.254.169.254 could not run (exit $rc)" ;;
+    *) doctor::hint "connection test to 169.254.169.254 could not run (exit ${rc})" ;;
   esac
 }
 
@@ -71,20 +71,20 @@ doctor::addr_tokens() {
 doctor::ip_canon() {
   local t a l g out
   while IFS= read -r t; do
-    [ -n "$t" ] || continue
-    if ! valid_ip_or_cidr "$t"; then
-      echo "?$t"
+    [ -n "${t}" ] || continue
+    if ! valid_ip_or_cidr "${t}"; then
+      echo "?${t}"
       continue
     fi
     a=${t%/*} l=""
-    case $t in */*) l=${t#*/} ;; esac
-    case $a in
+    case ${t} in */*) l=${t#*/} ;; esac
+    case ${a} in
       *:*)
         out=""
-        for g in $(ipv6_expand "$a" | tr ':' ' '); do out="${out:+$out:}$(printf '%x' "$((16#$g))")"; done
-        echo "$out/${l:-128}"
+        for g in $(ipv6_expand "${a}" | tr ':' ' '); do out="${out:+${out}:}$(printf '%x' "$((16#${g}))")"; done
+        echo "${out}/${l:-128}"
         ;;
-      *) echo "$a/${l:-32}" ;;
+      *) echo "${a}/${l:-32}" ;;
     esac
   done | LC_ALL=C sort
 }
@@ -95,5 +95,5 @@ doctor::ipv4_covers() {
   case $1 in *:*) return 1 ;; esac
   valid_ip_or_cidr "$1" || return 1
   case $1 in */*) l=${1#*/} ;; esac
-  [ $(($(ipv4_int "${1%/*}") & $(ipv4_mask "$l"))) = $(($(ipv4_int "$2") & $(ipv4_mask "$l"))) ]
+  [ $(($(ipv4_int "${1%/*}") & $(ipv4_mask "${l}"))) = $(($(ipv4_int "$2") & $(ipv4_mask "${l}"))) ]
 }
