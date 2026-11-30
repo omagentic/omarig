@@ -1139,6 +1139,12 @@ conveniences, and the others are [planned](#next-steps).
 - an existing rig: `rig seat set-permissions` per changed seat, one restart note, nothing on a second run, the state left out after a failed call, revocation when a directory is removed
 - Not yet run for real: a seat reading and writing in the directories without a prompt, a `read` directory refused for writes, a Codex seat, and a restart of an existing rig on a real VM (`tests/smoke.sh --herdr --restart` and `omarig setup` twice are the maintainer's)
 
+**Tested on Linux (Ubuntu, x86_64, no `/dev/kvm`), 2026-11-29: shfmt for `--dev`:**
+- `install_shfmt` from `host/install.sh` for real, into a scratch folder instead of `~/.local/bin`: shfmt 3.14.1 downloaded from the release, checksum matched, `shfmt --version` ran; a second run keeps it
+- `tests/installer.sh` with the KVM check stubbed (this host has no usable `/dev/kvm`): `installer: 43 ok, 0 failed`, with shfmt present, another version (kept, warning), no network, a wrong checksum (stops, nothing installed) and `~/.local/bin` not writable (caught before the download)
+- `tests/smoke.sh` reports a missing shfmt and passes with the pinned one
+- Not yet run for real: `host/install.sh --dev` on Omarchy and macOS
+
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
   quoting, seat validation, TTY detection): `attach`, `dashboard`, `editor`, `shell --admin`,
@@ -1159,7 +1165,7 @@ conveniences, and the others are [planned](#next-steps).
 
 **Untested: macOS.** Checklist for the first run:
 - [ ] `host/install.sh` on Apple Silicon and Intel: Homebrew present, `brew install lima`, note about `~/.local/bin` in PATH
-- [ ] `host/install.sh --dev`: shellcheck from the darwin release (aarch64 and x86_64)
+- [ ] `host/install.sh --dev`: shellcheck and shfmt from the darwin releases (aarch64/arm64 and x86_64/amd64)
 - [ ] python3: with the Xcode command line tools present, no `brew install python3` prompt; `omarig doctor` shows python3 when herdr-app is installed
 - [ ] herdr-app installer on Apple Silicon; on Intel only the warning appears
 - [ ] `omarig setup`: VM with `vmType: vz`, arm64 image, `limactl create` without prompts

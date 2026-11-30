@@ -44,7 +44,7 @@ tests/cli.sh [-v]                    # CLI against stubs: pass-through, setup ch
 tests/desktop.sh [-v]                # Omarchy hotkey and bar icon in a sandbox HOME, no host changes
 tests/vm-helper.sh [-v]              # VM helper against stubs: rigs.yaml, tools, example team
 tests/lint-scripts.py bin/omarig …   # comments, shellcheck reasons, reading order (smoke runs it for all scripts)
-host/install.sh --dev                # installs shellcheck (static release, no sudo)
+host/install.sh --dev                # installs shellcheck and shfmt (static releases, no sudo)
 shellcheck -x -P lib bin/omarig      # single file (smoke runs it for all scripts)
 shellcheck -x -P lib/cmd lib/cmd/open.sh   # one command module
 bin/omarig setup                     # idempotent: re-provisions the VM after changes in vm/ or lib/
@@ -65,8 +65,8 @@ smoke test. There is no build step.
 - **Agents in the VM have no root.** Never add sudo to `agent`; system needs go into
   `provision-system.sh` or `VM_EXTRA_PACKAGES`.
 - **Pin versions** (`versions.env`; Lima and image digest in `lib/common.sh` and the template); only Claude Code
-  tracks latest. Downloads omarig adds itself are checksum-verified (Lima, Herdr logo; mise
-  verifies gh, glab and Herdr).
+  tracks latest. Downloads omarig adds itself are checksum-verified (Lima, Herdr logo, and
+  shellcheck and shfmt for `--dev`; mise verifies gh, glab and Herdr).
 - **No secrets and no personal data** in the repo. Credentials reach the VM only via SSH stdin.
 - **Never change existing host state without asking:** `~/.openrig`, running rigs, `~/.ssh/config`
   (only the one include line, with backup), herdr-app spaces, an installed Herdr.

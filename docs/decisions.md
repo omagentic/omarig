@@ -569,10 +569,30 @@ verifying a signature. Whoever can push to `main` can run code on every host tha
 | Lima (2.3.0), Ubuntu image (digest), Node, mise, OpenRig | pinned | Reproducible: every team gets the same environment, and problems can be reproduced |
 | Claude Code | latest | The harness follows the model and the API. Fixes there matter more than reproducibility |
 | shellcheck (0.11.0, `--dev` only) | pinned, official static release | Same version for every contributor on every OS, no sudo. The package-manager route was dropped: on Arch it pulls in ~200 MiB of Haskell libraries and fails on an outdated package database, RHEL needs EPEL, Debian ships old versions |
+| shfmt (3.14.1, `--dev` only) | pinned, official static release | A formatter's output changes between versions, so only one version gives every contributor the same result. Same route as shellcheck: one binary, no sudo (see "Shell formatter: shfmt") |
 
 Upgrades are deliberate: omarig changes a pin in `versions.env` (or `lib/common.sh` and the
 template) after the checklist in `docs/dev/testing.md`, and `omarig self-update` brings it to
 every host. The pins are not part of `config.env`: a copy there would never change again.
+
+## Shell formatter: shfmt
+
+**Choice:** shfmt (`mvdan/sh`, [BSD-3-Clause](https://github.com/mvdan/sh/blob/master/LICENSE)),
+pinned to 3.14.1, installed by `host/install.sh --dev` from the project's GitHub release (one static
+binary, 3.4 to 3.6 MB depending on the platform, checked against the SHA256 in `lib/common.sh`, over
+HTTPS only).
+
+**Why**
+- The Google Shell Style Guide (OMARIG-23) fixes indentation and layout. A formatter makes that
+  mechanical: `tests/smoke.sh` can check it, and nobody formats by hand or discusses it in a review.
+- shellcheck checks but doesn't format, so a formatter is needed besides it. shfmt has a full bash
+  parser and is the one editors run for shell scripts (VS Code's shell-format extension, vim's ALE),
+  so contributors can format on save with the same tool the smoke test uses.
+- A static Go binary, no runtime: the same route as shellcheck, no sudo and no package manager,
+  where versions differ by distribution.
+
+**Trade-off:** one more download for contributors (not for users: `--dev` only). The asset digests
+come from GitHub's release page; there is no signature check.
 
 ## Keyboard menu: bash and one key press
 

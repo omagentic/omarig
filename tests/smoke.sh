@@ -58,6 +58,12 @@ if command -v shellcheck >/dev/null 2>&1; then
 else
   t_bad "shellcheck missing (host/install.sh --dev)"
 fi
+# shfmt formats the product scripts; only the pinned version gives the same result everywhere.
+if command -v shfmt >/dev/null 2>&1; then
+  check "shfmt is the pinned $SHFMT_VERSION_PIN (host/install.sh --dev)" [ "$(shfmt --version 2>/dev/null)" = "v$SHFMT_VERSION_PIN" ]
+else
+  t_bad "shfmt missing (host/install.sh --dev)"
+fi
 # shellcheck disable=SC2086 # one argument per script path (no spaces in them)
 check "script conventions: comments, reading order (details: tests/lint-scripts.py)" \
   bash -c 'cd "$1" && shift && python3 -I tests/lint-scripts.py "$@"' _ "$REPO_ROOT" $scripts

@@ -4,7 +4,7 @@
 #
 #   host/install.sh [--yes] [--dev]
 #     --yes  answer prompts with yes (package installation, ~/.ssh/config)
-#     --dev  also install shellcheck (for tests/smoke.sh)
+#     --dev  also install shellcheck and shfmt (for tests/smoke.sh)
 #
 # What gets installed is listed in SETUP.md.
 # shellcheck disable=SC2088 # for the whole file: ~ in messages is meant literally
@@ -44,6 +44,7 @@ main() {
   install_herdr_app
   install_python3
   [ "$want_dev" = 0 ] || install_shellcheck
+  [ "$want_dev" = 0 ] || install_shfmt
   link_omarig_command
   add_ssh_include
   [ ! -d "$HOME/.claude" ] || install_skill
@@ -151,6 +152,19 @@ install_shellcheck() {
     info "shellcheck $(shellcheck --version | awk '/^version/ {print $2}') present ($(command -v shellcheck))"
   else
     install_shellcheck_release || warn "shellcheck not installed: tests/smoke.sh will report it"
+  fi
+}
+
+# Installs shfmt for --dev if it's missing; another version than the pin is kept, with a warning.
+install_shfmt() {
+  local have
+  if command -v shfmt >/dev/null 2>&1; then
+    have=$(shfmt --version 2>/dev/null || true)
+    info "shfmt $have present ($(command -v shfmt))"
+    [ "$have" = "v$SHFMT_VERSION_PIN" ] \
+      || warn "tests/smoke.sh expects shfmt $SHFMT_VERSION_PIN; another version may format differently"
+  else
+    install_shfmt_release || warn "shfmt not installed: tests/smoke.sh will report it"
   fi
 }
 
@@ -304,7 +318,7 @@ install_lima_tarball() {
 # sudo (Arch's package pulls in ~200 MiB of Haskell libraries; RHEL needs EPEL).
 install_shellcheck_release() {
   local v=$SHELLCHECK_VERSION_PIN os arch want have tmp f
-  case $OS in linux) os=linux ;; macos) os=darwin ;; esac
+  case $OS in linux) os=linux ;; macos) os=darwin ;; *) os=$OS ;; esac
   case $ARCH in x86_64|amd64) arch=x86_64 ;; aarch64|arm64) arch=aarch64 ;; *) arch=$ARCH ;; esac
   if ! want=$(shellcheck_sha256 "$os.$arch"); then
     warn "No shellcheck release for $os/$arch. Install shellcheck with your package manager."
@@ -312,19 +326,64 @@ install_shellcheck_release() {
   fi
   f="shellcheck-v$v.$os.$arch.tar.gz"
   tmp=$(mktemp -d)
+  # shellcheck disable=SC2064 # expanded now on purpose: $tmp is local, the trap may run after return
+  trap "rm -rf '$tmp'" EXIT
   info "Downloading shellcheck $v ($f)"
-  if ! curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v$v/$f" -o "$tmp/$f"; then
+  if ! curl -fsSL --proto '=https' --proto-redir '=https' \
+      "https://github.com/koalaman/shellcheck/releases/download/v$v/$f" -o "$tmp/$f"; then
     rm -rf "$tmp"
+    trap - EXIT
     warn "Download of $f failed (network?). Run host/install.sh --dev again later."
     return 1
   fi
   have=$(sha256_of "$tmp/$f")
   [ "$want" = "$have" ] || { rm -rf "$tmp"; die "checksum of $f does not match"; }
   tar -C "$tmp" -xzf "$tmp/$f"
-  mv "$tmp/shellcheck-v$v/shellcheck" "$LOCAL_BIN/shellcheck"
+  mv "$tmp/shellcheck-v$v/shellcheck" "$LOCAL_BIN/shellcheck" \
+    || die "can't write ~/.local/bin/shellcheck. Move what is there away, then run host/install.sh --dev again."
   chmod 755 "$LOCAL_BIN/shellcheck"
   rm -rf "$tmp"
+  trap - EXIT
   info "shellcheck $v installed (~/.local/bin/shellcheck)"
+}
+
+# Installs the pinned static shfmt release (one binary, 3.4 to 3.6 MB) into ~/.local/bin, no sudo.
+install_shfmt_release() {
+  local v=$SHFMT_VERSION_PIN os arch want have tmp f
+  case $OS in linux) os=linux ;; macos) os=darwin ;; *) os=$OS ;; esac
+  case $ARCH in x86_64|amd64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) arch=$ARCH ;; esac
+  if ! want=$(shfmt_sha256 "${os}_$arch"); then
+    warn "No shfmt release for $os/$arch. Install shfmt $v with your package manager."
+    return 1
+  fi
+  if [ ! -w "$LOCAL_BIN" ]; then
+    warn "Can't write to ~/.local/bin. Fix its permissions (chmod u+w ~/.local/bin), then run host/install.sh --dev again."
+    return 1
+  fi
+  if [ -d "$LOCAL_BIN/shfmt" ]; then
+    warn "~/.local/bin/shfmt is a folder. Move it away, then run host/install.sh --dev again."
+    return 1
+  fi
+  f="shfmt_v${v}_${os}_$arch"
+  tmp=$(mktemp -d)
+  # shellcheck disable=SC2064 # expanded now on purpose: $tmp is local, the trap may run after return
+  trap "rm -rf '$tmp'" EXIT
+  info "Downloading shfmt $v ($f)"
+  if ! curl -fsSL --proto '=https' --proto-redir '=https' \
+      "https://github.com/mvdan/sh/releases/download/v$v/$f" -o "$tmp/$f"; then
+    rm -rf "$tmp"
+    trap - EXIT
+    warn "Download of $f failed (network?). Run host/install.sh --dev again later."
+    return 1
+  fi
+  have=$(sha256_of "$tmp/$f")
+  [ "$want" = "$have" ] || { rm -rf "$tmp"; die "checksum of $f does not match the pin in lib/common.sh; nothing installed"; }
+  mv "$tmp/$f" "$LOCAL_BIN/shfmt" \
+    || die "can't write ~/.local/bin/shfmt. Move what is there away, then run host/install.sh --dev again."
+  chmod 755 "$LOCAL_BIN/shfmt"
+  rm -rf "$tmp"
+  trap - EXIT
+  info "shfmt $v installed (~/.local/bin/shfmt)"
 }
 
 # Copies the skill into ~/.claude/skills/omarig with a marker of what was installed.

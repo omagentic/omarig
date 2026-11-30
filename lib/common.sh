@@ -21,6 +21,20 @@ shellcheck_sha256() {
     *) return 1 ;;
   esac
 }
+# shfmt for host/install.sh --dev: official static release (one binary), checksum-pinned.
+# shellcheck disable=SC2034 # used by the scripts that source this file
+SHFMT_VERSION_PIN="3.14.1"
+# SHA256 per <os>_<arch> (shfmt_sha256 <os>_<arch>) of shfmt_v<pin>_<os>_<arch>, from the
+# release's asset digests (github.com/mvdan/sh/releases/tag/v3.14.1)
+shfmt_sha256() {
+  case $1 in
+    linux_amd64) echo 76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf ;;
+    linux_arm64) echo 5f2db09dae91fca848f7adbdd014632e921a383863a2ad7e0450ad3aba0c6489 ;;
+    darwin_arm64) echo b7c872db63553ccffc7253aba3ed7d4885a27d83f1ba567b1138c6315a5847e5 ;;
+    darwin_amd64) echo d33eee0da0f92835b3562e9767a05cee7e4eaeef47daa03bfd09da17b4b590a6 ;;
+    *) return 1 ;;
+  esac
+}
 UI_PORT=7433   # OpenRig web UI inside the VM
 # Unprivileged VM user that runs the OpenRig daemon and all seats (no sudo).
 # shellcheck disable=SC2034 # used by the scripts that source this file

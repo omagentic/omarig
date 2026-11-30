@@ -9,7 +9,7 @@ and macOS, and `bin/omarig setup` runs it automatically.
 
 ```bash
 host/install.sh          # required part; asks before sudo and before touching ~/.ssh/config
-host/install.sh --dev    # additionally shellcheck (for tests/smoke.sh), without sudo
+host/install.sh --dev    # additionally shellcheck and shfmt (for tests/smoke.sh), without sudo
 host/install.sh --yes    # answer all prompts with yes
 ```
 
@@ -32,6 +32,7 @@ terminal every prompt counts as no, unless `--yes` or `OMARIG_YES=1` is set.
 | **herdr-app** | seats as tabs on the host | optional | optional (Apple Silicon only) | `curl -fsSL https://releases.herdr.dev/app/install.sh \| sh`, only if not yet installed |
 | cmux | seats on the host instead of herdr-app (`OPEN_IN=cmux`, not yet fully covered) | – | optional | not installed; install it yourself from https://cmux.io |
 | shellcheck (pinned 0.11.0) | `tests/smoke.sh` | `--dev` only | `--dev` only | official static release with SHA256 check into `~/.local/bin` (no sudo, no package manager); an installed shellcheck is kept |
+| shfmt (pinned 3.14.1) | `tests/smoke.sh` (formatting of the shell scripts) | `--dev` only | `--dev` only | official static release (one binary, 3.4 to 3.6 MB) with SHA256 check into `~/.local/bin` (no sudo, no package manager); an installed shfmt is kept, with a warning if it isn't 3.14.1 |
 | python3 | `omarig open` and `omarig bridge` (the web UI's open buttons) | with herdr-app or cmux | with herdr-app or cmux (comes with the Xcode command line tools that Homebrew needs) | only if herdr-app or cmux is installed and no working python3 is found: package manager after a prompt (`python3`, Arch: `python`), macOS `brew install python3`. Without it `setup` doesn't start the bridge and `doctor` fails the check |
 | xdg-open (xdg-utils) | `omarig ui` opens the browser | optional | – (uses `open`) | not installed; without it `omarig ui` prints the URL |
 | PyYAML | `tests/smoke.sh` (YAML check, optional) | optional | optional | not installed; the check is skipped |
@@ -88,6 +89,7 @@ CI script. Only Arch (x86_64) is tested.
 | `~/.local/bin/limactl`, `~/.local/share/lima`, `~/.local/libexec/lima` | Lima (Linux only, only if `limactl` is missing) |
 | system packages | QEMU, python3 or missing basic tools (ssh, awk, …), only after a prompt, with sudo |
 | `~/.local/bin/shellcheck` | with `--dev` only, if no shellcheck is installed |
+| `~/.local/bin/shfmt` | with `--dev` only, if no shfmt is installed |
 | `~/.local/share/herdr-app`, `~/.local/bin/herdr-app`, desktop entry, possibly `~/.local/bin/herdr-core` | herdr-app (Linux), only if not installed |
 | `~/Applications/Herdr.app`, `~/.local/bin/herdr-app` | herdr-app (macOS), only if not installed |
 | `~/.local/bin/omarig` | symlink to `bin/omarig` of this repo. A different existing entry is only replaced after a prompt |

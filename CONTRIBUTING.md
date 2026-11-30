@@ -27,7 +27,7 @@ its full output, and what you expected.
 
 ```bash
 git clone https://github.com/omagentic/omarig.git && cd omarig
-host/install.sh --dev        # host dependencies plus shellcheck (static release, no sudo)
+host/install.sh --dev        # host dependencies plus shellcheck and shfmt (static releases, no sudo)
 tests/smoke.sh               # static checks, installer and CLI tests; VM checks if a VM runs
 bin/omarig setup             # creates config.env from the example, then the VM
 ```
