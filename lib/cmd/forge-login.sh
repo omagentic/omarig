@@ -15,7 +15,9 @@ forge_login::main() {
     *) die "Usage: omarig forge-login github|gitlab [host] | --status" ;;
   esac
   case ${host} in *[!A-Za-z0-9.:-]*) die "invalid host" ;; esac
-  warn "Use a token of the agents' own git account. With your personal account's token the agents act as you, merging included (docs/agent-identity.md)."
+  warn "Use a token of the agents' own git account. With your personal" \
+    "account's token the agents act as you, merging included" \
+    "(docs/agent-identity.md)."
   local token
   printf 'Token for %s (input hidden): ' "${host}"
   read -rs token

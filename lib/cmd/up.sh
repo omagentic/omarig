@@ -11,6 +11,7 @@ up::main() {
   info "Waiting for the OpenRig daemon"
   local i
   for i in $(seq 1 60); do
+    # long-line: one command string for the VM
     if vm_ssh "systemctl --user is-active --quiet openrig-daemon && ${VM_DAEMON_CHECK}"; then
       info "Daemon is running"
       bridge::start
@@ -18,5 +19,6 @@ up::main() {
     fi
     [[ "${i}" = 60 ]] || sleep 5
   done
-  die "Daemon not ready. Check: omarig shell journalctl --user -u openrig-daemon"
+  die "Daemon not ready. Check: omarig shell journalctl --user -u" \
+    "openrig-daemon"
 }

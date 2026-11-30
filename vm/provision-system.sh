@@ -25,7 +25,8 @@ packages+=(${VM_EXTRA_PACKAGES:-})
 
 missing=()
 for p in "${packages[@]}"; do
-  dpkg-query -W -f='${Status}' "${p}" 2>/dev/null | grep -q "install ok installed" || missing+=("${p}")
+  dpkg-query -W -f='${Status}' "${p}" 2>/dev/null \
+    | grep -q "install ok installed" || missing+=("${p}")
 done
 if [[ "${#missing[@]}" -gt 0 ]]; then
   echo "==> apt: installing ${missing[*]}"
@@ -37,7 +38,8 @@ fi
 
 # sqlite3 >= 3.33 is required for `sqlite3 -json`.
 sqlite_version=$(sqlite3 --version | cut -d' ' -f1)
-if [[ "$(printf '%s\n%s\n' "3.33.0" "${sqlite_version}" | sort -V | head -n1)" != "3.33.0" ]]; then
+if [[ "$(printf '%s\n%s\n' "3.33.0" "${sqlite_version}" | sort -V \
+  | head -n1)" != "3.33.0" ]]; then
   echo "sqlite3 ${sqlite_version} is too old (>= 3.33 required)." >&2
   exit 1
 fi
@@ -45,7 +47,8 @@ fi
 # Locale: en_US.UTF-8
 if ! locale -a 2>/dev/null | grep -qi '^en_US\.utf8$'; then
   sed -i 's/^# *\(en_US.UTF-8 UTF-8\)/\1/' /etc/locale.gen
-  grep -q '^en_US.UTF-8 UTF-8' /etc/locale.gen || echo 'en_US.UTF-8 UTF-8' >>/etc/locale.gen
+  grep -q '^en_US.UTF-8 UTF-8' /etc/locale.gen \
+    || echo 'en_US.UTF-8 UTF-8' >>/etc/locale.gen
   echo "==> locale-gen"
   locale-gen
 fi
@@ -53,13 +56,17 @@ if ! grep -q '^LANG=' /etc/default/locale 2>/dev/null; then
   update-locale LANG=en_US.UTF-8
 fi
 
-# SSH server: more sessions per connection. All omarig commands and seat tabs share one SSH
-# connection from the host (ControlMaster); sshd's default MaxSessions 10 is used up by about ten
-# tabs. sshd -t checks the config before a reload: a broken one would cut omarig off the VM. Open
-# connections keep their old limit until they end; ending the shared connection here would close
+# SSH server: more sessions per connection. All omarig commands and seat tabs
+# share one SSH connection from the host (ControlMaster); sshd's default
+# MaxSessions 10 is used up by about ten tabs. sshd -t checks the config before
+# a reload: a broken one would cut omarig off the VM. Open connections keep
+# their old limit until they end; ending the shared connection here would close
 # every open seat tab.
-grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' /etc/ssh/sshd_config || {
-  echo "/etc/ssh/sshd_config doesn't include /etc/ssh/sshd_config.d/*.conf, so omarig's MaxSessions can't apply. Add the line 'Include /etc/ssh/sshd_config.d/*.conf' at its top, then run omarig setup." >&2
+grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf' \
+  /etc/ssh/sshd_config || {
+  echo "/etc/ssh/sshd_config doesn't include /etc/ssh/sshd_config.d/*.conf," \
+    "so omarig's MaxSessions can't apply. Add the line 'Include" \
+    "/etc/ssh/sshd_config.d/*.conf' at its top, then run omarig setup." >&2
   exit 1
 }
 install -d -m 0755 /etc/ssh/sshd_config.d
@@ -72,22 +79,34 @@ if ! cmp -s "${here}/omarig-sshd.conf" "${ssh_dropin}"; then
   }
   install -m 0644 "${here}/omarig-sshd.conf" "${ssh_dropin}"
   if ! ssh_err=$(sshd -t 2>&1); then
-    if [[ -n "${ssh_old}" ]]; then mv "${ssh_old}" "${ssh_dropin}"; else rm -f "${ssh_dropin}"; fi
-    echo "sshd refused its config with ${ssh_dropin}; the previous state was restored and sshd not reloaded." >&2
+    if [[ -n "${ssh_old}" ]]; then
+      mv "${ssh_old}" "${ssh_dropin}"
+    else
+      rm -f "${ssh_dropin}"
+    fi
+    echo "sshd refused its config with ${ssh_dropin}; the previous state was" \
+      "restored and sshd not reloaded." >&2
     printf '%s\n' "${ssh_err}" >&2
     exit 1
   fi
-  # A failed reload takes the file back too: the next setup then finds it changed and retries.
-  # The restart brings sshd back on the old file if the failed reload fell through to a restart.
+  # A failed reload takes the file back too: the next setup then finds it
+  # changed and retries. The restart brings sshd back on the old file if the
+  # failed reload fell through to a restart.
   if ! ssh_err=$(systemctl try-reload-or-restart ssh.service 2>&1); then
-    if [[ -n "${ssh_old}" ]]; then mv "${ssh_old}" "${ssh_dropin}"; else rm -f "${ssh_dropin}"; fi
+    if [[ -n "${ssh_old}" ]]; then
+      mv "${ssh_old}" "${ssh_dropin}"
+    else
+      rm -f "${ssh_dropin}"
+    fi
     systemctl restart ssh.service >/dev/null 2>&1 || true
-    echo "Reloading sshd failed; ${ssh_dropin} was put back as it was and sshd restarted, so the next omarig setup tries again." >&2
+    echo "Reloading sshd failed; ${ssh_dropin} was put back as it was and" \
+      "sshd restarted, so the next omarig setup tries again." >&2
     printf '%s\n' "${ssh_err}" >&2
     exit 1
   fi
   [[ -z "${ssh_old}" ]] || rm -f "${ssh_old}"
-  echo "==> sshd: $(grep -m1 '^MaxSessions' "${ssh_dropin}") (connections that are already open keep their old limit until they close)"
+  echo "==> sshd: $(grep -m1 '^MaxSessions' "${ssh_dropin}") (connections" \
+    "that are already open keep their old limit until they close)"
 fi
 
 # ── Agent user: runs the daemon and all seats, without sudo ────────────────
@@ -95,40 +114,52 @@ if ! id -u "${agent}" >/dev/null 2>&1; then
   echo "==> Creating user ${agent} (no sudo)"
   useradd --create-home --shell /bin/bash --comment "omarig agents" "${agent}"
 fi
-# A6 (docs/security.md#attack-patterns): no root for agents, so they can't switch off the controls.
+# A6 (docs/security.md#attack-patterns): no root for agents, so they can't
+# switch off the controls.
 for g in sudo admin wheel lxd docker incus; do
-  if id -nG "${agent}" | tr ' ' '\n' | grep -qx "${g}"; then gpasswd -d "${agent}" "${g}" >/dev/null; fi
+  if id -nG "${agent}" | tr ' ' '\n' | grep -qx "${g}"; then
+    gpasswd -d "${agent}" "${g}" >/dev/null
+  fi
 done
-# The host logs in as the agent user with Lima's key (the same one the admin uses).
+# The host logs in as the agent user with Lima's key (the same one the admin
+# uses).
 admin_home=$(getent passwd "${admin}" | cut -d: -f6)
 agent_home=$(getent passwd "${agent}" | cut -d: -f6)
 install -d -m 0700 -o "${agent}" -g "${agent}" "${agent_home}/.ssh"
-if ! cmp -s "${admin_home}/.ssh/authorized_keys" "${agent_home}/.ssh/authorized_keys"; then
-  install -m 0600 -o "${agent}" -g "${agent}" "${admin_home}/.ssh/authorized_keys" "${agent_home}/.ssh/authorized_keys"
+if ! cmp -s "${admin_home}/.ssh/authorized_keys" \
+  "${agent_home}/.ssh/authorized_keys"; then
+  install -m 0600 -o "${agent}" -g "${agent}" \
+    "${admin_home}/.ssh/authorized_keys" "${agent_home}/.ssh/authorized_keys"
 fi
 # Agents must not read the admin's home.
 chmod 0750 "${admin_home}"
-# Linger: the agent's systemd user manager (and the daemon) runs without a login.
-if [[ "$(loginctl show-user "${agent}" -p Linger --value 2>/dev/null)" != yes ]]; then
+# Linger: the agent's systemd user manager (and the daemon) runs without a
+# login.
+if [[ "$(loginctl show-user "${agent}" -p Linger --value \
+  2>/dev/null)" != yes ]]; then
   loginctl enable-linger "${agent}"
 fi
 
-# Firewall: no path from the VM to the host's loopback (A3) or to private networks (A4), except
-# the addresses in PRIVATE_NET_ALLOW (docs/security.md#attack-patterns). The value came from the
-# host, so omarig-vm validates it again before it goes into the rule file, and nft checks the
-# rendered file before it replaces the installed one: the unit loads that file at boot, and a
-# broken one would leave the VM without any firewall. On an error, file and rules stay as they are.
+# Firewall: no path from the VM to the host's loopback (A3) or to private
+# networks (A4), except the addresses in PRIVATE_NET_ALLOW
+# (docs/security.md#attack-patterns). The value came from the host, so omarig-vm
+# validates it again before it goes into the rule file, and nft checks the
+# rendered file before it replaces the installed one: the unit loads that file
+# at boot, and a broken one would leave the VM without any firewall. On an
+# error, file and rules stay as they are.
 install -d -m 0755 /etc/omarig
 fw_changed=0
 if ! allow=$(python3 -I "${here}/omarig-vm" firewall-allow 2>&1); then
-  echo "${allow#omarig-vm: } The firewall was left unchanged; fix PRIVATE_NET_ALLOW in config.env and run omarig setup." >&2
+  echo "${allow#omarig-vm: } The firewall was left unchanged; fix" \
+    "PRIVATE_NET_ALLOW in config.env and run omarig setup." >&2
   exit 1
 fi
 allow4=$(printf '%s\n' "${allow}" | sed -n 's/^allow4 *//p')
 allow6=$(printf '%s\n' "${allow}" | sed -n 's/^allow6 *//p')
 case "${allow4}${allow6}" in
   *[!0-9A-Fa-f:./,\ ]*)
-    echo "PRIVATE_NET_ALLOW: unexpected output from omarig-vm firewall-allow. The firewall was left unchanged." >&2
+    echo "PRIVATE_NET_ALLOW: unexpected output from omarig-vm" \
+      "firewall-allow. The firewall was left unchanged." >&2
     exit 1
     ;;
 esac
@@ -138,10 +169,12 @@ el4="# @@ALLOW4@@"
 el6="# @@ALLOW6@@"
 [[ -z "${allow6}" ]] || el6="elements = { ${allow6} }"
 fw_new=$(mktemp)
-sed -e "s|^\( *\)# @@ALLOW4@@\$|\1${el4}|" -e "s|^\( *\)# @@ALLOW6@@\$|\1${el6}|" "${here}/omarig-firewall.nft" >"${fw_new}"
+sed -e "s|^\( *\)# @@ALLOW4@@\$|\1${el4}|" -e \
+  "s|^\( *\)# @@ALLOW6@@\$|\1${el6}|" "${here}/omarig-firewall.nft" >"${fw_new}"
 if ! fw_err=$(nft -c -f "${fw_new}" 2>&1); then
   rm -f "${fw_new}"
-  echo "nft refused the firewall rules with the exceptions '${exc}'. The firewall was left unchanged." >&2
+  echo "nft refused the firewall rules with the exceptions '${exc}'. The" \
+    "firewall was left unchanged." >&2
   printf '%s\n' "${fw_err}" >&2
   exit 1
 fi
@@ -150,14 +183,18 @@ cmp -s "${fw_new}" /etc/omarig/firewall.nft || {
   fw_changed=1
 }
 rm -f "${fw_new}"
-cmp -s "${here}/omarig-firewall.service" /etc/systemd/system/omarig-firewall.service || {
-  install -m 0644 "${here}/omarig-firewall.service" /etc/systemd/system/omarig-firewall.service
+cmp -s "${here}/omarig-firewall.service" \
+  /etc/systemd/system/omarig-firewall.service || {
+  install -m 0644 "${here}/omarig-firewall.service" \
+    /etc/systemd/system/omarig-firewall.service
   systemctl daemon-reload
   fw_changed=1
 }
 systemctl enable omarig-firewall.service >/dev/null 2>&1
-if [[ "${fw_changed}" = 1 ]] || ! systemctl is-active --quiet omarig-firewall.service; then
-  echo "==> Firewall: blocking the host loopback (192.168.5.2, fec0::2) and private networks${exc:+, except ${exc}}"
+if [[ "${fw_changed}" = 1 ]] \
+  || ! systemctl is-active --quiet omarig-firewall.service; then
+  echo "==> Firewall: blocking the host loopback (192.168.5.2, fec0::2) and" \
+    "private networks${exc:+, except ${exc}}"
   systemctl restart omarig-firewall.service
 fi
 

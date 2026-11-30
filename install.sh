@@ -31,19 +31,32 @@ main() {
   }
 
   for c in git curl bash; do
-    command -v "${c}" >/dev/null 2>&1 || fail "${c} is missing. Install it first (macOS: xcode-select --install)."
+    command -v "${c}" >/dev/null 2>&1 \
+      || fail \
+        "${c} is missing. Install it first (macOS: xcode-select --install)."
   done
-  case $(uname -s) in Linux | Darwin) ;; *) fail "unsupported operating system: $(uname -s)" ;; esac
+  case $(uname -s) in
+    Linux | Darwin)
+      ;;
+    *)
+      fail "unsupported operating system: $(uname -s)"
+      ;;
+  esac
 
   if [[ -d "${dir}/.git" ]]; then
-    [[ -f "${dir}/bin/omarig" ]] || fail "${dir} is a git repository but not omarig. Set OMARIG_DIR to another path."
+    [[ -f "${dir}/bin/omarig" ]] \
+      || fail "${dir} is a git repository but not omarig. Set OMARIG_DIR to" \
+        "another path."
     say "Updating omarig in ${dir}"
     git -C "${dir}" fetch --quiet origin "${ref}"
     git -C "${dir}" checkout --quiet "${ref}"
     git -C "${dir}" merge --quiet --ff-only FETCH_HEAD \
-      || fail "local changes or commits in ${dir} block the update. Resolve them, then run the installer again."
+      || fail \
+        "local changes or commits in ${dir} block the update. Resolve them," \
+        "then run the installer again."
   elif [[ -e "${dir}" ]] && [[ -n "$(ls -A "${dir}" 2>/dev/null)" ]]; then
-    fail "${dir} exists and is not an omarig clone. Set OMARIG_DIR to another path."
+    fail "${dir} exists and is not an omarig clone. Set OMARIG_DIR to" \
+      "another path."
   else
     say "Cloning omarig (${ref}) into ${dir}"
     mkdir -p "$(dirname "${dir}")"
@@ -55,14 +68,17 @@ main() {
     say "Created ${dir}/config.env from the example"
   fi
 
-  # Prompts in host/install.sh read from the terminal: stdin is this script here.
+  # Prompts in host/install.sh read from the terminal: stdin is this script
+  # here.
   local args=()
   [[ "${OMARIG_YES:-0}" = 1 ]] && args+=(--yes)
   if [[ -r /dev/tty ]] && { : </dev/tty; } 2>/dev/null; then
     "${dir}/host/install.sh" "${args[@]+"${args[@]}"}" </dev/tty
   else
     if [[ "${OMARIG_YES:-0}" != 1 ]]; then
+      # long-line: printf's format string is one argument
       printf '\nNote: no terminal available, so questions are answered with "no" and the steps\n'
+      # long-line: printf's format string is one argument
       printf 'they guard are skipped (see the warnings). Run omarig setup in a terminal later,\n'
       printf 'or set OMARIG_YES=1 to answer yes.\n\n'
     fi
@@ -84,6 +100,7 @@ Docs: https://github.com/omagentic/omarig
 EOF
   case ":${PATH}:" in
     *":${HOME}/.local/bin:"*) ;;
+    # long-line: printf's format string is one argument
     *) printf '\nNote: ~/.local/bin is not in your PATH. Add it, or run %s/bin/omarig directly.\n' "${dir}" ;;
   esac
 }

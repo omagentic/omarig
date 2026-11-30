@@ -9,13 +9,17 @@ attach::main() {
       -r | --read-only) ro=--read-only ;;
       -*) die "unknown option: $1" ;;
       *)
-        [[ -z "${seat}" ]] || die "Usage: omarig attach <seat@rig> [--read-only]"
+        [[ -z "${seat}" ]] \
+          || die "Usage: omarig attach <seat@rig> [--read-only]"
         seat=$1
         ;;
     esac
     shift
   done
-  valid_seat "${seat}" || die "Usage: omarig attach <seat@rig> [--read-only]  (seats: omarig rig ps --nodes --rig <rig>)"
+  valid_seat "${seat}" \
+    || die \
+      "Usage: omarig attach <seat@rig> [--read-only]  (seats: omarig rig ps" \
+      "--nodes --rig <rig>)"
   require_running
   info "Leave without stopping the seat: Ctrl-b, then d"
   # shellcheck disable=SC2086 # unquoted on purpose: $ro is empty or --read-only

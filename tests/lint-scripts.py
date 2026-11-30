@@ -2,7 +2,10 @@
 """Checks omarig's shell conventions (AGENTS.md, Conventions) that shellcheck doesn't.
 
   tests/lint-scripts.py <script>…            the rules below
-  tests/lint-scripts.py --google <script>…   the Google Shell Style Guide's rules (OMARIG-23)
+  tests/lint-scripts.py --google [--rules=<a,b,…>] <script>…
+                                             the Google Shell Style Guide's rules (OMARIG-23), all or
+                                             some of: length, order, names, constants, file-header,
+                                             headers
 
 - Every top-level function has a comment directly above it.
 - Every `# shellcheck disable=` names its reason on the same line (`… # why`).
@@ -18,7 +21,8 @@
 With --google, the reading order is the guide's instead (main last, see below), and these rules
 are added; the others stay:
 - Lines are at most 80 characters. Exempt: heredoc bodies, lines with a URL, `# shellcheck`
-  directives, and the line after a `# long-line: <reason>` comment (the reason is required).
+  directives, and the command after a `# long-line: <reason>` comment (the reason is required),
+  with its continuation lines and the strings in it that span lines (a comment can't go inside).
 - main is the last function and `main "$@"` the last line; a module's <ns>::main is its last
   function. The other functions keep their call order from it. A module without <ns>::main reads
   from its first function, as before.
@@ -58,6 +62,10 @@ RETURNS = re.compile(r"\breturn\s+(?:[1-9]|\"?\$)|(?:\|\||&&)\s*return\b")
 # A constant read from a heredoc at the top level (read -r -d '' NAME <<'PY'); it needs `readonly NAME` after.
 READ_CONSTANT = re.compile(r"^read\s+(?:-\S+\s+(?:''\s+)?)*([A-Z][A-Z0-9_]*)\b")
 SECTIONS = ("Globals:", "Arguments:", "Outputs:", "Returns:")
+# The --google rules; --rules=<a,b> checks only some (smoke switches each on with the commit that makes
+# the product scripts follow it).
+ALL_RULES = ("length", "order", "names", "constants", "file-header", "headers")
+RULES = set(ALL_RULES)
 # Where a function needs its namespace: the command modules. lib/common.sh and the scripts keep plain
 # names (the maintainer's decision, docs/decisions.md).
 MODULE = re.compile(r"(^|/)lib/cmd/")
@@ -166,10 +174,12 @@ def lint(path, google=False):
 
 
 def google_rules(path, lines, fns, root):
-    """The --google problems of one script: length, main last, names, readonly, headers."""
-    problems = long_lines(path, lines)
+    """The --google problems of one script: length, main last, names, readonly, headers (those of RULES)."""
+    problems = long_lines(path, lines) if "length" in RULES else []
     names = [n for n, _, _ in fns]
-    if root and (root == "main" or root.endswith("::main")):
+    if "order" not in RULES:
+        pass
+    elif root and (root == "main" or root.endswith("::main")):
         want = [n for n in expected_order(fns, root) if n != root] + [root]
         if names[-1] != root:
             problems.append(f"{path}: {root}() must be the last function")
@@ -185,26 +195,28 @@ def google_rules(path, lines, fns, root):
             if got != exp:
                 problems.append(f"{path}: {exp}() should come before {got}() ({root} first, then by call order)")
                 break
-    if names and "main" not in names and is_script(path, lines):
+    if "order" in RULES and names and "main" not in names and is_script(path, lines):
         problems.append(f"{path}: a script with functions needs a main(), called on the last line as "
                         'main "$@"')
-    if "main" in names:
+    if "order" in RULES and "main" in names:
         last = next((l for l in reversed(lines) if l.strip()), "")
         if last.strip() != 'main "$@"':
             problems.append(f'{path}: the last line must be `main "$@"`')
     module = bool(MODULE.search(path))
-    for name, start, _ in fns:
+    for name, start, _ in fns if "names" in RULES else []:
         if not GOOGLE_NAME.fullmatch(name):
             problems.append(f"{path}:{start + 1}: function name {name}: use lower_case, with :: between a "
                             "namespace and the name (doctor::check_vm)")
         elif module and "::" not in name:
             problems.append(f"{path}:{start + 1}: {name}() in a command module needs its namespace "
                             f"(<ns>::{name}); only lib/common.sh's helpers keep plain names")
-    problems += constants(path, lines)
-    if not file_header(lines):
+    if "constants" in RULES:
+        problems += constants(path, lines)
+    if "file-header" in RULES and not file_header(lines):
         problems.append(f"{path}: no file header: start with a comment that says what the file is for "
                         "(after the shebang and # shellcheck lines)")
-    problems += headers(path, lines, fns)
+    if "headers" in RULES:
+        problems += headers(path, lines, fns)
     return problems
 
 
@@ -214,24 +226,60 @@ def is_script(path, lines):
 
 
 def long_lines(path, lines):
-    """Lines over the limit that no exemption covers, and `# long-line:` comments without a reason."""
-    problems, after_reason = [], False
+    """Lines over the limit that no exemption covers, and `# long-line:` comments without a reason. A
+    reason covers the whole command after it: its continuation lines and multi-line strings."""
+    problems, covered = [], set()
     docs = heredoc_lines(lines)
     for i, l in enumerate(lines):
         if i in docs:
-            after_reason = False
             continue
         m = LONG_LINE.match(l)
         if m:
             if not m.group(1).strip():
                 problems.append(f"{path}:{i + 1}: `# long-line:` without a reason")
-            after_reason = True
+            covered.update(range(i + 1, command_end(lines, i + 1, docs) + 1))
             continue
-        if len(l) > LIMIT and not (after_reason or URL.search(l) or l.lstrip().startswith("# shellcheck ")):
+        if len(l) > LIMIT and not (i in covered or URL.search(l) or l.lstrip().startswith("# shellcheck ")):
             problems.append(f"{path}:{i + 1}: {len(l)} characters (at most {LIMIT}; a string that can't be "
                             "split gets `# long-line: <reason>` on the line above)")
-        after_reason = False
     return problems
+
+
+def command_end(lines, first, docs):
+    """The last line of the command that starts at `first`: past continuation lines and lines inside
+    a quoted string or a $( ) that spans lines (heredoc bodies are skipped, they are exempt anyway)."""
+    depth, quote, i = 0, None, first
+    while i < len(lines):
+        if i in docs:
+            i += 1
+            continue
+        line, j = lines[i], 0
+        while j < len(line):
+            c = line[j]
+            if quote == "'":
+                quote = None if c == "'" else quote
+            elif c == "\\":
+                j += 1
+            elif quote == '"':
+                if c == '"':
+                    quote = None
+                elif line.startswith("$(", j):
+                    depth += 1
+                    j += 1
+            elif c in "'\"":
+                quote = c
+            elif c == "#" and (j == 0 or line[j - 1] in " \t") and not depth:
+                break
+            elif line.startswith("$(", j):
+                depth += 1
+                j += 1
+            elif c == ")" and depth:
+                depth -= 1
+            j += 1
+        if quote is None and depth == 0 and not line.rstrip().endswith("\\"):
+            return i
+        i += 1
+    return len(lines) - 1
 
 
 def heredoc_lines(lines):
@@ -377,6 +425,13 @@ def main():
     args = sys.argv[1:]
     google = bool(args) and args[0] == "--google"
     paths = args[1:] if google else args
+    if google and paths and paths[0].startswith("--rules="):
+        wanted = set(paths.pop(0)[len("--rules="):].split(","))
+        unknown = wanted - set(ALL_RULES)
+        if unknown:
+            sys.exit(f"lint-scripts.py: unknown rule(s) {', '.join(sorted(unknown))}; known: {', '.join(ALL_RULES)}")
+        RULES.clear()
+        RULES.update(wanted)
     problems = [p for path in paths for p in lint(path, google)] + duplicates(paths)
     for p in problems:
         print(p)

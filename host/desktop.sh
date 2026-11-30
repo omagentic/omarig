@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # Desktop extras for omarig: a hotkey and a bar icon that open `omarig menu`.
-# Both look at the desktop they run on, for adding and for removing, and do nothing on one
-# they don't support (today: Omarchy). Idempotent.
+# Both look at the desktop they run on, for adding and for removing, and do
+# nothing on one they don't support (today: Omarchy). Idempotent.
 #
 #   host/desktop.sh hotkey|bar-icon offer|add|remove [--yes]
-#     offer   what `omarig setup` does: ask first (default yes), skip a "no" given before,
+#     offer what `omarig setup` does: ask first (default yes), skip a "no" given
+#     before,
 #             stay silent on an unsupported desktop
 #     add     put it in place without asking, and forget an earlier "no"
-#     remove  take it out again (only what omarig added) and remember it, so setup
+#     remove take it out again (only what omarig added) and remember it, so
+#     setup
 #             doesn't offer it again
 #     --yes   answer prompts with yes
 #
-# Reads VM_NAME and OMARIG_MENU_KEY from the environment (omarig passes them on).
+# Reads VM_NAME and OMARIG_MENU_KEY from the environment (omarig passes them
+# on).
 # shellcheck disable=SC2088 # for the whole file: ~ in messages is meant literally
 set -euo pipefail
 
@@ -28,15 +31,25 @@ BAR_MARKER=".omarig-plugin"
 KEY_DECLINED="${HOME}/.config/omarig/menu-key-declined"
 BAR_DECLINED="${HOME}/.config/omarig/bar-declined"
 
-# Parses the arguments, detects the desktop and runs the step for it; a failing step only warns.
+# Parses the arguments, detects the desktop and runs the step for it; a failing
+# step only warns.
 main() {
   local what=${1:-} mode=${2:-} a env
-  case ${what} in hotkey | bar-icon) ;; -h | --help | "")
-    sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
-    exit 0
-    ;;
-  *) die "unknown target: ${what} (hotkey or bar-icon)" ;; esac
-  case ${mode} in offer | add | remove) ;; *) die "usage: host/desktop.sh ${what} offer|add|remove [--yes]" ;; esac
+  case ${what} in
+    hotkey | bar-icon) ;;
+    -h | --help | "")
+      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *) die "unknown target: ${what} (hotkey or bar-icon)" ;;
+  esac
+  case ${mode} in
+    offer | add | remove)
+      ;;
+    *)
+      die "usage: host/desktop.sh ${what} offer|add|remove [--yes]"
+      ;;
+  esac
   shift 2
   for a in "$@"; do
     case ${a} in --yes) OMARIG_YES=1 ;; *) die "unknown option: ${a}" ;; esac
@@ -45,13 +58,16 @@ main() {
   env=$(desktop_env)
   if [[ "${env}" = none ]]; then
     [[ "${mode}" = offer ]] && exit 0
-    die "no supported desktop found (supported: Omarchy), so there is no ${what} to ${mode}. Nothing changed."
+    die "no supported desktop found (supported: Omarchy), so there is no" \
+      "${what} to ${mode}. Nothing changed."
   fi
   case ${env} in
     omarchy)
       case ${what} in
-        hotkey) omarchy_hotkey "${mode}" || warn "The omarig hotkey was not changed" ;;
-        bar-icon) omarchy_bar "${mode}" || warn "The omarig bar icon was not changed" ;;
+        hotkey) omarchy_hotkey "${mode}" \
+          || warn "The omarig hotkey was not changed" ;;
+        bar-icon) omarchy_bar "${mode}" \
+          || warn "The omarig bar icon was not changed" ;;
       esac
       ;;
   esac
@@ -59,16 +75,19 @@ main() {
 
 # Prints the desktop omarig knows how to extend (omarchy) or none.
 desktop_env() {
-  if [[ "$(uname -s)" = Linux ]] && command -v omarchy >/dev/null 2>&1 && [[ -f "${BINDINGS}" ]]; then
+  if [[ "$(uname -s)" = Linux ]] && command -v omarchy >/dev/null 2>&1 \
+    && [[ -f "${BINDINGS}" ]]; then
     echo omarchy
   else echo none; fi
 }
 
-# Offers, adds or removes the Hyprland binding for `omarig menu` (mode: offer, add, remove).
+# Offers, adds or removes the Hyprland binding for `omarig menu` (mode: offer,
+# add, remove).
 omarchy_hotkey() {
   local mode=$1 key=${MENU_KEY:-SUPER + ALT + O} cmd mark bound
-  # The path of this checkout, so the hotkey runs the omarig that was set up here, whatever
-  # `omarig` on the PATH points to; the plain name only if the path has unusual characters.
+  # The path of this checkout, so the hotkey runs the omarig that was set up
+  # here, whatever `omarig` on the PATH points to; the plain name only if the
+  # path has unusual characters.
   cmd="${REPO_ROOT}/bin/omarig"
   case ${cmd} in *[!A-Za-z0-9/._-]*)
     cmd=omarig
@@ -76,14 +95,17 @@ omarchy_hotkey() {
     ;;
   esac
   if [[ "${VM_NAME}" != omarig ]]; then
-    # The default key belongs to the default VM; a second VM only gets one that was set for it.
+    # The default key belongs to the default VM; a second VM only gets one that
+    # was set for it.
     [[ -n "${MENU_KEY}" ]] || {
-      info "Hotkey for VM ${VM_NAME}: set OMARIG_MENU_KEY in config.env to add one"
+      info "Hotkey for VM ${VM_NAME}: set OMARIG_MENU_KEY in config.env to" \
+        "add one"
       return 0
     }
   fi
   case ${key} in *[!A-Za-z0-9\ +]*)
-    warn "OMARIG_MENU_KEY=${key}: only letters, digits, spaces and + (e.g. SUPER + ALT + O)"
+    warn "OMARIG_MENU_KEY=${key}: only letters, digits, spaces and + (e.g." \
+      "SUPER + ALT + O)"
     return 0
     ;;
   esac
@@ -93,16 +115,27 @@ omarchy_hotkey() {
     return
   fi
   if grep -qF -- "-- >>> ${mark}" "${BINDINGS}"; then
-    info "Omarchy hotkey for omarig's menu is in place (~/.config/hypr/bindings.lua)"
+    info "Omarchy hotkey for omarig's menu is in place" \
+      "(~/.config/hypr/bindings.lua)"
     return 0
   fi
-  if [[ "${mode}" = add ]]; then rm -f "${KEY_DECLINED}"; else [[ ! -f "${KEY_DECLINED}" ]] || return 0; fi
+  if [[ "${mode}" = add ]]; then
+    rm -f "${KEY_DECLINED}"
+  else
+    [[ ! -f "${KEY_DECLINED}" ]] || return 0
+  fi
   if bound=$(key_binding "${key}") && [[ -n "${bound}" ]]; then
-    warn "The hotkey ${key} is already bound in Omarchy (${bound}), so omarig added nothing."
-    warn "Set another one in config.env (OMARIG_MENU_KEY=\"SUPER + ALT + M\", say), then run omarig setup."
+    warn "The hotkey ${key} is already bound in Omarchy (${bound}), so" \
+      "omarig added nothing."
+    warn "Set another one in config.env (OMARIG_MENU_KEY=\"SUPER + ALT +" \
+      "M\", say), then run omarig setup."
     return 0
   fi
-  if [[ "${mode}" = add ]] || confirm "Add the hotkey ${key} for omarig's menu to ~/.config/hypr/bindings.lua?" y; then
+  # long-line: confirm's question is one argument
+  if [[ "${mode}" = add ]] \
+    || confirm \
+      "Add the hotkey ${key} for omarig's menu to ~/.config/hypr/bindings.lua?" \
+      y; then
     add_binding "${key}" "${cmd}" "${mark}"
   elif [[ -t 0 ]]; then
     mkdir -p "$(dirname "${KEY_DECLINED}")" && touch "${KEY_DECLINED}"
@@ -120,7 +153,8 @@ omarchy_bar() {
     return
   fi
   case ${REPO_ROOT} in *[!A-Za-z0-9/._-]*)
-    warn "The bar icon needs an omarig path of letters, digits and / . _ - only (${REPO_ROOT})"
+    warn "The bar icon needs an omarig path of letters, digits and / . _ -" \
+      "only (${REPO_ROOT})"
     return 0
     ;;
   esac
@@ -135,15 +169,18 @@ omarchy_bar() {
       info "omarig bar icon is up to date"
     elif [[ "$(tree_hash "${dst}")" = "${recorded}" ]]; then
       install_plugin "${rendered}" "${dst}" && info "omarig bar icon updated"
+    # long-line: confirm's question is one argument
     elif confirm "~/.config/omarchy/plugins/${id} was changed by hand. Replace it with omarig's current version?"; then
       install_plugin "${rendered}" "${dst}" && info "omarig bar icon replaced"
     else
       warn "~/.config/omarchy/plugins/${id} kept as it is (your changes)"
     fi
   elif [[ -e "${dst}" ]]; then
-    warn "~/.config/omarchy/plugins/${id} exists and is not omarig's; left unchanged"
+    warn "~/.config/omarchy/plugins/${id} exists and is not omarig's; left" \
+      "unchanged"
   elif [[ "${mode}" = offer ]] && [[ -f "${BAR_DECLINED}" ]]; then
     return 0
+  # long-line: confirm's question is one argument
   elif [[ "${mode}" = add ]] || confirm "Add an omarig icon to the Omarchy bar (shows the VM state, opens the menu)?" y; then
     rm -f "${BAR_DECLINED}"
     omarchy plugin validate "${rendered}" >/dev/null || {
@@ -162,31 +199,38 @@ omarchy_bar() {
   fi
 }
 
-# Takes the marked block out of the bindings file (backup first, restored if Hyprland objects).
+# Takes the marked block out of the bindings file (backup first, restored if
+# Hyprland objects).
 remove_binding() {
   local mark=$1 backup
   mkdir -p "$(dirname "${KEY_DECLINED}")" && touch "${KEY_DECLINED}"
   if ! grep -qF -- "-- >>> ${mark}" "${BINDINGS}"; then
-    info "No omarig hotkey for VM ${VM_NAME} in ~/.config/hypr/bindings.lua; nothing to remove"
+    info "No omarig hotkey for VM ${VM_NAME} in ~/.config/hypr/bindings.lua;" \
+      "nothing to remove"
     return 0
   fi
   backup="${BINDINGS}.omarig-backup-$(date +%Y%m%d%H%M%S)"
   cp -p "${BINDINGS}" "${backup}" || return 1
+  # long-line: one quoted awk program
   awk -v s="-- >>> ${mark}" -v e="-- <<< ${mark}" 'index($0, s) == 1 { skip = 1 } !skip { print } index($0, e) == 1 { skip = 0 }' "${backup}" >"${BINDINGS}"
   check_hyprland "${backup}" || return 1
-  info "Hotkey for omarig's menu removed (backup of the file: ${backup/#${HOME}/\~}). To add it again: omarig hotkey add"
+  info "Hotkey for omarig's menu removed (backup of the file:" \
+    "${backup/#${HOME}/\~}). To add it again: omarig hotkey add"
 }
 
-# Prints what an Omarchy key binding does if the key is taken (empty if free or unknown).
-# The binding format is "SUPER + ALT + O"; Omarchy lists it as "SUPER ALT + O".
+# Prints what an Omarchy key binding does if the key is taken (empty if free or
+# unknown). The binding format is "SUPER + ALT + O"; Omarchy lists it as "SUPER
+# ALT + O".
 key_binding() {
+  # long-line: one quoted awk program
   omarchy menu keybindings --print 2>/dev/null \
     | awk -F'→' -v k="$1" '
       BEGIN { n = split(k, p, / \+ /); shown = p[1]; for (i = 2; i < n; i++) shown = shown " " p[i]; shown = shown " + " p[n] }
       { a = $1; sub(/ +$/, "", a); if (a == shown) { d = $2; sub(/^ +/, "", d); print d; exit } }' || true
 }
 
-# Appends the marked block, reloads Hyprland and restores the backup if it reports errors.
+# Appends the marked block, reloads Hyprland and restores the backup if it
+# reports errors.
 add_binding() {
   local key=$1 cmd=$2 mark=$3 backup
   backup="${BINDINGS}.omarig-backup-$(date +%Y%m%d%H%M%S)"
@@ -198,10 +242,12 @@ o.bind("${key}", "${mark}", "omarchy-launch-or-focus-tui --app-id=TUI.float ${cm
 -- <<< ${mark}
 LUA
   check_hyprland "${backup}" || return 1
-  info "Hotkey ${key} opens omarig's menu (backup of the file: ${backup/#${HOME}/\~})"
+  info "Hotkey ${key} opens omarig's menu (backup of the file:" \
+    "${backup/#${HOME}/\~})"
 }
 
-# Disables and deletes the bar plugin if it is omarig's copy; an edited copy only after asking.
+# Disables and deletes the bar plugin if it is omarig's copy; an edited copy
+# only after asking.
 remove_plugin() {
   local id=$1 dst=$2 recorded
   mkdir -p "$(dirname "${BAR_DECLINED}")" && touch "${BAR_DECLINED}"
@@ -214,8 +260,10 @@ remove_plugin() {
     return 0
   fi
   recorded=$(sed -n 's/^hash=//p' "${dst}/${BAR_MARKER}")
+  # long-line: shfmt keeps a [[ ]] test on one line
   if [[ "$(tree_hash "${dst}")" != "${recorded}" ]] \
-    && ! confirm "~/.config/omarchy/plugins/${id} was changed by hand. Remove it anyway?"; then
+    && ! confirm \
+      "~/.config/omarchy/plugins/${id} was changed by hand. Remove it anyway?"; then
     warn "~/.config/omarchy/plugins/${id} kept as it is (your changes)"
     return 0
   fi
@@ -225,21 +273,24 @@ remove_plugin() {
   info "omarig bar icon removed. To add it again: omarig bar-icon add"
 }
 
-# Writes the plugin files for one VM into <dir>, with the placeholders filled in.
+# Writes the plugin files for one VM into <dir>, with the placeholders filled
+# in.
 render_plugin() {
   local f
   mkdir -p "$1"
   for f in manifest.json BarWidget.qml; do
-    sed -e "s|@@PLUGIN_ID@@|$2|g" -e "s|@@OMARIG@@|${REPO_ROOT}/bin/omarig|g" -e "s|@@VM_NAME@@|${VM_NAME}|g" \
-      "${BAR_SRC}/${f}" >"$1/${f}"
+    sed -e "s|@@PLUGIN_ID@@|$2|g" -e "s|@@OMARIG@@|${REPO_ROOT}/bin/omarig|g" \
+      -e "s|@@VM_NAME@@|${VM_NAME}|g" "${BAR_SRC}/${f}" >"$1/${f}"
   done
-  grep -q '@@[A-Z_]*@@' "$1/manifest.json" "$1/BarWidget.qml" && die "bar plugin has unreplaced placeholders"
+  grep -q '@@[A-Z_]*@@' "$1/manifest.json" "$1/BarWidget.qml" \
+    && die "bar plugin has unreplaced placeholders"
   return 0
 }
 
 # Hash over relative paths and contents of a plugin folder, without the marker.
 tree_hash() {
-  (cd "$1" && find . -type f ! -name "${BAR_MARKER}" | LC_ALL=C sort | while IFS= read -r f; do
+  (cd "$1" && find . -type f ! -name "${BAR_MARKER}" \
+    | LC_ALL=C sort | while IFS= read -r f; do
     printf '%s %s\n' "${f}" "$(sha256_of "${f}")"
   done) | sha256_stdin
 }
@@ -249,21 +300,26 @@ install_plugin() {
   mkdir -p "${PLUGINS_DIR}"
   rm -rf "$2"
   cp -R "$1" "$2"
-  printf 'version=%s\nhash=%s\n' "$(git -C "${REPO_ROOT}" describe --always --dirty 2>/dev/null || echo unknown)" \
-    "$(tree_hash "$2")" >"$2/${BAR_MARKER}"
+  printf 'version=%s\nhash=%s\n' "$(git -C "${REPO_ROOT}" describe --always \
+    --dirty 2>/dev/null \
+    || echo unknown)" "$(tree_hash "$2")" >"$2/${BAR_MARKER}"
   restart_shell
 }
 
-# Enables the plugin and puts it in the bar's right section, unless it is already enabled.
-# The shell notices a new plugin folder a moment after it is copied, so a first try may fail.
+# Enables the plugin and puts it in the bar's right section, unless it is
+# already enabled. The shell notices a new plugin folder a moment after it is
+# copied, so a first try may fail.
 enable_plugin() {
   local try out=""
-  if omarchy plugin list --json 2>/dev/null | grep -qE "\"id\":\"$1\"[^}]*\"enabled\":true"; then
+  if omarchy plugin list --json 2>/dev/null \
+    | grep -qE "\"id\":\"$1\"[^}]*\"enabled\":true"; then
     return 0
   fi
   for try in 1 2 3 4 5 6; do
-    if out=$(omarchy plugin enable "$1" --section right --before omarchy.bluetooth 2>&1); then
-      info "omarig icon is on the bar (move it: omarchy bar move $1 --section left)"
+    if out=$(omarchy plugin enable "$1" --section right --before \
+      omarchy.bluetooth 2>&1); then
+      info "omarig icon is on the bar (move it: omarchy bar move $1" \
+        "--section left)"
       return 0
     fi
     [[ "${try}" = 6 ]] || sleep 1
@@ -272,23 +328,28 @@ enable_plugin() {
   warn "Try: omarchy plugin enable $1"
 }
 
-# Reloads Hyprland and restores the backup (given as $1) if it reports errors; fails then.
+# Reloads Hyprland and restores the backup (given as $1) if it reports errors;
+# fails then.
 check_hyprland() {
   local errors
-  command -v hyprctl >/dev/null 2>&1 && hyprctl reload >/dev/null 2>&1 || return 0
+  command -v hyprctl >/dev/null 2>&1 && hyprctl reload >/dev/null 2>&1 \
+    || return 0
   errors=$(hyprctl configerrors 2>/dev/null || true)
   [[ -n "$(printf '%s' "${errors}" | tr -d '[:space:]')" ]] || return 0
   cp -p "$1" "${BINDINGS}"
   hyprctl reload >/dev/null 2>&1 || true
-  warn "Hyprland reported errors; ~/.config/hypr/bindings.lua is back as it was:"
+  warn "Hyprland reported errors; ~/.config/hypr/bindings.lua is back as it" \
+    "was:"
   warn "${errors}"
   return 1
 }
 
-# Restarts the Omarchy shell so it loads a new or changed plugin (the bar flickers once).
+# Restarts the Omarchy shell so it loads a new or changed plugin (the bar
+# flickers once).
 restart_shell() {
   command -v omarchy-restart-shell >/dev/null 2>&1 || return 0
-  omarchy-restart-shell >/dev/null 2>&1 || warn "Restart the Omarchy shell to load the icon: omarchy-restart-shell"
+  omarchy-restart-shell >/dev/null 2>&1 \
+    || warn "Restart the Omarchy shell to load the icon: omarchy-restart-shell"
 }
 
 main "$@"

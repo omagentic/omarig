@@ -13,10 +13,16 @@ REPO_ROOT=$(cd "$(dirname "${self}")/.." && pwd -P)
 
 # The commands, one module each; a module only defines functions and constants.
 for module in "${REPO_ROOT}"/lib/cmd/*.sh; do
-  [[ -f "${module}" ]] || die "lib/cmd is missing from this checkout (${REPO_ROOT}). Restore it: git -C \"${REPO_ROOT}\" checkout -- lib/cmd"
-  [[ -r "${module}" ]] || die "${module} can't be loaded. Restore it: git -C \"${REPO_ROOT}\" checkout -- lib/cmd"
+  [[ -f "${module}" ]] \
+    || die "lib/cmd is missing from this checkout (${REPO_ROOT}). Restore it:" \
+      "git -C \"${REPO_ROOT}\" checkout -- lib/cmd"
+  [[ -r "${module}" ]] \
+    || die "${module} can't be loaded. Restore it: git -C \"${REPO_ROOT}\"" \
+      "checkout -- lib/cmd"
   # shellcheck source=/dev/null # the modules are linted one by one; a glob can't be followed
-  . "${module}" || die "${module} can't be loaded. Restore it: git -C \"${REPO_ROOT}\" checkout -- lib/cmd"
+  . "${module}" \
+    || die "${module} can't be loaded. Restore it: git -C \"${REPO_ROOT}\"" \
+      "checkout -- lib/cmd"
 done
 
 # Dispatches the command line to the commands' <ns>::main functions.
@@ -52,7 +58,8 @@ main() {
   case ${cmd} in
     up) up::main ;;
     down) down::main ;;
-    status) if [[ "${1:-}" = --short ]]; then status::main "$@"; else filtered status::main "$@"; fi ;;
+    status) if [[ "${1:-}" = --short ]]; then status::main "$@"; else filtered \
+      status::main "$@"; fi ;;
     menu) menu::main "$@" ;;
     shell) shell::main "$@" ;;
     rig) rig::main "$@" ;;

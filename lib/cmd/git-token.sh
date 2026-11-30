@@ -13,7 +13,9 @@ git_token::main() {
   printf 'Token (hidden): '
   read -rs token
   echo
-  [[ -n "${user}" ]] && [[ -n "${token}" ]] || die "Username and token are required"
+  [[ -n "${user}" ]] && [[ -n "${token}" ]] \
+    || die "Username and token are required"
+  # long-line: printf's format string is one argument
   printf 'protocol=https\nhost=%s\nusername=%s\npassword=%s\n\n' "${host}" "${user}" "${token}" \
     | vm_ssh 'umask 077; git config --global credential.helper store && git credential approve && chmod 600 ~/.git-credentials'
   token=""

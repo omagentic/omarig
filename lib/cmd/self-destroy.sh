@@ -7,12 +7,14 @@ self_destroy::main() {
   if [[ "$(vm_status)" = Running ]]; then
     info "Looking for unpushed work in ~/work and ~/rigs inside the VM"
     # shellcheck disable=SC2016 # $ in single quotes is expanded inside the VM, not here
+    # long-line: one command string for the VM
     vm_ssh 'for d in ~/work/* ~/rigs; do [ -d "$d/.git" ] || continue
       s=$(git -C "$d" status --porcelain | head -n 1)
       u=$(git -C "$d" log --branches --not --remotes --oneline 2>/dev/null | head -n 1)
       if [ -n "$s$u" ]; then echo "  NOT SAVED: $d"; fi; done' </dev/null || true
   fi
-  warn "VM ${VM_NAME} will be deleted with all its data: ~/.openrig (rigs, transcripts, queue),"
+  warn "VM ${VM_NAME} will be deleted with all its data: ~/.openrig (rigs," \
+    "transcripts, queue),"
   # shellcheck disable=SC2088 # ~ in the message is meant literally
   warn "~/work (all unpushed commits and changes) and the sign-in."
   printf 'Type the VM name to confirm (%s): ' "${VM_NAME}"

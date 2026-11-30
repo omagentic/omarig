@@ -27,11 +27,13 @@ menu::pick_rig() {
   menu::pick "$1" rigs
 }
 
-# Loads the seats of one rig into PICK_NAME as <seat>@<rig>; names from the VM are validated (A21, docs/security.md#attack-patterns).
+# Loads the seats of one rig into PICK_NAME as <seat>@<rig>; names from the VM
+# are validated (A21, docs/security.md#attack-patterns).
 menu::load_seats() {
   PICK_NAME=() PICK_INFO=()
   local out seat
-  out=$(menu::vm_query "${MENU_SEATS_PY}" "rig ps --nodes --rig '$1' --json --fields canonicalSessionName") || out=""
+  out=$(menu::vm_query "${MENU_SEATS_PY}" \
+    "rig ps --nodes --rig '$1' --json --fields canonicalSessionName") || out=""
   while IFS= read -r seat; do
     valid_seat "${seat}" || continue
     [[ "${seat#*@}" = "$1" ]] || continue
@@ -40,11 +42,13 @@ menu::load_seats() {
   done <<<"${out}"
 }
 
-# Shows PICK_NAME as a numbered list, nine per page, and sets PICKED; fails on back.
+# Shows PICK_NAME as a numbered list, nine per page, and sets PICKED; fails on
+# back.
 menu::pick() {
   local title=$1 n=${#PICK_NAME[@]} pg=0 i from to
   if [[ "${n}" -eq 0 ]]; then
     [[ -t 1 ]] && printf '\033[H\033[2J'
+    # long-line: printf's format string is one argument
     printf '\n No %s found. Are the teams running? (omarig rigs up)\n\n Press any key to go back ' "$2"
     menu::key || true
     return 1
@@ -61,7 +65,8 @@ menu::pick() {
     printf '\n %s%s%s\n' "${C_B}" "${title}" "${C_0}"
     i=${from}
     while [[ "${i}" -lt "${to}" ]]; do
-      printf '   %s  %-24s %s%s%s\n' "$((i - from + 1))" "${PICK_NAME[${i}]}" "${C_D}" "${PICK_INFO[${i}]}" "${C_0}"
+      printf '   %s  %-24s %s%s%s\n' "$((i - from + 1))" "${PICK_NAME[${i}]}" \
+        "${C_D}" "${PICK_INFO[${i}]}" "${C_0}"
       i=$((i + 1))
     done
     printf '\n   Backspace back'
@@ -84,8 +89,9 @@ menu::pick() {
   done
 }
 
-# Loads the VM's rigs into PICK_NAME and PICK_INFO, the kernel last. The names come from the
-# VM and are untrusted: only plain names are kept. A21 (docs/security.md#attack-patterns).
+# Loads the VM's rigs into PICK_NAME and PICK_INFO, the kernel last. The names
+# come from the VM and are untrusted: only plain names are kept. A21
+# (docs/security.md#attack-patterns).
 menu::load_rigs() {
   PICK_NAME=() PICK_INFO=()
   local out name run total info
@@ -94,7 +100,13 @@ menu::load_rigs() {
     printf '%s' "${name}" | grep -qE "${MENU_NAME_RE}" || continue
     [[ "${name}" != kernel ]] || continue
     info=""
-    case "${run}${total}" in "" | *[!0-9]*) ;; *) info="${run} of ${total} agents running" ;; esac
+    case "${run}${total}" in
+      "" | *[!0-9]*)
+        ;;
+      *)
+        info="${run} of ${total} agents running"
+        ;;
+    esac
     PICK_NAME[${#PICK_NAME[@]}]=${name}
     PICK_INFO[${#PICK_INFO[@]}]=${info}
   done <<<"${out}"
@@ -105,10 +117,11 @@ menu::load_rigs() {
   done <<<"${out}"
 }
 
-# Runs a command in the VM and filters its JSON output through a Python snippet there;
-# prints the snippet's lines. Fails if the VM is unreachable.
+# Runs a command in the VM and filters its JSON output through a Python snippet
+# there; prints the snippet's lines. Fails if the VM is unreachable.
 menu::vm_query() {
-  vm_ssh "$2 2>/dev/null | python3 -c $(printf '%q' "$1")" </dev/null 2>/dev/null
+  vm_ssh "$2 2>/dev/null | python3 -c $(printf '%q' "$1")" </dev/null \
+    2>/dev/null
 }
 
 # Asks a yes/no question with one key; anything but y means no.
@@ -119,7 +132,8 @@ menu::confirm() {
   [[ "${KEY}" = y ]]
 }
 
-# Runs omarig with the arguments (several commands joined by &&), by the entry's run mode.
+# Runs omarig with the arguments (several commands joined by &&), by the entry's
+# run mode.
 menu::run() {
   local mode=$1 rest=$2 part rc=0
   menu::restore_terminal
@@ -129,14 +143,17 @@ menu::run() {
     # shellcheck disable=SC2086 # unquoted on purpose: the words of one validated command line
     set -- ${rest}
     set +f
-    if [[ "${MENU_POPUP}" = 1 ]] && command -v omarchy-launch-tui >/dev/null 2>&1; then
-      # The command gets a normal terminal window of its own (not the floating menu's app id).
-      # The launcher stays in the foreground until that window is closed, so it is detached
-      # (setsid -f) and ignores the hangup that comes when the menu's window closes right after.
-      # An error stays readable until a key is pressed.
+    if [[ "${MENU_POPUP}" = 1 ]] \
+      && command -v omarchy-launch-tui >/dev/null 2>&1; then
+      # The command gets a normal terminal window of its own (not the floating
+      # menu's app id). The launcher stays in the foreground until that window
+      # is closed, so it is detached (setsid -f) and ignores the hangup that
+      # comes when the menu's window closes right after. An error stays readable
+      # until a key is pressed.
       # shellcheck disable=SC2016 # single quotes on purpose: the new terminal's bash expands this
       (
         trap '' HUP
+        # long-line: one quoted bash program
         setsid -f omarchy-launch-tui --app-id=org.omarchy.omarig bash -c '"$@" || { echo; read -rsn1 -p "Press any key to close "; }' _ "${REPO_ROOT}/bin/omarig" "$@" </dev/null >/dev/null 2>&1
       )
       MENU_QUIT=1
@@ -167,11 +184,16 @@ menu::run() {
   return 0
 }
 
-# Runs one omarig command line (words split on spaces); without a terminal on stdin it gets none.
+# Runs one omarig command line (words split on spaces); without a terminal on
+# stdin it gets none.
 menu::run_one() {
   set -f
   # shellcheck disable=SC2086 # unquoted on purpose: the words of one validated command line
   set -- $1
   set +f
-  if [[ -t 0 ]]; then "${REPO_ROOT}/bin/omarig" "$@"; else "${REPO_ROOT}/bin/omarig" "$@" </dev/null; fi
+  if [[ -t 0 ]]; then
+    "${REPO_ROOT}/bin/omarig" "$@"
+  else
+    "${REPO_ROOT}/bin/omarig" "$@" </dev/null
+  fi
 }

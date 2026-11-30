@@ -6,16 +6,21 @@ editor::main() {
   local app=${1:-vscode} dir=${2:-/home/${AGENT_USER}/work}
   case ${dir} in /*) ;; *) dir="/home/${AGENT_USER}/work/${dir}" ;; esac
   ssh -G "${SSH_ALIAS}" 2>/dev/null | grep -qi "^hostname 127.0.0.1" \
-    || die "the editor resolves ${SSH_ALIAS} through ~/.ssh/config: add the include (SETUP.md), e.g. by running omarig setup"
+    || die "the editor resolves ${SSH_ALIAS} through ~/.ssh/config: add the" \
+      "include (SETUP.md), e.g. by running omarig setup"
   require_running
   case ${app} in
     vscode | code)
-      command -v code >/dev/null 2>&1 || die "VS Code's 'code' command is missing (VS Code: Shell Command: Install 'code' command in PATH)"
-      info "VS Code needs the Remote - SSH extension (ms-vscode-remote.remote-ssh)"
+      command -v code >/dev/null 2>&1 \
+        || die "VS Code's 'code' command is missing (VS Code: Shell Command:" \
+          "Install 'code' command in PATH)"
+      info "VS Code needs the Remote - SSH extension" \
+        "(ms-vscode-remote.remote-ssh)"
       code --remote "ssh-remote+${SSH_ALIAS}" "${dir}"
       ;;
     zed)
-      command -v zed >/dev/null 2>&1 || die "Zed's 'zed' command is missing (Zed: cli: install)"
+      command -v zed >/dev/null 2>&1 \
+        || die "Zed's 'zed' command is missing (Zed: cli: install)"
       zed "ssh://${SSH_ALIAS}${dir}"
       ;;
     *) die "Usage: omarig editor [vscode|zed] [dir]" ;;

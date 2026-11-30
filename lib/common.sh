@@ -7,31 +7,42 @@
 LIMA_VERSION_PIN="2.3.0"
 # shellcheck disable=SC2034 # used by the scripts that source this file
 LIMA_MIN_VERSION="2.0.0"
-# ShellCheck for host/install.sh --dev: official static release, checksum-pinned.
+# ShellCheck for host/install.sh --dev: official static release,
+# checksum-pinned.
 # shellcheck disable=SC2034 # used by the scripts that source this file
 SHELLCHECK_VERSION_PIN="0.11.0"
-# SHA256 per <os.arch> (shellcheck_sha256 <os.arch>) of shellcheck-v<pin>.<os.arch>.tar.gz, from
-# the release's asset digests (github.com/koalaman/shellcheck/releases/tag/v0.11.0)
+# SHA256 per <os.arch> (shellcheck_sha256 <os.arch>) of the file
+# `shellcheck-v<pin>.<os.arch>.tar.gz`, from the release's asset digests
+# (github.com/koalaman/shellcheck/releases/tag/v0.11.0)
 shellcheck_sha256() {
   case $1 in
-    linux.x86_64) echo b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6 ;;
-    linux.aarch64) echo 68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc ;;
-    darwin.aarch64) echo 339b930feb1ea764467013cc1f72d09cd6b869ebf1013296ba9055ab2ffbd26f ;;
-    darwin.x86_64) echo c2c15e08df0e8fbc374c335b230a7ee958c313fa5714817a59aa59f1aa594f51 ;;
+    linux.x86_64) echo \
+      b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6 ;;
+    linux.aarch64) echo \
+      68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc ;;
+    darwin.aarch64) echo \
+      339b930feb1ea764467013cc1f72d09cd6b869ebf1013296ba9055ab2ffbd26f ;;
+    darwin.x86_64) echo \
+      c2c15e08df0e8fbc374c335b230a7ee958c313fa5714817a59aa59f1aa594f51 ;;
     *) return 1 ;;
   esac
 }
-# shfmt for host/install.sh --dev: official static release (one binary), checksum-pinned.
+# shfmt for host/install.sh --dev: official static release (one binary),
+# checksum-pinned.
 # shellcheck disable=SC2034 # used by the scripts that source this file
 SHFMT_VERSION_PIN="3.14.1"
-# SHA256 per <os>_<arch> (shfmt_sha256 <os>_<arch>) of shfmt_v<pin>_<os>_<arch>, from the
-# release's asset digests (github.com/mvdan/sh/releases/tag/v3.14.1)
+# SHA256 per <os>_<arch> (shfmt_sha256 <os>_<arch>) of shfmt_v<pin>_<os>_<arch>,
+# from the release's asset digests (github.com/mvdan/sh/releases/tag/v3.14.1)
 shfmt_sha256() {
   case $1 in
-    linux_amd64) echo 76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf ;;
-    linux_arm64) echo 5f2db09dae91fca848f7adbdd014632e921a383863a2ad7e0450ad3aba0c6489 ;;
-    darwin_arm64) echo b7c872db63553ccffc7253aba3ed7d4885a27d83f1ba567b1138c6315a5847e5 ;;
-    darwin_amd64) echo d33eee0da0f92835b3562e9767a05cee7e4eaeef47daa03bfd09da17b4b590a6 ;;
+    linux_amd64) echo \
+      76e77641faa025814b77f153b29796b8e6fa2fca03e0c76a691608b86c7ea7bf ;;
+    linux_arm64) echo \
+      5f2db09dae91fca848f7adbdd014632e921a383863a2ad7e0450ad3aba0c6489 ;;
+    darwin_arm64) echo \
+      b7c872db63553ccffc7253aba3ed7d4885a27d83f1ba567b1138c6315a5847e5 ;;
+    darwin_amd64) echo \
+      d33eee0da0f92835b3562e9767a05cee7e4eaeef47daa03bfd09da17b4b590a6 ;;
     *) return 1 ;;
   esac
 }
@@ -56,9 +67,21 @@ die() {
 }
 
 # SHA-256 of a file / of stdin (sha256sum on Linux, shasum on macOS)
-sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1"
+  else
+    shasum -a 256 "$1"
+  fi | cut -d' ' -f1
+}
 # Prints the SHA-256 of stdin.
-sha256_stdin() { if command -v sha256sum >/dev/null 2>&1; then sha256sum; else shasum -a 256; fi | cut -d' ' -f1; }
+sha256_stdin() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum
+  else
+    shasum -a 256
+  fi | cut -d' ' -f1
+}
 
 # Absolute path without `readlink -f` (missing on older macOS).
 abspath() {
@@ -85,9 +108,11 @@ host_os() {
 # Xcode command line tools.
 have_python3() { python3 -c 'import json, sys' >/dev/null 2>&1; }
 
+# long-line: one quoted value
 PYTHON3_HINT="python3 is needed on the host for this. Install it with host/install.sh or your package manager (SETUP.md)"
 
-# mib_of <size>: a Lima size (12GiB, 512MiB, 2TiB; G/M/T accepted) in MiB, or empty
+# mib_of <size>: a Lima size (12GiB, 512MiB, 2TiB; G/M/T accepted) in MiB, or
+# empty
 mib_of() {
   case $1 in
     *[0-9]TiB | *[0-9]T) echo $((${1%%[A-Za-z]*} * 1024 * 1024)) ;;
@@ -106,15 +131,23 @@ check_vm_size() {
     mem_mib=$(($(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1024 / 1024))
   else
     cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo "")
+    # long-line: one quoted awk program
     mem_mib=$(($(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0) / 1024))
   fi
   if [[ -n "${cpus}" ]] && [[ "${VM_CPUS}" -gt "${cpus}" ]]; then
-    die "VM_CPUS=${VM_CPUS}, but this host has ${cpus} CPUs. Set VM_CPUS to ${cpus} or less in ${CONFIG_FILE}, then run omarig setup again."
+    die "VM_CPUS=${VM_CPUS}, but this host has ${cpus} CPUs. Set VM_CPUS to" \
+      "${cpus} or less in ${CONFIG_FILE}, then run omarig setup again."
   fi
   want_mib=$(mib_of "${VM_MEMORY}")
-  [[ -n "${want_mib}" ]] || die "VM_MEMORY=${VM_MEMORY} is not a size like 12GiB or 8192MiB (${CONFIG_FILE})"
-  if [[ "${mem_mib}" -gt 0 ]] && [[ "${want_mib}" -gt $((mem_mib - spare)) ]]; then
-    die "VM_MEMORY=${VM_MEMORY}, but this host has $((mem_mib / 1024)) GiB RAM and needs about 2 GiB for itself. Lower VM_MEMORY in ${CONFIG_FILE} (e.g. $(((mem_mib - spare) / 1024))GiB), then run omarig setup again."
+  [[ -n "${want_mib}" ]] \
+    || die "VM_MEMORY=${VM_MEMORY} is not a size like 12GiB or 8192MiB" \
+      "(${CONFIG_FILE})"
+  if [[ "${mem_mib}" -gt 0 ]] \
+    && [[ "${want_mib}" -gt $((mem_mib - spare)) ]]; then
+    die "VM_MEMORY=${VM_MEMORY}, but this host has $((mem_mib / 1024)) GiB" \
+      "RAM and needs about 2 GiB for itself. Lower VM_MEMORY in" \
+      "${CONFIG_FILE} (e.g. $(((mem_mib - spare) / 1024))GiB), then run" \
+      "omarig setup again."
   fi
 }
 
@@ -128,15 +161,20 @@ check_vm_size() {
 claim_vm_name() {
   local f="${OMARIG_CFG_DIR}/vms/${VM_NAME}" owner
   owner=$(cat "${f}" 2>/dev/null || true)
-  if [[ -n "${owner}" ]] && [[ "${owner}" != "${REPO_ROOT}" ]] && [[ -f "${owner}/bin/omarig" ]]; then
-    die "VM ${VM_NAME} belongs to the omarig checkout ${owner}. For a second VM, set another VM_NAME (and UI_HOST_PORT) in ${CONFIG_FILE}, then run omarig setup again."
+  if [[ -n "${owner}" ]] && [[ "${owner}" != "${REPO_ROOT}" ]] \
+    && [[ -f "${owner}/bin/omarig" ]]; then
+    die "VM ${VM_NAME} belongs to the omarig checkout ${owner}. For a" \
+      "second VM, set another VM_NAME (and UI_HOST_PORT) in" \
+      "${CONFIG_FILE}, then run omarig setup again."
   fi
   mkdir -p "$(dirname "${f}")"
   printf '%s\n' "${REPO_ROOT}" >"${f}"
 }
 
-# ui_port_user <port>: the other Lima VM whose config forwards this host port, if any
+# ui_port_user <port>: the other Lima VM whose config forwards this host port,
+# if any
 ui_port_user() {
+  # long-line: one quoted awk program
   limactl list --format '{{.Name}} {{json .Config.PortForwards}}' 2>/dev/null | tr -d ' ' \
     | awk -v me="${VM_NAME}" -v p="\"hostPort\":$1[,}]" '$0 ~ p && substr($0, 1, length(me) + 1) != me "[" { sub(/\[.*/, ""); print; exit }'
 }
@@ -152,26 +190,34 @@ check_ui_port() {
   p=${UI_HOST_PORT}
   while [[ "${p}" -lt $((UI_HOST_PORT + 50)) ]]; do
     p=$((p + 1))
-    if [[ -z "$(ui_port_user "${p}")" ]] && [[ -z "$(host_port_owner "${p}")" ]]; then
+    if [[ -z "$(ui_port_user "${p}")" ]] \
+      && [[ -z "$(host_port_owner "${p}")" ]]; then
       free=${p}
       break
     fi
   done
-  die "UI_HOST_PORT=${UI_HOST_PORT} is already used by ${other:+VM ${other}}${owner:+${owner}}. Set UI_HOST_PORT=${free:-<a free port>} in ${CONFIG_FILE}, then run omarig setup again."
+  die "UI_HOST_PORT=${UI_HOST_PORT} is already used by" \
+    "${other:+VM ${other}}${owner:+${owner}}. Set" \
+    "UI_HOST_PORT=${free:-<a free port>} in ${CONFIG_FILE}, then run" \
+    "omarig setup again."
 }
 
 # link_vm_command: ~/.local/bin/omarig-<vm> for a VM with a non-default name, so
 # every VM has its own command (`omarig` stays the default checkout's).
 link_vm_command() {
   [[ "${VM_NAME}" != omarig ]] || return 0
-  local link="${HOME}/.local/bin/omarig-${VM_NAME}" target="${REPO_ROOT}/bin/omarig"
-  if [[ -L "${link}" ]] && [[ "$(abspath "${link}")" = "$(abspath "${target}")" ]]; then return 0; fi
+  local link="${HOME}/.local/bin/omarig-${VM_NAME}" \
+    target="${REPO_ROOT}/bin/omarig"
+  if [[ -L "${link}" ]] \
+    && [[ "$(abspath "${link}")" = "$(abspath "${target}")" ]]; then
+    return 0
+  fi
   if [[ -e "${link}" ]] || [[ -L "${link}" ]]; then
-    confirm "${link} exists ($(readlink "${link}" || echo file)). Point it to ${target}?" \
-      || {
-        warn "${link} unchanged. Call this checkout directly: ${target}"
-        return 0
-      }
+    confirm "${link} exists ($(readlink "${link}" \
+      || echo file)). Point it to ${target}?" || {
+      warn "${link} unchanged. Call this checkout directly: ${target}"
+      return 0
+    }
   fi
   mkdir -p "${HOME}/.local/bin"
   ln -sfn "${target}" "${link}"
@@ -179,12 +225,14 @@ link_vm_command() {
 }
 
 # ── Names of seats on the host (herdr-app tabs, cmux workspaces) ─────────────
-# space_name <rig>: the herdr space or cmux workspace of a rig, the team first: <rig>@omarig.
+# space_name <rig>: the herdr space or cmux workspace of a rig, the team first:
+# <rig>@omarig.
 space_name() { printf '%s@omarig%s' "$1" "$(name_suffix)"; }
 
-# short_name <name>: a seat's tab name, at most 16 characters, about what a tab shows when
-# many are open. Longer names keep the first 11 and the last 4 (architecture-reviewer →
-# architectur…ewer), so numbered and role-suffixed seats stay apart.
+# short_name <name>: a seat's tab name, at most 16 characters, about what a tab
+# shows when many are open. Longer names keep the first 11 and the last 4
+# (architecture-reviewer → architectur…ewer), so numbered and role-suffixed
+# seats stay apart.
 short_name() {
   local s=$1
   if [[ "${#s}" -le 16 ]]; then
@@ -192,8 +240,8 @@ short_name() {
   else printf '%s…%s' "${s:0:11}" "${s:$((${#s} - 4))}"; fi
 }
 
-# name_suffix [ro]: " (ro)", " (<vm>)", " (ro, <vm>)" or nothing. The VM name only
-# appears for a non-default VM_NAME, so the default stays short.
+# name_suffix [ro]: " (ro)", " (<vm>)", " (ro, <vm>)" or nothing. The VM name
+# only appears for a non-default VM_NAME, so the default stays short.
 name_suffix() {
   local parts=""
   [[ -z "${1:-}" ]] || parts="ro"
@@ -203,20 +251,25 @@ name_suffix() {
 
 # Version comparison: version_ge 2.3.0 2.0.0 → true
 version_ge() {
-  [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -n1)" = "$2" ]]
+  [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n \
+    | head -n1)" = "$2" ]]
 }
 
 # Asks a yes/no question and succeeds on yes.
 confirm() {
   # confirm "question" [y|n] → 0 on yes. The second argument is the answer for a
-  # plain Enter: y for the recommended, reversible step (installing what's needed,
-  # the SSH include), n (default) for overwriting something that isn't omarig's or
-  # interrupting running work. OMARIG_YES=1 answers yes; without a terminal the
-  # answer is always no.
+  # plain Enter: y for the recommended, reversible step (installing what's
+  # needed, the SSH include), n (default) for overwriting something that isn't
+  # omarig's or interrupting running work. OMARIG_YES=1 answers yes; without a
+  # terminal the answer is always no.
   local def=${2:-n} a
   [[ "${OMARIG_YES:-0}" = 1 ]] && return 0
   [[ -t 0 ]] || return 1
-  if [[ "${def}" = y ]]; then printf '%s [Y/n] ' "$1"; else printf '%s [y/N] ' "$1"; fi
+  if [[ "${def}" = y ]]; then
+    printf '%s [Y/n] ' "$1"
+  else
+    printf '%s [y/N] ' "$1"
+  fi
   read -r a || a=""
   case ${a} in
     y | Y | yes | Yes | YES) return 0 ;;
@@ -228,12 +281,15 @@ confirm() {
 
 # Versions of what runs in the VM: pinned in versions.env (part of omarig, so
 # self-update brings new pins); a line in config.env overrides one.
+# long-line: one quoted value
 PIN_VARS="OPENRIG_VERSION NODE_VERSION MISE_VERSION GH_VERSION GLAB_VERSION TASK_VERSION HERDR_VERSION"
 
 # Loads versions.env and config.env, fills in defaults and validates the values.
 load_config() {
   CONFIG_FILE="${REPO_ROOT}/config.env"
-  [[ -f "${CONFIG_FILE}" ]] || die "config.env missing: cp config.example.env config.env && \$EDITOR config.env"
+  [[ -f "${CONFIG_FILE}" ]] \
+    || die "config.env missing: cp config.example.env config.env && \$EDITOR" \
+      "config.env"
   local v
   # shellcheck source=../versions.env
   . "${REPO_ROOT}/versions.env"
@@ -254,21 +310,59 @@ load_config() {
   UI_HOST_PORT=${UI_HOST_PORT:-17433}
   VM_EXTRA_PACKAGES=${VM_EXTRA_PACKAGES:-}
   OPEN_IN=${OPEN_IN:-herdr}
-  OMARIG_MENU_KEY=${OMARIG_MENU_KEY:-} # empty: SUPER + ALT + O for the default VM, none for another
+  # empty: SUPER + ALT + O for the default VM, none for another
+  OMARIG_MENU_KEY=${OMARIG_MENU_KEY:-}
   PRIVATE_NET_ALLOW=${PRIVATE_NET_ALLOW:-}
   for v in ${PIN_VARS}; do
-    [[ -n "${!v:-}" ]] || die "${v} is missing in ${REPO_ROOT}/versions.env (incomplete checkout? omarig self-update)"
+    [[ -n "${!v:-}" ]] \
+      || die \
+        "${v} is missing in ${REPO_ROOT}/versions.env (incomplete checkout?" \
+        "omarig self-update)"
   done
 
-  case ${VM_NAME} in *[!A-Za-z0-9-]* | '') die "VM_NAME may only contain A-Z, a-z, 0-9 and -" ;; esac
+  case ${VM_NAME} in
+    *[!A-Za-z0-9-]* | '')
+      die "VM_NAME may only contain A-Z, a-z, 0-9 and -"
+      ;;
+  esac
   case ${VM_CPUS} in *[!0-9]* | '') die "VM_CPUS must be a number" ;; esac
-  case ${UI_PORT_FORWARD} in on | off) ;; *) die "UI_PORT_FORWARD must be on or off" ;; esac
-  case ${UI_HOST_PORT} in *[!0-9]* | '') die "UI_HOST_PORT must be a number" ;; esac
-  case ${OPEN_IN} in herdr | cmux) ;; *) die "OPEN_IN must be herdr or cmux" ;; esac
-  case ${OMARIG_MENU_KEY} in *[!A-Za-z0-9\ +]*) die "OMARIG_MENU_KEY may only contain letters, digits, spaces and + (e.g. SUPER + ALT + O)" ;; esac
-  case ${VM_EXTRA_PACKAGES} in *[!a-z0-9.+\ -]*) die "VM_EXTRA_PACKAGES: only apt package names separated by spaces" ;; esac
-  for v in GIT_USER_NAME GIT_USER_EMAIL RIGS_REPO_URL RIGS_REPO_REF RIGS_LOCAL_PATH; do
-    case ${!v} in *\'* | *\"* | *'$'* | *'`'*) die "${v} must not contain quotes, \$ or \`" ;; esac
+  case ${UI_PORT_FORWARD} in
+    on | off)
+      ;;
+    *)
+      die "UI_PORT_FORWARD must be on or off"
+      ;;
+  esac
+  case ${UI_HOST_PORT} in
+    *[!0-9]* | '')
+      die "UI_HOST_PORT must be a number"
+      ;;
+  esac
+  case ${OPEN_IN} in
+    herdr | cmux)
+      ;;
+    *)
+      die "OPEN_IN must be herdr or cmux"
+      ;;
+  esac
+  case ${OMARIG_MENU_KEY} in
+    *[!A-Za-z0-9\ +]*)
+      die "OMARIG_MENU_KEY may only contain letters, digits, spaces and +" \
+        "(e.g. SUPER + ALT + O)"
+      ;;
+  esac
+  case ${VM_EXTRA_PACKAGES} in
+    *[!a-z0-9.+\ -]*)
+      die "VM_EXTRA_PACKAGES: only apt package names separated by spaces"
+      ;;
+  esac
+  for v in GIT_USER_NAME GIT_USER_EMAIL RIGS_REPO_URL RIGS_REPO_REF \
+    RIGS_LOCAL_PATH; do
+    case ${!v} in
+      *\'* | *\"* | *'$'* | *'`'*)
+        die "${v} must not contain quotes, \$ or \`"
+        ;;
+    esac
   done
   check_private_net_allow
 
@@ -280,24 +374,36 @@ load_config() {
   RENDERED_YAML="${STATE_DIR}/${VM_NAME}.yaml"
 }
 
-# A4 (docs/security.md#attack-patterns): checks PRIVATE_NET_ALLOW (IP addresses and CIDR networks,
-# separated by spaces or commas) and normalizes it to single spaces for vm.env. The VM checks it
-# again (omarig-vm firewall-allow); this one stops every command early, with the bad entry named.
+# A4 (docs/security.md#attack-patterns): checks PRIVATE_NET_ALLOW (IP addresses
+# and CIDR networks, separated by spaces or commas) and normalizes it to single
+# spaces for vm.env. The VM checks it again (omarig-vm firewall-allow); this one
+# stops every command early, with the bad entry named.
 check_private_net_allow() {
-  # LC_ALL=C: bash 3.2 matches the ranges below by the locale's collation otherwise.
+  # LC_ALL=C: bash 3.2 matches the ranges below by the locale's collation
+  # otherwise.
   local e out="" IFS=' ,' LC_ALL=C
   case ${PRIVATE_NET_ALLOW} in
-    *[!0-9A-Fa-f:./\ ,]*) die "PRIVATE_NET_ALLOW: only IP addresses and CIDR networks separated by spaces or commas (example: 192.0.2.10 198.51.100.0/24 2001:db8::/32); host names are not supported" ;;
+    *[!0-9A-Fa-f:./\ ,]*) die \
+      "PRIVATE_NET_ALLOW: only IP addresses and CIDR networks separated" \
+      "by spaces or commas (example: 192.0.2.10 198.51.100.0/24" \
+      "2001:db8::/32); host names are not supported" ;;
   esac
   for e in ${PRIVATE_NET_ALLOW}; do
     [[ -n "${e}" ]] || continue
-    valid_ip_or_cidr "${e}" || die "PRIVATE_NET_ALLOW: \"${e}\" is not an IP address or CIDR network (example: 192.0.2.10 or 198.51.100.0/24)"
-    # An address copied with its prefix (10.1.2.3/8) is the likeliest typo; the VM refuses it too.
+    valid_ip_or_cidr "${e}" \
+      || die \
+        "PRIVATE_NET_ALLOW: \"${e}\" is not an IP address or CIDR network" \
+        "(example: 192.0.2.10 or 198.51.100.0/24)"
+    # An address copied with its prefix (10.1.2.3/8) is the likeliest typo; the
+    # VM refuses it too.
     case ${e} in
       */*:* | *:*/*) no_host_bits6 "${e%/*}" "${e#*/}" \
-        || die "PRIVATE_NET_ALLOW: \"${e}\" has host bits set (use the network's first address with /${e#*/}, or the address alone)" ;;
+        || die \
+          "PRIVATE_NET_ALLOW: \"${e}\" has host bits set (use the network's" \
+          "first address with /${e#*/}, or the address alone)" ;;
       */*) no_host_bits4 "${e%/*}" "${e#*/}" \
-        || die "PRIVATE_NET_ALLOW: \"${e}\" has host bits set (the network is $(ipv4_network "${e%/*}" "${e#*/}")/${e#*/})" ;;
+        || die "PRIVATE_NET_ALLOW: \"${e}\" has host bits set (the network is" \
+          "$(ipv4_network "${e%/*}" "${e#*/}")/${e#*/})" ;;
     esac
     out="${out:+${out} }${e}"
   done
@@ -314,7 +420,8 @@ valid_ip_or_cidr() {
   esac
 }
 
-# Succeeds if $1 is empty (no prefix) or a number from 0 to $2 without leading zeros.
+# Succeeds if $1 is empty (no prefix) or a number from 0 to $2 without leading
+# zeros.
 valid_prefix() {
   case $1 in
     '') return 0 ;;
@@ -323,7 +430,8 @@ valid_prefix() {
   [[ "${#1}" -le 3 ]] && [[ "$1" -le "$2" ]]
 }
 
-# Succeeds if $1 is a dotted IPv4 address: four numbers from 0 to 255, no leading zeros.
+# Succeeds if $1 is a dotted IPv4 address: four numbers from 0 to 255, no
+# leading zeros.
 valid_ipv4() {
   local o n=0 IFS=.
   case $1 in .* | *. | *..* | *[!0-9.]*) return 1 ;; esac
@@ -335,7 +443,8 @@ valid_ipv4() {
   [[ "${n}" = 4 ]]
 }
 
-# Succeeds if $1 is an IPv6 address in hex groups: eight, or fewer with one "::".
+# Succeeds if $1 is an IPv6 address in hex groups: eight, or fewer with one
+# "::".
 valid_ipv6() {
   local l r
   case $1 in *[!0-9A-Fa-f:]* | *:::* | *::*::*) return 1 ;; esac
@@ -348,7 +457,8 @@ valid_ipv6() {
   esac
 }
 
-# Prints how many 1-4 digit hex groups $1 has, separated by single colons (0 if empty, -1 if invalid).
+# Prints how many 1-4 digit hex groups $1 has, separated by single colons (0 if
+# empty, -1 if invalid).
 ipv6_groups() {
   local g n=0 IFS=:
   [[ -n "$1" ]] || {
@@ -383,7 +493,9 @@ ipv4_int() {
 ipv4_mask() { echo $(($1 == 0 ? 0 : (0xffffffff << (32 - $1)) & 0xffffffff)); }
 
 # Succeeds if IPv4 address $1 has no bits set beyond prefix length $2.
-no_host_bits4() { [[ $(($(ipv4_int "$1") & ~$(ipv4_mask "$2") & 0xffffffff)) = 0 ]]; }
+no_host_bits4() {
+  [[ $(($(ipv4_int "$1") & ~$(ipv4_mask "$2") & 0xffffffff)) = 0 ]]
+}
 
 # Prints the network address of IPv4 address $1 with prefix length $2.
 ipv4_network() {
@@ -392,7 +504,8 @@ ipv4_network() {
   echo "$((n >> 24 & 255)).$((n >> 16 & 255)).$((n >> 8 & 255)).$((n & 255))"
 }
 
-# Succeeds if IPv6 address $1 (valid, maybe with "::") has no bits set beyond prefix length $2.
+# Succeeds if IPv6 address $1 (valid, maybe with "::") has no bits set beyond
+# prefix length $2.
 no_host_bits6() {
   local g i=0 bits groups IFS=:
   groups=$(ipv6_expand "$1")
@@ -400,12 +513,15 @@ no_host_bits6() {
     bits=$(($2 - 16 * i))
     if [[ "${bits}" -le 0 ]]; then
       [[ $((16#${g})) = 0 ]] || return 1
-    elif [[ "${bits}" -lt 16 ]]; then [[ $((16#${g} & ((1 << (16 - bits)) - 1))) = 0 ]] || return 1; fi
+    elif [[ "${bits}" -lt 16 ]]; then
+      [[ $((16#${g} & ((1 << (16 - bits)) - 1))) = 0 ]] || return 1
+    fi
     i=$((i + 1))
   done
 }
 
-# Prints a valid IPv6 address as its eight hex groups separated by colons ("::" filled with 0s).
+# Prints a valid IPv6 address as its eight hex groups separated by colons ("::"
+# filled with 0s).
 ipv6_expand() {
   local l r fill="" n
   case $1 in
@@ -423,21 +539,28 @@ ipv6_expand() {
 }
 
 # warn_pin_overrides: config.env lines that override a pin from versions.env. An
-# older config.env still has all pins; this says so instead of silently keeping them.
+# older config.env still has all pins; this says so instead of silently keeping
+# them.
 warn_pin_overrides() {
   local v p
   for v in ${PIN_VARS}; do
     for p in ${PINNED}; do
       [[ "${p%%=*}" = "${v}" ]] || continue
-      [[ "${!v}" = "${p#*=}" ]] || warn "config.env sets ${v}=${!v}; omarig pins ${p#*=} (versions.env). Remove the line from config.env to follow omarig's pins."
+      [[ "${!v}" = "${p#*=}" ]] \
+        || warn \
+          "config.env sets ${v}=${!v}; omarig pins ${p#*=} (versions.env)." \
+          "Remove the line from config.env to follow omarig's pins."
     done
   done
 }
 
-# A5 (docs/security.md#attack-patterns): Lima's automatic forwards off; only the web UI, on the host's 127.0.0.1.
+# A5 (docs/security.md#attack-patterns): Lima's automatic forwards off; only the
+# web UI, on the host's 127.0.0.1.
 port_forwards_json() {
+  # long-line: one quoted value
   local ignore_all='{"guestIP": "127.0.0.1", "guestPortRange": [1, 65535], "proto": "any", "ignore": true}, {"guestIP": "0.0.0.0", "guestIPMustBeZero": false, "guestPortRange": [1, 65535], "proto": "any", "ignore": true}'
   if [[ "${UI_PORT_FORWARD}" = on ]]; then
+    # long-line: printf's format string is one argument
     printf '[{"guestIP": "127.0.0.1", "guestPort": %s, "hostIP": "127.0.0.1", "hostPort": %s, "proto": "tcp"}, %s]' "${UI_PORT}" "${UI_HOST_PORT}" "${ignore_all}"
   else
     printf '[%s]' "${ignore_all}"
@@ -449,12 +572,15 @@ vm_type() {
   if [[ "$(host_os)" = macos ]]; then echo vz; else echo qemu; fi
 }
 
-# Renders the Lima template with the values from config.env into .state/<vm>.yaml.
+# Renders the Lima template with the values from config.env into
+# .state/<vm>.yaml.
 render_lima_yaml() {
   mkdir -p "${STATE_DIR}"
   local p
   p=$(port_forwards_json)
-  # awk instead of `sed -i` (GNU/BSD differences), and no escaping issues with paths.
+  # awk instead of `sed -i` (GNU/BSD differences), and no escaping issues with
+  # paths.
+  # long-line: one quoted awk program
   awk -v vt="$(vm_type)" -v cpus="${VM_CPUS}" -v mem="${VM_MEMORY}" -v disk="${VM_DISK}" \
     -v pf="${p}" '
     {
@@ -463,12 +589,14 @@ render_lima_yaml() {
       i = index($0, "@@PORT_FORWARDS_JSON@@"); if (i) $0 = substr($0, 1, i-1) pf
       print
     }' "${REPO_ROOT}/lima/omarig.yaml.tmpl" >"${RENDERED_YAML}.tmp"
-  grep -v '^[[:space:]]*#' "${RENDERED_YAML}.tmp" | grep -q '@@' && die "template contains unreplaced placeholders"
+  grep -v '^[[:space:]]*#' "${RENDERED_YAML}.tmp" | grep -q '@@' \
+    && die "template contains unreplaced placeholders"
   mv "${RENDERED_YAML}.tmp" "${RENDERED_YAML}"
 }
 
-# Writes the SSH config for the alias lima-<vm>; our options come before Lima's file
-# because ssh uses the first value it finds. A2 (docs/security.md#attack-patterns): no agent or X11 forwarding.
+# Writes the SSH config for the alias lima-<vm>; our options come before Lima's
+# file because ssh uses the first value it finds. A2
+# (docs/security.md#attack-patterns): no agent or X11 forwarding.
 write_ssh_conf() {
   mkdir -p "${OMARIG_CFG_DIR}/ssh"
   chmod 700 "${OMARIG_CFG_DIR}" "${OMARIG_CFG_DIR}/ssh"
@@ -507,24 +635,26 @@ vm_ssh_t() {
   ssh -t -F "${SSH_CONF}" "${SSH_ALIAS}" "$@"
 }
 
-# As Lima's default user (sudo), for provisioning only. vm_ssh is the agent user.
+# As Lima's default user (sudo), for provisioning only. vm_ssh is the agent
+# user.
 vm_admin() {
   limactl shell --workdir / "${VM_NAME}" "$@"
 }
 
-# Filters stdin to stdout, line by line: keeps printable ASCII, TAB and valid UTF-8 that isn't a
-# control character, drops every other byte (A11). NUL goes first: mawk and busybox awk break
-# lines at NUL. fold keeps every line under mawk's 4 KiB interactive buffer, so a longer line is
-# wrapped instead of dropping the lines after it (a UTF-8 character across the wrap is lost). stdbuf
-# keeps tr and fold from holding lines back, so `logs -f` still streams.
+# Filters stdin to stdout, line by line: keeps printable ASCII, TAB and valid
+# UTF-8 that isn't a control character, drops every other byte (A11). NUL goes
+# first: mawk and busybox awk break lines at NUL. fold keeps every line under
+# mawk's 4 KiB interactive buffer, so a longer line is wrapped instead of
+# dropping the lines after it (a UTF-8 character across the wrap is lost).
+# stdbuf keeps tr and fold from holding lines back, so `logs -f` still streams.
 strip_ctl() {
   if command -v stdbuf >/dev/null 2>&1; then
     stdbuf -o0 tr -d '\000' | stdbuf -o0 fold -b -w 4000 | strip_bytes
   else tr -d '\000' | fold -b -w 4000 | strip_bytes; fi
 }
 
-# The awk part of strip_ctl. Bytes are handled in the C locale, and output is flushed per line;
-# mawk buffers a pipe unless told not to (-W interactive).
+# The awk part of strip_ctl. Bytes are handled in the C locale, and output is
+# flushed per line; mawk buffers a pipe unless told not to (-W interactive).
 strip_bytes() {
   local prog
   read -r -d '' prog <<'AWK' || true
@@ -554,6 +684,7 @@ BEGIN { for (n = 1; n < 256; n++) ord[sprintf("%c", n)] = n }
   print out; fflush()
 }
 AWK
+  # long-line: shfmt keeps a [[ ]] test on one line
   if [[ "$(awk -W version </dev/null 2>&1 | head -n 1 | cut -c1-4)" = mawk ]]; then
     LC_ALL=C awk -W interactive "${prog}"
   else
@@ -566,35 +697,42 @@ host_port_owner() {
   if [[ "$(host_os)" = macos ]]; then
     lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR == 2 {print $1}'
   else
-    ss -ltnpH "sport = :$1" 2>/dev/null | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -n 1
+    ss -ltnpH "sport = :$1" 2>/dev/null \
+      | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -n 1
   fi
 }
 
-# A TCP port the host listens on at its IPv6 loopback (::1, or :: for all addresses), empty if
-# none: the target for doctor's connection test to fec0::2 (A3).
+# A TCP port the host listens on at its IPv6 loopback (::1, or :: for all
+# addresses), empty if none: the target for doctor's connection test to fec0::2
+# (A3).
 host_ipv6_port() {
   if [[ "$(host_os)" = macos ]]; then
     lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk '$5 == "IPv6" {print $9}'
   else
     ss -ltnH -6 2>/dev/null | awk '{print $4}'
-  fi | sed -nE 's/^(\[::1\]|\[::\]|\*):([0-9]{1,5})$/\2/p' | awk '$1 >= 1 && $1 <= 65535 {print; exit}' || true
+  fi | sed -nE 's/^(\[::1\]|\[::\]|\*):([0-9]{1,5})$/\2/p' \
+    | awk '$1 >= 1 && $1 <= 65535 {print; exit}' || true
 }
 
-# The daemon runs if `rig ps` works (`rig daemon status` exits 0 even when stopped).
+# The daemon runs if `rig ps` works (`rig daemon status` exits 0 even when
+# stopped).
 # shellcheck disable=SC2034 # used by the scripts that source this file
 VM_DAEMON_CHECK='rig ps --json >/dev/null 2>&1'
 
 # Stops with a hint unless the VM is running.
 require_running() {
-  [[ "$(vm_status)" = Running ]] || die "VM ${VM_NAME} is not running (status: $(vm_status)). Start it: omarig up"
+  [[ "$(vm_status)" = Running ]] \
+    || die "VM ${VM_NAME} is not running (status: $(vm_status)). Start it:" \
+      "omarig up"
 }
 
-# Runs a command with its stdout and stderr through strip_ctl (A11) and returns the command's
-# status (awk's, if the command succeeded and the filter failed).
+# Runs a command with its stdout and stderr through strip_ctl (A11) and returns
+# the command's status (awk's, if the command succeeded and the filter failed).
 filtered() {
   local errexit=0 statuses
   case $- in *e*) errexit=1 ;; esac
-  # The command runs with errexit on, in a subshell: an `||` list would switch errexit off for it.
+  # The command runs with errexit on, in a subshell: an `||` list would switch
+  # errexit off for it.
   set +e
   (
     set -e
@@ -606,29 +744,33 @@ filtered() {
   return "${statuses[1]}"
 }
 
-# vm_exec <command> [args…]: runs one command in the VM as the agent user (see vm_command). A
-# TTY only when this terminal is interactive, so output can be piped on the host.
+# vm_exec <command> [args…]: runs one command in the VM as the agent user (see
+# vm_command). A TTY only when this terminal is interactive, so output can be
+# piped on the host.
 vm_exec() {
   local cmd
   cmd=$(vm_command "$@")
   if [[ -t 0 ]] && [[ -t 1 ]]; then vm_ssh_t "${cmd}"; else vm_ssh "${cmd}"; fi
 }
 
-# Succeeds if the argument looks like <member>@<rig>. Matches the whole string (a grep matches
-# line by line, so "a@b<newline>evil" would pass); LC_ALL=C keeps the classes to ASCII (A10).
+# Succeeds if the argument looks like <member>@<rig>. Matches the whole string
+# (a grep matches line by line, so "a@b<newline>evil" would pass); LC_ALL=C
+# keeps the classes to ASCII (A10).
 valid_seat() {
   local LC_ALL=C re='^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*$'
   [[ $1 =~ ${re} ]]
 }
 
-# Prints a command line for the VM's shell: the arguments, each quoted (ssh joins them into one string).
+# Prints a command line for the VM's shell: the arguments, each quoted (ssh
+# joins them into one string).
 vm_command() {
   local cmd="" a
   for a in "$@"; do cmd="${cmd} $(printf '%q' "${a}")"; done
   printf '%s\n' "${cmd# }"
 }
 
-# Opens a URL in the host's default browser, in its own session (closing the terminal doesn't kill it).
+# Opens a URL in the host's default browser, in its own session (closing the
+# terminal doesn't kill it).
 open_url() {
   if [[ "$(host_os)" = macos ]]; then
     open "$1"
@@ -639,9 +781,10 @@ open_url() {
   else info "  xdg-open not found (package xdg-utils); open it yourself: $1"; fi
 }
 
-# Runs a command line in the VM and keeps at most SECRET_LIST_MAX lines and SECRET_BYTES_MAX
-# bytes of its output in VM_LINES (the VM's output is untrusted and may never end). VM_LINES_CUT
-# is 1 if more came. Fails if the command failed; its status comes through a file, not the output.
+# Runs a command line in the VM and keeps at most SECRET_LIST_MAX lines and
+# SECRET_BYTES_MAX bytes of its output in VM_LINES (the VM's output is untrusted
+# and may never end). VM_LINES_CUT is 1 if more came. Fails if the command
+# failed; its status comes through a file, not the output.
 vm_lines() {
   local st n LC_ALL=C
   st=$(mktemp "${TMPDIR:-/tmp}/omarig-status.XXXXXX")
@@ -654,7 +797,8 @@ vm_lines() {
   )
   n=$(printf '%s\n' "${VM_LINES}" | wc -l)
   VM_LINES_CUT=0
-  if [[ "${n}" -gt "${SECRET_LIST_MAX}" ]] || [[ "${#VM_LINES}" -ge "$((SECRET_BYTES_MAX - 1))" ]]; then
+  if [[ "${n}" -gt "${SECRET_LIST_MAX}" ]] \
+    || [[ "${#VM_LINES}" -ge "$((SECRET_BYTES_MAX - 1))" ]]; then
     VM_LINES_CUT=1
     VM_LINES=$(
       set +o pipefail
@@ -668,9 +812,16 @@ vm_lines() {
 }
 
 # Prints the host app that OPEN_IN names (herdr-app or cmux).
-open_in_cmd() { if [[ "${OPEN_IN}" = cmux ]]; then echo cmux; else echo herdr-app; fi; }
+open_in_cmd() {
+  if [[ "${OPEN_IN}" = cmux ]]; then
+    echo cmux
+  else
+    echo herdr-app
+  fi
+}
 
-# with_timeout <seconds> <command…>: runs an external command, kills it after the time.
+# with_timeout <seconds> <command…>: runs an external command, kills it after
+# the time.
 with_timeout() {
   local secs=$1 pid watchdog rc=0
   shift

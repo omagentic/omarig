@@ -97,13 +97,15 @@ menu::page_exists() {
   local i=0
   [[ "$1" = main ]] && return 0
   while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
-    [[ "${M_PAGE[${i}]}" = main ]] && [[ "${M_MODE[${i}]}" = page ]] && [[ "${M_ARGS[${i}]}" = "$1" ]] && return 0
+    [[ "${M_PAGE[${i}]}" = main ]] && [[ "${M_MODE[${i}]}" = page ]] \
+      && [[ "${M_ARGS[${i}]}" = "$1" ]] && return 0
     i=$((i + 1))
   done
   return 1
 }
 
-# Sets up colors and hides the cursor when stdout is a terminal; restores it on every exit path.
+# Sets up colors and hides the cursor when stdout is a terminal; restores it on
+# every exit path.
 menu::start_terminal() {
   C_B="" C_D="" C_0=""
   [[ -t 1 ]] || return 0
@@ -155,7 +157,8 @@ menu::restore_terminal() {
 menu::dispatch() {
   local i=0 args name conf
   while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
-    if [[ "${M_PAGE[${i}]}" = "$1" ]] && [[ "${M_KEY[${i}]}" = "$2" ]] && [[ "${M_MODE[${i}]}" != section ]] && menu::visible "${i}"; then
+    if [[ "${M_PAGE[${i}]}" = "$1" ]] && [[ "${M_KEY[${i}]}" = "$2" ]] \
+      && [[ "${M_MODE[${i}]}" != section ]] && menu::visible "${i}"; then
       if [[ "${M_MODE[${i}]}" = page ]]; then
         MENU_NEXT=${M_ARGS[${i}]}
         return 0
@@ -175,7 +178,9 @@ menu::dispatch() {
         ;;
       esac
       conf=${M_CONF[${i}]}
-      if [[ -n "${conf}" ]] && ! menu::confirm "${conf/@/${name}}"; then return 0; fi
+      if [[ -n "${conf}" ]] && ! menu::confirm "${conf/@/${name}}"; then
+        return 0
+      fi
       menu::run "${M_MODE[${i}]}" "${args}"
       return 0
     fi

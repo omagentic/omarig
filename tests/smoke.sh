@@ -100,6 +100,12 @@ fi
 # shellcheck disable=SC2086 # one argument per script path (no spaces in them)
 check "script conventions: comments, reading order (details: tests/lint-scripts.py)" \
   bash -c 'cd "$1" && shift && python3 -I tests/lint-scripts.py "$@"' _ "$REPO_ROOT" $scripts
+# The Google Shell Style Guide's rules the product scripts follow so far (OMARIG-23; the others are
+# switched on with the commits that make the scripts follow them).
+# shellcheck disable=SC2086 # one argument per script path (no spaces in them)
+check "product scripts: the Google style (lines, names, file headers; details: tests/lint-scripts.py --google)" \
+  bash -c 'cd "$1" && shift && python3 -I tests/lint-scripts.py --google --rules=length,names,file-header "$@"' \
+  _ "$REPO_ROOT" $product
 # The conventions check must catch each kind of violation, in throwaway modules.
 lintdir=$(mktemp -d)
 printf '# shellcheck shell=bash\nt::main() { :; }\n' >"$lintdir/no-comment.sh"
@@ -165,6 +171,11 @@ google_variant long-ok "3a # long-line: a message that can't be split\\
 # $long"
 google_variant long-empty "3a # long-line:\\
 # $long"
+# A reason covers the whole command after it: a continuation line and a string that spans lines.
+google_variant long-command "3a # long-line: one quoted string\\
+echo x \\\\\\
+  \"$long\" '\\
+$long'"
 # main-first: the same functions with main moved to the top (lines 25-32 of good.sh before line 5).
 { sed -n '1,4p;' "$lintdir/good.sh"; sed -n '25,32p' "$lintdir/good.sh"; sed -n '5,24p;33p' "$lintdir/good.sh"; } \
   >"$lintdir/main-first.sh"
@@ -184,6 +195,7 @@ check "--google: the old mode still wants main first in the same file" lint_catc
 check "--google catches a line over 80 characters" google_catches '4: 90 characters (at most 80' "$lintdir/long.sh"
 check "--google: a long line after # long-line: <reason> passes" google_passes "$lintdir/long-ok.sh"
 check "--google catches # long-line: without a reason" google_catches '`# long-line:` without a reason' "$lintdir/long-empty.sh"
+check "--google: a reason covers the command's continuation and multi-line string" google_passes "$lintdir/long-command.sh"
 check "--google catches main not last" google_catches 'main() must be the last function' "$lintdir/main-first.sh"
 check "--google catches a line after main \"\$@\"" google_catches 'the last line must be `main "\$@"`' "$lintdir/main-call.sh"
 check "--google catches a CamelCase function name" google_catches 'function name Greet: use lower_case' "$lintdir/camel.sh"
