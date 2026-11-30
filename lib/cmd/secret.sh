@@ -2,38 +2,7 @@
 # omarig secret set, list and remove.
 
 # A24, the same pattern as in vm/omarig-vm
-SECRET_NAME_RE='^[A-Z][A-Z0-9_]{0,63}$'
-
-# Dispatches secret set, list and remove; checks the arguments before anything
-# reaches the VM.
-secret::main() {
-  local usage="Usage: omarig secret set <NAME> | list | remove <NAME>"
-  case ${1:-} in
-    set | remove)
-      [[ $# -eq 2 ]] || die "${usage}"
-      secret::valid_name "$2" \
-        || die \
-          "a secret's name is A-Z, 0-9 and _, starts with a letter and has" \
-          "at most 64 characters"
-      ;;
-    list) [[ $# -eq 1 ]] || die "${usage}" ;;
-    *) die "${usage}" ;;
-  esac
-  case $1 in
-    set)
-      require_running
-      secret::set "$2"
-      ;;
-    list)
-      require_running
-      secret::list
-      ;;
-    remove)
-      require_running
-      secret::remove "$2"
-      ;;
-  esac
-}
+readonly SECRET_NAME_RE='^[A-Z][A-Z0-9_]{0,63}$'
 
 # Succeeds if the argument is a secret's name: A-Z, 0-9 and _, a letter first,
 # at most 64 (A24).
@@ -127,4 +96,35 @@ secret::valid_value() {
   local LC_ALL=C
   [[ "${#1}" -ge 8 ]] && [[ "${#1}" -le 8192 ]] || return 1
   case $1 in *[![:graph:]]*) return 1 ;; esac
+}
+
+# Dispatches secret set, list and remove; checks the arguments before anything
+# reaches the VM.
+secret::main() {
+  local usage="Usage: omarig secret set <NAME> | list | remove <NAME>"
+  case ${1:-} in
+    set | remove)
+      [[ $# -eq 2 ]] || die "${usage}"
+      secret::valid_name "$2" \
+        || die \
+          "a secret's name is A-Z, 0-9 and _, starts with a letter and has" \
+          "at most 64 characters"
+      ;;
+    list) [[ $# -eq 1 ]] || die "${usage}" ;;
+    *) die "${usage}" ;;
+  esac
+  case $1 in
+    set)
+      require_running
+      secret::set "$2"
+      ;;
+    list)
+      require_running
+      secret::list
+      ;;
+    remove)
+      require_running
+      secret::remove "$2"
+      ;;
+  esac
 }

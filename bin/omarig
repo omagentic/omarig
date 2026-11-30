@@ -8,6 +8,7 @@ while [[ -L "${self}" ]]; do
   case ${t} in /*) self=${t} ;; *) self="$(dirname "${self}")/${t}" ;; esac
 done
 REPO_ROOT=$(cd "$(dirname "${self}")/.." && pwd -P)
+readonly REPO_ROOT
 # shellcheck source=../lib/common.sh
 . "${REPO_ROOT}/lib/common.sh"
 

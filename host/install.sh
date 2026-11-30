@@ -11,54 +11,15 @@
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+readonly REPO_ROOT
 # shellcheck source=../lib/common.sh
 . "${REPO_ROOT}/lib/common.sh"
 
-LOCAL_BIN="${HOME}/.local/bin"
-SKILL_SRC="${REPO_ROOT}/skills/omarig"
-SKILL_DST="${HOME}/.claude/skills/omarig"
-SKILL_MARKER=".omarig-skill"
-SKILL_DECLINED="${HOME}/.config/omarig/skill-declined"
-
-# Parses the options and runs the installation steps in order.
-main() {
-  local want_dev=0 a
-  for a in "$@"; do
-    case ${a} in
-      --yes) OMARIG_YES=1 ;;
-      --dev) want_dev=1 ;;
-      -h | --help)
-        sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
-        exit 0
-        ;;
-      *) die "unknown option: ${a}" ;;
-    esac
-  done
-  export OMARIG_YES=${OMARIG_YES:-0}
-  OS=$(host_os)
-  ARCH=$(uname -m)
-  ORIG_PATH=${PATH}
-  mkdir -p "${LOCAL_BIN}"
-  case ":${PATH}:" in
-    *":${LOCAL_BIN}:"*)
-      ;;
-    *)
-      export PATH="${LOCAL_BIN}:${PATH}"
-      ;;
-  esac
-
-  install_basic_tools
-  install_lima
-  [[ "${OS}" != linux ]] || install_qemu_kvm
-  install_herdr_app
-  install_python3
-  [[ "${want_dev}" = 0 ]] || install_shellcheck
-  [[ "${want_dev}" = 0 ]] || install_shfmt
-  link_omarig_command
-  add_ssh_include
-  [[ ! -d "${HOME}/.claude" ]] || install_skill
-  info "Host ready"
-}
+readonly LOCAL_BIN="${HOME}/.local/bin"
+readonly SKILL_SRC="${REPO_ROOT}/skills/omarig"
+readonly SKILL_DST="${HOME}/.claude/skills/omarig"
+readonly SKILL_MARKER=".omarig-skill"
+readonly SKILL_DECLINED="${HOME}/.config/omarig/skill-declined"
 
 # Installs curl, tar, ssh, git and awk if one is missing.
 install_basic_tools() {
@@ -572,6 +533,46 @@ pacman_check() {
       return 1
       ;;
   esac
+}
+
+# Parses the options and runs the installation steps in order.
+main() {
+  local want_dev=0 a
+  for a in "$@"; do
+    case ${a} in
+      --yes) OMARIG_YES=1 ;;
+      --dev) want_dev=1 ;;
+      -h | --help)
+        sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+        exit 0
+        ;;
+      *) die "unknown option: ${a}" ;;
+    esac
+  done
+  export OMARIG_YES=${OMARIG_YES:-0}
+  OS=$(host_os)
+  ARCH=$(uname -m)
+  ORIG_PATH=${PATH}
+  mkdir -p "${LOCAL_BIN}"
+  case ":${PATH}:" in
+    *":${LOCAL_BIN}:"*)
+      ;;
+    *)
+      export PATH="${LOCAL_BIN}:${PATH}"
+      ;;
+  esac
+
+  install_basic_tools
+  install_lima
+  [[ "${OS}" != linux ]] || install_qemu_kvm
+  install_herdr_app
+  install_python3
+  [[ "${want_dev}" = 0 ]] || install_shellcheck
+  [[ "${want_dev}" = 0 ]] || install_shfmt
+  link_omarig_command
+  add_ssh_include
+  [[ ! -d "${HOME}/.claude" ]] || install_skill
+  info "Host ready"
 }
 
 main "$@"

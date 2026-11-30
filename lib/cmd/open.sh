@@ -1,6 +1,85 @@
 # shellcheck shell=bash
 # omarig open: herdr-app tabs, attach commands and their state on the host.
 
+# Prints the file with this VM's herdr-app space and tab ids.
+open::herdr_state_file() { echo "$(bridge::state_dir)/herdr-${VM_NAME}.json"; }
+
+# open::kv_state <file> get <key> | set <key> <value>: a small JSON object on
+# the host
+open::kv_state() {
+  python3 -c '
+import json, os, sys
+path, op, key = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    data = json.load(open(path))
+except (OSError, ValueError):
+    data = {}
+if op == "get":
+    print(data.get(key, ""))
+else:
+    data[key] = sys.argv[4]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    json.dump(data, open(path, "w"))
+' "$@"
+}
+
+# Current herdr state of one space (by id), as lines "space <id> <name>" and
+# "tab <id> <live 0|1>". Live means the attach still runs: when it ends,
+# herdr-app leaves a host shell in the tab. A tab from before omarig-vm attach
+# counts as ended, so omarig open replaces it with one that reports the seat's
+# status.
+open::herdr_state() {
+  local ls_json
+  ls_json=$(herdr-app ls 2>/dev/null) || return 0
+  # long-line: one quoted python3 program
+  python3 -c '
+import json, subprocess, sys
+sid, ls_json = sys.argv[1], sys.argv[2]
+def attached(term):
+    try:
+        t = json.loads(subprocess.run(["hc", "get", term], capture_output=True, text=True).stdout)
+    except (OSError, ValueError):
+        return False
+    fg = " ".join((t.get("foreground") or {}).get("argv") or [])
+    return t.get("state") == "live" and "omarig-vm attach" in fg
+for sp in json.loads(ls_json).get("spaces", []):
+    if sp.get("id") != sid:
+        continue
+    print("space", sp["id"], sp.get("name") or "")
+    for tab in sp.get("tabs", []):
+        terms = [t.get("terminal") for t in tab.get("terminals", [])]
+        print("tab", tab["id"], int(bool(terms) and all(attached(t) for t in terms)))
+    break
+' "$1" "${ls_json}"
+}
+
+# Prints its argument as a JSON string literal.
+open::json_str() {
+  # JSON string literal for herdr-app arguments.
+  local v=${1//\\/\\\\}
+  v=${v//\"/\\\"}
+  printf '"%s"' "${v}"
+}
+
+# argv (JSON array) that attaches to a seat over SSH. -F keeps it working
+# without the include in ~/.ssh/config. omarig-vm attach adds the seat's status
+# for herdr-app (working, waiting, done). When the attach ends (detach, VM
+# stopped), herdr-app leaves a host shell in the tab: reset the modes the seat
+# turned on (mouse, bracketed paste, alternate screen), or every click lands in
+# that shell as text.
+open::attach_argv() {
+  local cmd=omarig script
+  [[ "${VM_NAME}" = omarig ]] || cmd="omarig-${VM_NAME}"
+  # $5 (--read-only) is passed only when set: herdr-app drops empty arguments.
+  # shellcheck disable=SC2016 # $ in single quotes is expanded by the sh -c on the host's terminal, not here
+  # long-line: printf's format string is one argument
+  script='ssh -F "$1" -t "$2" omarig-vm attach "$3" ${5:+"$5"}; printf "\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[?1049l\033[?25h"; echo "$3 is no longer attached here. Open it again: $4 open $3"'
+  printf '["sh","-c",%s,"sh",%s,%s,%s,%s%s]' "$(open::json_str "${script}")" \
+    "$(open::json_str "${SSH_CONF}")" "$(open::json_str "${SSH_ALIAS}")" \
+    "$(open::json_str "$1")" "$(open::json_str "${cmd}")" \
+    "${2:+,\"--read-only\"}"
+}
+
 # Opens a rig's seats (or one seat) on the host: herdr-app tabs, cmux, or attach
 # commands.
 open::main() {
@@ -176,83 +255,4 @@ for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionNa
       >/dev/null 2>&1 || true
   info "herdr space '${space_label}'. Leave a seat without stopping it:" \
     "Ctrl-b, then d."
-}
-
-# Prints the file with this VM's herdr-app space and tab ids.
-open::herdr_state_file() { echo "$(bridge::state_dir)/herdr-${VM_NAME}.json"; }
-
-# open::kv_state <file> get <key> | set <key> <value>: a small JSON object on
-# the host
-open::kv_state() {
-  python3 -c '
-import json, os, sys
-path, op, key = sys.argv[1], sys.argv[2], sys.argv[3]
-try:
-    data = json.load(open(path))
-except (OSError, ValueError):
-    data = {}
-if op == "get":
-    print(data.get(key, ""))
-else:
-    data[key] = sys.argv[4]
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    json.dump(data, open(path, "w"))
-' "$@"
-}
-
-# Current herdr state of one space (by id), as lines "space <id> <name>" and
-# "tab <id> <live 0|1>". Live means the attach still runs: when it ends,
-# herdr-app leaves a host shell in the tab. A tab from before omarig-vm attach
-# counts as ended, so omarig open replaces it with one that reports the seat's
-# status.
-open::herdr_state() {
-  local ls_json
-  ls_json=$(herdr-app ls 2>/dev/null) || return 0
-  # long-line: one quoted python3 program
-  python3 -c '
-import json, subprocess, sys
-sid, ls_json = sys.argv[1], sys.argv[2]
-def attached(term):
-    try:
-        t = json.loads(subprocess.run(["hc", "get", term], capture_output=True, text=True).stdout)
-    except (OSError, ValueError):
-        return False
-    fg = " ".join((t.get("foreground") or {}).get("argv") or [])
-    return t.get("state") == "live" and "omarig-vm attach" in fg
-for sp in json.loads(ls_json).get("spaces", []):
-    if sp.get("id") != sid:
-        continue
-    print("space", sp["id"], sp.get("name") or "")
-    for tab in sp.get("tabs", []):
-        terms = [t.get("terminal") for t in tab.get("terminals", [])]
-        print("tab", tab["id"], int(bool(terms) and all(attached(t) for t in terms)))
-    break
-' "$1" "${ls_json}"
-}
-
-# Prints its argument as a JSON string literal.
-open::json_str() {
-  # JSON string literal for herdr-app arguments.
-  local v=${1//\\/\\\\}
-  v=${v//\"/\\\"}
-  printf '"%s"' "${v}"
-}
-
-# argv (JSON array) that attaches to a seat over SSH. -F keeps it working
-# without the include in ~/.ssh/config. omarig-vm attach adds the seat's status
-# for herdr-app (working, waiting, done). When the attach ends (detach, VM
-# stopped), herdr-app leaves a host shell in the tab: reset the modes the seat
-# turned on (mouse, bracketed paste, alternate screen), or every click lands in
-# that shell as text.
-open::attach_argv() {
-  local cmd=omarig script
-  [[ "${VM_NAME}" = omarig ]] || cmd="omarig-${VM_NAME}"
-  # $5 (--read-only) is passed only when set: herdr-app drops empty arguments.
-  # shellcheck disable=SC2016 # $ in single quotes is expanded by the sh -c on the host's terminal, not here
-  # long-line: printf's format string is one argument
-  script='ssh -F "$1" -t "$2" omarig-vm attach "$3" ${5:+"$5"}; printf "\033[?1000l\033[?1002l\033[?1003l\033[?1006l\033[?2004l\033[?1049l\033[?25h"; echo "$3 is no longer attached here. Open it again: $4 open $3"'
-  printf '["sh","-c",%s,"sh",%s,%s,%s,%s%s]' "$(open::json_str "${script}")" \
-    "$(open::json_str "${SSH_CONF}")" "$(open::json_str "${SSH_ALIAS}")" \
-    "$(open::json_str "$1")" "$(open::json_str "${cmd}")" \
-    "${2:+,\"--read-only\"}"
 }

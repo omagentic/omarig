@@ -19,59 +19,18 @@
 set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+readonly REPO_ROOT
 # shellcheck source=../lib/common.sh
 . "${REPO_ROOT}/lib/common.sh"
 
-VM_NAME=${VM_NAME:-omarig}
-MENU_KEY=${OMARIG_MENU_KEY:-}
-BINDINGS="${HOME}/.config/hypr/bindings.lua"
-PLUGINS_DIR="${HOME}/.config/omarchy/plugins"
-BAR_SRC="${REPO_ROOT}/host/omarchy/omarig-bar"
-BAR_MARKER=".omarig-plugin"
-KEY_DECLINED="${HOME}/.config/omarig/menu-key-declined"
-BAR_DECLINED="${HOME}/.config/omarig/bar-declined"
-
-# Parses the arguments, detects the desktop and runs the step for it; a failing
-# step only warns.
-main() {
-  local what=${1:-} mode=${2:-} a env
-  case ${what} in
-    hotkey | bar-icon) ;;
-    -h | --help | "")
-      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
-      exit 0
-      ;;
-    *) die "unknown target: ${what} (hotkey or bar-icon)" ;;
-  esac
-  case ${mode} in
-    offer | add | remove)
-      ;;
-    *)
-      die "usage: host/desktop.sh ${what} offer|add|remove [--yes]"
-      ;;
-  esac
-  shift 2
-  for a in "$@"; do
-    case ${a} in --yes) OMARIG_YES=1 ;; *) die "unknown option: ${a}" ;; esac
-  done
-  export OMARIG_YES=${OMARIG_YES:-0}
-  env=$(desktop_env)
-  if [[ "${env}" = none ]]; then
-    [[ "${mode}" = offer ]] && exit 0
-    die "no supported desktop found (supported: Omarchy), so there is no" \
-      "${what} to ${mode}. Nothing changed."
-  fi
-  case ${env} in
-    omarchy)
-      case ${what} in
-        hotkey) omarchy_hotkey "${mode}" \
-          || warn "The omarig hotkey was not changed" ;;
-        bar-icon) omarchy_bar "${mode}" \
-          || warn "The omarig bar icon was not changed" ;;
-      esac
-      ;;
-  esac
-}
+readonly VM_NAME=${VM_NAME:-omarig}
+readonly MENU_KEY=${OMARIG_MENU_KEY:-}
+readonly BINDINGS="${HOME}/.config/hypr/bindings.lua"
+readonly PLUGINS_DIR="${HOME}/.config/omarchy/plugins"
+readonly BAR_SRC="${REPO_ROOT}/host/omarchy/omarig-bar"
+readonly BAR_MARKER=".omarig-plugin"
+readonly KEY_DECLINED="${HOME}/.config/omarig/menu-key-declined"
+readonly BAR_DECLINED="${HOME}/.config/omarig/bar-declined"
 
 # Prints the desktop omarig knows how to extend (omarchy) or none.
 desktop_env() {
@@ -350,6 +309,48 @@ restart_shell() {
   command -v omarchy-restart-shell >/dev/null 2>&1 || return 0
   omarchy-restart-shell >/dev/null 2>&1 \
     || warn "Restart the Omarchy shell to load the icon: omarchy-restart-shell"
+}
+
+# Parses the arguments, detects the desktop and runs the step for it; a failing
+# step only warns.
+main() {
+  local what=${1:-} mode=${2:-} a env
+  case ${what} in
+    hotkey | bar-icon) ;;
+    -h | --help | "")
+      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'
+      exit 0
+      ;;
+    *) die "unknown target: ${what} (hotkey or bar-icon)" ;;
+  esac
+  case ${mode} in
+    offer | add | remove)
+      ;;
+    *)
+      die "usage: host/desktop.sh ${what} offer|add|remove [--yes]"
+      ;;
+  esac
+  shift 2
+  for a in "$@"; do
+    case ${a} in --yes) OMARIG_YES=1 ;; *) die "unknown option: ${a}" ;; esac
+  done
+  export OMARIG_YES=${OMARIG_YES:-0}
+  env=$(desktop_env)
+  if [[ "${env}" = none ]]; then
+    [[ "${mode}" = offer ]] && exit 0
+    die "no supported desktop found (supported: Omarchy), so there is no" \
+      "${what} to ${mode}. Nothing changed."
+  fi
+  case ${env} in
+    omarchy)
+      case ${what} in
+        hotkey) omarchy_hotkey "${mode}" \
+          || warn "The omarig hotkey was not changed" ;;
+        bar-icon) omarchy_bar "${mode}" \
+          || warn "The omarig bar icon was not changed" ;;
+      esac
+      ;;
+  esac
 }
 
 main "$@"

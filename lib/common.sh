@@ -4,13 +4,13 @@
 # shellcheck shell=bash
 
 # shellcheck disable=SC2034 # used by the scripts that source this file
-LIMA_VERSION_PIN="2.3.0"
+readonly LIMA_VERSION_PIN="2.3.0"
 # shellcheck disable=SC2034 # used by the scripts that source this file
-LIMA_MIN_VERSION="2.0.0"
+readonly LIMA_MIN_VERSION="2.0.0"
 # ShellCheck for host/install.sh --dev: official static release,
 # checksum-pinned.
 # shellcheck disable=SC2034 # used by the scripts that source this file
-SHELLCHECK_VERSION_PIN="0.11.0"
+readonly SHELLCHECK_VERSION_PIN="0.11.0"
 # SHA256 per <os.arch> (shellcheck_sha256 <os.arch>) of the file
 # `shellcheck-v<pin>.<os.arch>.tar.gz`, from the release's asset digests
 # (github.com/koalaman/shellcheck/releases/tag/v0.11.0)
@@ -30,7 +30,7 @@ shellcheck_sha256() {
 # shfmt for host/install.sh --dev: official static release (one binary),
 # checksum-pinned.
 # shellcheck disable=SC2034 # used by the scripts that source this file
-SHFMT_VERSION_PIN="3.14.1"
+readonly SHFMT_VERSION_PIN="3.14.1"
 # SHA256 per <os>_<arch> (shfmt_sha256 <os>_<arch>) of shfmt_v<pin>_<os>_<arch>,
 # from the release's asset digests (github.com/mvdan/sh/releases/tag/v3.14.1)
 shfmt_sha256() {
@@ -46,15 +46,17 @@ shfmt_sha256() {
     *) return 1 ;;
   esac
 }
-UI_PORT=7433 # OpenRig web UI inside the VM
+readonly UI_PORT=7433 # OpenRig web UI inside the VM
 # Unprivileged VM user that runs the OpenRig daemon and all seats (no sudo).
 # shellcheck disable=SC2034 # used by the scripts that source this file
-AGENT_USER=agent
+readonly AGENT_USER=agent
 # Provisioning files in the VM (root-owned, readable for the agent user).
 # shellcheck disable=SC2034 # used by the scripts that source this file
-VM_DIR=/opt/omarig/vm
-SECRET_LIST_MAX=1000    # lines read from the VM for secret list and doctor
-SECRET_BYTES_MAX=262144 # bytes read from the VM for secret list and doctor
+readonly VM_DIR=/opt/omarig/vm
+# lines read from the VM for secret list and doctor
+readonly SECRET_LIST_MAX=1000
+# bytes read from the VM for secret list and doctor
+readonly SECRET_BYTES_MAX=262144
 
 # Prints a progress line.
 info() { printf '==> %s\n' "$*"; }
@@ -109,7 +111,7 @@ host_os() {
 have_python3() { python3 -c 'import json, sys' >/dev/null 2>&1; }
 
 # long-line: one quoted value
-PYTHON3_HINT="python3 is needed on the host for this. Install it with host/install.sh or your package manager (SETUP.md)"
+readonly PYTHON3_HINT="python3 is needed on the host for this. Install it with host/install.sh or your package manager (SETUP.md)"
 
 # mib_of <size>: a Lima size (12GiB, 512MiB, 2TiB; G/M/T accepted) in MiB, or
 # empty
@@ -282,7 +284,7 @@ confirm() {
 # Versions of what runs in the VM: pinned in versions.env (part of omarig, so
 # self-update brings new pins); a line in config.env overrides one.
 # long-line: one quoted value
-PIN_VARS="OPENRIG_VERSION NODE_VERSION MISE_VERSION GH_VERSION GLAB_VERSION TASK_VERSION HERDR_VERSION"
+readonly PIN_VARS="OPENRIG_VERSION NODE_VERSION MISE_VERSION GH_VERSION GLAB_VERSION TASK_VERSION HERDR_VERSION"
 
 # Loads versions.env and config.env, fills in defaults and validates the values.
 load_config() {
@@ -717,7 +719,7 @@ host_ipv6_port() {
 # The daemon runs if `rig ps` works (`rig daemon status` exits 0 even when
 # stopped).
 # shellcheck disable=SC2034 # used by the scripts that source this file
-VM_DAEMON_CHECK='rig ps --json >/dev/null 2>&1'
+readonly VM_DAEMON_CHECK='rig ps --json >/dev/null 2>&1'
 
 # Stops with a hint unless the VM is running.
 require_running() {

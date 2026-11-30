@@ -97,14 +97,18 @@ if command -v shfmt >/dev/null 2>&1; then
 else
   t_bad "shfmt missing (host/install.sh --dev)"
 fi
+# The tests and the template's hook keep the old conventions (main first); the product scripts
+# follow the Google style below.
+# shellcheck disable=SC2086 # one line per script path (no spaces in them)
+others=$(printf '%s\n' $scripts | grep -E '^(tests|templates)/' | sort -u)
 # shellcheck disable=SC2086 # one argument per script path (no spaces in them)
-check "script conventions: comments, reading order (details: tests/lint-scripts.py)" \
-  bash -c 'cd "$1" && shift && python3 -I tests/lint-scripts.py "$@"' _ "$REPO_ROOT" $scripts
+check "script conventions of the tests: comments, reading order (details: tests/lint-scripts.py)" \
+  bash -c 'cd "$1" && shift && python3 -I tests/lint-scripts.py "$@"' _ "$REPO_ROOT" $others
 # The Google Shell Style Guide's rules the product scripts follow so far (OMARIG-23; the others are
 # switched on with the commits that make the scripts follow them).
 # shellcheck disable=SC2086 # one argument per script path (no spaces in them)
-check "product scripts: the Google style (lines, names, file headers; details: tests/lint-scripts.py --google)" \
-  bash -c 'cd "$1" && shift && python3 -I tests/lint-scripts.py --google --rules=length,names,file-header "$@"' \
+check "product scripts: the Google style (lines, main last, names, readonly, file headers; details: tests/lint-scripts.py --google)" \
+  bash -c 'cd "$1" && shift && python3 -I tests/lint-scripts.py --google --rules=length,order,names,constants,file-header "$@"' \
   _ "$REPO_ROOT" $product
 # The conventions check must catch each kind of violation, in throwaway modules.
 lintdir=$(mktemp -d)

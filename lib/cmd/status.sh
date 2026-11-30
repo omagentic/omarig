@@ -3,24 +3,12 @@
 
 # Timeout and VM-side snippet of status --short (the bar icon).
 # seconds for status --short (the bar icon) to reach the VM
-STATUS_TIMEOUT=${OMARIG_STATUS_TIMEOUT:-5}
+readonly STATUS_TIMEOUT=${OMARIG_STATUS_TIMEOUT:-5}
 read -r -d '' MENU_COUNT_PY <<'PY' || true
 import json, sys
 print(sum(1 for r in json.load(sys.stdin) if int(r.get("runningCount") or 0) > 0))
 PY
-
-# Shows the VM, the daemon and the rigs.
-status::main() {
-  if [[ "${1:-}" = --short ]]; then
-    status::short
-    return 0
-  fi
-  [[ $# -eq 0 ]] || die "Usage: omarig status [--short]"
-  limactl list "${VM_NAME}" 2>/dev/null || die "VM ${VM_NAME} does not exist"
-  [[ "$(vm_status)" = Running ]] || return 0
-  echo
-  vm_ssh 'rig status 2>&1 | head -n 20; echo; rig ps'
-}
+readonly MENU_COUNT_PY
 
 # Prints the state as one line of JSON for the bar icon:
 # {"vm":…,"state":…,"rigs":…}.
@@ -62,4 +50,17 @@ status::probe() {
       [[ "${#out}" -gt 4 ]] || PROBE_RIGS=${out}
       ;;
   esac
+}
+
+# Shows the VM, the daemon and the rigs.
+status::main() {
+  if [[ "${1:-}" = --short ]]; then
+    status::short
+    return 0
+  fi
+  [[ $# -eq 0 ]] || die "Usage: omarig status [--short]"
+  limactl list "${VM_NAME}" 2>/dev/null || die "VM ${VM_NAME} does not exist"
+  [[ "$(vm_status)" = Running ]] || return 0
+  echo
+  vm_ssh 'rig status 2>&1 | head -n 20; echo; rig ps'
 }

@@ -1,95 +1,6 @@
 # shellcheck shell=bash
 # omarig git-setup: the agents' account, its name on commits and its membership.
 
-# Sets up the agents' account on a git host for repos: the name on their
-# commits, write access, the token, git over HTTPS and a protected default
-# branch. Today GitHub, with gh on this computer.
-git_setup::main() {
-  local forge=${1:-}
-  case ${forge} in
-    github) shift ;;
-    gitlab | bitbucket | gitea | forgejo)
-      die "git-setup supports only github so far. For ${forge}, set the" \
-        "agents' access up by hand: docs/agent-identity.md"
-      ;;
-    *) die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]" ;;
-  esac
-  [[ $# -gt 0 ]] \
-    || die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]"
-  local repo me bot own=0
-  for repo in "$@"; do
-    git_setup::valid_repo "${repo}" \
-      || die "not a GitHub repo: ${repo} (expected <owner>/<repo>)"
-    # GitHub owner names are case-insensitive.
-    [[ "$(git_setup::lower "${repo%%/*}")" = "$(git_setup::lower \
-      "${1%%/*}")" ]] \
-      || die "All repos must belong to one owner (one token per owner); run" \
-        "git-setup once per owner"
-  done
-  require_running
-  command -v gh >/dev/null 2>&1 \
-    || die "git-setup uses gh on this computer, signed in as you. Install gh (https://cli.github.com), then: gh auth login"
-  # gh api, not gh auth status: that needs --active (gh 2.57+) to ignore other
-  # accounts.
-  me=$(gh api user --jq .login 2>/dev/null) \
-    || die "gh on this computer isn't signed in to github.com. Run: gh auth" \
-      "login"
-  GIT_SETUP_ADMIN=1
-  for repo in "$@"; do
-    case $(gh api "repos/${repo}" --jq .permissions.admin 2>/dev/null) in
-      true) ;;
-      false) GIT_SETUP_ADMIN=0 ;;
-      *) die "${repo} doesn't exist, or you (${me}) can't see it" ;;
-    esac
-  done
-  # GitHub's fine-grained tokens reach only repos of the token's resource owner,
-  # so the agents' token can reach an organization's repos, not those of your
-  # personal account.
-  [[ "$(gh api "users/${1%%/*}" --jq .type 2>/dev/null)" = Organization ]] \
-    || die "${1%%/*} is a personal account. The agents' token can only reach" \
-      "repos of an organization: move the repos into one (free), then run" \
-      "git-setup again"
-  [[ "${GIT_SETUP_ADMIN}" = 1 ]] \
-    || info "You aren't an admin of every repo: git-setup does what you may" \
-      "(name, token, check) and says what an admin has to do."
-  echo
-  info "1/5 The agents' GitHub account"
-  bot=$(git_setup::account "${me}") || exit 1
-  [[ "$(git_setup::lower "${bot}")" != "$(git_setup::lower "${me}")" ]] || own=1
-  echo
-  info "2/5 The name on the agents' commits"
-  git_setup::identity
-  echo
-  info "3/5 Write access for ${bot}"
-  # shellcheck disable=SC2034 # read in git-setup-access.sh
-  GIT_SETUP_INVITES=""
-  if [[ "${own}" = 1 ]]; then
-    info "  your own account: nothing to invite"
-  else
-    git_setup::member "${1%%/*}" "${bot}"
-    for repo in "$@"; do git_setup::access "${repo}" "${bot}"; done
-  fi
-  echo
-  info "4/5 The token of ${bot}"
-  git_setup::token "${me}" "${bot}" "$@"
-  echo
-  info "5/5 Check and protect"
-  for repo in "$@"; do
-    git_setup::check "${repo}"
-    if [[ "${own}" = 1 ]]; then
-      warn "  ${repo}: no ruleset offered: with your own account, your" \
-        "bypass would be the agents' too"
-    else
-      git_setup::protect "${repo}"
-    fi
-  done
-  echo
-  info "Done. The agents clone, push branches and open pull requests in $*" \
-    "as ${bot},"
-  info "with the name ${GIT_USER_NAME} on their commits. Check any time" \
-    "with: omarig doctor"
-}
-
 # Succeeds if the argument looks like <owner>/<repo> on GitHub.
 git_setup::valid_repo() {
   printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$'
@@ -294,4 +205,93 @@ git_setup::wait_for_member() {
     }
   done
   info "  ${org}: ${bot} is a member"
+}
+
+# Sets up the agents' account on a git host for repos: the name on their
+# commits, write access, the token, git over HTTPS and a protected default
+# branch. Today GitHub, with gh on this computer.
+git_setup::main() {
+  local forge=${1:-}
+  case ${forge} in
+    github) shift ;;
+    gitlab | bitbucket | gitea | forgejo)
+      die "git-setup supports only github so far. For ${forge}, set the" \
+        "agents' access up by hand: docs/agent-identity.md"
+      ;;
+    *) die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]" ;;
+  esac
+  [[ $# -gt 0 ]] \
+    || die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]"
+  local repo me bot own=0
+  for repo in "$@"; do
+    git_setup::valid_repo "${repo}" \
+      || die "not a GitHub repo: ${repo} (expected <owner>/<repo>)"
+    # GitHub owner names are case-insensitive.
+    [[ "$(git_setup::lower "${repo%%/*}")" = "$(git_setup::lower \
+      "${1%%/*}")" ]] \
+      || die "All repos must belong to one owner (one token per owner); run" \
+        "git-setup once per owner"
+  done
+  require_running
+  command -v gh >/dev/null 2>&1 \
+    || die "git-setup uses gh on this computer, signed in as you. Install gh (https://cli.github.com), then: gh auth login"
+  # gh api, not gh auth status: that needs --active (gh 2.57+) to ignore other
+  # accounts.
+  me=$(gh api user --jq .login 2>/dev/null) \
+    || die "gh on this computer isn't signed in to github.com. Run: gh auth" \
+      "login"
+  GIT_SETUP_ADMIN=1
+  for repo in "$@"; do
+    case $(gh api "repos/${repo}" --jq .permissions.admin 2>/dev/null) in
+      true) ;;
+      false) GIT_SETUP_ADMIN=0 ;;
+      *) die "${repo} doesn't exist, or you (${me}) can't see it" ;;
+    esac
+  done
+  # GitHub's fine-grained tokens reach only repos of the token's resource owner,
+  # so the agents' token can reach an organization's repos, not those of your
+  # personal account.
+  [[ "$(gh api "users/${1%%/*}" --jq .type 2>/dev/null)" = Organization ]] \
+    || die "${1%%/*} is a personal account. The agents' token can only reach" \
+      "repos of an organization: move the repos into one (free), then run" \
+      "git-setup again"
+  [[ "${GIT_SETUP_ADMIN}" = 1 ]] \
+    || info "You aren't an admin of every repo: git-setup does what you may" \
+      "(name, token, check) and says what an admin has to do."
+  echo
+  info "1/5 The agents' GitHub account"
+  bot=$(git_setup::account "${me}") || exit 1
+  [[ "$(git_setup::lower "${bot}")" != "$(git_setup::lower "${me}")" ]] || own=1
+  echo
+  info "2/5 The name on the agents' commits"
+  git_setup::identity
+  echo
+  info "3/5 Write access for ${bot}"
+  # shellcheck disable=SC2034 # read in git-setup-access.sh
+  GIT_SETUP_INVITES=""
+  if [[ "${own}" = 1 ]]; then
+    info "  your own account: nothing to invite"
+  else
+    git_setup::member "${1%%/*}" "${bot}"
+    for repo in "$@"; do git_setup::access "${repo}" "${bot}"; done
+  fi
+  echo
+  info "4/5 The token of ${bot}"
+  git_setup::token "${me}" "${bot}" "$@"
+  echo
+  info "5/5 Check and protect"
+  for repo in "$@"; do
+    git_setup::check "${repo}"
+    if [[ "${own}" = 1 ]]; then
+      warn "  ${repo}: no ruleset offered: with your own account, your" \
+        "bypass would be the agents' too"
+    else
+      git_setup::protect "${repo}"
+    fi
+  done
+  echo
+  info "Done. The agents clone, push branches and open pull requests in $*" \
+    "as ${bot},"
+  info "with the name ${GIT_USER_NAME} on their commits. Check any time" \
+    "with: omarig doctor"
 }

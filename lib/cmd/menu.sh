@@ -2,34 +2,7 @@
 # omarig menu: the keyboard menu, its table and its loop.
 
 # The key that goes back one page (Backspace or a lone Esc).
-KEY_BACK=back
-
-# Opens the keyboard menu: one key per command, pickers for rigs and seats.
-menu::main() {
-  local page=main
-  MENU_POPUP=0
-  while [[ $# -gt 0 ]]; do
-    # shellcheck disable=SC2034 # MENU_POPUP is read in menu-actions.sh
-    case $1 in
-      --page)
-        [[ $# -ge 2 ]] || die "Usage: omarig menu [--page <key>] [--popup]"
-        page=$2
-        shift
-        ;;
-      --popup) MENU_POPUP=1 ;;
-      *) die "Usage: omarig menu [--page <key>] [--popup]" ;;
-    esac
-    shift
-  done
-  menu::load_table
-  menu::page_exists "${page}" || page=main
-  status::probe
-  # shellcheck disable=SC2034 # MENU_RIGS is read in menu-view.sh
-  MENU_STATE=${PROBE_STATE} MENU_RIGS=${PROBE_RIGS}
-  [[ "${MENU_STATE}" != missing ]] || page=main
-  menu::start_terminal
-  menu::loop "${page}"
-}
+readonly KEY_BACK=back
 
 # Reads the entry table once into parallel arrays.
 menu::load_table() {
@@ -187,4 +160,31 @@ menu::dispatch() {
     i=$((i + 1))
   done
   return 1
+}
+
+# Opens the keyboard menu: one key per command, pickers for rigs and seats.
+menu::main() {
+  local page=main
+  MENU_POPUP=0
+  while [[ $# -gt 0 ]]; do
+    # shellcheck disable=SC2034 # MENU_POPUP is read in menu-actions.sh
+    case $1 in
+      --page)
+        [[ $# -ge 2 ]] || die "Usage: omarig menu [--page <key>] [--popup]"
+        page=$2
+        shift
+        ;;
+      --popup) MENU_POPUP=1 ;;
+      *) die "Usage: omarig menu [--page <key>] [--popup]" ;;
+    esac
+    shift
+  done
+  menu::load_table
+  menu::page_exists "${page}" || page=main
+  status::probe
+  # shellcheck disable=SC2034 # MENU_RIGS is read in menu-view.sh
+  MENU_STATE=${PROBE_STATE} MENU_RIGS=${PROBE_RIGS}
+  [[ "${MENU_STATE}" != missing ]] || page=main
+  menu::start_terminal
+  menu::loop "${page}"
 }

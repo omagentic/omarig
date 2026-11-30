@@ -1,32 +1,10 @@
 # shellcheck shell=bash
 # omarig bridge: the web UI's open buttons.
 
-# Starts, stops or shows the bridge for the web UI's open buttons.
-bridge::main() {
-  case ${1:-status} in
-    start)
-      require_running
-      bridge::start
-      ;;
-    stop) bridge::stop ;;
-    run) bridge::run ;;
-    status)
-      local pid
-      if pid=$(bridge::pid); then
-        info "bridge is running (pid ${pid}), log: $(bridge::log_file)"
-      else
-        info "bridge is not running (omarig bridge start)"
-        return 1
-      fi
-      ;;
-    *) die "Usage: omarig bridge [start|stop|status|run]" ;;
-  esac
-}
-
 # Request file of the web UI's open buttons in the VM (bridge::run). Not the
 # first command of the file, so the directive covers only this line.
 # shellcheck disable=SC2088 # ~ is the VM user's home, expanded there
-BRIDGE_QUEUE='~/.local/state/omarig/open-requests'
+readonly BRIDGE_QUEUE='~/.local/state/omarig/open-requests'
 
 # Starts the bridge in the background unless it runs or the OPEN_IN app is
 # missing.
@@ -146,4 +124,26 @@ bridge::kill_tree() {
     bridge::kill_tree "${child}"
   done
   kill "$1" 2>/dev/null || true
+}
+
+# Starts, stops or shows the bridge for the web UI's open buttons.
+bridge::main() {
+  case ${1:-status} in
+    start)
+      require_running
+      bridge::start
+      ;;
+    stop) bridge::stop ;;
+    run) bridge::run ;;
+    status)
+      local pid
+      if pid=$(bridge::pid); then
+        info "bridge is running (pid ${pid}), log: $(bridge::log_file)"
+      else
+        info "bridge is not running (omarig bridge start)"
+        return 1
+      fi
+      ;;
+    *) die "Usage: omarig bridge [start|stop|status|run]" ;;
+  esac
 }

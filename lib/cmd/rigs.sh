@@ -2,24 +2,7 @@
 # omarig rigs pull, push and up.
 
 # bare repo in the VM, relative to the VM home
-RIGS_DEV_REPO=".local/state/omarig/rigs-dev.git"
-
-# Dispatches rigs pull, push and up.
-rigs::main() {
-  require_running
-  case "${1:-}" in
-    pull) vm_ssh 'omarig-vm rigs-pull' ;;
-    push)
-      shift
-      rigs::push "$@"
-      ;;
-    up)
-      shift
-      rigs::up "$@"
-      ;;
-    *) die "Usage: omarig rigs pull|push [path]|up [--example]" ;;
-  esac
-}
+readonly RIGS_DEV_REPO=".local/state/omarig/rigs-dev.git"
 
 # Pushes a local clone of the team rigs repo into the VM over git and SSH.
 rigs::push() {
@@ -72,4 +55,21 @@ rigs::up() {
   else
     vm_ssh 'omarig-vm rigs-up'
   fi
+}
+
+# Dispatches rigs pull, push and up.
+rigs::main() {
+  require_running
+  case "${1:-}" in
+    pull) vm_ssh 'omarig-vm rigs-pull' ;;
+    push)
+      shift
+      rigs::push "$@"
+      ;;
+    up)
+      shift
+      rigs::up "$@"
+      ;;
+    *) die "Usage: omarig rigs pull|push [path]|up [--example]" ;;
+  esac
 }

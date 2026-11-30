@@ -30,8 +30,9 @@ are added; the others stay:
   functions (lib/cmd/) need their namespace; lib/common.sh's shared helpers (info, die, …) and the
   scripts' own functions (host/, install.sh) keep plain names (the maintainer's exception,
   docs/decisions.md).
-- A top-level UPPER_CASE assignment is `readonly` (a value that changes gets a lower-case name); so
-  is one read from a heredoc (`read -r -d '' NAME`, then `readonly NAME`). `export NAME=` is
+- A top-level UPPER_CASE assignment is `readonly` (a value that changes gets a lower-case name), as
+  `readonly NAME=…` or followed by `readonly NAME` (for a value from a command, so its status isn't
+  masked); so is one read from a heredoc (`read -r -d '' NAME`, then `readonly NAME`). `export NAME=` is
   environment for the commands the script runs (PATH, DEBIAN_FRONTEND) and is left alone.
 - A script that is run (a shebang, not under lib/) and has functions has a main.
 - The file starts with a comment that says what it is for (after the shebang and `# shellcheck`
@@ -301,17 +302,22 @@ def heredoc_lines(lines):
     return out
 
 
+def fn_end(lines, start):
+    """The line index of a top-level function's closing `}` (see function_end)."""
+    return function_end(lines, start)
+
+
 def constants(path, lines):
     """Top-level UPPER_CASE assignments that aren't readonly."""
     problems, in_fn = [], set()
     for _name, start, body in functions(lines, ANY_FN):
-        in_fn.update(range(start, start + body.count("\n") + 1))
+        in_fn.update(range(start, fn_end(lines, start) + 1))
     docs = heredoc_lines(lines)
     top = [(i, l) for i, l in enumerate(lines) if i not in in_fn and i not in docs]
     marked = {n for _, l in top for n in re.findall(r"^readonly\s+(.*)$", l)[:1] for n in n.split()}
     for i, l in top:
         m = CONSTANT.match(l)
-        if m:
+        if m and m.group(1) not in marked:
             problems.append(f"{path}:{i + 1}: {m.group(1)} is set at the top level: make it a constant "
                             f"(readonly {m.group(1)}=…), or give a value that changes a lower-case name")
         m = READ_CONSTANT.match(l)
@@ -345,7 +351,7 @@ def headers(path, lines, fns):
             m = re.match(r"^\s*#\s*(" + "|".join(SECTIONS) + ")", l)
             if m and m.group(1) not in found:
                 found.append(m.group(1))
-        code = code_only(lines, docs, start, start + body.count("\n"))
+        code = code_only(lines, docs, start, fn_end(lines, start))
         if ARGS.search(code) and "Arguments:" not in found:
             problems.append(f"{path}:{start + 1}: {name}() reads its arguments: its header needs `Arguments:`")
         if RETURNS.search(code) and "Returns:" not in found:

@@ -2,17 +2,19 @@
 # The keyboard menu's actions and pickers for rigs and seats.
 
 # Name pattern and VM-side snippets of the menu's pickers.
-MENU_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+readonly MENU_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 read -r -d '' MENU_RIGS_PY <<'PY' || true
 import json, sys
 for r in json.load(sys.stdin):
     print(r["name"], r.get("runningCount", 0), r.get("nodeCount", 0), sep="\t")
 PY
+readonly MENU_RIGS_PY
 read -r -d '' MENU_SEATS_PY <<'PY' || true
 import json, sys
 for e in json.load(sys.stdin).get("entries", []):
     print(e["canonicalSessionName"])
 PY
+readonly MENU_SEATS_PY
 
 # Picks a rig, then one of its seats, and sets PICKED to <seat>@<rig>.
 menu::pick_seat() {

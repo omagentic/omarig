@@ -2,7 +2,71 @@
 # omarig doctor: the checks and their summary.
 
 # Failed checks so far; doctor::summary reports them.
-FAILS=0
+fails=0
+
+# Prints a passed doctor check.
+doctor::ok() { printf '  ok    %s\n' "$*"; }
+
+# Prints a failed doctor check and counts it.
+doctor::bad() {
+  printf '  FAIL  %s\n' "$*"
+  fails=$((fails + 1))
+}
+
+# Prints a doctor note that is not a failure.
+doctor::hint() { printf '  note  %s\n' "$*"; }
+
+# Prints doctor's result and exits 1 if a check failed.
+doctor::summary() {
+  echo
+  if [[ "${fails}" -eq 0 ]]; then echo "doctor: all good"; else
+    echo "doctor: ${fails} failed"
+    exit 1
+  fi
+}
+
+# Doctor's secrets section: modes 0700/0600 (failures) and secrets rigs.yaml
+# declares that are missing (notes). Only lines that match the expected form are
+# used (A24).
+doctor::secrets() {
+  local line stored=0 dir="" re_dir='^dir ([0-7]{1,4})$' \
+    re_file='^file ([A-Z][A-Z0-9_]{0,63}) ([0-7]{1,4})$' \
+    re_missing='^missing ([A-Z][A-Z0-9_]{0,63})$'
+  if ! vm_lines 'omarig-vm secret-check'; then
+    doctor::bad \
+      "secrets: omarig-vm secret-check failed (rigs.yaml invalid? omarig" \
+      "rigs pull shows why; or omarig setup)"
+    return
+  fi
+  while IFS= read -r line; do
+    if [[ ${line} =~ ${re_dir} ]]; then
+      dir=${BASH_REMATCH[1]}
+      # shellcheck disable=SC2088 # ~ in the message is meant literally
+      [[ $((8#${dir})) -eq $((8#700)) ]] \
+        || doctor::bad \
+          "~/.config/omarig/secrets has mode ${dir}, expected 700 (omarig" \
+          "shell chmod 700 .config/omarig/secrets)"
+    elif [[ ${line} =~ ${re_file} ]]; then
+      stored=$((stored + 1))
+      [[ $((8#${BASH_REMATCH[2]})) -eq $((8#600)) ]] \
+        || doctor::bad \
+          "secret ${BASH_REMATCH[1]} has mode ${BASH_REMATCH[2]}, expected" \
+          "600 (omarig secret set ${BASH_REMATCH[1]} writes it again)"
+    elif [[ ${line} =~ ${re_missing} ]]; then
+      doctor::hint \
+        "secret ${BASH_REMATCH[1]} is declared in rigs.yaml but not set" \
+        "(omarig secret set ${BASH_REMATCH[1]})"
+    fi
+  done <<<"${VM_LINES}"
+  [[ "${VM_LINES_CUT}" = 0 ]] \
+    || doctor::bad \
+      "secrets: the VM's answer was longer than ${SECRET_LIST_MAX} lines or" \
+      "${SECRET_BYTES_MAX} bytes; only the start was checked"
+  if [[ "${stored}" -gt 0 ]]; then
+    doctor::ok "${stored} secret(s) stored (names: omarig secret list)"
+  elif [[ -z "${dir}" ]]; then doctor::hint \
+    "no secrets stored (optional: omarig secret set <NAME>)"; fi
+}
 
 # Checks host, isolation, daemon, sign-in, machine account and rigs, and counts
 # failures.
@@ -251,68 +315,4 @@ for r in json.load(sys.stdin): print(\"  \", r[\"name\"], r[\"status\"], str(r.g
     doctor::hint "no rigs yet (daemon not running)"
   else doctor::bad "rig ps --json failed"; fi
   doctor::summary
-}
-
-# Prints a passed doctor check.
-doctor::ok() { printf '  ok    %s\n' "$*"; }
-
-# Prints a failed doctor check and counts it.
-doctor::bad() {
-  printf '  FAIL  %s\n' "$*"
-  FAILS=$((FAILS + 1))
-}
-
-# Prints a doctor note that is not a failure.
-doctor::hint() { printf '  note  %s\n' "$*"; }
-
-# Prints doctor's result and exits 1 if a check failed.
-doctor::summary() {
-  echo
-  if [[ "${FAILS}" -eq 0 ]]; then echo "doctor: all good"; else
-    echo "doctor: ${FAILS} failed"
-    exit 1
-  fi
-}
-
-# Doctor's secrets section: modes 0700/0600 (failures) and secrets rigs.yaml
-# declares that are missing (notes). Only lines that match the expected form are
-# used (A24).
-doctor::secrets() {
-  local line stored=0 dir="" re_dir='^dir ([0-7]{1,4})$' \
-    re_file='^file ([A-Z][A-Z0-9_]{0,63}) ([0-7]{1,4})$' \
-    re_missing='^missing ([A-Z][A-Z0-9_]{0,63})$'
-  if ! vm_lines 'omarig-vm secret-check'; then
-    doctor::bad \
-      "secrets: omarig-vm secret-check failed (rigs.yaml invalid? omarig" \
-      "rigs pull shows why; or omarig setup)"
-    return
-  fi
-  while IFS= read -r line; do
-    if [[ ${line} =~ ${re_dir} ]]; then
-      dir=${BASH_REMATCH[1]}
-      # shellcheck disable=SC2088 # ~ in the message is meant literally
-      [[ $((8#${dir})) -eq $((8#700)) ]] \
-        || doctor::bad \
-          "~/.config/omarig/secrets has mode ${dir}, expected 700 (omarig" \
-          "shell chmod 700 .config/omarig/secrets)"
-    elif [[ ${line} =~ ${re_file} ]]; then
-      stored=$((stored + 1))
-      [[ $((8#${BASH_REMATCH[2]})) -eq $((8#600)) ]] \
-        || doctor::bad \
-          "secret ${BASH_REMATCH[1]} has mode ${BASH_REMATCH[2]}, expected" \
-          "600 (omarig secret set ${BASH_REMATCH[1]} writes it again)"
-    elif [[ ${line} =~ ${re_missing} ]]; then
-      doctor::hint \
-        "secret ${BASH_REMATCH[1]} is declared in rigs.yaml but not set" \
-        "(omarig secret set ${BASH_REMATCH[1]})"
-    fi
-  done <<<"${VM_LINES}"
-  [[ "${VM_LINES_CUT}" = 0 ]] \
-    || doctor::bad \
-      "secrets: the VM's answer was longer than ${SECRET_LIST_MAX} lines or" \
-      "${SECRET_BYTES_MAX} bytes; only the start was checked"
-  if [[ "${stored}" -gt 0 ]]; then
-    doctor::ok "${stored} secret(s) stored (names: omarig secret list)"
-  elif [[ -z "${dir}" ]]; then doctor::hint \
-    "no secrets stored (optional: omarig secret set <NAME>)"; fi
 }
