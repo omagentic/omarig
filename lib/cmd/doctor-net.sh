@@ -8,15 +8,16 @@
 doctor::private_nets() {
   local sets want n4 n6 shown more rc e v cover=""
   if printf '%s\n' "$1" | grep -qE '^[[:space:]]*ip daddr \{.*comment "private networks \(A4\)"' \
-     && printf '%s\n' "$1" | grep -qE '^[[:space:]]*ip6 daddr \{.*comment "private networks \(A4\)"'; then
+    && printf '%s\n' "$1" | grep -qE '^[[:space:]]*ip6 daddr \{.*comment "private networks \(A4\)"'; then
     doctor::ok "firewall blocks private networks (LAN, VPN, link-local)"
   else doctor::bad "firewall rule for private networks missing (omarig setup)"; fi
   n4=$(doctor::fw_set_elements "$1" allow4) n6=$(doctor::fw_set_elements "$1" allow6)
   sets=$(printf '%s\n%s\n' "$n4" "$n6" | grep -v '^$' || true)
-  if [ -z "$sets" ]; then doctor::ok "firewall exceptions: none"
+  if [ -z "$sets" ]; then
+    doctor::ok "firewall exceptions: none"
   else
     shown=$(printf '%s\n' "$sets" | head -n 8 | tr '\n' ' ')
-    more=$(( $(printf '%s\n' "$sets" | wc -l) - 8 ))
+    more=$(($(printf '%s\n' "$sets" | wc -l) - 8))
     [ "$more" -le 0 ] || shown="$shown(+$more more)"
     doctor::ok "firewall exceptions: ${shown% }"
   fi
@@ -29,9 +30,13 @@ doctor::private_nets() {
     [ "$(printf '%s\n' "$want" | doctor::ip_canon)" = "$(printf '%s\n' "$sets" | doctor::ip_canon)" ] \
       || doctor::bad "firewall exceptions differ from PRIVATE_NET_ALLOW in config.env (${PRIVATE_NET_ALLOW:-none}) (omarig setup)"
   fi
-  for e in $n4; do doctor::ipv4_covers "$e" 169.254.169.254 && { cover=$e; break; }; done
+  for e in $n4; do doctor::ipv4_covers "$e" 169.254.169.254 && {
+    cover=$e
+    break
+  }; done
   if [ -n "$cover" ]; then
-    doctor::hint "connection test to 169.254.169.254 skipped: the exception $cover covers it"; return
+    doctor::hint "connection test to 169.254.169.254 skipped: the exception $cover covers it"
+    return
   fi
   rc=0
   vm_ssh "timeout 3 bash -c '</dev/tcp/169.254.169.254/80' 2>/dev/null" </dev/null || rc=$?
@@ -67,13 +72,18 @@ doctor::ip_canon() {
   local t a l g out
   while IFS= read -r t; do
     [ -n "$t" ] || continue
-    if ! valid_ip_or_cidr "$t"; then echo "?$t"; continue; fi
+    if ! valid_ip_or_cidr "$t"; then
+      echo "?$t"
+      continue
+    fi
     a=${t%/*} l=""
     case $t in */*) l=${t#*/} ;; esac
     case $a in
-      *:*) out=""
+      *:*)
+        out=""
         for g in $(ipv6_expand "$a" | tr ':' ' '); do out="${out:+$out:}$(printf '%x' "$((16#$g))")"; done
-        echo "$out/${l:-128}" ;;
+        echo "$out/${l:-128}"
+        ;;
       *) echo "$a/${l:-32}" ;;
     esac
   done | LC_ALL=C sort
@@ -85,5 +95,5 @@ doctor::ipv4_covers() {
   case $1 in *:*) return 1 ;; esac
   valid_ip_or_cidr "$1" || return 1
   case $1 in */*) l=${1#*/} ;; esac
-  [ $(( $(ipv4_int "${1%/*}") & $(ipv4_mask "$l") )) = $(( $(ipv4_int "$2") & $(ipv4_mask "$l") )) ]
+  [ $(($(ipv4_int "${1%/*}") & $(ipv4_mask "$l"))) = $(($(ipv4_int "$2") & $(ipv4_mask "$l"))) ]
 }

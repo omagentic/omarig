@@ -24,7 +24,8 @@ open::cmux_open() {
       info "already open: $key"
       continue
     fi
-    if [ -n "$first" ]; then surf=$first first=""
+    if [ -n "$first" ]; then
+      surf=$first first=""
     else
       out=$(cmux new-surface --type terminal --workspace "$ws" --json) || die "cmux: creating a surface failed"
       surf=$(open::cmux_ref surface "$out")

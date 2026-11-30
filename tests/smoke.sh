@@ -40,6 +40,10 @@ scripts=$(cd "$REPO_ROOT" && grep -rlE '^#!/usr/bin/env (bash|sh)' install.sh bi
 # The command modules have no shebang (they are sourced by bin/omarig): add them by name.
 modules=$(cd "$REPO_ROOT" && ls lib/cmd/*.sh)
 scripts="$scripts $modules"
+# The product scripts (OMARIG-23: shfmt and the Google style apply): every one of them except the
+# tests and the team template's hook, so a new script is in it without an edit here.
+# shellcheck disable=SC2086 # one line per script path (no spaces in them)
+product=$(printf '%s\n' $scripts | grep -vE '^(tests|templates)/' | sort -u)
 # Succeeds if every module file, found here on its own, is one of the paths in $1 (the list that
 # the ShellCheck and conventions loops below read), and there is at least one.
 covered() {
@@ -59,8 +63,21 @@ else
   t_bad "shellcheck missing (host/install.sh --dev)"
 fi
 # shfmt formats the product scripts; only the pinned version gives the same result everywhere.
+# Its flags are in .editorconfig.
 if command -v shfmt >/dev/null 2>&1; then
   check "shfmt is the pinned $SHFMT_VERSION_PIN (host/install.sh --dev)" [ "$(shfmt --version 2>/dev/null)" = "v$SHFMT_VERSION_PIN" ]
+  check "lib/cmd: all modules are product scripts (shfmt, the Google style)" covered "$product"
+  for f in $product; do
+    check "shfmt $f" shfmt -d "$REPO_ROOT/$f"
+  done
+  # The check must catch a badly formatted script (the same .editorconfig, a throwaway copy).
+  fmtdir=$(mktemp -d)
+  cp "$REPO_ROOT/.editorconfig" "$fmtdir/"
+  printf '#!/usr/bin/env bash\n# Runs.\nmain() { a;b; }\nmain "$@"\n' >"$fmtdir/install.sh"
+  check "shfmt catches a badly formatted script" bash -c '! shfmt -d "$1" >/dev/null 2>&1' _ "$fmtdir/install.sh"
+  shfmt -w "$fmtdir/install.sh"
+  check "shfmt passes it once formatted" shfmt -d "$fmtdir/install.sh"
+  rm -rf "$fmtdir"
 else
   t_bad "shfmt missing (host/install.sh --dev)"
 fi

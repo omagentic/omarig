@@ -6,8 +6,14 @@ git_setup::access() {
   local repo=$1 bot=$2 perm out
   perm=$(gh api "repos/$repo/collaborators/$bot/permission" --jq .permission 2>/dev/null || true)
   case $perm in
-    write) info "  $repo: $bot can write"; return ;;
-    admin) warn "  $repo: $bot is an admin; write is enough. Lower it at https://github.com/$repo/settings/access"; return ;;
+    write)
+      info "  $repo: $bot can write"
+      return
+      ;;
+    admin)
+      warn "  $repo: $bot is an admin; write is enough. Lower it at https://github.com/$repo/settings/access"
+      return
+      ;;
   esac
   [ "$GIT_SETUP_ADMIN" = 1 ] \
     || die "$bot can't write to $repo. An admin of $repo has to give it write access (Settings → Collaborators and teams); then run git-setup again"
@@ -21,7 +27,8 @@ git_setup::access() {
   case ${out%%$'\n'*} in
     *" 201"*)
       GIT_SETUP_INVITES="$GIT_SETUP_INVITES https://github.com/$repo/invitations"
-      info "  $repo: invitation sent" ;;
+      info "  $repo: invitation sent"
+      ;;
     *) info "  $repo: $bot can write" ;;
   esac
 }

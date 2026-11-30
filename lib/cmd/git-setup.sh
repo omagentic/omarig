@@ -7,8 +7,9 @@ git_setup::main() {
   local forge=${1:-}
   case $forge in
     github) shift ;;
-    gitlab|bitbucket|gitea|forgejo)
-      die "git-setup supports only github so far. For $forge, set the agents' access up by hand: docs/agent-identity.md" ;;
+    gitlab | bitbucket | gitea | forgejo)
+      die "git-setup supports only github so far. For $forge, set the agents' access up by hand: docs/agent-identity.md"
+      ;;
     *) die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]" ;;
   esac
   [ $# -gt 0 ] || die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]"
@@ -38,12 +39,15 @@ git_setup::main() {
     || die "${1%%/*} is a personal account. The agents' token can only reach repos of an organization: move the repos into one (free), then run git-setup again"
   [ "$GIT_SETUP_ADMIN" = 1 ] \
     || info "You aren't an admin of every repo: git-setup does what you may (name, token, check) and says what an admin has to do."
-  echo; info "1/5 The agents' GitHub account"
+  echo
+  info "1/5 The agents' GitHub account"
   bot=$(git_setup::account "$me") || exit 1
   [ "$(git_setup::lower "$bot")" != "$(git_setup::lower "$me")" ] || own=1
-  echo; info "2/5 The name on the agents' commits"
+  echo
+  info "2/5 The name on the agents' commits"
   git_setup::identity
-  echo; info "3/5 Write access for $bot"
+  echo
+  info "3/5 Write access for $bot"
   # shellcheck disable=SC2034 # read in git-setup-access.sh
   GIT_SETUP_INVITES=""
   if [ "$own" = 1 ]; then
@@ -52,9 +56,11 @@ git_setup::main() {
     git_setup::member "${1%%/*}" "$bot"
     for repo in "$@"; do git_setup::access "$repo" "$bot"; done
   fi
-  echo; info "4/5 The token of $bot"
+  echo
+  info "4/5 The token of $bot"
   git_setup::token "$me" "$bot" "$@"
-  echo; info "5/5 Check and protect"
+  echo
+  info "5/5 Check and protect"
   for repo in "$@"; do
     git_setup::check "$repo"
     if [ "$own" = 1 ]; then
@@ -63,7 +69,8 @@ git_setup::main() {
       git_setup::protect "$repo"
     fi
   done
-  echo; info "Done. The agents clone, push branches and open pull requests in $* as $bot,"
+  echo
+  info "Done. The agents clone, push branches and open pull requests in $* as $bot,"
   info "with the name $GIT_USER_NAME on their commits. Check any time with: omarig doctor"
 }
 
@@ -96,12 +103,21 @@ EOT
   printf '  Login of the agents'"'"' account%s: ' "${cur:+ [$cur]}" >&2
   read -r bot || bot=""
   bot=${bot:-$cur}
-  git_setup::valid_login "$bot" || { warn "not a GitHub login: '$bot'"; return 1; }
+  git_setup::valid_login "$bot" || {
+    warn "not a GitHub login: '$bot'"
+    return 1
+  }
   if [ "$(git_setup::lower "$bot")" = "$(git_setup::lower "$me")" ]; then
     printf '  %s is your own account, so the agents will act as you (see above).\n' "$bot" >&2
-    confirm "  Continue with your own account?" n || { warn "Run git-setup again and enter the agents' account."; return 1; }
+    confirm "  Continue with your own account?" n || {
+      warn "Run git-setup again and enter the agents' account."
+      return 1
+    }
   fi
-  [ "$(gh api "users/$bot" --jq .type 2>/dev/null)" = User ] || { warn "GitHub has no user $bot"; return 1; }
+  [ "$(gh api "users/$bot" --jq .type 2>/dev/null)" = User ] || {
+    warn "GitHub has no user $bot"
+    return 1
+  }
   echo "$bot"
 }
 
@@ -183,10 +199,13 @@ git_setup::member() {
 # Prints the name of the browser open_url uses, for the instructions.
 git_setup::default_browser() {
   local b
-  [ "$(host_os)" = macos ] && { echo "your default browser"; return; }
+  [ "$(host_os)" = macos ] && {
+    echo "your default browser"
+    return
+  }
   b=$(xdg-settings get default-web-browser 2>/dev/null | sed 's/\.desktop$//')
   case $b in
-    *[!A-Za-z0-9._-]*|"") echo "your default browser" ;;
+    *[!A-Za-z0-9._-]* | "") echo "your default browser" ;;
     *) echo "your default browser ($b)" ;;
   esac
 }
@@ -203,7 +222,8 @@ git_setup::set_config_value() {
   if grep -q "^$key=" "$CONFIG_FILE"; then
     awk -v k="$key" -v v="$value" 'index($0, k "=") == 1 { print k "=" v; next } { print }' "$CONFIG_FILE" >"$tmp"
   else
-    cat "$CONFIG_FILE" >"$tmp"; printf '%s=%s\n' "$key" "$value" >>"$tmp"
+    cat "$CONFIG_FILE" >"$tmp"
+    printf '%s=%s\n' "$key" "$value" >>"$tmp"
   fi
   cat "$tmp" >"$CONFIG_FILE" && rm -f "$tmp"
 }
@@ -219,7 +239,10 @@ git_setup::wait_for_member() {
     fi
     printf '  Not accepted yet. Press Enter once %s has accepted (s skips): ' "$bot" >&2
     read -r a || a=s
-    [ "$a" != s ] || { warn "  $org: skipped; run git-setup again once $bot has accepted"; return; }
+    [ "$a" != s ] || {
+      warn "  $org: skipped; run git-setup again once $bot has accepted"
+      return
+    }
   done
   info "  $org: $bot is a member"
 }

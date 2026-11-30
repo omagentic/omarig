@@ -35,22 +35,25 @@ shfmt_sha256() {
     *) return 1 ;;
   esac
 }
-UI_PORT=7433   # OpenRig web UI inside the VM
+UI_PORT=7433 # OpenRig web UI inside the VM
 # Unprivileged VM user that runs the OpenRig daemon and all seats (no sudo).
 # shellcheck disable=SC2034 # used by the scripts that source this file
 AGENT_USER=agent
 # Provisioning files in the VM (root-owned, readable for the agent user).
 # shellcheck disable=SC2034 # used by the scripts that source this file
 VM_DIR=/opt/omarig/vm
-SECRET_LIST_MAX=1000                       # lines read from the VM for secret list and doctor
-SECRET_BYTES_MAX=262144                    # bytes read from the VM for secret list and doctor
+SECRET_LIST_MAX=1000    # lines read from the VM for secret list and doctor
+SECRET_BYTES_MAX=262144 # bytes read from the VM for secret list and doctor
 
 # Prints a progress line.
 info() { printf '==> %s\n' "$*"; }
 # Prints a warning to stderr.
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
 # Prints an error to stderr and exits.
-die() { printf 'omarig: %s\n' "$*" >&2; exit 1; }
+die() {
+  printf 'omarig: %s\n' "$*" >&2
+  exit 1
+}
 
 # SHA-256 of a file / of stdin (sha256sum on Linux, shasum on macOS)
 sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
@@ -87,9 +90,9 @@ PYTHON3_HINT="python3 is needed on the host for this. Install it with host/insta
 # mib_of <size>: a Lima size (12GiB, 512MiB, 2TiB; G/M/T accepted) in MiB, or empty
 mib_of() {
   case $1 in
-    *[0-9]TiB|*[0-9]T) echo $(( ${1%%[A-Za-z]*} * 1024 * 1024 )) ;;
-    *[0-9]GiB|*[0-9]G) echo $(( ${1%%[A-Za-z]*} * 1024 )) ;;
-    *[0-9]MiB|*[0-9]M) echo "${1%%[A-Za-z]*}" ;;
+    *[0-9]TiB | *[0-9]T) echo $((${1%%[A-Za-z]*} * 1024 * 1024)) ;;
+    *[0-9]GiB | *[0-9]G) echo $((${1%%[A-Za-z]*} * 1024)) ;;
+    *[0-9]MiB | *[0-9]M) echo "${1%%[A-Za-z]*}" ;;
     *) echo "" ;;
   esac
 }
@@ -100,10 +103,10 @@ check_vm_size() {
   local cpus mem_mib want_mib spare=2048
   if [ "$(host_os)" = macos ]; then
     cpus=$(sysctl -n hw.ncpu 2>/dev/null || echo "")
-    mem_mib=$(( $(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1024 / 1024 ))
+    mem_mib=$(($(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1024 / 1024))
   else
     cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo "")
-    mem_mib=$(( $(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0) / 1024 ))
+    mem_mib=$(($(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0) / 1024))
   fi
   if [ -n "$cpus" ] && [ "$VM_CPUS" -gt "$cpus" ]; then
     die "VM_CPUS=$VM_CPUS, but this host has $cpus CPUs. Set VM_CPUS to $cpus or less in $CONFIG_FILE, then run omarig setup again."
@@ -111,7 +114,7 @@ check_vm_size() {
   want_mib=$(mib_of "$VM_MEMORY")
   [ -n "$want_mib" ] || die "VM_MEMORY=$VM_MEMORY is not a size like 12GiB or 8192MiB ($CONFIG_FILE)"
   if [ "$mem_mib" -gt 0 ] && [ "$want_mib" -gt $((mem_mib - spare)) ]; then
-    die "VM_MEMORY=$VM_MEMORY, but this host has $((mem_mib / 1024)) GiB RAM and needs about 2 GiB for itself. Lower VM_MEMORY in $CONFIG_FILE (e.g. $(( (mem_mib - spare) / 1024 ))GiB), then run omarig setup again."
+    die "VM_MEMORY=$VM_MEMORY, but this host has $((mem_mib / 1024)) GiB RAM and needs about 2 GiB for itself. Lower VM_MEMORY in $CONFIG_FILE (e.g. $(((mem_mib - spare) / 1024))GiB), then run omarig setup again."
   fi
 }
 
@@ -129,7 +132,7 @@ claim_vm_name() {
     die "VM $VM_NAME belongs to the omarig checkout $owner. For a second VM, set another VM_NAME (and UI_HOST_PORT) in $CONFIG_FILE, then run omarig setup again."
   fi
   mkdir -p "$(dirname "$f")"
-  printf '%s\n' "$REPO_ROOT" > "$f"
+  printf '%s\n' "$REPO_ROOT" >"$f"
 }
 
 # ui_port_user <port>: the other Lima VM whose config forwards this host port, if any
@@ -144,12 +147,15 @@ check_ui_port() {
   local other owner p free=""
   other=$(ui_port_user "$UI_HOST_PORT")
   owner=$(host_port_owner "$UI_HOST_PORT")
-  case $owner in ""|limactl*|ssh*) owner="" ;; esac
+  case $owner in "" | limactl* | ssh*) owner="" ;; esac
   [ -n "$other$owner" ] || return 0
   p=$UI_HOST_PORT
   while [ "$p" -lt $((UI_HOST_PORT + 50)) ]; do
     p=$((p + 1))
-    if [ -z "$(ui_port_user "$p")" ] && [ -z "$(host_port_owner "$p")" ]; then free=$p; break; fi
+    if [ -z "$(ui_port_user "$p")" ] && [ -z "$(host_port_owner "$p")" ]; then
+      free=$p
+      break
+    fi
   done
   die "UI_HOST_PORT=$UI_HOST_PORT is already used by ${other:+VM $other}${owner:+$owner}. Set UI_HOST_PORT=${free:-<a free port>} in $CONFIG_FILE, then run omarig setup again."
 }
@@ -162,7 +168,10 @@ link_vm_command() {
   if [ -L "$link" ] && [ "$(abspath "$link")" = "$(abspath "$target")" ]; then return 0; fi
   if [ -e "$link" ] || [ -L "$link" ]; then
     confirm "$link exists ($(readlink "$link" || echo file)). Point it to $target?" \
-      || { warn "$link unchanged. Call this checkout directly: $target"; return 0; }
+      || {
+        warn "$link unchanged. Call this checkout directly: $target"
+        return 0
+      }
   fi
   mkdir -p "$HOME/.local/bin"
   ln -sfn "$target" "$link"
@@ -178,7 +187,8 @@ space_name() { printf '%s@omarig%s' "$1" "$(name_suffix)"; }
 # architectur…ewer), so numbered and role-suffixed seats stay apart.
 short_name() {
   local s=$1
-  if [ "${#s}" -le 16 ]; then printf '%s' "$s"
+  if [ "${#s}" -le 16 ]; then
+    printf '%s' "$s"
   else printf '%s…%s' "${s:0:11}" "${s:$((${#s} - 4))}"; fi
 }
 
@@ -209,8 +219,8 @@ confirm() {
   if [ "$def" = y ]; then printf '%s [Y/n] ' "$1"; else printf '%s [y/N] ' "$1"; fi
   read -r a || a=""
   case $a in
-    y|Y|yes|Yes|YES) return 0 ;;
-    n|N|no|No|NO) return 1 ;;
+    y | Y | yes | Yes | YES) return 0 ;;
+    n | N | no | No | NO) return 1 ;;
     "") [ "$def" = y ] ;;
     *) return 1 ;;
   esac
@@ -237,28 +247,28 @@ load_config() {
   VM_DISK=${VM_DISK:-60GiB}
   RIGS_REPO_URL=${RIGS_REPO_URL:-}
   RIGS_REPO_REF=${RIGS_REPO_REF:-main}
-  RIGS_LOCAL_PATH=${RIGS_LOCAL_PATH:-}   # default source for `omarig rigs push`
+  RIGS_LOCAL_PATH=${RIGS_LOCAL_PATH:-} # default source for `omarig rigs push`
   GIT_USER_NAME=${GIT_USER_NAME:-OpenRig VM}
   GIT_USER_EMAIL=${GIT_USER_EMAIL:-omarig@example.invalid}
   UI_PORT_FORWARD=${UI_PORT_FORWARD:-on}
   UI_HOST_PORT=${UI_HOST_PORT:-17433}
   VM_EXTRA_PACKAGES=${VM_EXTRA_PACKAGES:-}
   OPEN_IN=${OPEN_IN:-herdr}
-  OMARIG_MENU_KEY=${OMARIG_MENU_KEY:-}   # empty: SUPER + ALT + O for the default VM, none for another
+  OMARIG_MENU_KEY=${OMARIG_MENU_KEY:-} # empty: SUPER + ALT + O for the default VM, none for another
   PRIVATE_NET_ALLOW=${PRIVATE_NET_ALLOW:-}
   for v in $PIN_VARS; do
     [ -n "${!v:-}" ] || die "$v is missing in $REPO_ROOT/versions.env (incomplete checkout? omarig self-update)"
   done
 
-  case $VM_NAME in *[!A-Za-z0-9-]*|'') die "VM_NAME may only contain A-Z, a-z, 0-9 and -" ;; esac
-  case $VM_CPUS in *[!0-9]*|'') die "VM_CPUS must be a number" ;; esac
-  case $UI_PORT_FORWARD in on|off) ;; *) die "UI_PORT_FORWARD must be on or off" ;; esac
-  case $UI_HOST_PORT in *[!0-9]*|'') die "UI_HOST_PORT must be a number" ;; esac
-  case $OPEN_IN in herdr|cmux) ;; *) die "OPEN_IN must be herdr or cmux" ;; esac
+  case $VM_NAME in *[!A-Za-z0-9-]* | '') die "VM_NAME may only contain A-Z, a-z, 0-9 and -" ;; esac
+  case $VM_CPUS in *[!0-9]* | '') die "VM_CPUS must be a number" ;; esac
+  case $UI_PORT_FORWARD in on | off) ;; *) die "UI_PORT_FORWARD must be on or off" ;; esac
+  case $UI_HOST_PORT in *[!0-9]* | '') die "UI_HOST_PORT must be a number" ;; esac
+  case $OPEN_IN in herdr | cmux) ;; *) die "OPEN_IN must be herdr or cmux" ;; esac
   case $OMARIG_MENU_KEY in *[!A-Za-z0-9\ +]*) die "OMARIG_MENU_KEY may only contain letters, digits, spaces and + (e.g. SUPER + ALT + O)" ;; esac
   case $VM_EXTRA_PACKAGES in *[!a-z0-9.+\ -]*) die "VM_EXTRA_PACKAGES: only apt package names separated by spaces" ;; esac
   for v in GIT_USER_NAME GIT_USER_EMAIL RIGS_REPO_URL RIGS_REPO_REF RIGS_LOCAL_PATH; do
-    case ${!v} in *\'*|*\"*|*'$'*|*'`'*) die "$v must not contain quotes, \$ or \`" ;; esac
+    case ${!v} in *\'* | *\"* | *'$'* | *'`'*) die "$v must not contain quotes, \$ or \`" ;; esac
   done
   check_private_net_allow
 
@@ -284,7 +294,7 @@ check_private_net_allow() {
     valid_ip_or_cidr "$e" || die "PRIVATE_NET_ALLOW: \"$e\" is not an IP address or CIDR network (example: 192.0.2.10 or 198.51.100.0/24)"
     # An address copied with its prefix (10.1.2.3/8) is the likeliest typo; the VM refuses it too.
     case $e in
-      */*:*|*:*/*) no_host_bits6 "${e%/*}" "${e#*/}" \
+      */*:* | *:*/*) no_host_bits6 "${e%/*}" "${e#*/}" \
         || die "PRIVATE_NET_ALLOW: \"$e\" has host bits set (use the network's first address with /${e#*/}, or the address alone)" ;;
       */*) no_host_bits4 "${e%/*}" "${e#*/}" \
         || die "PRIVATE_NET_ALLOW: \"$e\" has host bits set (the network is $(ipv4_network "${e%/*}" "${e#*/}")/${e#*/})" ;;
@@ -308,7 +318,7 @@ valid_ip_or_cidr() {
 valid_prefix() {
   case $1 in
     '') return 0 ;;
-    *[!0-9]*|0?*) return 1 ;;
+    *[!0-9]* | 0?*) return 1 ;;
   esac
   [ "${#1}" -le 3 ] && [ "$1" -le "$2" ]
 }
@@ -316,9 +326,9 @@ valid_prefix() {
 # Succeeds if $1 is a dotted IPv4 address: four numbers from 0 to 255, no leading zeros.
 valid_ipv4() {
   local o n=0 IFS=.
-  case $1 in .*|*.|*..*|*[!0-9.]*) return 1 ;; esac
+  case $1 in .* | *. | *..* | *[!0-9.]*) return 1 ;; esac
   for o in $1; do
-    case $o in ''|0?*) return 1 ;; esac
+    case $o in '' | 0?*) return 1 ;; esac
     if [ "${#o}" -gt 3 ] || [ "$o" -gt 255 ]; then return 1; fi
     n=$((n + 1))
   done
@@ -328,11 +338,12 @@ valid_ipv4() {
 # Succeeds if $1 is an IPv6 address in hex groups: eight, or fewer with one "::".
 valid_ipv6() {
   local l r
-  case $1 in *[!0-9A-Fa-f:]*|*:::*|*::*::*) return 1 ;; esac
+  case $1 in *[!0-9A-Fa-f:]* | *:::* | *::*::*) return 1 ;; esac
   case $1 in
     *::*)
       l=$(ipv6_groups "${1%%::*}") r=$(ipv6_groups "${1#*::}")
-      [ "$l" -ge 0 ] && [ "$r" -ge 0 ] && [ $((l + r)) -le 7 ] ;;
+      [ "$l" -ge 0 ] && [ "$r" -ge 0 ] && [ $((l + r)) -le 7 ]
+      ;;
     *) [ "$(ipv6_groups "$1")" = 8 ] ;;
   esac
 }
@@ -340,10 +351,21 @@ valid_ipv6() {
 # Prints how many 1-4 digit hex groups $1 has, separated by single colons (0 if empty, -1 if invalid).
 ipv6_groups() {
   local g n=0 IFS=:
-  [ -n "$1" ] || { echo 0; return; }
-  case $1 in :*|*:) echo -1; return ;; esac
+  [ -n "$1" ] || {
+    echo 0
+    return
+  }
+  case $1 in :* | *:)
+    echo -1
+    return
+    ;;
+  esac
   for g in $1; do
-    case $g in ''|?????*) echo -1; return ;; esac
+    case $g in '' | ?????*)
+      echo -1
+      return
+      ;;
+    esac
     n=$((n + 1))
   done
   echo "$n"
@@ -354,19 +376,19 @@ ipv4_int() {
   local IFS=.
   # shellcheck disable=SC2086 # split on purpose: the four octets, already validated
   set -- $1
-  echo $(( ($1 << 24) + ($2 << 16) + ($3 << 8) + $4 ))
+  echo $((($1 << 24) + ($2 << 16) + ($3 << 8) + $4))
 }
 
 # Prints the mask of an IPv4 prefix length $1 as a 32-bit number.
-ipv4_mask() { echo $(( $1 == 0 ? 0 : (0xffffffff << (32 - $1)) & 0xffffffff )); }
+ipv4_mask() { echo $(($1 == 0 ? 0 : (0xffffffff << (32 - $1)) & 0xffffffff)); }
 
 # Succeeds if IPv4 address $1 has no bits set beyond prefix length $2.
-no_host_bits4() { [ $(( $(ipv4_int "$1") & ~$(ipv4_mask "$2") & 0xffffffff )) = 0 ]; }
+no_host_bits4() { [ $(($(ipv4_int "$1") & ~$(ipv4_mask "$2") & 0xffffffff)) = 0 ]; }
 
 # Prints the network address of IPv4 address $1 with prefix length $2.
 ipv4_network() {
   local n
-  n=$(( $(ipv4_int "$1") & $(ipv4_mask "$2") ))
+  n=$(($(ipv4_int "$1") & $(ipv4_mask "$2")))
   echo "$((n >> 24 & 255)).$((n >> 16 & 255)).$((n >> 8 & 255)).$((n & 255))"
 }
 
@@ -375,9 +397,10 @@ no_host_bits6() {
   local g i=0 bits groups IFS=:
   groups=$(ipv6_expand "$1")
   for g in $groups; do
-    bits=$(( $2 - 16 * i ))
-    if [ "$bits" -le 0 ]; then [ $((16#$g)) = 0 ] || return 1
-    elif [ "$bits" -lt 16 ]; then [ $(( 16#$g & ((1 << (16 - bits)) - 1) )) = 0 ] || return 1; fi
+    bits=$(($2 - 16 * i))
+    if [ "$bits" -le 0 ]; then
+      [ $((16#$g)) = 0 ] || return 1
+    elif [ "$bits" -lt 16 ]; then [ $((16#$g & ((1 << (16 - bits)) - 1))) = 0 ] || return 1; fi
     i=$((i + 1))
   done
 }
@@ -386,10 +409,15 @@ no_host_bits6() {
 ipv6_expand() {
   local l r fill="" n
   case $1 in
-    *::*) l=${1%%::*} r=${1#*::}
-      n=$(( 8 - $(ipv6_groups "$l") - $(ipv6_groups "$r") ))
-      while [ "$n" -gt 0 ]; do fill="${fill:+$fill:}0"; n=$((n - 1)); done
-      echo "${l:+$l:}$fill${r:+:$r}" ;;
+    *::*)
+      l=${1%%::*} r=${1#*::}
+      n=$((8 - $(ipv6_groups "$l") - $(ipv6_groups "$r")))
+      while [ "$n" -gt 0 ]; do
+        fill="${fill:+$fill:}0"
+        n=$((n - 1))
+      done
+      echo "${l:+$l:}$fill${r:+:$r}"
+      ;;
     *) echo "$1" ;;
   esac
 }
@@ -428,13 +456,13 @@ render_lima_yaml() {
   p=$(port_forwards_json)
   # awk instead of `sed -i` (GNU/BSD differences), and no escaping issues with paths.
   awk -v vt="$(vm_type)" -v cpus="$VM_CPUS" -v mem="$VM_MEMORY" -v disk="$VM_DISK" \
-      -v pf="$p" '
+    -v pf="$p" '
     {
       gsub(/@@VM_TYPE@@/, vt); gsub(/@@VM_CPUS@@/, cpus); gsub(/@@VM_MEMORY@@/, mem)
       gsub(/@@VM_DISK@@/, disk)
       i = index($0, "@@PORT_FORWARDS_JSON@@"); if (i) $0 = substr($0, 1, i-1) pf
       print
-    }' "$REPO_ROOT/lima/omarig.yaml.tmpl" > "$RENDERED_YAML.tmp"
+    }' "$REPO_ROOT/lima/omarig.yaml.tmpl" >"$RENDERED_YAML.tmp"
   grep -v '^[[:space:]]*#' "$RENDERED_YAML.tmp" | grep -q '@@' && die "template contains unreplaced placeholders"
   mv "$RENDERED_YAML.tmp" "$RENDERED_YAML"
 }
@@ -444,7 +472,7 @@ render_lima_yaml() {
 write_ssh_conf() {
   mkdir -p "$OMARIG_CFG_DIR/ssh"
   chmod 700 "$OMARIG_CFG_DIR" "$OMARIG_CFG_DIR/ssh"
-  cat > "$SSH_CONF.tmp" <<EOF
+  cat >"$SSH_CONF.tmp" <<EOF
 # Generated by omarig. Do not edit by hand.
 Host $SSH_ALIAS
   User $AGENT_USER
@@ -490,7 +518,8 @@ vm_admin() {
 # wrapped instead of dropping the lines after it (a UTF-8 character across the wrap is lost). stdbuf
 # keeps tr and fold from holding lines back, so `logs -f` still streams.
 strip_ctl() {
-  if command -v stdbuf >/dev/null 2>&1; then stdbuf -o0 tr -d '\000' | stdbuf -o0 fold -b -w 4000 | strip_bytes
+  if command -v stdbuf >/dev/null 2>&1; then
+    stdbuf -o0 tr -d '\000' | stdbuf -o0 fold -b -w 4000 | strip_bytes
   else tr -d '\000' | fold -b -w 4000 | strip_bytes; fi
 }
 
@@ -567,7 +596,10 @@ filtered() {
   case $- in *e*) errexit=1 ;; esac
   # The command runs with errexit on, in a subshell: an `||` list would switch errexit off for it.
   set +e
-  ( set -e; "$@" ) 2>&1 | strip_ctl
+  (
+    set -e
+    "$@"
+  ) 2>&1 | strip_ctl
   statuses=("${PIPESTATUS[@]}")
   if [ "$errexit" = 1 ]; then set -e; fi
   [ "${statuses[0]}" = 0 ] || return "${statuses[0]}"
@@ -598,9 +630,11 @@ vm_command() {
 
 # Opens a URL in the host's default browser, in its own session (closing the terminal doesn't kill it).
 open_url() {
-  if [ "$(host_os)" = macos ]; then open "$1"
+  if [ "$(host_os)" = macos ]; then
+    open "$1"
   elif command -v xdg-open >/dev/null 2>&1; then
-    if command -v setsid >/dev/null 2>&1; then setsid xdg-open "$1" >/dev/null 2>&1 </dev/null &
+    if command -v setsid >/dev/null 2>&1; then
+      setsid xdg-open "$1" >/dev/null 2>&1 </dev/null &
     else xdg-open "$1" >/dev/null 2>&1 & fi
   else info "  xdg-open not found (package xdg-utils); open it yourself: $1"; fi
 }
@@ -611,15 +645,24 @@ open_url() {
 vm_lines() {
   local st n LC_ALL=C
   st=$(mktemp "${TMPDIR:-/tmp}/omarig-status.XXXXXX")
-  VM_LINES=$(set +o pipefail
-    { vm_ssh "$1" 2>/dev/null; echo "$?" >"$st"; } | head -c "$SECRET_BYTES_MAX" | head -n "$((SECRET_LIST_MAX + 1))")
+  VM_LINES=$(
+    set +o pipefail
+    {
+      vm_ssh "$1" 2>/dev/null
+      echo "$?" >"$st"
+    } | head -c "$SECRET_BYTES_MAX" | head -n "$((SECRET_LIST_MAX + 1))"
+  )
   n=$(printf '%s\n' "$VM_LINES" | wc -l)
   VM_LINES_CUT=0
   if [ "$n" -gt "$SECRET_LIST_MAX" ] || [ "${#VM_LINES}" -ge "$((SECRET_BYTES_MAX - 1))" ]; then
     VM_LINES_CUT=1
-    VM_LINES=$(set +o pipefail; printf '%s\n' "$VM_LINES" | head -n "$SECRET_LIST_MAX")
+    VM_LINES=$(
+      set +o pipefail
+      printf '%s\n' "$VM_LINES" | head -n "$SECRET_LIST_MAX"
+    )
   fi
-  n=$(cat "$st"); rm -f "$st"
+  n=$(cat "$st")
+  rm -f "$st"
   # A cut answer ends ssh with SIGPIPE: that isn't the command failing.
   [ "$VM_LINES_CUT" = 1 ] || [ "$n" = 0 ]
 }
@@ -633,7 +676,10 @@ with_timeout() {
   shift
   "$@" &
   pid=$!
-  { sleep "$secs"; kill "$pid"; } >/dev/null 2>&1 &
+  {
+    sleep "$secs"
+    kill "$pid"
+  } >/dev/null 2>&1 &
   watchdog=$!
   wait "$pid" || rc=$?
   kill "$watchdog" >/dev/null 2>&1 || true

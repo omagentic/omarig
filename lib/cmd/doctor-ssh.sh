@@ -11,7 +11,10 @@ doctor::ssh_sessions() {
   limit=$(with_timeout 10 limactl shell --workdir / "$VM_NAME" sudo sshd -T 2>/dev/null </dev/null \
     | awk '$1 == "maxsessions" {print $2; exit}' || true)
   case $limit in
-    ''|*[!0-9]*|0?*|???????*) doctor::hint "SSH session limit unknown (sshd -T failed)"; return ;;
+    '' | *[!0-9]* | 0?* | ???????*)
+      doctor::hint "SSH session limit unknown (sshd -T failed)"
+      return
+      ;;
   esac
   if [ "$limit" -lt "$want" ]; then
     doctor::bad "SSH allows only $limit sessions per connection; many seat tabs print ssh warnings (omarig setup, then omarig down && omarig up)"
@@ -33,7 +36,10 @@ doctor::ssh_sessions() {
     doctor::hint "SSH: the shared connection is older than the limit of $limit and keeps the old one; omarig down && omarig up ends it (and closes open tabs)"
     return
   fi
-  if ! used=$(doctor::ssh_sessions_in_use); then doctor::hint "SSH: $limit sessions per connection; sessions in use unknown (ps failed)"; return; fi
+  if ! used=$(doctor::ssh_sessions_in_use); then
+    doctor::hint "SSH: $limit sessions per connection; sessions in use unknown (ps failed)"
+    return
+  fi
   if [ $((used * 100)) -ge $((limit * 80)) ]; then
     doctor::hint "SSH: $used of $limit sessions in use; close tabs you don't need (omarig down ends all)"
   else doctor::ok "SSH: $used of $limit sessions in use on the shared connection"; fi
@@ -43,11 +49,11 @@ doctor::ssh_sessions() {
 doctor::etime_secs() {
   local re='^ *(([0-9]{1,5})-)?(([0-9]{1,2}):)?([0-9]{1,2}):([0-9]{2}) *$'
   [[ $1 =~ $re ]] || return 0
-  echo $(( 10#${BASH_REMATCH[2]:-0} * 86400 + 10#${BASH_REMATCH[4]:-0} * 3600 + 10#${BASH_REMATCH[5]} * 60 + 10#${BASH_REMATCH[6]} ))
+  echo $((10#${BASH_REMATCH[2]:-0} * 86400 + 10#${BASH_REMATCH[4]:-0} * 3600 + 10#${BASH_REMATCH[5]} * 60 + 10#${BASH_REMATCH[6]}))
 }
 
 # Succeeds if $1 is a number of 1 to 9 digits (text from the VM, before any arithmetic).
-doctor::num9() { case $1 in ''|*[!0-9]*|??????????*) return 1 ;; esac; }
+doctor::num9() { case $1 in '' | *[!0-9]* | ??????????*) return 1 ;; esac }
 
 # Prints how many ssh clients on the host use omarig's SSH config (ssh -F <config> …, also with a
 # path to ssh); fails if ps fails. An upper bound: doctor's own ssh calls count too.

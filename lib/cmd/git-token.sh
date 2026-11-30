@@ -8,8 +8,11 @@ git_token::main() {
   [ -n "$host" ] || die "Usage: omarig git-token <host>  (e.g. github.com)"
   case $host in *[!A-Za-z0-9.-]*) die "invalid host" ;; esac
   local user token
-  printf 'Username: '; read -r user
-  printf 'Token (hidden): '; read -rs token; echo
+  printf 'Username: '
+  read -r user
+  printf 'Token (hidden): '
+  read -rs token
+  echo
   [ -n "$user" ] && [ -n "$token" ] || die "Username and token are required"
   printf 'protocol=https\nhost=%s\nusername=%s\npassword=%s\n\n' "$host" "$user" "$token" \
     | vm_ssh 'umask 077; git config --global credential.helper store && git credential approve && chmod 600 ~/.git-credentials'

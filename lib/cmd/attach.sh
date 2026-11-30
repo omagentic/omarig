@@ -6,9 +6,12 @@ attach::main() {
   local seat="" ro=""
   while [ $# -gt 0 ]; do
     case $1 in
-      -r|--read-only) ro=--read-only ;;
+      -r | --read-only) ro=--read-only ;;
       -*) die "unknown option: $1" ;;
-      *) [ -z "$seat" ] || die "Usage: omarig attach <seat@rig> [--read-only]"; seat=$1 ;;
+      *)
+        [ -z "$seat" ] || die "Usage: omarig attach <seat@rig> [--read-only]"
+        seat=$1
+        ;;
     esac
     shift
   done

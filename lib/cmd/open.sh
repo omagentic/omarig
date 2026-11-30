@@ -13,30 +13,38 @@ open::main() {
       *) target=$a ;;
     esac
   done
-  [ -n "$target" ] || { vm_ssh 'rig ps'; die "Usage: omarig open <rig>|<seat@rig> [--read-only] [--panes]"; }
+  [ -n "$target" ] || {
+    vm_ssh 'rig ps'
+    die "Usage: omarig open <rig>|<seat@rig> [--read-only] [--panes]"
+  }
   case $target in *[!A-Za-z0-9@._-]*) die "invalid rig or seat name: $target" ;; esac
 
   local rig seats line skipped=0
   case $target in
-    *@*) valid_seat "$target" || die "invalid rig or seat name: $target"
-         rig=${target#*@}; seats=$target ;;
-    *) rig=$target
-       # A10: the VM chooses these names. One command in the VM lists the seats; the host keeps only
-       # <member>@<rig> names of this rig, counts the rest and never prints them.
-       vm_lines "rig ps --nodes --rig '$rig' --json --fields canonicalSessionName | python3 -c 'import json,sys
+    *@*)
+      valid_seat "$target" || die "invalid rig or seat name: $target"
+      rig=${target#*@}
+      seats=$target
+      ;;
+    *)
+      rig=$target
+      # A10: the VM chooses these names. One command in the VM lists the seats; the host keeps only
+      # <member>@<rig> names of this rig, counts the rest and never prints them.
+      vm_lines "rig ps --nodes --rig '$rig' --json --fields canonicalSessionName | python3 -c 'import json,sys
 for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionName\"])'" || true
-       seats=""
-       while IFS= read -r line; do
-         [ -n "$line" ] || continue
-         if valid_seat "$line" && [ "${line#*@}" = "$rig" ]; then
-           case " $seats " in *" $line "*) continue ;; esac
-           seats="$seats $line"
-         else skipped=$((skipped + 1)); fi
-       done <<<"$VM_LINES"
-       seats=${seats# }
-       [ "$skipped" = 0 ] || warn "skipped $skipped seat name(s) from the VM that are not valid"
-       [ "$VM_LINES_CUT" = 0 ] || warn "the VM's answer was longer than $SECRET_LIST_MAX lines or $SECRET_BYTES_MAX bytes; the rest isn't shown"
-       [ -n "$seats" ] || die "no valid seats found for rig '$rig' (omarig status)" ;;
+      seats=""
+      while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        if valid_seat "$line" && [ "${line#*@}" = "$rig" ]; then
+          case " $seats " in *" $line "*) continue ;; esac
+          seats="$seats $line"
+        else skipped=$((skipped + 1)); fi
+      done <<<"$VM_LINES"
+      seats=${seats# }
+      [ "$skipped" = 0 ] || warn "skipped $skipped seat name(s) from the VM that are not valid"
+      [ "$VM_LINES_CUT" = 0 ] || warn "the VM's answer was longer than $SECRET_LIST_MAX lines or $SECRET_BYTES_MAX bytes; the rest isn't shown"
+      [ -n "$seats" ] || die "no valid seats found for rig '$rig' (omarig status)"
+      ;;
   esac
 
   if [ "$OPEN_IN" = cmux ] && command -v cmux >/dev/null 2>&1; then

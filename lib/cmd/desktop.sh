@@ -6,7 +6,7 @@ desktop::main() {
   local what=$1 target
   shift
   case ${1:-} in
-    add|remove) ;;
+    add | remove) ;;
     *) die "Usage: omarig $what add|remove" ;;
   esac
   [ $# -eq 1 ] || die "Usage: omarig $what add|remove"

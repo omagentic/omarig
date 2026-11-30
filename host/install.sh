@@ -27,7 +27,10 @@ main() {
     case $a in
       --yes) OMARIG_YES=1 ;;
       --dev) want_dev=1 ;;
-      -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+      -h | --help)
+        sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+        exit 0
+        ;;
       *) die "unknown option: $a" ;;
     esac
   done
@@ -55,11 +58,11 @@ main() {
 install_basic_tools() {
   # Package names per manager, in pkg_install's order: apt pacman dnf zypper.
   local missing="" apt_b="" pac_b="" dnf_b="" zyp_b="" c
-  need_tool curl    # downloads (Lima, herdr-app), web UI and image checks
-  need_tool tar     # unpacks Lima; carries the provisioning files into the VM
-  need_tool git     # self-update, rigs push
-  need_tool awk gawk                # the Lima template and parsing in bin/omarig
-  need_tool ssh openssh-client openssh openssh-clients openssh-clients   # every access to the VM
+  need_tool curl                                                       # downloads (Lima, herdr-app), web UI and image checks
+  need_tool tar                                                        # unpacks Lima; carries the provisioning files into the VM
+  need_tool git                                                        # self-update, rigs push
+  need_tool awk gawk                                                   # the Lima template and parsing in bin/omarig
+  need_tool ssh openssh-client openssh openssh-clients openssh-clients # every access to the VM
   [ -n "$missing" ] || return 0
   [ "$OS" = macos ] && die "missing:$missing. Install the Xcode command line tools: xcode-select --install"
   info "Basic tools missing:$missing"
@@ -93,11 +96,20 @@ install_lima() {
 install_qemu_kvm() {
   local qemu_bin apt_q pac_q dnf_q zyp_q
   case $ARCH in
-    x86_64) qemu_bin=qemu-system-x86_64; apt_q="qemu-system-x86 qemu-utils ovmf"; pac_q="qemu-base"
-            dnf_q="qemu-kvm qemu-img edk2-ovmf"; zyp_q="qemu-x86 qemu-tools qemu-ovmf-x86_64" ;;
-    aarch64) qemu_bin=qemu-system-aarch64; apt_q="qemu-system-arm qemu-utils qemu-efi-aarch64"
-             pac_q="qemu-system-aarch64 qemu-img"; dnf_q="qemu-kvm qemu-img edk2-aarch64"
-             zyp_q="qemu-arm qemu-tools qemu-uefi-aarch64" ;;
+    x86_64)
+      qemu_bin=qemu-system-x86_64
+      apt_q="qemu-system-x86 qemu-utils ovmf"
+      pac_q="qemu-base"
+      dnf_q="qemu-kvm qemu-img edk2-ovmf"
+      zyp_q="qemu-x86 qemu-tools qemu-ovmf-x86_64"
+      ;;
+    aarch64)
+      qemu_bin=qemu-system-aarch64
+      apt_q="qemu-system-arm qemu-utils qemu-efi-aarch64"
+      pac_q="qemu-system-aarch64 qemu-img"
+      dnf_q="qemu-kvm qemu-img edk2-aarch64"
+      zyp_q="qemu-arm qemu-tools qemu-uefi-aarch64"
+      ;;
     *) die "unsupported architecture: $ARCH" ;;
   esac
   if command -v "$qemu_bin" >/dev/null 2>&1 && command -v qemu-img >/dev/null 2>&1; then
@@ -137,7 +149,8 @@ install_python3() {
   fi
   info "python3 missing (needed by omarig open and the bridge)"
   if [ "$OS" = macos ]; then
-    if confirm "Run: brew install python3 ?" y; then brew install python3
+    if confirm "Run: brew install python3 ?" y; then
+      brew install python3
     else warn "Skipped. Manually: brew install python3"; fi
   else
     pkg_install python3 python python3 python3 || true
@@ -198,8 +211,12 @@ add_ssh_include() {
   elif confirm "Add the line \"$include_line\" at the TOP of ~/.ssh/config (a backup is made, existing entries stay)?" y; then
     mkdir -p "$HOME/.ssh" && chmod 700 "$HOME/.ssh"
     tmp=$(mktemp "$HOME/.ssh/config.XXXXXX")
-    { echo "# omarig: SSH aliases lima-<vm>"; echo "$include_line"; echo
-      if [ -f "$ssh_cfg" ]; then cat "$ssh_cfg"; fi; } > "$tmp"
+    {
+      echo "# omarig: SSH aliases lima-<vm>"
+      echo "$include_line"
+      echo
+      if [ -f "$ssh_cfg" ]; then cat "$ssh_cfg"; fi
+    } >"$tmp"
     if [ -f "$ssh_cfg" ]; then cp -p "$ssh_cfg" "$ssh_cfg.bak-omarig-$(date +%Y%m%d%H%M%S)"; fi
     chmod 600 "$tmp"
     mv "$tmp" "$ssh_cfg"
@@ -218,7 +235,8 @@ install_skill() {
     case $(readlink "$SKILL_DST") in
       */skills/omarig)
         install_skill_copy
-        info "Claude Code skill omarig: link replaced by a copy (~/.claude/skills/omarig)" ;;
+        info "Claude Code skill omarig: link replaced by a copy (~/.claude/skills/omarig)"
+        ;;
       *) warn "~/.claude/skills/omarig is a link to something else; left unchanged" ;;
     esac
   elif [ -d "$SKILL_DST" ] && [ -f "$SKILL_DST/$SKILL_MARKER" ]; then
@@ -255,24 +273,33 @@ install_skill() {
 need_tool() {
   command -v "$1" >/dev/null 2>&1 && return 0
   local apt=${2:-$1} pac=${3:-${2:-$1}} dnf=${4:-${2:-$1}} zyp=${5:-${2:-$1}}
-  missing="$missing $1"; apt_b="$apt_b $apt"; pac_b="$pac_b $pac"; dnf_b="$dnf_b $dnf"; zyp_b="$zyp_b $zyp"
+  missing="$missing $1"
+  apt_b="$apt_b $apt"
+  pac_b="$pac_b $pac"
+  dnf_b="$dnf_b $dnf"
+  zyp_b="$zyp_b $zyp"
 }
 
 # pkg_install <apt packages> <pacman packages> <dnf packages> <zypper packages>
 # Supported: apt-get, pacman, dnf, zypper (SETUP.md).
 pkg_install() {
   local cmd="" sudo=sudo
-  if command -v apt-get >/dev/null 2>&1; then cmd="apt-get install -y $1"
-  elif command -v pacman >/dev/null 2>&1; then cmd="pacman -S --needed --noconfirm $2"
-  elif command -v dnf >/dev/null 2>&1; then cmd="dnf install -y $3"
-  elif command -v zypper >/dev/null 2>&1; then cmd="zypper --non-interactive install $4"
+  if command -v apt-get >/dev/null 2>&1; then
+    cmd="apt-get install -y $1"
+  elif command -v pacman >/dev/null 2>&1; then
+    cmd="pacman -S --needed --noconfirm $2"
+  elif command -v dnf >/dev/null 2>&1; then
+    cmd="dnf install -y $3"
+  elif command -v zypper >/dev/null 2>&1; then
+    cmd="zypper --non-interactive install $4"
   fi
   if [ -z "$cmd" ]; then
     warn "No supported package manager (apt-get, pacman, dnf, zypper). Please install yourself:"
     warn "  Debian/Ubuntu: $1 | Arch: $2 | Fedora/RHEL: $3 | openSUSE: $4"
     return 1
   fi
-  if [ "$(id -u)" = 0 ]; then sudo=""
+  if [ "$(id -u)" = 0 ]; then
+    sudo=""
   elif ! command -v sudo >/dev/null 2>&1; then
     warn "sudo missing. Run as root: $cmd"
     return 1
@@ -303,12 +330,15 @@ install_lima_tarball() {
   tmp=$(mktemp -d)
   info "Downloading Lima $v ($f)"
   if ! curl -fsSL --connect-timeout 15 --retry 3 "$url/$f" -o "$tmp/$f" \
-     || ! curl -fsSL --connect-timeout 15 --retry 3 "$url/SHA256SUMS" -o "$tmp/SHA256SUMS"; then
+    || ! curl -fsSL --connect-timeout 15 --retry 3 "$url/SHA256SUMS" -o "$tmp/SHA256SUMS"; then
     die "downloading Lima from github.com failed. Check the network, then run again"
   fi
   want=$(awk -v f="$f" '$2 == f {print $1}' "$tmp/SHA256SUMS")
   have=$(sha256_of "$tmp/$f")
-  [ -n "$want" ] && [ "$want" = "$have" ] || { rm -rf "$tmp"; die "checksum of $f does not match"; }
+  [ -n "$want" ] && [ "$want" = "$have" ] || {
+    rm -rf "$tmp"
+    die "checksum of $f does not match"
+  }
   # Into ~/.local (no sudo): bin/limactl, share/lima, libexec/lima
   tar -C "$HOME/.local" -xzf "$tmp/$f"
   rm -rf "$tmp"
@@ -319,7 +349,7 @@ install_lima_tarball() {
 install_shellcheck_release() {
   local v=$SHELLCHECK_VERSION_PIN os arch want have tmp f
   case $OS in linux) os=linux ;; macos) os=darwin ;; *) os=$OS ;; esac
-  case $ARCH in x86_64|amd64) arch=x86_64 ;; aarch64|arm64) arch=aarch64 ;; *) arch=$ARCH ;; esac
+  case $ARCH in x86_64 | amd64) arch=x86_64 ;; aarch64 | arm64) arch=aarch64 ;; *) arch=$ARCH ;; esac
   if ! want=$(shellcheck_sha256 "$os.$arch"); then
     warn "No shellcheck release for $os/$arch. Install shellcheck with your package manager."
     return 1
@@ -330,14 +360,17 @@ install_shellcheck_release() {
   trap "rm -rf '$tmp'" EXIT
   info "Downloading shellcheck $v ($f)"
   if ! curl -fsSL --proto '=https' --proto-redir '=https' \
-      "https://github.com/koalaman/shellcheck/releases/download/v$v/$f" -o "$tmp/$f"; then
+    "https://github.com/koalaman/shellcheck/releases/download/v$v/$f" -o "$tmp/$f"; then
     rm -rf "$tmp"
     trap - EXIT
     warn "Download of $f failed (network?). Run host/install.sh --dev again later."
     return 1
   fi
   have=$(sha256_of "$tmp/$f")
-  [ "$want" = "$have" ] || { rm -rf "$tmp"; die "checksum of $f does not match"; }
+  [ "$want" = "$have" ] || {
+    rm -rf "$tmp"
+    die "checksum of $f does not match"
+  }
   tar -C "$tmp" -xzf "$tmp/$f"
   mv "$tmp/shellcheck-v$v/shellcheck" "$LOCAL_BIN/shellcheck" \
     || die "can't write ~/.local/bin/shellcheck. Move what is there away, then run host/install.sh --dev again."
@@ -351,7 +384,7 @@ install_shellcheck_release() {
 install_shfmt_release() {
   local v=$SHFMT_VERSION_PIN os arch want have tmp f
   case $OS in linux) os=linux ;; macos) os=darwin ;; *) os=$OS ;; esac
-  case $ARCH in x86_64|amd64) arch=amd64 ;; aarch64|arm64) arch=arm64 ;; *) arch=$ARCH ;; esac
+  case $ARCH in x86_64 | amd64) arch=amd64 ;; aarch64 | arm64) arch=arm64 ;; *) arch=$ARCH ;; esac
   if ! want=$(shfmt_sha256 "${os}_$arch"); then
     warn "No shfmt release for $os/$arch. Install shfmt $v with your package manager."
     return 1
@@ -370,14 +403,17 @@ install_shfmt_release() {
   trap "rm -rf '$tmp'" EXIT
   info "Downloading shfmt $v ($f)"
   if ! curl -fsSL --proto '=https' --proto-redir '=https' \
-      "https://github.com/mvdan/sh/releases/download/v$v/$f" -o "$tmp/$f"; then
+    "https://github.com/mvdan/sh/releases/download/v$v/$f" -o "$tmp/$f"; then
     rm -rf "$tmp"
     trap - EXIT
     warn "Download of $f failed (network?). Run host/install.sh --dev again later."
     return 1
   fi
   have=$(sha256_of "$tmp/$f")
-  [ "$want" = "$have" ] || { rm -rf "$tmp"; die "checksum of $f does not match the pin in lib/common.sh; nothing installed"; }
+  [ "$want" = "$have" ] || {
+    rm -rf "$tmp"
+    die "checksum of $f does not match the pin in lib/common.sh; nothing installed"
+  }
   mv "$tmp/$f" "$LOCAL_BIN/shfmt" \
     || die "can't write ~/.local/bin/shfmt. Move what is there away, then run host/install.sh --dev again."
   chmod 755 "$LOCAL_BIN/shfmt"
@@ -393,7 +429,7 @@ install_skill_copy() {
   cp -R "$SKILL_SRC/." "$tmp/"
   chmod 755 "$tmp"
   printf 'version=%s\nhash=%s\n' "$(git -C "$REPO_ROOT" describe --always --dirty 2>/dev/null || echo unknown)" \
-    "$(skill_hash "$tmp")" > "$tmp/$SKILL_MARKER"
+    "$(skill_hash "$tmp")" >"$tmp/$SKILL_MARKER"
   rm -rf "$SKILL_DST"
   mv "$tmp" "$SKILL_DST"
 }
@@ -424,13 +460,17 @@ pacman_check() {
   code=$(curl -sIL --max-time 20 -w '%{http_code}\n' "${args[@]}" 2>/dev/null | sort -u | grep -v '^200$' | head -n1 || true)
   case $code in
     "") return 0 ;;
-    000) warn "The package mirror is not reachable (network?). Check your connection, then run this again."
-         return 1 ;;
-    *) synced=$(date -r /var/lib/pacman/sync/core.db +%Y-%m-%d 2>/dev/null || echo unknown)
-       warn "Your package database (last synced: $synced) is older than the mirror, so pacman"
-       warn "would fail with 404 errors. Arch doesn't support installing single packages on an"
-       warn "outdated system. Update the system first with '$fix', then run this again."
-       return 1 ;;
+    000)
+      warn "The package mirror is not reachable (network?). Check your connection, then run this again."
+      return 1
+      ;;
+    *)
+      synced=$(date -r /var/lib/pacman/sync/core.db +%Y-%m-%d 2>/dev/null || echo unknown)
+      warn "Your package database (last synced: $synced) is older than the mirror, so pacman"
+      warn "would fail with 404 errors. Arch doesn't support installing single packages on an"
+      warn "outdated system. Update the system first with '$fix', then run this again."
+      return 1
+      ;;
   esac
 }
 

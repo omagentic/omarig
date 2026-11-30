@@ -5,7 +5,11 @@
 setup::main() {
   local inst_args=""
   for a in "$@"; do
-    case $a in --yes) OMARIG_YES=1; inst_args="--yes" ;; *) die "unknown option: $a" ;; esac
+    case $a in --yes)
+      OMARIG_YES=1
+      inst_args="--yes"
+      ;;
+    *) die "unknown option: $a" ;; esac
   done
   export OMARIG_YES=${OMARIG_YES:-0}
   if [ ! -f "$REPO_ROOT/config.env" ]; then
@@ -39,7 +43,7 @@ setup::main() {
   if [ -z "$st" ]; then
     info "Creating VM $VM_NAME ($(vm_type), $VM_CPUS CPUs, $VM_MEMORY RAM, $VM_DISK disk)"
     limactl create --tty=false --name "$VM_NAME" "$RENDERED_YAML"
-    setup::applied_state > "$STATE_DIR/$VM_NAME.applied"
+    setup::applied_state >"$STATE_DIR/$VM_NAME.applied"
   else
     info "VM $VM_NAME exists (status: $st)"
     setup::apply_vm_config
@@ -68,13 +72,13 @@ EOF
 setup::check_image() {
   [ -z "$(vm_status)" ] || return 0
   local a url code
-  case $(uname -m) in x86_64|amd64) a=amd64 ;; *) a=arm64 ;; esac
+  case $(uname -m) in x86_64 | amd64) a=amd64 ;; *) a=arm64 ;; esac
   url=$(sed -n "s/^- location: \"\(https:.*-$a\.img\)\"$/\1/p" "$REPO_ROOT/lima/omarig.yaml.tmpl" | head -n 1)
   [ -n "$url" ] || return 0
   code=$(curl -sIL -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 30 "$url" 2>/dev/null || true)
   case $code in
     200) ;;
-    404|410) die "the pinned Ubuntu image is no longer on cloud-images.ubuntu.com ($url). Update omarig (omarig self-update), then run omarig setup again." ;;
+    404 | 410) die "the pinned Ubuntu image is no longer on cloud-images.ubuntu.com ($url). Update omarig (omarig self-update), then run omarig setup again." ;;
     *) die "cloud-images.ubuntu.com is not reachable (HTTP ${code:-none}). Creating the VM downloads the Ubuntu image from there: check the network, then run omarig setup again." ;;
   esac
 }
@@ -102,7 +106,7 @@ setup::apply_vm_config() {
   fi
   expr=".cpus = $VM_CPUS | .memory = \"$VM_MEMORY\" | .mounts = [] | .portForwards = $(port_forwards_json)"
   limactl edit --tty=false "$VM_NAME" --set "$expr"
-  printf '%s' "$want" > "$applied"
+  printf '%s' "$want" >"$applied"
 }
 
 # Copies the provisioning files into the VM and runs the system and user provisioning.
@@ -117,7 +121,7 @@ setup::provision() {
   cp "$REPO_ROOT"/vm/* "$tmp/"
   # omarig's example team, for `omarig rigs up` without a team rigs repo of your own.
   cp -R "$REPO_ROOT/templates/team-rigs" "$tmp/example"
-  setup::write_vm_env > "$tmp/vm.env"
+  setup::write_vm_env >"$tmp/vm.env"
   # No file sharing: transfer via tar over SSH. COPYFILE_DISABLE: no ._ files (macOS).
   # Root-owned under /opt, so the agent user can read but not change them. Unpacked
   # next to it and swapped in with mv: a broken transfer leaves the old files in place

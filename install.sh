@@ -25,12 +25,15 @@ main() {
   # Prints a progress line.
   say() { printf '==> %s\n' "$*"; }
   # Prints an error and exits.
-  fail() { printf 'omarig install: %s\n' "$*" >&2; exit 1; }
+  fail() {
+    printf 'omarig install: %s\n' "$*" >&2
+    exit 1
+  }
 
   for c in git curl bash; do
     command -v "$c" >/dev/null 2>&1 || fail "$c is missing. Install it first (macOS: xcode-select --install)."
   done
-  case $(uname -s) in Linux|Darwin) ;; *) fail "unsupported operating system: $(uname -s)" ;; esac
+  case $(uname -s) in Linux | Darwin) ;; *) fail "unsupported operating system: $(uname -s)" ;; esac
 
   if [ -d "$dir/.git" ]; then
     [ -f "$dir/bin/omarig" ] || fail "$dir is a git repository but not omarig. Set OMARIG_DIR to another path."

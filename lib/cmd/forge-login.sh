@@ -5,7 +5,10 @@
 forge_login::main() {
   require_running
   local forge=${1:-} host=${2:-}
-  if [ "$forge" = --status ]; then vm_ssh 'omarig-vm forge-status'; return; fi
+  if [ "$forge" = --status ]; then
+    vm_ssh 'omarig-vm forge-status'
+    return
+  fi
   case $forge in
     github) host=${host:-github.com} ;;
     gitlab) host=${host:-gitlab.com} ;;

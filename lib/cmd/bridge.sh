@@ -4,13 +4,21 @@
 # Starts, stops or shows the bridge for the web UI's open buttons.
 bridge::main() {
   case ${1:-status} in
-    start) require_running; bridge::start ;;
+    start)
+      require_running
+      bridge::start
+      ;;
     stop) bridge::stop ;;
     run) bridge::run ;;
     status)
       local pid
-      if pid=$(bridge::pid); then info "bridge is running (pid $pid), log: $(bridge::log_file)"
-      else info "bridge is not running (omarig bridge start)"; return 1; fi ;;
+      if pid=$(bridge::pid); then
+        info "bridge is running (pid $pid), log: $(bridge::log_file)"
+      else
+        info "bridge is not running (omarig bridge start)"
+        return 1
+      fi
+      ;;
     *) die "Usage: omarig bridge [start|stop|status|run]" ;;
   esac
 }
@@ -28,10 +36,13 @@ bridge::start() {
     return 0
   fi
   local pid
-  if pid=$(bridge::pid); then info "bridge is running (pid $pid)"; return 0; fi
+  if pid=$(bridge::pid); then
+    info "bridge is running (pid $pid)"
+    return 0
+  fi
   mkdir -p "$(bridge::state_dir)"
   nohup "$REPO_ROOT/bin/omarig" bridge run >>"$(bridge::log_file)" 2>&1 </dev/null &
-  echo $! > "$(bridge::pid_file)"
+  echo $! >"$(bridge::pid_file)"
   info "bridge started: OpenRig's open buttons open seats in $(open_in_cmd) (log: $(bridge::log_file))"
 }
 
@@ -54,7 +65,7 @@ bridge::run() {
   local line seat rig mode last="" last_at=0 window_start=0 count=0 now
   while :; do
     vm_ssh "mkdir -p ~/.local/state/omarig && touch $BRIDGE_QUEUE && exec tail -n 0 -F $BRIDGE_QUEUE" </dev/null 2>/dev/null \
-    | while IFS= read -r line; do
+      | while IFS= read -r line; do
         now=$(date +%s)
         # Strict format; anything else is ignored.
         if [ "${#line}" -gt 200 ] || ! printf '%s\n' "$line" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]* (rw|ro)$'; then
@@ -67,16 +78,20 @@ bridge::run() {
         # At most 30 opens per minute.
         if [ $((now - window_start)) -ge 60 ]; then window_start=$now count=0; fi
         count=$((count + 1))
-        if [ "$count" -gt 30 ]; then echo "$(date '+%F %T') rate limit, ignored: $line"; continue; fi
+        if [ "$count" -gt 30 ]; then
+          echo "$(date '+%F %T') rate limit, ignored: $line"
+          continue
+        fi
         seat=${line% *} mode=${line##* } rig=${seat#*@}
         if ! vm_ssh "rig ps --nodes --rig '$rig' --json --fields canonicalSessionName" </dev/null 2>/dev/null \
-             | python3 -c 'import json,sys
+          | python3 -c 'import json,sys
 sys.exit(0 if sys.argv[1] in {e.get("canonicalSessionName") for e in json.load(sys.stdin).get("entries", [])} else 1)' "$seat"; then
           echo "$(date '+%F %T') unknown seat, ignored: $seat"
           continue
         fi
         echo "$(date '+%F %T') open $seat ($mode)"
-        if [ "$mode" = ro ]; then "$REPO_ROOT/bin/omarig" open "$seat" --read-only </dev/null
+        if [ "$mode" = ro ]; then
+          "$REPO_ROOT/bin/omarig" open "$seat" --read-only </dev/null
         else "$REPO_ROOT/bin/omarig" open "$seat" </dev/null; fi
       done
     # VM stopped or connection lost: try again.
@@ -88,7 +103,7 @@ sys.exit(0 if sys.argv[1] in {e.get("canonicalSessionName") for e in json.load(s
 bridge::pid() {
   local pid
   pid=$(cat "$(bridge::pid_file)" 2>/dev/null) || return 1
-  case $pid in ''|*[!0-9]*) return 1 ;; esac
+  case $pid in '' | *[!0-9]*) return 1 ;; esac
   kill -0 "$pid" 2>/dev/null || return 1
   # After a reboot the pid may belong to another process: only this bridge counts.
   ps -o command= -p "$pid" 2>/dev/null | grep -q 'omarig bridge run' || return 1

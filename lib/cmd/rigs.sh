@@ -1,15 +1,21 @@
 # shellcheck shell=bash
 # omarig rigs pull, push and up.
 
-RIGS_DEV_REPO=".local/state/omarig/rigs-dev.git"   # bare repo in the VM, relative to the VM home
+RIGS_DEV_REPO=".local/state/omarig/rigs-dev.git" # bare repo in the VM, relative to the VM home
 
 # Dispatches rigs pull, push and up.
 rigs::main() {
   require_running
   case "${1:-}" in
     pull) vm_ssh 'omarig-vm rigs-pull' ;;
-    push) shift; rigs::push "$@" ;;
-    up) shift; rigs::up "$@" ;;
+    push)
+      shift
+      rigs::push "$@"
+      ;;
+    up)
+      shift
+      rigs::up "$@"
+      ;;
     *) die "Usage: omarig rigs pull|push [path]|up [--example]" ;;
   esac
 }

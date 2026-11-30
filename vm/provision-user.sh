@@ -30,7 +30,7 @@ if ! grep -qF "$marker" "$HOME/.bashrc" 2>/dev/null; then
     echo 'export PATH="$HOME/.local/share/mise/shims:$HOME/.local/bin:$PATH"'
     echo "# <<< omarig-vm PATH <<<"
     cat "$HOME/.bashrc" 2>/dev/null || true
-  } > "$tmp"
+  } >"$tmp"
   mv "$tmp" "$HOME/.bashrc"
 fi
 
@@ -95,7 +95,7 @@ fi
 touch "$HOME/.ssh/known_hosts"
 for h in github.com gitlab.com bitbucket.org; do
   ssh-keygen -F "$h" -f "$HOME/.ssh/known_hosts" >/dev/null 2>&1 \
-    || ssh-keyscan -t ed25519 "$h" >> "$HOME/.ssh/known_hosts" 2>/dev/null || true
+    || ssh-keyscan -t ed25519 "$h" >>"$HOME/.ssh/known_hosts" 2>/dev/null || true
 done
 
 # ── OpenRig configuration ───────────────────────────────────────────────────
@@ -169,7 +169,7 @@ logo_sha256=f4a8400d515fcf50112a952a5b48f5fa6e6b02b4dcb0b483ca92be39f7d7f7a1
 if [ "${OPEN_IN:-herdr}" = herdr ] && [ ! -s "$logo" ]; then
   mkdir -p "$(dirname "$logo")"
   if curl -fsSL --connect-timeout 15 --retry 3 "https://raw.githubusercontent.com/herdrdev/herdr/v$HERDR_VERSION/assets/logo.svg" -o "$logo.tmp" \
-     && [ "$(sha256sum "$logo.tmp" | cut -d' ' -f1)" = "$logo_sha256" ]; then
+    && [ "$(sha256sum "$logo.tmp" | cut -d' ' -f1)" = "$logo_sha256" ]; then
     mv "$logo.tmp" "$logo"
   else
     rm -f "$logo.tmp"

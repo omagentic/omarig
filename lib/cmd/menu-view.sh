@@ -15,7 +15,8 @@ menu::draw() {
   esac
   while [ "$i" -lt "${#M_PAGE[@]}" ]; do
     if [ "${M_PAGE[$i]}" = "$page" ] && menu::visible "$i"; then
-      if [ "${M_MODE[$i]}" = section ]; then printf '\n %s\n' "${M_LABEL[$i]}"
+      if [ "${M_MODE[$i]}" = section ]; then
+        printf '\n %s\n' "${M_LABEL[$i]}"
       else
         cmd=""
         if [ "$wide" = 1 ] && [ "${M_MODE[$i]}" != page ]; then cmd="omarig ${M_ARGS[$i]// && /"$chain"}"; fi
@@ -38,7 +39,8 @@ menu::page_title() {
   local i=0
   while [ "$i" -lt "${#M_PAGE[@]}" ]; do
     if [ "${M_PAGE[$i]}" = main ] && [ "${M_MODE[$i]}" = page ] && [ "${M_ARGS[$i]}" = "$1" ]; then
-      printf '%s' "${M_LABEL[$i]% …}"; return 0
+      printf '%s' "${M_LABEL[$i]% …}"
+      return 0
     fi
     i=$((i + 1))
   done
@@ -58,7 +60,7 @@ menu::rigs_text() {
 # Succeeds if entry <index> is shown: with no VM only the "omarig itself" page is.
 menu::visible() {
   [ "$MENU_STATE" = missing ] || return 0
-  case "${M_MODE[$1]}:${M_KEY[$1]}:${M_LABEL[$1]}" in page:m:*|section::More) return 0 ;; esac
+  case "${M_MODE[$1]}:${M_KEY[$1]}:${M_LABEL[$1]}" in page:m:* | section::More) return 0 ;; esac
   return 1
 }
 
@@ -82,14 +84,15 @@ menu::key() {
   IFS= read -rsn1 c || return 1
   # shellcheck disable=SC2034 # KEY is read in menu.sh and menu-actions.sh
   case $c in
-    $'\x7f'|$'\b') KEY=$KEY_BACK ;;
+    $'\x7f' | $'\b') KEY=$KEY_BACK ;;
     $'\e')
       if IFS= read -rsn1 -t "$wait" c; then
         # An escape sequence (arrow keys, …): read to its end and ignore it.
         while IFS= read -rsn1 -t "$wait" rest; do
           case $rest in [A-Za-z~]) break ;; esac
         done
-      else KEY=$KEY_BACK; fi ;;
+      else KEY=$KEY_BACK; fi
+      ;;
     *) KEY=$c ;;
   esac
   return 0
