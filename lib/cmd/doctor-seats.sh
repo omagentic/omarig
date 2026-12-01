@@ -1,12 +1,6 @@
 # shellcheck shell=bash
 # omarig doctor: the seats' context use and compaction.
 
-# Points a seat may stand above the threshold before doctor notes it: OpenRig
-# compacts only an idle seat, so a seat in a long task runs past the threshold.
-readonly DOCTOR_COMPACT_MARGIN=20
-# The longest seat name doctor prints (the VM's limit too).
-readonly DOCTOR_SEAT_NAME_MAX=200
-
 # Doctor's seat context section: the VM's compaction settings against
 # SEAT_COMPACT_PERCENT, Claude seats far above the threshold, and seats whose
 # policy restricts compaction. Notes only, never failures. Only lines that

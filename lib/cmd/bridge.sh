@@ -1,11 +1,6 @@
 # shellcheck shell=bash
 # omarig bridge: the web UI's open buttons.
 
-# Request file of the web UI's open buttons in the VM (bridge::run). Not the
-# first command of the file, so the directive covers only this line.
-# shellcheck disable=SC2088 # ~ is the VM user's home, expanded there
-readonly BRIDGE_QUEUE='~/.local/state/omarig/open-requests'
-
 # Starts the bridge in the background unless it runs or the OPEN_IN app is
 # missing.
 # Globals:

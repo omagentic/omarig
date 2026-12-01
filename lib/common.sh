@@ -54,18 +54,6 @@ shfmt_sha256() {
     *) return 1 ;;
   esac
 }
-readonly UI_PORT=7433 # OpenRig web UI inside the VM
-# Unprivileged VM user that runs the OpenRig daemon and all seats (no sudo).
-# shellcheck disable=SC2034 # used by the scripts that source this file
-readonly AGENT_USER=agent
-# Provisioning files in the VM (root-owned, readable for the agent user).
-# shellcheck disable=SC2034 # used by the scripts that source this file
-readonly VM_DIR=/opt/omarig/vm
-# lines read from the VM for secret list and doctor
-readonly SECRET_LIST_MAX=1000
-# bytes read from the VM for secret list and doctor
-readonly SECRET_BYTES_MAX=262144
-
 # Prints a progress line.
 # Arguments:
 #   $*: the words of the message, joined by spaces
@@ -141,9 +129,6 @@ host_os() {
 # instead of only looking it up: macOS has a /usr/bin/python3 stub without the
 # Xcode command line tools.
 have_python3() { python3 -c 'import json, sys' >/dev/null 2>&1; }
-
-# long-line: one quoted value
-readonly PYTHON3_HINT="python3 is needed on the host for this. Install it with host/install.sh or your package manager (SETUP.md)"
 
 # mib_of <size>: a Lima size (12GiB, 512MiB, 2TiB; G/M/T accepted) in MiB, or
 # empty
@@ -362,11 +347,6 @@ confirm() {
     *) return 1 ;;
   esac
 }
-
-# Versions of what runs in the VM: pinned in versions.env (part of omarig, so
-# self-update brings new pins); a line in config.env overrides one.
-# long-line: one quoted value
-readonly PIN_VARS="OPENRIG_VERSION NODE_VERSION MISE_VERSION GH_VERSION GLAB_VERSION TASK_VERSION HERDR_VERSION"
 
 # Loads versions.env and config.env, fills in defaults and validates the values.
 # Globals:
@@ -909,11 +889,6 @@ host_ipv6_port() {
   fi | sed -nE 's/^(\[::1\]|\[::\]|\*):([0-9]{1,5})$/\2/p' \
     | awk '$1 >= 1 && $1 <= 65535 {print; exit}' || true
 }
-
-# The daemon runs if `rig ps` works (`rig daemon status` exits 0 even when
-# stopped).
-# shellcheck disable=SC2034 # used by the scripts that source this file
-readonly VM_DAEMON_CHECK='rig ps --json >/dev/null 2>&1'
 
 # Stops with a hint unless the VM is running.
 # Globals:

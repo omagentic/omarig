@@ -1,9 +1,7 @@
 # shellcheck shell=bash
 # omarig status, also --short for the bar icon.
 
-# Timeout and VM-side snippet of status --short (the bar icon).
-# seconds for status --short (the bar icon) to reach the VM
-readonly STATUS_TIMEOUT=${OMARIG_STATUS_TIMEOUT:-5}
+# VM-side snippet of status --short (the bar icon).
 read -r -d '' MENU_COUNT_PY <<'PY' || true
 import json, sys
 print(sum(1 for r in json.load(sys.stdin) if int(r.get("runningCount") or 0) > 0))

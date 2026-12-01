@@ -1,9 +1,6 @@
 # shellcheck shell=bash
 # omarig menu: the keyboard menu, its table and its loop.
 
-# The key that goes back one page (Backspace or a lone Esc).
-readonly KEY_BACK=back
-
 # Reads the entry table once into parallel arrays.
 # Globals:
 #   M_ARGS, M_CONF, M_KEY, M_LABEL, M_MODE, M_PAGE (changed)

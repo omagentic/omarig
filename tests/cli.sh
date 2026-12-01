@@ -863,7 +863,7 @@ o status
 expect_not "networks without host bits pass" 'PRIVATE_NET_ALLOW'
 # vme: vm.env as provisioning writes it (setup::write_vm_env from lib/cmd/setup.sh after load_config).
 vme() {
-  (cd "$REPO" && REPO_ROOT="$REPO" HOME="$WORK/home" bash -c '. lib/common.sh
+  (cd "$REPO" && REPO_ROOT="$REPO" HOME="$WORK/home" bash -c '. lib/common.sh; . lib/constants.sh
     eval "$(sed -n "/^setup::write_vm_env() {/,/^}/p" lib/cmd/setup.sh)"; load_config; setup::write_vm_env') >"$OUT" 2>&1
 }
 set_cfg PRIVATE_NET_ALLOW '" 10.1.2.3,,192.0.2.0/24 ,  2001:db8::/32 "'
@@ -1012,7 +1012,7 @@ for junk in -100 -9999999999; do
   expect "sessions: implausible drop-in age from the VM (DROPIN_AGE=$junk): ignored" 'ok    SSH: 3 of 100 sessions'
 done
 # AK2: commands keep sharing one connection, so short commands stay fast.
-(cd "$REPO" && REPO_ROOT="$REPO" HOME="$WORK/home" bash -c '. lib/common.sh; load_config; write_ssh_conf; cat "$SSH_CONF"') >"$OUT" 2>&1
+(cd "$REPO" && REPO_ROOT="$REPO" HOME="$WORK/home" bash -c '. lib/common.sh; . lib/constants.sh; load_config; write_ssh_conf; cat "$SSH_CONF"') >"$OUT" 2>&1
 expect "ssh config: one shared connection (ControlMaster auto)" '^  ControlMaster auto$'
 expect "ssh config: kept for 10 minutes" '^  ControlPersist 10m$'
 expect "ssh config: the control socket path" '^  ControlPath ~/\.ssh/omarig-cm-%C$'

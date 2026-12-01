@@ -1,9 +1,6 @@
 # shellcheck shell=bash
 # omarig secret set, list and remove.
 
-# A24, the same pattern as in vm/omarig-vm
-readonly SECRET_NAME_RE='^[A-Z][A-Z0-9_]{0,63}$'
-
 # Succeeds if the argument is a secret's name: A-Z, 0-9 and _, a letter first,
 # at most 64 (A24).
 # Globals:

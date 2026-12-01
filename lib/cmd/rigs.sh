@@ -1,9 +1,6 @@
 # shellcheck shell=bash
 # omarig rigs pull, push and up.
 
-# bare repo in the VM, relative to the VM home
-readonly RIGS_DEV_REPO=".local/state/omarig/rigs-dev.git"
-
 # Pushes a local clone of the team rigs repo into the VM over git and SSH.
 # Globals:
 #   RIGS_DEV_REPO, RIGS_LOCAL_PATH, SSH_ALIAS, SSH_CONF (read)

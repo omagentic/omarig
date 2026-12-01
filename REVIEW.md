@@ -68,7 +68,8 @@ A fixed value of a documented interface is fine when its source is cited next to
     raised (the guide's 100-line rule, a stated deviation).
 - A command's code is in its module under `lib/cmd/` (the command that owns a function holds it),
   its functions carry the command's namespace (`<ns>::main`, `<ns>::<name>`); a helper several
-  commands use is in `lib/common.sh`, unprefixed; no module is much over 250 lines.
+  commands use is in `lib/common.sh`, unprefixed; constants are in `lib/constants.sh`; no module is
+  much over 250 lines.
 - A failure the user has to fix on their own system is caught before omarig acts and ends with one
   message that names the fix. Raw output of package managers, curl, ssh or Lima is a finding.
 - Users configure once: a manual step the docs ask for that omarig could do itself is a finding

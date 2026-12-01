@@ -15,6 +15,8 @@ set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 # shellcheck source=../lib/common.sh
 . "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../lib/constants.sh
+. "$REPO_ROOT/lib/constants.sh"
 OMARIG="$REPO_ROOT/bin/omarig"
 
 RESTART=0 HERDR=0
@@ -109,6 +111,12 @@ check "script conventions of the tests: comments, reading order (details: tests/
 check "product scripts: the Google style (every rule; details: tests/lint-scripts.py --google)" \
   bash -c 'cd "$1" && shift && python3 -I tests/lint-scripts.py --google "$@"' \
   _ "$REPO_ROOT" $product
+# lib/constants.sh (OMARIG-21) is one of the product scripts above, so shellcheck, shfmt and the
+# Google style check it; it holds nothing but comments and readonly constants.
+check "lib/constants.sh: linted as a product script" \
+  bash -c 'printf "%s\n" "$1" | grep -qx lib/constants.sh' _ "$product"
+check "lib/constants.sh: only comments and readonly constants" \
+  bash -c '! grep -vE "^(#.*|readonly [A-Z][A-Z0-9_]*=.*)?$" "$1"' _ "$REPO_ROOT/lib/constants.sh"
 # The conventions check must catch each kind of violation, in throwaway modules.
 lintdir=$(mktemp -d)
 printf '# shellcheck shell=bash\nt::main() { :; }\n' >"$lintdir/no-comment.sh"

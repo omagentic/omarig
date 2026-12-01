@@ -1,8 +1,7 @@
 # shellcheck shell=bash
 # The keyboard menu's actions and pickers for rigs and seats.
 
-# Name pattern and VM-side snippets of the menu's pickers.
-readonly MENU_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+# VM-side snippets of the menu's pickers.
 read -r -d '' MENU_RIGS_PY <<'PY' || true
 import json, sys
 for r in json.load(sys.stdin):

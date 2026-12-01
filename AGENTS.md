@@ -8,9 +8,10 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 
 | Path | What |
 |---|---|
-| `bin/omarig` | Host CLI (bash): finds its checkout, loads `lib/common.sh` and the command modules, dispatches in `main` |
+| `bin/omarig` | Host CLI (bash): finds its checkout, loads `lib/common.sh`, `lib/constants.sh` and the command modules, dispatches in `main` |
 | `lib/cmd/*.sh` | The host CLI's commands, one module per command (a big one split into parts, e.g. `menu-view.sh`); sourced by `bin/omarig`, they only define functions and constants |
 | `lib/common.sh` | Shared host helpers: config loading and validation, Lima/SSH helpers, pins |
+| `lib/constants.sh` | The host CLI's constants (`readonly`): limits, patterns, timeouts; sourced by `bin/omarig` after `lib/common.sh` |
 | `install.sh` | One-line installer (`curl … \| bash`): clones to `~/.local/share/omarig`, runs `host/install.sh` |
 | `host/install.sh` | Host dependencies (Lima, QEMU, herdr-app, SSH include, Claude Code skill) |
 | `lima/omarig.yaml.tmpl` | Lima template, rendered to `.state/<vm>.yaml` |
@@ -110,7 +111,8 @@ smoke test. There is no build step.
 - One file per script; `lib/common.sh` holds what several share. The host CLI is the exception:
   one module per command under `lib/cmd/` (no shebang, a `# shellcheck shell=bash` line first,
   nothing runs when it's sourced), loaded by `bin/omarig`. A function goes into the module of the
-  command that owns it; one that several commands use goes into `lib/common.sh`, unprefixed. A
+  command that owns it; one that several commands use goes into `lib/common.sh`, unprefixed. The
+  constants go into `lib/constants.sh`; the version pins stay in `lib/common.sh`. A
   module over about 250 lines is split into parts of the same command. Module functions carry the
   command's namespace (`-` becomes `_`): the entry is `<ns>::main` (`doctor::main`), the last
   function of the module, the helpers `<ns>::<name>` (`bridge::run`) in call order from it; a part
