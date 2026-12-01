@@ -373,9 +373,9 @@ readonly PIN_VARS="OPENRIG_VERSION NODE_VERSION MISE_VERSION GH_VERSION GLAB_VER
 #   GIT_USER_NAME, LIMA_HOME, PIN_VARS, REPO_ROOT (read)
 #   CONFIG_FILE, GIT_USER_EMAIL, LIMA_HOME_DIR, OMARIG_CFG_DIR, OMARIG_MENU_KEY,
 #   OPEN_IN, PINNED, PRIVATE_NET_ALLOW, RENDERED_YAML, RIGS_LOCAL_PATH,
-#   RIGS_REPO_REF, RIGS_REPO_URL, SSH_ALIAS, SSH_CONF, STATE_DIR, UI_HOST_PORT,
-#   UI_PORT_FORWARD, VM_CPUS, VM_DISK, VM_EXTRA_PACKAGES, VM_MEMORY, VM_NAME
-#   (changed)
+#   RIGS_REPO_REF, RIGS_REPO_URL, SEAT_COMPACT_PERCENT, SSH_ALIAS, SSH_CONF,
+#   STATE_DIR, UI_HOST_PORT, UI_PORT_FORWARD, VM_CPUS, VM_DISK,
+#   VM_EXTRA_PACKAGES, VM_MEMORY, VM_NAME (changed)
 # Outputs:
 #   The error it stops with to stderr.
 load_config() {
@@ -406,6 +406,7 @@ load_config() {
   # empty: SUPER + ALT + O for the default VM, none for another
   OMARIG_MENU_KEY=${OMARIG_MENU_KEY:-}
   PRIVATE_NET_ALLOW=${PRIVATE_NET_ALLOW:-}
+  SEAT_COMPACT_PERCENT=${SEAT_COMPACT_PERCENT:-40}
   for v in ${PIN_VARS}; do
     [[ -n "${!v:-}" ]] \
       || die \
@@ -458,6 +459,7 @@ load_config() {
     esac
   done
   check_private_net_allow
+  check_seat_compact_percent
 
   SSH_ALIAS="lima-${VM_NAME}"
   LIMA_HOME_DIR=${LIMA_HOME:-${HOME}/.lima}
@@ -505,6 +507,20 @@ check_private_net_allow() {
     out="${out:+${out} }${e}"
   done
   PRIVATE_NET_ALLOW=${out}
+}
+
+# Stops unless SEAT_COMPACT_PERCENT is 0 or a whole number from 1 to 100,
+# written without a sign, spaces or leading zeros: the VM's provisioning hands
+# it to `rig config set` as is.
+# Globals:
+#   SEAT_COMPACT_PERCENT (read)
+# Outputs:
+#   The error it stops with to stderr.
+check_seat_compact_percent() {
+  # LC_ALL=C: bash 3.2 matches [0-9] by the locale's collation otherwise.
+  local LC_ALL=C re='^(0|[1-9][0-9]?|100)$'
+  [[ ${SEAT_COMPACT_PERCENT} =~ ${re} ]] \
+    || die "SEAT_COMPACT_PERCENT must be 0 or a whole number from 1 to 100"
 }
 
 # Succeeds if $1 is an IPv4 or IPv6 address, optionally with a /prefix.

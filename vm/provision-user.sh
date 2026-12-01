@@ -128,6 +128,24 @@ if [[ "$(rig config get ui.enabled 2>/dev/null || true)" != "${ui_want}" ]]; the
   ui_changed=1
 fi
 
+# Claude seats compact at SEAT_COMPACT_PERCENT of their context window. The
+# daemon reads both keys on every context sample, so no restart is needed. 0
+# leaves OpenRig's own values alone. The threshold goes first, so the policy
+# never switches on at an old one.
+compact_want=${SEAT_COMPACT_PERCENT:-40}
+if [[ "${compact_want}" != 0 ]]; then
+  compact_key=policies.claude_compaction
+  if [[ "$(rig config get "${compact_key}.threshold_percent" 2>/dev/null \
+    || true)" != "${compact_want}" ]]; then
+    rig config set "${compact_key}.threshold_percent" "${compact_want}" \
+      >/dev/null
+  fi
+  if [[ "$(rig config get "${compact_key}.enabled" 2>/dev/null \
+    || true)" != true ]]; then
+    rig config set "${compact_key}.enabled" true >/dev/null
+  fi
+fi
+
 # ── Daemon autostart (systemd user unit) ────────────────────────────────────
 # rig ships no unit of its own (`rig daemon --help`: start/stop/status/logs).
 unit_dir="${HOME}/.config/systemd/user"

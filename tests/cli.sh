@@ -90,6 +90,9 @@ omarig-vm() {
     secret-list) printf "%b" "${SECRET_LIST-API_TOKEN\n}"; [ -z "${SECRET_FAIL:-}" ] || return 1; return ;;
     secret-remove) if [ -f "$GH_STATE/secret_$2" ]; then rm -f "$GH_STATE/secret_$2"; echo "removed $2"; else echo "missing $2"; return 1; fi; return ;;
     secret-check) printf "%b" "${SECRET_CHECK-dir 700\nfile API_TOKEN 600\n}"; return ;;
+    # COMPACT_CHECK replaces the answer of compact-check, COMPACT_FAIL makes it fail (daemon down).
+    compact-check) printf "%b" "${COMPACT_CHECK-setting enabled true\nsetting threshold 40\nseat dev-lead@example-team 12 fresh\n}"
+      [ -z "${COMPACT_FAIL:-}" ] || return 1; return ;;
     # The real helper merges the value from stdin; FW_ALLOW replaces its answer, FW_ALLOW_FAIL fails it.
     firewall-allow) if [ -n "${FW_ALLOW_FAIL:-}" ]; then return 1; elif [ -n "${FW_ALLOW+x}" ]; then printf "%b" "$FW_ALLOW"; return; fi
       python3 -I "'"$REPO"'/vm/omarig-vm" firewall-allow "$2"; return ;;
@@ -873,6 +876,88 @@ expect "vm.env: the VM reads the same exceptions (IPv6)" '^allow6 2001:db8::/32$
 set_cfg PRIVATE_NET_ALLOW '""'
 vme
 expect "vm.env: empty by default" "^PRIVATE_NET_ALLOW=''$"
+
+echo "seat compaction (SEAT_COMPACT_PERCENT)"
+vme
+expect "vm.env: 40 by default" "^SEAT_COMPACT_PERCENT='40'$"
+set_cfg SEAT_COMPACT_PERCENT ''
+vme
+expect "vm.env: empty means the default" "^SEAT_COMPACT_PERCENT='40'$"
+for good in 0 1 40 99 100; do
+  set_cfg SEAT_COMPACT_PERCENT "$good"
+  vme
+  expect "SEAT_COMPACT_PERCENT=$good: written to vm.env" "^SEAT_COMPACT_PERCENT='$good'$"
+done
+for bad in abc 101 -5 04 '"4 0"' 1e2 00 '"40 "' "'\$(id)'"; do
+  set_cfg SEAT_COMPACT_PERCENT "$bad"
+  o status
+  expect "SEAT_COMPACT_PERCENT=$bad: stops with the rule" '^omarig: SEAT_COMPACT_PERCENT must be 0 or a whole number from 1 to 100$'
+  expect "SEAT_COMPACT_PERCENT=$bad: nothing runs" '^exit=1$'
+  expect_not "SEAT_COMPACT_PERCENT=$bad: nothing reaches the VM" 'argv:|omarig-vm:|limactl shell'
+  o setup
+  expect "SEAT_COMPACT_PERCENT=$bad: setup stops before installing" '^omarig: SEAT_COMPACT_PERCENT must be'
+  expect_not "SEAT_COMPACT_PERCENT=$bad: setup installs nothing" 'INSTALLER RAN'
+done
+set_cfg SEAT_COMPACT_PERCENT 40
+
+echo "doctor: seat context (A28)"
+o doctor
+expect "the section is there" '^Seat context$'
+expect "on at the configured threshold: ok" 'ok    automatic compaction on at 40 %$'
+expect "no seat far above: ok" 'ok    no Claude seat 20 or more points above the threshold$'
+expect_not "seat context: never a failure" 'FAIL  .*(compaction|seat context)'
+COMPACT_CHECK='setting enabled true\nsetting threshold 40\nseat dev-lead@example-team 60 fresh\nseat reviewer-a@example-team 59 fresh\nseat reviewer-b@example-team 95 stale\n' o doctor
+expect "threshold + 20: a note with the seat and both numbers" 'note  dev-lead@example-team is at 60 % \(threshold 40 %\)$'
+expect_not "threshold + 19: no note" 'reviewer-a@example-team is at'
+expect_not "a stale sample: no note" 'reviewer-b@example-team is at'
+expect_not "a seat noted: no ok line for the seats" 'no Claude seat 20'
+COMPACT_CHECK='setting enabled false\nsetting threshold 80\n' o doctor
+expect "off in the VM: a note with the fix" 'note  automatic compaction is off in the VM \(SEAT_COMPACT_PERCENT=40 in config\.env: run omarig setup\)$'
+COMPACT_CHECK='setting enabled true\nsetting threshold 80\nseat dev-lead@example-team 99 fresh\n' o doctor
+expect "another threshold in the VM: a note with the fix" 'note  automatic compaction is on at 80 % in the VM \(SEAT_COMPACT_PERCENT=40 in config\.env: run omarig setup\)$'
+expect_not "the VM's threshold counts: 99 is under 80 + 20" 'is at 99'
+set_cfg SEAT_COMPACT_PERCENT 0
+COMPACT_CHECK='setting enabled false\nsetting threshold 80\n' o doctor
+expect_not "0 and off in the VM: nothing about the setting" 'automatic compaction'
+COMPACT_CHECK='setting enabled true\nsetting threshold 70\n' o doctor
+expect "0 and on in the VM: ok, says the VM set it" 'ok    automatic compaction on at 70 % \(set in the VM; SEAT_COMPACT_PERCENT=0 leaves it alone\)$'
+set_cfg SEAT_COMPACT_PERCENT 40
+COMPACT_CHECK='setting enabled true\nsetting threshold 40\npolicy dev-lead@example-team peer deny\npolicy reviewer-a@example-team peer helpers\npolicy reviewer-b@example-team openrig deny\npolicy reviewer-c@example-team openrig helpers\n' o doctor
+expect "peers denied: a note" "note  dev-lead@example-team: its policy denies compaction by peers; the lead's rig compact is refused \(README: Seat compaction\)$"
+expect "named helpers only: a note" "note  reviewer-a@example-team: its policy lets only named helpers compact it; a lead that isn't one is refused"
+expect "OpenRig denied: a note" "note  reviewer-b@example-team: its policy denies OpenRig's automatic compaction"
+expect "OpenRig helpers only: says so" "note  reviewer-c@example-team: its policy limits OpenRig's automatic compaction to named helpers only \(README: Seat compaction\)$"
+COMPACT_CHECK='' o doctor
+expect "settings not readable: one note" 'note  seat context: the VM.s compaction settings could not be read$'
+COMPACT_FAIL=1 COMPACT_CHECK='setting enabled true\nsetting threshold 40\n' o doctor
+expect "a failed answer: one note, pointing to the OpenRig section" "note  seat context: the VM's answer about the seats failed; see the OpenRig section above$"
+expect "daemon down: the settings are still shown" 'ok    automatic compaction on at 40 %$'
+expect_not "daemon down: never a failure" 'FAIL  .*seat context'
+# Hostile lines: every one is dropped, none of its bytes printed.
+hostile='setting enabled true\nsetting threshold 40\n'
+hostile="${hostile}seat a;id@example-team 90 fresh\nseat \$(id)@example-team 90 fresh\nseat evil@example-team\nseat x@y 90 fresh\n"
+hostile="${hostile}seat esc\033]0;pwned\007@example-team 90 fresh\nseat big@example-team 10000 fresh\nseat over@example-team 101 fresh\n"
+hostile="${hostile}seat neg@example-team -5 fresh\nseat lead0@example-team 090 fresh\nseat noat-example-team 90 fresh\n"
+hostile="${hostile}seat tail@example-team 90 fresh \nseat more@example-team 90 fresh extra\nseat odd@example-team 90 maybe\n"
+hostile="${hostile}setting threshold 0\nsetting enabled yes\npolicy bad;id@example-team peer deny\npolicy fine@example-team peer allow\n"
+hostile="${hostile}policy fine@example-team self deny\n"
+COMPACT_CHECK="$hostile" o doctor
+expect "hostile: the valid seat still counts" 'note  x@y is at 90 % \(threshold 40 %\)$'
+expect_not "hostile: names with shell syntax dropped" 'a;id|\$\(id\)|bad;id'
+expect_not "hostile: the rest of a broken line dropped" 'evil@|pwned|esc'
+expect_not "hostile: numbers out of range dropped" '10000|101|-5|090|big@|over@|neg@|lead0@'
+expect_not "hostile: lines with more or other words dropped" 'tail@|more@|odd@|noat'
+expect_not "hostile: a wrong setting is ignored" 'on at 0 %|yes'
+expect_not "hostile: an allow or a self rule is no note" 'fine@'
+if LC_ALL=C grep -q "$(printf '\033')" "$OUT"; then FAIL=$((FAIL + 1)); echo "  FAIL  hostile: no ESC byte in the output"
+else PASS=$((PASS + 1)); echo "  ok    hostile: no ESC byte in the output"; fi
+COMPACT_CHECK="setting enabled true\nsetting threshold 40\n$(for i in $(seq 1 1100); do printf 'seat s%s@example-team 10 fresh\\n' "$i"; done)" o doctor
+expect "1100 lines: says it cut the answer" "note  seat context: the VM's answer was longer than 1000 lines or 262144 bytes; only the start was checked$"
+expect_not "1100 lines: still never a failure" 'FAIL  .*seat context'
+# 100 KB: one environment string may be at most 128 KiB (Linux), so the stub can carry it.
+COMPACT_CHECK="setting enabled true\nsetting threshold 40\nseat $(head -c 100000 /dev/zero | tr '\0' a)@example-team 90 fresh\n" o doctor
+expect_not "an over-long name: dropped, not printed" 'aaaaaaaaaa'
+expect "an over-long name: the settings still count" 'ok    automatic compaction on at 40 %$'
 
 echo "doctor: SSH sessions on the shared connection (OMARIG-16)"
 o doctor

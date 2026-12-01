@@ -454,6 +454,174 @@ rm -f "$DROPIN"
 RELOAD_BAD=1 ps_ssh
 expect_not "reload fails for a new drop-in: removed again" '.' <(ls "$SSHD/etc/ssh/sshd_config.d")
 
+echo "Seat compaction provisioning (vm/provision-user.sh, stubbed rig)"
+# The compaction block of provision-user.sh. The rig stub keeps `rig config` values in files under
+# $RCFG (OpenRig's defaults when there is none: false, 80) and logs every call; GET_FAIL makes
+# `rig config get` fail.
+RCFG="$WORK/rigcfg"
+sed -n '/^# Claude seats compact at SEAT_COMPACT_PERCENT/,/^# ── Daemon autostart/p' "$REPO_ROOT/vm/provision-user.sh" >"$WORK/compact-block.sh"
+expect "the block was found in provision-user.sh" 'policies\.claude_compaction' "$WORK/compact-block.sh"
+stub rig "echo \"rig \$*\" >> '$CALLS'
+[ \"\$1\" = config ] || exit 0
+case \"\$2\" in
+  get) [ -z \"\${GET_FAIL:-}\" ] || { echo 'error' >&2; exit 1; }
+    if [ -f '$RCFG/'\"\$3\" ]; then cat '$RCFG/'\"\$3\"
+    else case \"\$3\" in *.enabled) echo false ;; *.threshold_percent) echo 80 ;; esac; fi ;;
+  set) printf '%s\n' \"\$4\" > '$RCFG/'\"\$3\" ;;
+esac"
+# pc <vm.env line>: run the block with that vm.env line; output in $OUT, calls in $CALLS
+pc() {
+  : >"$CALLS"
+  printf '%s\n' "$1" >"$WORK/compact-vm.env"
+  PATH="$WORK/bin:/usr/bin:/bin" bash -c "set -euo pipefail; . '$WORK/compact-vm.env'; . '$WORK/compact-block.sh'" >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- compaction block: $1"; cat "$OUT" "$CALLS"; }
+  return 0
+}
+mkdir -p "$RCFG"
+pc "SEAT_COMPACT_PERCENT='0'"
+expect "0: runs" '^exit=0$'
+expect_not "0: no rig config call at all" '.' "$CALLS"
+pc "SEAT_COMPACT_PERCENT='40'"
+expect "40: runs" '^exit=0$'
+expect "40: threshold set" '^rig config set policies\.claude_compaction\.threshold_percent 40$' "$CALLS"
+expect "40: switched on" '^rig config set policies\.claude_compaction\.enabled true$' "$CALLS"
+expect "40: the threshold comes before switching on" 'threshold_percent' <(grep ' set ' "$CALLS" | head -n 1)
+expect_not "40: no output" '.' <(grep -v '^exit=' "$OUT")
+pc "SEAT_COMPACT_PERCENT='40'"
+expect "second run: runs" '^exit=0$'
+expect_not "second run: nothing set (idempotent)" ' set ' "$CALLS"
+expect "second run: both keys read" 'config get policies\.claude_compaction\.enabled' "$CALLS"
+pc "SEAT_COMPACT_PERCENT='55'"
+expect "55: the threshold changes" '^rig config set policies\.claude_compaction\.threshold_percent 55$' "$CALLS"
+expect_not "55: enabled is already true, not set again" 'set policies\.claude_compaction\.enabled' "$CALLS"
+printf 'false\n' >"$RCFG/policies.claude_compaction.enabled"
+pc "SEAT_COMPACT_PERCENT='55'"
+expect "switched off by hand: switched on again" '^rig config set policies\.claude_compaction\.enabled true$' "$CALLS"
+expect_not "switched off by hand: the threshold stays" 'set policies\.claude_compaction\.threshold' "$CALLS"
+pc "SEAT_COMPACT_PERCENT='0'"
+expect_not "back to 0: no rig config call" '.' "$CALLS"
+expect "back to 0: OpenRig keeps what it had" '^true$' "$RCFG/policies.claude_compaction.enabled"
+pc "OPEN_IN='herdr'"
+expect "an older vm.env without the setting: the default 40" '^rig config set policies\.claude_compaction\.threshold_percent 40$' "$CALLS"
+rm -f "$RCFG"/*
+GET_FAIL=1 pc "SEAT_COMPACT_PERCENT='40'"
+expect "rig config get fails: provisioning goes on" '^exit=0$'
+expect "rig config get fails: both keys set" '^rig config set policies\.claude_compaction\.enabled true$' "$CALLS"
+
+echo "compact-check (A28)"
+# A rig stub that answers from files in $CC: config-<key>, ps.json for `rig ps --nodes`, status-<seat>
+# for `rig seat status`; PS_FAIL makes `rig ps` fail like a stopped daemon, SLOW makes `rig seat status`
+# hang, SLOW_CONFIG `rig config get`. Like OpenRig 0.7.13 outside a seat (over SSH), `rig ps --nodes` without -A or --rig is refused.
+CC="$WORK/cc"
+mkdir -p "$CC"
+stub rig "echo \"rig \$*\" >> '$CALLS'
+case \"\$1 \$2\" in
+  'config get') [ -z \"\${SLOW_CONFIG:-}\" ] || exec sleep 5; cat '$CC/config-'\"\$3\" 2>/dev/null ;;
+  'ps --nodes') case \" \$* \" in *' -A '*|*' --rig '*) ;; *) echo 'rig ps --nodes: no target'; exit 1 ;; esac
+    [ -z \"\${PS_FAIL:-}\" ] || { echo 'daemon not reachable' >&2; exit 1; }; cat '$CC/ps.json' ;;
+  'seat status') [ -z \"\${SLOW:-}\" ] || exec sleep 5; cat '$CC/status-'\"\$3\" 2>/dev/null || exit 1 ;;
+esac"
+printf 'true\n' >"$CC/config-policies.claude_compaction.enabled"
+printf '40\n' >"$CC/config-policies.claude_compaction.threshold_percent"
+# node <name> <runtime> <contextUsage JSON>: one entry of rig ps --nodes
+node() { printf '{"canonicalSessionName":%s,"runtime":"%s","contextUsage":%s}' "$1" "$2" "$3"; }
+# known <percent> <fresh>: a contextUsage with a known value
+known() { printf '{"availability":"known","usedPercentage":%s,"fresh":%s}' "$1" "$2"; }
+{
+  printf '{"entries":['
+  node '"lead@team"' claude-code "$(known 61 true)"; printf ','
+  node '"idle@team"' claude-code "$(known 12 false)"; printf ','
+  node '"frac@team"' claude-code "$(known 12.7 true)"; printf ','
+  node '"nofresh@team"' claude-code '{"availability":"known","usedPercentage":5}'; printf ','
+  node '"codex@team"' codex "$(known 90 true)"; printf ','
+  node '"unknown@team"' claude-code '{"availability":"unknown","usedPercentage":50,"fresh":true}'; printf ','
+  node '"nousage@team"' claude-code null; printf ','
+  node '"over@team"' claude-code "$(known 101 true)"; printf ','
+  node '"neg@team"' claude-code "$(known -5 true)"; printf ','
+  node '"str@team"' claude-code "$(known '"50"' true)"; printf ','
+  node '"bool@team"' claude-code "$(known true true)"; printf ','
+  node '"a;id@team"' claude-code "$(known 50 true)"; printf ','
+  node '"$(id)@team"' claude-code "$(known 50 true)"; printf ','
+  node '"nl@team\nseat evil@team 99 fresh"' claude-code "$(known 50 true)"; printf ','
+  node '"esc\u001b]0;x\u0007@team"' claude-code "$(known 50 true)"; printf ','
+  node '"noat-team"' claude-code "$(known 50 true)"; printf ','
+  node "\"$(head -c 201 /dev/zero | tr '\0' a)@t\"" claude-code "$(known 50 true)"; printf ','
+  node 42 claude-code "$(known 50 true)"; printf ','
+  printf '"not an object"'
+  printf ']}\n'
+} >"$CC/ps.json"
+printf '{"terminalPolicy":{"rules":{"self":{"compaction":"deny"},"openrig":{"compaction":"deny"},"peer":{"compaction":"named helpers only"}}}}' >"$CC/status-lead@team"
+printf '{"terminalPolicy":{"rules":{"self":{"compaction":"allow"},"openrig":{"compaction":"allow"},"peer":{"compaction":"deny"}}}}' >"$CC/status-idle@team"
+printf 'not json' >"$CC/status-frac@team"
+printf '{"terminalPolicy":{"rules":["deny"]}}' >"$CC/status-nofresh@team"
+h compact-check
+expect "runs" '^exit=0$'
+expect "settings" '^setting enabled true$'
+expect "threshold" '^setting threshold 40$'
+expect "a fresh Claude seat" '^seat lead@team 61 fresh$'
+expect "a stale sample says so" '^seat idle@team 12 stale$'
+expect "a fraction is cut to a whole number" '^seat frac@team 12 fresh$'
+expect "no fresh flag: stale" '^seat nofresh@team 5 stale$'
+expect_not "other runtimes, unknown or missing usage: no line" 'codex@|unknown@|nousage@'
+expect_not "out of range, a string or a bool: no line" 'over@|neg@|str@|bool@'
+expect_not "names that aren't <member>@<rig>: no line" 'a;id|\$\(id\)|nl@|evil|esc|noat|aaaa'
+expect "only fixed-shape lines" '^0$' <(grep -cvE '^(setting (enabled|threshold) [a-z0-9]+|seat [A-Za-z0-9._@-]+ [0-9]+ (fresh|stale)|policy [A-Za-z0-9._@-]+ (peer|openrig) (deny|helpers)|exit=[0-9]+)$' "$OUT")
+expect "peers limited to helpers" '^policy lead@team peer helpers$'
+expect "OpenRig denied" '^policy lead@team openrig deny$'
+expect "peers denied" '^policy idle@team peer deny$'
+expect_not "a self rule or allow: no line" 'self|allow|policy idle@team openrig'
+expect_not "a broken seat status: skipped" 'policy (frac|nofresh)@'
+expect "every rig and the kernel (-A)" '^rig ps --nodes -A --json ' "$CALLS"
+expect "seat status only for listed Claude seats" '^rig seat status lead@team --json$' "$CALLS"
+expect_not "no seat status for dropped seats" 'seat status (codex|a;id|over)' "$CALLS"
+printf 'yes\n' >"$CC/config-policies.claude_compaction.enabled"
+printf '0\n' >"$CC/config-policies.claude_compaction.threshold_percent"
+h compact-check
+expect_not "settings out of shape: dropped" '^setting'
+printf '040\n' >"$CC/config-policies.claude_compaction.threshold_percent"
+h compact-check
+expect_not "a threshold with a leading zero: dropped" '^setting threshold'
+printf 'true\n' >"$CC/config-policies.claude_compaction.enabled"
+printf '40\n' >"$CC/config-policies.claude_compaction.threshold_percent"
+{ printf '{"entries":['; for i in $(seq 1 250); do [ "$i" = 1 ] || printf ','; node "\"s$i@team\"" claude-code "$(known 10 true)"; done; printf ']}\n'; } >"$CC/ps.json"
+h compact-check
+expect "250 Claude seats: 200 lines" '^200$' <(grep -c '^seat ' "$OUT")
+expect "250 Claude seats: 200 status reads" '^200$' <(grep -c 'seat status' "$CALLS")
+printf '{"entries": [' >"$CC/ps.json"
+h compact-check
+expect "invalid JSON: fails" '^exit=1$'
+expect "invalid JSON: says so" 'rig ps --nodes returned no JSON'
+expect_not "invalid JSON: no seat line, no traceback" '^seat|Traceback'
+printf '[]' >"$CC/ps.json"
+h compact-check
+expect "JSON without entries: fails" '^exit=1$'
+PS_FAIL=1 h compact-check
+expect "daemon down: fails" '^exit=1$'
+expect "daemon down: says so" 'rig ps --nodes -A failed'
+expect "daemon down: the settings still come" '^setting enabled true$'
+# The deadline at 1 s in the copy; the original comes back from the .bak afterwards.
+sed -i.bak 's/^COMPACT_CHECK_SECONDS = 20$/COMPACT_CHECK_SECONDS = 1/' "$WORK/opt/omarig-vm"
+printf '{"entries":[%s,%s]}\n' "$(node '"lead@team"' claude-code "$(known 61 true)")" \
+  "$(node '"idle@team"' claude-code "$(known 12 true)")" >"$CC/ps.json"
+start=$(date +%s)
+SLOW=1 h compact-check
+expect "seat status hangs: stops at the deadline" '^[0-3]$' <(echo $(($(date +%s) - start)))
+expect "seat status hangs: one read, then no more" '^1$' <(grep -c 'seat status' "$CALLS")
+expect "seat status hangs: the seats, no policy line, no failure" '^seat idle@team 12 fresh$'
+expect_not "seat status hangs: no policy line" '^policy|^exit=[^0]'
+start=$(date +%s)
+SLOW_CONFIG=1 h compact-check
+expect "config get hangs: stops at the deadline" '^[0-3]$' <(echo $(($(date +%s) - start)))
+expect "config get hangs: no call after it" '^1$' <(grep -c '^rig ' "$CALLS")
+expect "config get hangs: fails, says so" 'rig ps --nodes -A failed or took too long'
+expect_not "config get hangs: no setting, no seat" '^setting|^seat'
+mv "$WORK/opt/omarig-vm.bak" "$WORK/opt/omarig-vm"
+rm -f "$WORK/bin/rig"
+h compact-check
+expect "rig missing: fails, no traceback" '^exit=1$'
+expect_not "rig missing: no traceback, no setting" 'Traceback|^setting'
+
 echo "shared_dirs (OMARIG-17)"
 # A rig stub that also reports team-a as stopped (TEAM_STOPPED=1) and fails set-permissions (SP_FAIL=1).
 stub rig "echo \"rig \$*\" >> '$CALLS'

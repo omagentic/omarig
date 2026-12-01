@@ -88,8 +88,8 @@ doctor::secrets() {
     "no secrets stored (optional: omarig secret set <NAME>)"; fi
 }
 
-# Checks host, isolation, daemon, sign-in, machine account and rigs, and counts
-# failures.
+# Checks host, isolation, daemon, sign-in, machine account, secrets, seat
+# context and rigs, and counts failures.
 # Globals:
 #   AGENT_USER, LIMA_MIN_VERSION, OPEN_IN, SSH_ALIAS, SSH_CONF, UI_HOST_PORT,
 #   UI_PORT, UI_PORT_FORWARD, VM_DAEMON_CHECK, VM_NAME (read)
@@ -329,6 +329,9 @@ doctor::main() {
 
   echo "Secrets"
   doctor::secrets
+
+  echo "Seat context"
+  doctor::seat_context
 
   echo "Rigs"
   local rigs
