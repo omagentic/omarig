@@ -4,7 +4,8 @@ This repository holds our team's OpenRig rigs for [omarig](https://github.com/om
 
 | Path | What |
 |---|---|
-| `rigs.yaml` | manifest: project repos (cloned to `~/work/<name>` in the VM), tools for the agents (installed with mise) and rigs in start order |
+| `rigs.yaml` | manifest: the team home (`team_home`) and its project folders (`project_dirs`), project repos (cloned to `<team_home>/projects/<name>/repo` in the VM), tools for the agents (installed with mise) and rigs in start order |
+| `team-home/AGENTS.md` | the team rules for every seat and project; omarig hands them to every seat at its start (Claude Code and Codex) |
 | `rigs/<name>/rig.yaml` | rig spec (RigSpec 0.2, `rig export` format) and its `CULTURE.md` |
 | `agents/<role>/` | agent specs, referenced as `agent_ref: "local:…"` (they may also live next to a rig, e.g. `rigs/<name>/agents/`) |
 | `context/` | optional context packs |
@@ -18,6 +19,25 @@ To let the seats read or write a directory without an approval prompt each time,
 `shared_dirs` in `rigs.yaml` (the template has a commented example). `omarig rigs up` creates a missing
 directory itself, owner only; an existing one is left as it is. omarig also tells each seat about its
 directories, so no role file needs a line for them.
+
+## Team home
+
+With `team_home: ~/work` (set in this template) each project gets a folder in the VM, with its
+checkout (`repo/`, for reading) and the folders for its results that `project_dirs` names (here
+`specs/` and `reviews/`; name the ones your team's work needs, and change the `seat_shared_dirs`
+paths and the requirements and reviewer roles to match), and each seat starts in a
+folder of its own (`seats/<rig>/<pod>-<member>/`, where a developer keeps its clone). Each member's
+`cwd: "@seat"` in `rig.yaml` stands for that folder and follows `team_home` (OpenRig needs a `cwd`
+for every member), and
+`seat_shared_dirs` in `rigs.yaml` sets who reads and writes what, with paths relative to
+`team_home` (`projects/<name>/specs`), so `team_home` is the one place to change. The rules
+in `team-home/AGENTS.md` tell the seats what goes where and that each task names its project;
+omarig gives them to every seat at its start, whatever its runtime. Edit them there. omarig's
+`docs/team-layout.md` explains the layout.
+
+For your own project, change `repos:` in `rigs.yaml` and the `projects/example-project/` paths
+under `seat_shared_dirs`. Nothing else names the project: the culture, the roles and the rules
+speak of `projects/<project>/`, and the lead names the project in each task.
 
 ## Team structure
 
@@ -36,7 +56,7 @@ named `<pod>-<member>@<rig>`.
 | Pod | Member | In the example | Does |
 |---|---|---|---|
 | `orch` | `lead` | yes | talks to you, hands work to the other pods, reports back; writes no code |
-| `spec` | `req` | yes | clarifies a task and writes its specification (`docs/specs/<task>.md`) |
+| `spec` | `req` | yes | clarifies a task and writes its specification (`projects/<project>/specs/<task>.md`) |
 | `spec` | `arch` | – | design: affected modules, interfaces, risks |
 | `spec` | `accept` | – | acceptance criteria and test cases for the specification |
 | `dev` | `impl` | yes | implements the specification on a branch |

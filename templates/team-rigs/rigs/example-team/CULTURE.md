@@ -1,11 +1,13 @@
 # Example team
 
-You work in the project repo at `~/work/example-project` inside an isolated VM.
+You work inside an isolated VM. The team rules in your guidance (from omarig) say where the
+projects, their results and your own seat folder are, and what goes where.
 
 - The lead (`orch-lead`) takes tasks from the person and steers the work: specification first
   (`spec-req`), then implementation (`dev-impl`), then an independent review (`dev-review`).
   Nobody reviews their own work.
-- Specifications live in `docs/specs/<task>.md`.
+- Results go into the project's result folders in the team home, one file per task; each role
+  says which folder is its own.
 - Work on branches, never directly on `main`. Commit small and often.
 - Anything that should leave the VM must be committed. Push only when instructed.
 - Tasks and results go through the queue (`rig queue`), not chat text.

@@ -95,6 +95,7 @@ Further documents:
 - [docs/agent-identity.md](docs/agent-identity.md): a machine account for your agents (best practices and setup guide)
 - [docs/example-jira-mcp.md](docs/example-jira-mcp.md): an example of `omarig secret`: giving a team Jira through the Atlassian MCP server
 - [docs/adding-a-harness.md](docs/adding-a-harness.md): what to do in omarig and OpenRig to add a harness next to Claude Code, and what a harness must be able to do
+- [docs/team-layout.md](docs/team-layout.md): the team home: a folder per project for its results and per seat to start in (`team_home` in `rigs.yaml`)
 - [SETUP.md](SETUP.md): host dependencies
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to contribute, and where help is needed
 - [AGENTS.md](AGENTS.md) and [docs/dev/](docs/dev/): for contributors and coding agents (internals, gotchas, testing)
@@ -293,7 +294,7 @@ what the team needs, with the shortest practical expiry. A worked example:
 | `omarig rigs up --example` | **Start the example team**<br>Without a team rigs repo of your own, plain `omarig rigs up` offers it too |
 | `omarig rigs pull` | **Fetch your team rigs repo**<br>The VM clones `RIGS_REPO_URL` at `RIGS_REPO_REF` into `~/rigs`, or updates the clone there (only if nothing in it is uncommitted), then checks `rigs.yaml` |
 | `omarig rigs push [path]` | **Test local rig changes**<br>Pushes a clone on your computer, including uncommitted changes to tracked files (not new, untracked ones), with git over SSH into a bare repo in the VM, then checks it out into `~/rigs`. No mount |
-| `omarig rigs up` | **Start the rigs**<br>Clones the project repos from `rigs.yaml`, installs its tools, starts new rigs, restores existing ones |
+| `omarig rigs up` | **Start the rigs**<br>Clones the project repos from `rigs.yaml`, installs its tools, starts new rigs, restores existing ones. With `team_home` it also lays out the team home (a folder per project and per seat) and hands every seat the team rules |
 | `omarig rig down example-team` | **Stop a rig** |
 | `omarig rig snapshot example-team` | **Snapshot**<br>List them with `omarig rig snapshot list example-team` |
 | `omarig rig up example-team --existing` | **Restore**<br>Or a specific snapshot: `omarig rig restore <snapshotId> --rig example-team` |
@@ -496,6 +497,7 @@ settings that are easy to miss. omarig sets them, and `omarig doctor` checks the
 | Node version | requires Node 22 or 24; other versions break the SQLite binding | Node pinned via mise; OpenRig's own install check is allowed to run (npm blocks install scripts by default) |
 | Seat permissions | set per spec | `permission_policy` from `rigs.yaml` is applied to a working copy of the spec; the repo stays unchanged. `shared_dirs` from `rigs.yaml` grants the same directories to every seat (Claude rules, Codex writable roots) |
 | Context compaction | automatic compaction of Claude seats is off (`policies.claude_compaction`); switched on, it waits until 80 % of a context window of up to 1M tokens | on at 40 % (`SEAT_COMPACT_PERCENT`), so idle seats don't carry hundreds of thousands of tokens into every turn |
+| Team folders | every seat starts where its spec's `cwd` says; folders for results and a place of its own for each seat are yours to make and grant | one `team_home` entry in `rigs.yaml` lays out a team home: a folder per seat to start in, and per project the folders `project_dirs` names (the template: specs and reviews), shared with every seat; every Claude Code and Codex seat gets the team rules at its start ([team layout](docs/team-layout.md)) |
 | Restoring rigs | `rig up <spec>` for an existing name archives the old rig | `omarig rigs up` restores existing rigs with `--existing` and only launches new ones from their spec |
 | Isolation | runs wherever you install it, with your user's rights | VM without mounts, firewall against the host's localhost, agents without root, their own git identity |
 
@@ -515,6 +517,9 @@ time goes into the work your agents do, not into their plumbing.
   - your team's agent structure and the agents' tools live in your own
     [team rigs repo](#team-rigs-repo): teammates get the same team with `omarig rigs pull`,
     without forking or changing omarig
+  - a team home from one `team_home` entry in `rigs.yaml`: each seat gets a folder of its own,
+    each project shared folders for its results (`project_dirs`), and every seat the team rules
+    ([team layout](docs/team-layout.md))
 
 - **Security you'd otherwise have to think through yourself:**
   - agents in a VM without shared folders, without your SSH keys and without root
@@ -762,7 +767,8 @@ with a mount, always with git.
 Template: [`templates/team-rigs/`](templates/team-rigs/).
 
 ```
-rigs.yaml              manifest: project repos, tools, secrets (names only), shared directories, and rigs (order, name, spec, permission_policy)
+rigs.yaml              manifest: the team home (team_home) and its project folders (project_dirs), project repos, tools, secrets (names only), shared directories, and rigs (order, name, spec, permission_policy)
+team-home/AGENTS.md    optional, with team_home: the team rules, handed to every seat at its start
 rigs/<name>/rig.yaml   rig spec in the format of `rig export` / `rig up` (RigSpec 0.2)
 rigs/<name>/CULTURE.md
 agents/<role>/         agent specs (agent.yaml + guidance/), referenced via agent_ref: local:…
@@ -842,6 +848,12 @@ shared_dirs:
 - **Every seat inherits the list**, including seats added to the spec later. A seat can be restricted in
   `rigs.yaml` under the rig: `seat_shared_dirs: {spec.req: [ … ]}` replaces the list for that seat (`[]` gives it
   none). A seat can keep or lower a directory's access, never add one.
+- **Folders from `project_dirs`** are shared read-write with every seat; `repo` is read-only. To make one
+  read-only for everyone, list it under `shared_dirs` with `access: read`; your entry wins over the one omarig
+  adds.
+- **With a team home** (`team_home`), a path without `~/` or `/` is relative to it
+  (`path: projects/<name>/specs`), so it moves with `team_home`; see
+  [docs/team-layout.md](docs/team-layout.md).
 - **Set up:** `omarig rigs push` and `omarig rigs up`. `rigs up` creates a missing directory itself (owner
   only, mode 700; missing parent folders get the same) and leaves an existing one as it is. If a path can't be created, it stops before it starts
   anything and says what to change.
@@ -890,6 +902,22 @@ Both commands abort if `~/rigs` has local changes. Then they run `hooks/post-pul
 
 1. Clones the project repos from `rigs.yaml` into `~/work/<name>`. Existing clones are left
    untouched so no team work is overwritten.
+   - **With a team home** (`team_home: ~/work` in `rigs.yaml`, as in the template) the repos go to
+     `~/work/projects/<name>/repo` instead, each project gets the folders `project_dirs` names beside
+     it (the template: `specs/` and `reviews/`), and each seat starts in its own
+     `~/work/seats/<rig>/<pod>-<member>`. The team rules from your team repo's `team-home/AGENTS.md`
+     reach every seat at its start, Claude Code and Codex alike: omarig adds them to the working copy
+     of the spec, and OpenRig delivers them like the rig's culture. Every folder is owner only,
+     nothing that exists is overwritten, and a running rig keeps its directories (`rigs up` prints
+     how to move a seat). See [docs/team-layout.md](docs/team-layout.md).
+   - **OpenRig's `CLAUDE.md` stays out of your commits:** OpenRig writes its guidance for a seat into
+     a `CLAUDE.md` in the seat's working directory. For every repo in `rigs.yaml`, also an existing
+     clone, `rigs up` adds `/CLAUDE.md` to the repo's `.git/info/exclude` (and `/<dir>/CLAUDE.md` for
+     a seat that starts in a directory inside it), so the file doesn't show in `git status` and isn't
+     committed. That file is the only thing it changes, your own lines in it stay, and a second run
+     adds nothing. A repo that versions its own `CLAUDE.md` is left alone: OpenRig then writes its
+     block into that tracked file, and omarig doesn't handle that case; check `git diff` before you
+     commit there.
 2. Processes the rigs in the listed order:
    - A rig that is **running** is skipped.
    - A rig that **exists but is stopped** is restored with its conversations via
@@ -900,7 +928,9 @@ Both commands abort if `~/rigs` has local changes. Then they run `hooks/post-pul
 Notes:
 - `permission_policy` from `rigs.yaml` is applied on first launch to a working copy of the spec
   (`~/.local/state/omarig/rigs/<name>/`). The file in the repo stays unchanged.
-- The spec sets the seats' working directories (`cwd: "~/work/<repo>"`). OpenRig expands `~` itself.
+- The spec sets the seats' working directories (`cwd: "~/work/<repo>"`; OpenRig expands `~`
+  itself). With a team home, `cwd: "@seat"` (as in the template) is the seat's own folder, which
+  follows `team_home`.
 - The **kernel rig** is created by `rig start` itself. It does not belong in the team repo.
 - `rigs up` never replaces an existing rig. Spec changes therefore only affect rigs that are started
   for the first time (see [next steps](#next-steps)). The exception is `shared_dirs`, which is applied to
@@ -1175,6 +1205,13 @@ conveniences, and the others are [planned](#next-steps).
 - unchanged behaviour: bash's own normalized form of every script compared before and after each step; `omarig --help`, every command's `--help`, `status`, `status --short` and `doctor` against stubs byte-identical to before, exit codes too; `tests/cli.sh` unchanged and green
 - Not yet run for real: `omarig setup` twice, `doctor`, `open`, `menu`, `hotkey` and `bar-icon` on Omarchy, `tests/smoke.sh --herdr --restart`; macOS (bash 3.2)
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM, real git), 2026-11-29: OpenRig's `CLAUDE.md` kept out of project commits:**
+- `tests/vm-helper.sh`: a new clone, a new empty repo and an existing clone get `/CLAUDE.md` in `.git/info/exclude`; a seat whose working directory is inside a repo gets `/<dir>/CLAUDE.md` too
+- the existing clone: the user's lines (a comment, a blank line, CRLF, no final newline) kept byte for byte; its config, files and `git status` unchanged; a second run leaves every exclude file byte-identical; a user's own `/CLAUDE.md` line isn't added again
+- a repo that versions its own `CLAUDE.md`: no line, one note
+- no git, a read-only `.git/info`, a broken repo: one line each, no traceback, the rigs still start
+- Not yet run for real: `omarig rigs up` on a real VM and `git status` in a seat's repo after OpenRig wrote its file
+
 **Tested with stubs on Linux (Ubuntu, x86_64, no VM), 2026-11-30: seat compaction (`SEAT_COMPACT_PERCENT`):**
 - `tests/cli.sh`: good values reach `vm.env`; `abc`, `101`, `-5`, `04`, `00`, `4 0`, `1e2` and shell syntax stop every command, `setup` included, before anything runs
 - `tests/vm-helper.sh`: the provisioning block against a stubbed `rig`: `0` makes no `rig config` call, `40` sets the threshold and then switches it on, a second run sets nothing, a value switched off by hand is switched on again, a failing `rig config get` doesn't stop provisioning
@@ -1182,6 +1219,17 @@ conveniences, and the others are [planned](#next-steps).
 - `tests/cli.sh`: doctor's "Seat context" against stubbed answers: the threshold + 20 margin, stale samples, the VM's setting against `config.env`, policies, the daemon down, and hostile lines (shell syntax, ESC sequences, numbers out of range, extra words, 1100 lines): none is printed, a cut answer is named, never a failure
 - `tests/vm-helper.sh`: `compact-check` against a stubbed `rig` with hostile names and numbers, other runtimes, invalid JSON, the daemon down and 250 seats
 - Not yet run for real: `omarig setup` twice and `rig config get policies.claude_compaction.threshold_percent` in the VM; `omarig doctor` on the real VM and its run time with every seat; an automatic compaction of an idle seat
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM, real git), 2026-12-01: the team home (`team_home`):**
+- `tests/vm-helper.sh` with the template: the folders (`projects/<name>/repo` and the template's `project_dirs`, `specs` and `reviews`; `seats/<rig>/<pod>-<member>`), each owner only; the clone in `projects/<name>/repo`; the team rules as a rig startup file in the staged spec (merged as guidance, required), copied beside it, and no team file in the team home; each seat's `cwd` in the staged spec; the Claude rules per seat as the template's table says, and a Codex seat's writable roots
+- `project_dirs`: other names make other folders and shares; without the key a project has only `repo`; refused before anything is made: without `team_home`, not a list, a name with `/`, `..` or a leading dot, `repo`, a duplicate, too many
+- a second run changes no folder, mode or file; a changed team text updates the staged copy of a running or existing rig, one launched without the rules is named with the way to get them at every run, and a team repo without `team-home/AGENTS.md` gets a note; a symlink or a folder at the rules' name in the team repo is not written through
+- share paths relative to `team_home`: the template under `team_home: ~/team` needs no other edit; absolute paths give the same staged spec; a seat's path outside the list names `team_home`; `..`, `~x`, a dot part and a relative path without `team_home` are refused
+- a member's own `cwd` wins and is named in one note; `cwd: "@seat"` follows another `team_home` (`~/team`) and is refused without one; two rigs from one spec get a folder each; two seat ids that join to one name are refused; an old `~/work/<name>` clone gets one note and its exclude line; a running rig gets the moving note and no seat call
+- without `team_home`: main's helper and this one give the same staged spec, files and `rig` calls
+- refused before anything is made: a relative `team_home`, `/`, the home itself, an empty one or an unquoted `~`, a dot directory, `..`, 201 characters, a list, a symlink out of the home, a file; a symlinked `seats/` or project folder out of the home (no other folder made first, nothing written outside), a seat id with `/`
+- the delivery of a rig startup file to Claude Code and Codex: from OpenRig 0.7.13's source (`buildResolvedStartupFiles`, the adapters' `deliverStartup`), not run
+- Not yet run for real: `omarig rigs up` with the template on a real VM, a seat's loaded files there, a Codex seat, moving a running seat
 
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
@@ -1247,8 +1295,6 @@ Features omarig works on next, in order. Ideas and requests are welcome as
 4. **`omarig backup`:** OpenRig's state (`~/.openrig`: database, transcripts, queue, snapshots)
    to the host, and back into a fresh VM. Code needs no backup of its own, it leaves the VM
    through git.
-5. **Keep OpenRig's `CLAUDE.md` out of commits:** OpenRig creates an untracked `CLAUDE.md` in a
-   seat's working directory; omarig adds it to `.git/info/exclude` when it clones project repos.
 6. **More harnesses preinstalled:** Codex and pi next to Claude Code, each with its own sign-in.
    OpenRig already supports them per seat; today a team has to install them itself.
 7. **Optional egress filter:** an allowlist for outbound connections per team (nftables or an

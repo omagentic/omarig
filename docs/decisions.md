@@ -893,6 +893,37 @@ Codex's `codex_permissions.writable_roots`. Existing rigs get the change through
 - A value set by hand in the VM is overwritten by the next `setup` unless `SEAT_COMPACT_PERCENT=0`.
   Going back to `0` doesn't switch the policy off again.
 
+## Team home: a folder per project and per seat
+
+**Choice:** an opt-in `team_home` in `rigs.yaml`. omarig lays out `projects/<name>/repo`, the folders
+`project_dirs` names beside it, and `seats/<rig>/<pod>-<member>` below it, starts each seat in its own
+folder (`cwd: "@seat"`), shares each project's folders per seat through the `shared_dirs` mechanism,
+and hands the team rules (`team-home/AGENTS.md`) to every seat as a rig startup file in the staged spec.
+
+**Why**
+- Results stay with their project and survive every seat; seats share no start folder, so no guidance
+  file collects four seats' blocks, and none of them lands in a project repo.
+- Opt-in, because existing rigs must run unchanged: without the key nothing differs (tested against
+  main's helper).
+- Only `repo` is fixed; the result folders come from `project_dirs`, because the way a team works is
+  its own (the maintainer's decision): the template sets `specs` and `reviews`, a team that doesn't
+  write software names others.
+- The rules as a startup file, not as a file in the team home: OpenRig delivers startup files to
+  Claude Code and Codex alike, as it does the culture, while Codex doesn't read a team-home
+  `AGENTS.md` from a seat folder (no git root), and an `@AGENTS.md` import in `CLAUDE.md` needs an
+  approval an unattended seat can't give (docs/dev/gotchas.md).
+- The shares are the sibling folders, never `projects/` itself: a read parent would deny writing its
+  read-write children (a deny beats an allow).
+- Moving a running rig is described and printed, not done: it means a `set-cwd` and a handover per seat.
+
+**Alternatives:** seats in the project repo (today's default: one shared guidance file in the repo);
+OpenRig's own `workspace` (for Codex it makes the whole workspace writable for every seat, too wide
+for reviewers); a rules file in the team home (Claude only; a pointer in the culture for Codex is a hint,
+not a guarantee); an import in `CLAUDE.md` (not expanded unattended); a git repo as team home (Codex would
+read it, but OpenRig's hygiene check would then warn about the guidance files in it); fixed `specs` and
+`reviews` folders (fit only software teams); listing each result folder per project in `shared_dirs`
+(repeats entries for every project).
+
 ## Dependencies omarig inherits
 
 These are not omarig's choices but requirements of OpenRig, listed for completeness:
