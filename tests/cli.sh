@@ -32,12 +32,18 @@ printf '#!/bin/sh\necho "INSTALLER RAN"\nexit 1\n' >"$REPO/host/install.sh"
 # Writes a fake command into the test PATH.
 stub() { rm -f "$WORK/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" >"$WORK/bin/$1"; chmod +x "$WORK/bin/$1"; }
 
-# limactl: one running VM "omarig"; LIMA_OTHER="<name> <hostPort>" adds a second VM.
+# limactl: one running VM "omarig"; LIMA_OTHER="<name> <hostPort>" adds a second VM. Every call's
+# argv goes to $GH_STATE/limactl_argv. The list of all VMs (the menu's `{{.Name}} {{.Status}}`)
+# adds $LIMA_VMS (lines, printf %b) after omarig, which LIMA_NONE leaves out.
 # `limactl shell … nft list table` prints $NFT_TABLE (a file), by default a loaded omarig table.
 # `limactl shell … sshd -T` prints $SSHD_T (default: maxsessions 100); SSHD_T_FAIL makes it fail.
 stub limactl 'case "$1" in
   --version) echo "limactl version 2.3.0" ;;
-  list) [ -z "${LIMA_NONE:-}" ] || exit 0
+  list) printf "%s\n" "$*" >>"$GH_STATE/limactl_argv"
+    case "$*" in *"{{.Name}} {{.Status}}"*)
+      [ -n "${LIMA_NONE:-}" ] || echo "omarig ${LIMA_STATUS:-Running}"
+      printf "%b" "${LIMA_VMS:-}"; exit 0 ;; esac
+    [ -z "${LIMA_NONE:-}" ] || exit 0
     case "$*" in
       *PortForwards*) echo "omarig [{\"guestPort\":7433,\"hostPort\":17433}]"
                       [ -z "${LIMA_OTHER:-}" ] || echo "${LIMA_OTHER% *} [{\"guestPort\":7433,\"hostPort\":${LIMA_OTHER#* }}]" ;;
@@ -548,6 +554,81 @@ expect "no VM: says how to set one up" 'No VM yet: press m, then s'
 expect_not "no VM: team commands are hidden" 'Open a team'
 LIMA_STATUS=Stopped m 'q'
 expect "VM stopped: says how to start it" 'press v, then u to start it'
+
+echo "menu: the other VMs (OMARIG-35, A29)"
+VMS="$WORK/home/.config/omarig/vms"
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+LIMA_VMS='foreign Running\n' m 'q'
+expect_not "no other omarig VM: no section, no key V" 'Other VMs|Menu of another VM'
+expect "no other omarig VM: one limactl call" '^1$' <(wc -l <"$GH_STATE/limactl_argv")
+# Two other checkouts whose bin/omarig records how it was called; omarig-b has its command link.
+for v in b c; do
+  mkdir -p "$WORK/vm-$v/bin"
+  printf '#!/bin/sh\necho "vm-%s: $*" >>"$GH_STATE/other-argv"\n' "$v" >"$WORK/vm-$v/bin/omarig"
+  chmod +x "$WORK/vm-$v/bin/omarig"
+  echo "$WORK/vm-$v" >"$VMS/omarig-$v"
+done
+echo "$WORK/vm-b" >"$VMS/orphan"
+mkdir -p "$WORK/home/.local/bin" && ln -sfn "$WORK/vm-b/bin/omarig" "$WORK/home/.local/bin/omarig-omarig-b"
+export LIMA_VMS='omarig-b Running\nomarig-c Stopped\nforeign Running\n'
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+m 'q'
+expect "other VMs: a section" '^ Other VMs$'
+expect "other VMs: a running one with its command" '^ +omarig-b +running +omarig-omarig-b <command>$'
+expect "other VMs: no link, the checkout's bin/omarig" "^ +omarig-c +stopped +$WORK/vm-c/bin/omarig <command>$"
+expect "other VMs: key V" '^   V  Menu of another VM'
+expect_not "other VMs: a Lima VM without an entry isn't listed" 'foreign'
+expect_not "other VMs: an entry without a Lima VM isn't listed" 'orphan'
+expect "other VMs: still the main page" 'omarig · VM omarig · running$'
+expect_not "other VMs: no ssh call before the first page" '.' "$GH_STATE/ssh_argv"
+expect "other VMs: exactly one limactl call before the first page" '^1$' <(wc -l <"$GH_STATE/limactl_argv")
+expect "other VMs: that call lists every VM" '^list --format \{\{\.Name\}\} \{\{\.Status\}\}$' "$GH_STATE/limactl_argv"
+m '?q'
+expect "help page: key V with its command" 'V  Menu of another VM … +omarig-<vm> menu'
+: >"$GH_STATE/other-argv"
+m 'V1'
+expect "V, 1: opens omarig-b's menu" '^vm-b: menu$' "$GH_STATE/other-argv"
+m 'V2' --popup
+expect "V, 2 with --popup: opens omarig-c's menu as a popup" '^vm-c: menu --popup$' "$GH_STATE/other-argv"
+LIMA_NONE=1 m 'q'
+expect "this VM missing: the other VMs still show" '^ +omarig-b +running'
+expect "this VM missing: key V too" '^   V  Menu of another VM'
+LIMA_VMS='omarig-b Running\nomarig-c Stopped\nomarig-d Running\nomarig-e Running\nomarig-f Running\nomarig-g Running\n'
+for v in d e f g; do echo "$WORK/vm-b" >"$VMS/omarig-$v"; done
+m 'q'
+expect "six other VMs: five lines, then how many more" '^ +… and 1 more \(key V\)$'
+expect_not "six other VMs: the sixth isn't on the page" 'omarig-g'
+rm -f "$VMS"/omarig-[defg]
+# Hostile entries (A29): names and paths with an escape sequence, a newline and shell syntax,
+# next to valid ones that must still show. Nothing of them is printed raw.
+esc=$(printf '\033[31mred')
+for n in "$esc" "$(printf 'nl\nx')" 'x;id' '$(id)' '-dash' 'omarig-p' 'omarig-q' 'omarig-r'; do
+  : >"$VMS/$n"
+done
+echo "/tmp/a dir" >"$VMS/omarig-p"
+printf '/tmp/a\n/x;id\n' >"$VMS/omarig-q"     # only the first line counts: a plain path
+printf '\033[2J/tmp' >"$VMS/omarig-r"
+long=$(printf 'a%.0s' $(seq 5000))
+LIMA_VMS="omarig-b Running\n${esc} Running\nnl\nx Running\nx;id Running\n\$(id) Running\n-dash Running\nomarig-p Running\nomarig-q Stopped\nomarig-r Running\n${long} Running\n" m 'q'
+expect_not "hostile: no escape sequence printed" "$(printf '\033')"
+expect_not "hostile: no shell syntax printed" 'x;id|\$\(id\)|-dash'
+expect_not "hostile: no 5000-byte name" 'aaaaaaaaaaaaaaaaaaaa'
+expect "hostile: the valid VM next to them still shows" '^ +omarig-b +running'
+expect "hostile: a path with a space hides the path, not the VM" '^ +omarig-p +running +omarig-omarig-p <command>$'
+expect "hostile: only an entry's first line is its path" '^ +omarig-q +stopped +/tmp/a/bin/omarig <command>$'
+expect "hostile: a path with an escape sequence is left out" '^ +omarig-r +running +omarig-omarig-r <command>$'
+: >"$GH_STATE/other-argv"
+LIMA_VMS='omarig-b Running\nomarig-p Running\n' m 'V2'
+expect "V on a VM without a valid path: says what to use" 'No command known for VM omarig-p; use omarig-omarig-p menu'
+expect_not "V on a VM without a valid path: opens nothing" '.' "$GH_STATE/other-argv"
+mkdir -p "$WORK/vm-x/bin" && printf '#!/bin/sh\necho "vm-x: $*" >>"$GH_STATE/other-argv"\n' >"$WORK/vm-x/bin/omarig"
+echo "$WORK/vm-x" >"$VMS/omarig-x"
+LIMA_VMS='omarig-b Running\nomarig-x Running\n' m 'V2'
+expect "V on a checkout whose bin/omarig isn't executable: says what to use" 'No command known for VM omarig-x; use omarig-omarig-x menu'
+expect_not "V on a checkout whose bin/omarig isn't executable: runs nothing" '.' "$GH_STATE/other-argv"
+rm -f "$VMS/omarig-x"
+for n in "$esc" "$(printf 'nl\nx')" 'x;id' '$(id)' '-dash' 'omarig-p' 'omarig-q' 'omarig-r' orphan; do rm -f "$VMS/$n"; done
+unset LIMA_VMS
 
 stub omarchy-launch-tui 'printf "launch-tui:" >>"$LAUNCH_LOG"; printf " <%s>" "$@" >>"$LAUNCH_LOG"; echo >>"$LAUNCH_LOG"'
 m 'a11' --popup

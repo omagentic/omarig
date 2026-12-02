@@ -19,6 +19,8 @@ ls ~/.config/omarig/vms/ 2>/dev/null     # one file per VM; its content is the o
 - Several: ask which one. A VM named `<vm>` other than `omarig` has the command `omarig-<vm>`;
   its checkout is the path in `~/.config/omarig/vms/<vm>`.
 - None listed (older setups): fall back to `$OMARIG_ROOT` from SKILL.md.
+- The user sees the same list in `omarig menu` ("Other VMs"); a VM shows there and here only
+  once `setup` has run for it with a current omarig.
 
 Below, `OM` is that VM's command and `ROOT` its checkout.
 

@@ -314,7 +314,7 @@ what the team needs, with the shortest practical expiry. A worked example:
 
 | Command | Purpose / description |
 |---|---|
-| `omarig menu [--page <key>] [--popup]` | **Keyboard menu**<br>One key per command, without typing names: `o` then `1` opens your first team, `s` shows the status, `t`, `g`, `v`, `m` and `l` open pages for teams, sign-in, the VM, omarig itself, and logs. Commands that need a team or an agent show a numbered list (`]` and `[` turn the page, Backspace goes back); `?` lists all keys with their commands, `q` quits. `--page v` opens a page directly; `--popup` makes commands that need a terminal (`attach`, `shell`, `login`, …) open in a new terminal window (Omarchy). On Omarchy: `Super+Alt+O` in a floating window |
+| `omarig menu [--page <key>] [--popup]` | **Keyboard menu**<br>One key per command, without typing names: `o` then `1` opens your first team, `s` shows the status, `t`, `g`, `v`, `m` and `l` open pages for teams, sign-in, the VM, omarig itself, and logs. Commands that need a team or an agent show a numbered list (`]` and `[` turn the page, Backspace goes back); `?` lists all keys with their commands, `q` quits. With more than one VM on the host, the section "Other VMs" lists the others with their state and the command for them (`omarig-<vm> <command>`), and `V` opens another VM's menu; the page still asks only `limactl`, never a VM. `--page v` opens a page directly; `--popup` makes commands that need a terminal (`attach`, `shell`, `login`, …) open in a new terminal window (Omarchy). On Omarchy: `Super+Alt+O` in a floating window |
 
 **Open a team in herdr-app**
 
@@ -362,8 +362,8 @@ what the team needs, with the shortest practical expiry. A worked example:
 a tab names only its seat, because the space already says the team. About 16 characters fit in a
 tab when many are open, so longer seat names keep their first 11 and last 4 characters
 (`architecture-reviewer` → `architectur…ewer`, `architecture-lead` → `architectur…lead`). A VM with
-a non-default `VM_NAME` is appended in brackets, to the space too: `dev-impl (omarig-b)`,
-`example-team@omarig (omarig-b)`; read-only tabs add `ro`: `… (ro)` or `… (ro, omarig-b)`. Tabs
+a non-default `VM_NAME` is appended in brackets, to the space too: `dev-impl (b)`,
+`example-team@omarig (b)`; read-only tabs add `ro`: `… (ro)` or `… (ro, b)`. Tabs
 opened by an earlier omarig version don't report the seat's status: the next `omarig open`
 replaces them (the seats keep running) and renames a space still called `omarig:<rig>`. omarig
 finds its spaces and tabs by herdr's ids (`~/.local/state/omarig/herdr-<vm>.json`), not by name,
@@ -450,9 +450,10 @@ Each omarig checkout runs one VM. For a second one, use a second checkout with i
 | Command | Purpose / description |
 |---|---|
 | `OMARIG_DIR=~/.local/share/omarig-b bash install.sh` | **Second checkout**<br>Or a `git clone` anywhere; creates its own `config.env` |
-| `VM_NAME=omarig-b`, `UI_HOST_PORT=17434` in its `config.env` | **Configure it**<br>`setup` stops early if the name belongs to another checkout or the port is taken, and names a free port |
-| `~/.local/share/omarig-b/bin/omarig setup` | **Create it**<br>Also creates the command `omarig-b` in `~/.local/bin` (`omarig` stays the first VM's) |
-| `omarig-b status`, `omarig-b open example-team`, … | **Use it**<br>Every command, for that VM. Its herdr spaces and tabs carry ` (omarig-b)` |
+| `VM_NAME=b`, `UI_HOST_PORT=17434` in its `config.env` | **Configure it**<br>`setup` stops early if the name belongs to another checkout or the port is taken, and names a free port |
+| `~/.local/share/omarig-b/bin/omarig setup` | **Create it**<br>Also creates the command `omarig-<VM_NAME>` in `~/.local/bin`, here `omarig-b` (`omarig` stays the first VM's) |
+| `omarig-b status`, `omarig-b open example-team`, … | **Use it**<br>Every command, for that VM. Its herdr spaces and tabs carry ` (b)` |
+| `omarig menu`, section "Other VMs" | **See all VMs**<br>Each VM's menu lists the others with their state and command; `V` opens another VM's menu. A VM shows there once `setup` has run for it with this version (it writes `~/.config/omarig/vms/<vm>`) |
 
 ### 7. Logs and debugging
 | Command | Purpose / description |
@@ -1272,6 +1273,10 @@ conveniences, and the others are [planned](#next-steps).
 - `tests/installer.sh`: 57 ok, 0 failed; `host/install.sh --dev` installed shfmt 3.14.1 once and the second run kept it
 - `tests/smoke.sh --herdr --restart`: first run 182 ok, 1 failed (`bridge opened dev-review@example-team`: no log line within the test's 5 s after the web UI's "Open in cmux"; not explained, the bridge was alive and handled the next request); second run, same code: 183 ok, 0 failed. Without flags, with the example team running: 169 ok, 0 failed
 - a problem found: narrow tmux clients, for example `omarig open <rig> --panes` with four seats, stop new seats from starting ([gotchas](docs/dev/gotchas.md#openrig))
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-02: other VMs in the menu (OMARIG-35):**
+- `omarig menu` lists the host's other omarig VMs (in `~/.config/omarig/vms` and in `limactl list`) with their state and command, and `V` opens another VM's menu; foreign Lima VMs, orphaned entries and hostile names or paths are not shown; still no ssh and one `limactl` call before the first page (`tests/cli.sh`, `tests/py.sh`)
+- Not yet run for real: two VMs on Omarchy, the menu and `V` between them; the menu on macOS
 
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument

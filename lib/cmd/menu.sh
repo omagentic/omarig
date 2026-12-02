@@ -116,6 +116,8 @@ main|g|Sign-in and git …|page||g
 main|v|VM …|page||v
 main|m|omarig itself …|page||m
 main|l|Logs and checks …|page||l
+main||Other VMs|section||
+main|V|Menu of another VM …|vms||
 t|r|All rigs|show||rig ps
 t|n|A rig's agents|show||rig ps --nodes --rig <rig>
 t|p|A team side by side|close||open <rig> --panes
@@ -170,10 +172,16 @@ menu::dispatch() {
   while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
     if [[ "${M_PAGE[${i}]}" = "$1" ]] && [[ "${M_KEY[${i}]}" = "$2" ]] \
       && [[ "${M_MODE[${i}]}" != section ]] && menu::visible "${i}"; then
-      if [[ "${M_MODE[${i}]}" = page ]]; then
-        MENU_NEXT=${M_ARGS[${i}]}
-        return 0
-      fi
+      case ${M_MODE[${i}]} in
+        page)
+          MENU_NEXT=${M_ARGS[${i}]}
+          return 0
+          ;;
+        vms)
+          menu::open_vm
+          return 0
+          ;;
+      esac
       args=${M_ARGS[${i}]}
       name=""
       case ${args} in *"<seat>"*)
@@ -211,14 +219,15 @@ menu::help() {
                      Every command on one key, with pickers for teams and agents; ? lists
                      the keys. --page v opens the VM page. --popup: commands that need a
                      terminal (attach, shell, login, …) open in a new terminal window (Omarchy). On Omarchy, setup offers the
-                     hotkey Super+Alt+O and a bar icon (OMARIG_MENU_KEY).
+                     hotkey Super+Alt+O and a bar icon (OMARIG_MENU_KEY). With several VMs it
+                     lists the others; V opens another VM's menu.
 EOF
   printf '%s' "${text}"
 }
 
 # Opens the keyboard menu: one key per command, pickers for rigs and seats.
 # Globals:
-#   MENU_POPUP, MENU_STATE (changed)
+#   MENU_POPUP (changed; menu::load_vms sets MENU_STATE and the other VMs)
 # Arguments:
 #   $1: --page or --popup
 #   $2: the page
@@ -242,9 +251,9 @@ menu::main() {
   done
   menu::load_table
   menu::page_exists "${page}" || page=main
-  # No ssh before the first page: limactl alone says running, stopped or
-  # missing. How many rigs run is status's (key s), not the header's.
-  MENU_STATE=$(vm_state)
+  # No ssh before the first page, and one limactl call for all VMs: it says
+  # whether this VM and the others run. How many rigs run is status's (key s).
+  menu::load_vms
   [[ "${MENU_STATE}" != missing ]] || page=main
   menu::start_terminal
   menu::loop "${page}"

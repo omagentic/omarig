@@ -83,6 +83,7 @@ must compile under `python3 -I`, import only the standard library and name its a
 | `omarig open` | run twice: no duplicate tabs; close a tab's ssh, run again: the dead tab is replaced |
 | Bridge | `omarig bridge stop` leaves no `ssh … tail -F` process (`pgrep -af "tail -n 0 -F"`) |
 | `self-destroy` | wrong name aborts, right name deletes; a fresh `setup` works |
+| Several VMs (menu) | two checkouts, the second with its own `VM_NAME` and `UI_HOST_PORT`, both set up: each menu lists the other under "Other VMs" with its state; `V` opens the other's menu; stop one: it shows as stopped and the page opens as fast as before (`echo q \| (time omarig menu >/dev/null)`) |
 
 ## Web UI paths without a browser
 

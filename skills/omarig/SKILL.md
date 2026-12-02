@@ -21,7 +21,8 @@ ls ~/.config/omarig/vms/ 2>/dev/null                  # every VM and (as file co
 
 **Several VMs:** each VM has its own checkout and `config.env`. The VM named `omarig` uses the
 `omarig` command, any other VM `<vm>` the command `omarig-<vm>`. When a request concerns "the VM"
-and more than one is listed, ask which one before reading or changing anything.
+and more than one is listed, ask which one before reading or changing anything. The user sees
+all of them in `omarig menu` (section "Other VMs", key `V` opens another VM's menu).
 
 Sources of truth, read them instead of answering from memory:
 
