@@ -1231,6 +1231,12 @@ conveniences, and the others are [planned](#next-steps).
 - the delivery of a rig startup file to Claude Code and Codex: from OpenRig 0.7.13's source (`buildResolvedStartupFiles`, the adapters' `deliverStartup`), not run
 - Not yet run for real: `omarig rigs up` with the template on a real VM, a seat's loaded files there, a Codex seat, moving a running seat
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-02: the VM's answers about rigs and seats (OMARIG-22):**
+- `status --short`, the menu's pickers, `open <rig>` and `doctor` ask `omarig-vm rig-count`, `rig-list`, `seat-names` and `rig-status` instead of sending Python along; against stubs they show the same as before, and the host still checks every name (`tests/cli.sh`, `tests/vm-helper.sh`, the old snippets as oracles)
+- a VM whose helper is older than omarig on the host: `open`, the menu and `doctor` say "The VM helper is out of date … Run: omarig setup"; `status --short` keeps its one line with `"rigs":null`
+- the four queries against a real OpenRig 0.7.13 (outside an omarig VM)
+- Not yet run for real: `omarig setup`, `doctor`, `open`, the menu and the bar icon on an omarig VM, and the same with a VM that wasn't set up again after the update
+
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
   quoting, seat validation, TTY detection): `attach`, `dashboard`, `editor`, `shell --admin`,

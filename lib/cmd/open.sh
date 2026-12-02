@@ -35,14 +35,15 @@ open::parse_args() {
 # seat of a rig as the VM lists them (A10: only valid <member>@<rig> names of
 # this rig are kept, the rest is counted and never printed).
 # Globals:
-#   SECRET_BYTES_MAX, SECRET_LIST_MAX, VM_LINES, VM_LINES_CUT (read)
+#   SECRET_BYTES_MAX, SECRET_LIST_MAX, VM_HELPER_STALE, VM_LINES, VM_LINES_CUT
+#   (read)
 #   rig, seats (changed; open::main's locals)
 # Arguments:
 #   $1: <rig> or <seat@rig>
 # Outputs:
 #   Warnings and the error it stops with to stderr.
 open::resolve_seats() {
-  local target=$1 line skipped=0
+  local target=$1 line skipped=0 rc=0
   case ${target} in
     *@*)
       valid_seat "${target}" || die "invalid rig or seat name: ${target}"
@@ -51,12 +52,11 @@ open::resolve_seats() {
       ;;
     *)
       rig=${target}
-      # A10: the VM chooses these names. One command in the VM lists the seats;
+      # A10: the VM chooses these names. omarig-vm seat-names lists the seats;
       # the host keeps only <member>@<rig> names of this rig, counts the rest
       # and never prints them.
-      # long-line: one quoted python3 program
-      vm_lines "rig ps --nodes --rig '${rig}' --json --fields canonicalSessionName | python3 -c 'import json,sys
-for e in json.load(sys.stdin).get(\"entries\", []): print(e[\"canonicalSessionName\"])'" || true
+      vm_helper seat-names "${rig}" || rc=$?
+      [[ "${rc}" != 2 ]] || die "${VM_HELPER_STALE}"
       seats=""
       while IFS= read -r line; do
         [[ -n "${line}" ]] || continue

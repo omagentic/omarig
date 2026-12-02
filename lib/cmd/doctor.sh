@@ -113,20 +113,37 @@ doctor::secrets() {
     "no secrets stored (optional: omarig secret set <NAME>)"; fi
 }
 
-# Doctor's Rigs section: one line per rig, from the VM.
+# Doctor's Rigs section: one line per rig, from omarig-vm rig-status. Only lines
+# of its fixed shape are printed (A11); an out-of-date helper is a failure with
+# the fix.
 # Globals:
-#   doctor_daemon (read)
+#   SECRET_BYTES_MAX, SECRET_LIST_MAX, VM_HELPER_STALE, VM_LINES,
+#   VM_LINES_CUT (read)
+#   doctor_daemon (read; doctor::main's local)
 # Outputs:
 #   Check results to stdout.
 doctor::check_rigs() {
-  local rigs
-  if rigs=$(vm_ssh "rig ps --json" 2>/dev/null); then
-    # long-line: printf's format string is one argument
-    printf '%s' "${rigs}" | vm_ssh "python3 -c 'import json,sys
-for r in json.load(sys.stdin): print(\"  \", r[\"name\"], r[\"status\"], str(r.get(\"runningCount\"))+\"/\"+str(r.get(\"nodeCount\")), \"seats running\")'"
-  elif [[ "${doctor_daemon:-0}" = 0 ]]; then
+  # long-line: one regular expression
+  local rc=0 line LC_ALL=C \
+    re=$'^([A-Za-z0-9][A-Za-z0-9._-]*)\t([a-z][a-z-]{0,31})\t([0-9]{1,9}|[?])\t([0-9]{1,9}|[?])$'
+  vm_helper rig-status || rc=$?
+  if [[ "${rc}" = 2 ]]; then
+    doctor::bad "${VM_HELPER_STALE}"
+  elif [[ "${rc}" != 0 ]] && [[ "${doctor_daemon:-0}" = 0 ]]; then
     doctor::hint "no rigs yet (daemon not running)"
-  else doctor::bad "rig ps --json failed"; fi
+  elif [[ "${rc}" != 0 ]]; then
+    doctor::bad "rig ps --json failed"
+  else
+    while IFS= read -r line; do
+      [[ ${line} =~ ${re} ]] || continue
+      printf '   %s %s %s/%s seats running\n' "${BASH_REMATCH[1]}" \
+        "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
+    done <<<"${VM_LINES}"
+    [[ "${VM_LINES_CUT}" = 0 ]] \
+      || doctor::hint \
+        "rigs: the VM's answer was longer than ${SECRET_LIST_MAX} lines or" \
+        "${SECRET_BYTES_MAX} bytes; only the start is shown"
+  fi
   return 0
 }
 

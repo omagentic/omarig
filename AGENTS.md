@@ -9,7 +9,7 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | Path | What |
 |---|---|
 | `bin/omarig` | Host CLI (bash): finds its checkout, loads `lib/common.sh`, `lib/constants.sh` and the command modules, dispatches in `main` |
-| `lib/cmd/*.sh` | The host CLI's commands, one module per command (a big one split into parts, e.g. `menu-view.sh`); sourced by `bin/omarig`, they only define functions and constants |
+| `lib/cmd/*.sh` | The host CLI's commands, one module per command (a big one split into parts, e.g. `menu-view.sh`); sourced by `bin/omarig`, they only define functions |
 | `lib/common.sh` | Shared host helpers: config loading and validation, Lima/SSH helpers, pins |
 | `lib/constants.sh` | The host CLI's constants (`readonly`): limits, patterns, timeouts; sourced by `bin/omarig` after `lib/common.sh` |
 | `install.sh` | One-line installer (`curl … \| bash`): clones to `~/.local/share/omarig`, runs `host/install.sh` |

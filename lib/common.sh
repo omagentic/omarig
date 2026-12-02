@@ -1020,10 +1020,11 @@ open_url() {
 # Runs a command line in the VM and keeps at most SECRET_LIST_MAX lines and
 # SECRET_BYTES_MAX bytes of its output in VM_LINES (the VM's output is untrusted
 # and may never end). VM_LINES_CUT is 1 if more came. Fails if the command
-# failed; its status comes through a file, not the output.
+# failed; its status comes through a file, not the output, and is kept in
+# VM_LINES_STATUS (ssh's exit status: the command's, or 255 for ssh itself).
 # Globals:
 #   SECRET_BYTES_MAX, SECRET_LIST_MAX (read)
-#   VM_LINES, VM_LINES_CUT (changed)
+#   VM_LINES, VM_LINES_CUT, VM_LINES_STATUS (changed)
 # Arguments:
 #   $1: passed to vm_ssh
 vm_lines() {
@@ -1048,8 +1049,26 @@ vm_lines() {
   fi
   n=$(cat "${st}")
   rm -f "${st}"
+  VM_LINES_STATUS=${n}
   # A cut answer ends ssh with SIGPIPE: that isn't the command failing.
   [[ "${VM_LINES_CUT}" = 1 ]] || [[ "${n}" = 0 ]]
+}
+
+# Runs one of omarig-vm's queries (rig-count, rig-list, seat-names, rig-status)
+# with this host's API number, through vm_lines. A helper of another omarig
+# version exits 78; one from before the queries answers --api with its usage
+# and exit 2. Both mean: run omarig setup (VM_HELPER_STALE).
+# Globals:
+#   VM_HELPER_API, VM_LINES_STATUS (read)
+# Arguments:
+#   $@: the query and its arguments
+# Returns:
+#   0 if it succeeded, 2 if the helper is out of date, 1 otherwise (among them
+#   255, the VM unreachable, and 127, no helper in the VM yet).
+vm_helper() {
+  vm_lines "$(vm_command omarig-vm --api "${VM_HELPER_API}" "$@")" && return 0
+  case ${VM_LINES_STATUS} in 78 | 2) return 2 ;; esac
+  return 1
 }
 
 # Prints the host app that OPEN_IN names (herdr-app or cmux).

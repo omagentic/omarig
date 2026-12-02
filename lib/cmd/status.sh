@@ -1,13 +1,6 @@
 # shellcheck shell=bash
 # omarig status, also --short for the bar icon.
 
-# VM-side snippet of status --short (the bar icon).
-read -r -d '' MENU_COUNT_PY <<'PY' || true
-import json, sys
-print(sum(1 for r in json.load(sys.stdin) if int(r.get("runningCount") or 0) > 0))
-PY
-readonly MENU_COUNT_PY
-
 # Prints the state as one line of JSON for the bar icon:
 # {"vm":…,"state":…,"rigs":…}.
 # Globals:
@@ -27,9 +20,11 @@ status::short() {
 }
 
 # Sets PROBE_STATE (running, stopped, missing) and PROBE_RIGS (a number or null)
-# without hanging.
+# without hanging. The number comes from omarig-vm rig-count; anything else,
+# an out-of-date helper too, is null, and nothing is printed (the bar icon reads
+# this line every 30 s).
 # Globals:
-#   MENU_COUNT_PY, SSH_ALIAS, SSH_CONF, STATUS_TIMEOUT (read)
+#   SSH_ALIAS, SSH_CONF, STATUS_TIMEOUT, VM_HELPER_API (read)
 #   PROBE_RIGS, PROBE_STATE (changed)
 status::probe() {
   local out
@@ -48,8 +43,8 @@ status::probe() {
   # A22 (docs/security.md#attack-patterns): a number only; nothing else the VM
   # sends is passed on.
   out=$(with_timeout "${STATUS_TIMEOUT}" ssh -F "${SSH_CONF}" -o BatchMode=yes \
-    "${SSH_ALIAS}" "rig ps --json 2>/dev/null | python3 -c $(printf '%q' \
-      "${MENU_COUNT_PY}")" </dev/null 2>/dev/null) || out=""
+    "${SSH_ALIAS}" "omarig-vm --api ${VM_HELPER_API} rig-count" </dev/null \
+    2>/dev/null) || out=""
   case ${out} in
     "" | *[!0-9]*)
       ;;

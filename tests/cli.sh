@@ -63,17 +63,19 @@ elif [ "$*" = "-axww -o command=" ]; then
 else exec env PATH=/usr/bin:/bin ps "$@"; fi'
 # ssh: -G answers like the include line is set; otherwise the remote string runs
 # in bash with fake rig/tail, so the test sees the exact argv the VM gets.
+# SSH_EXIT=<status>: ssh itself fails with it (255: the VM unreachable), for calls into the VM.
 stub ssh '[ -z "${SSH_HANG:-}" ] || exec sleep 30
 printf "%s\n" "$*" >>"$GH_STATE/ssh_argv"
 for a in "$@"; do [ "$a" = -G ] && { echo "hostname 127.0.0.1"; exit 0; }; done
 while [ $# -gt 0 ]; do case $1 in -t) shift ;; -F) shift 2 ;; -O) [ "${2:-}" != check ] || [ -z "${MASTER_HANG:-}" ] || exec sleep 30; [ "${2:-}" != check ] || [ -z "${MASTER_PID:-}" ] || echo "Master running (pid=$MASTER_PID)" >&2; exit 0 ;; lima-*) shift; break ;; *) shift ;; esac; done
 # SSH_FAIL_MOUNTS=1: the mounts check in doctor fails in the VM (exit 255), with no output.
 case "$*" in *proc/mounts*) [ -z "${SSH_FAIL_MOUNTS:-}" ] || exit 255 ;; esac
+[ -z "${SSH_EXIT:-}" ] || exit "$SSH_EXIT"
 # Fake rig: prints its argv, seats of the asked rig for `rig ps --nodes`, and rigs for `rig ps --json`
 # (RIG_JSON and RIG_NODES replace the lists, to test names the VM must not be trusted with).
 rig() {
   if [ "$1 $2" = "ps --json" ]; then
-    d="[{\"name\":\"example-team\",\"runningCount\":4,\"nodeCount\":4},{\"name\":\"my-team\",\"runningCount\":2,\"nodeCount\":6}]"
+    d="[{\"name\":\"example-team\",\"status\":\"running\",\"runningCount\":4,\"nodeCount\":4},{\"name\":\"my-team\",\"status\":\"running\",\"runningCount\":2,\"nodeCount\":6}]"
     printf "%s\n" "${RIG_JSON:-$d}"
   elif [ "$1 $2" = "ps --nodes" ]; then
     d="{\"entries\":[{\"canonicalSessionName\":\"dev-lead@example-team\"},{\"canonicalSessionName\":\"reviewer-a@example-team\"},{\"canonicalSessionName\":\"reviewer-b@example-team\"},{\"canonicalSessionName\":\"architecture-dev@example-team\"},{\"canonicalSessionName\":\"architecture-lead@example-team\"},{\"canonicalSessionName\":\"architecture-reviewer@example-team\"}]}"
@@ -82,6 +84,20 @@ rig() {
   else printf "argv:"; printf " <%s>" "$@"; echo; fi
 }
 omarig-vm() {
+  # The queries of the host (--api N first) run the real helper against the fake rig above (through
+  # $GH_STATE/vmbin/rig); HELPER_EXIT=<status> stands for a helper that answers with it instead
+  # (78: another API, 2: one from before the queries, 127: none).
+  if [ "$1" = --api ]; then
+    [ -z "${HELPER_EXIT:-}" ] || { echo "omarig-vm: exit $HELPER_EXIT"; return "$HELPER_EXIT"; }
+    # RIG_NODES and RIG_JSON stand for a VM that answers anything: its helper passes the names on
+    # unchecked (raw-query.py), so the cases test the checks of the host itself (A10, A21, A22).
+    # HELPER_REAL=1 sends them through the real helper instead.
+    [ -n "${HELPER_REAL:-}" ] || case "$3 ${RIG_NODES:+nodes}${RIG_JSON:+json}" in
+      "seat-names "*nodes*) rig ps --nodes --rig "$4" --json | python3 -I "'"$WORK"'/raw-query.py" "$3"; return ;;
+      "rig-list "*json* | "rig-count "*json* | "rig-status "*json*) rig ps --json | python3 -I "'"$WORK"'/raw-query.py" "$3"; return ;;
+    esac
+    PATH="$GH_STATE/vmbin:$PATH" python3 -I "'"$REPO"'/vm/omarig-vm" "$@"; return
+  fi
   # secret-*: values in $GH_STATE/secret_<NAME>; SECRET_LIST and SECRET_CHECK replace what the
   # VM answers, to test answers the host must not trust. firewall-allow: see below.
   case $1 in
@@ -248,6 +264,26 @@ nft_table() { sed "$1" "$WORK/nft-table" >"$WORK/nft-variant"; }
 stub xdg-open 'echo "$1" >>"$GH_STATE/opened"'
 export GH_STATE="$WORK/gh"
 mkdir -p "$GH_STATE"
+# raw-query.py <query>: what a VM that passes everything on would answer, the way the Python
+# snippets that omarig sent before OMARIG-22 printed it; rig's JSON on stdin.
+cat >"$WORK/raw-query.py" <<'PY'
+import json, sys
+d = json.load(sys.stdin)
+q = sys.argv[1]
+if q == "seat-names":
+    for e in d.get("entries", []):
+        print(e["canonicalSessionName"])
+elif q == "rig-list":
+    for r in d:
+        print(r["name"], r.get("runningCount", 0), r.get("nodeCount", 0), sep="\t")
+elif q == "rig-count":
+    print(sum(1 for r in d if int(r.get("runningCount") or 0) > 0))
+else:
+    for r in d:
+        print(r.get("name"), r.get("status"), r.get("runningCount"), r.get("nodeCount"), sep="\t")
+PY
+# The fake rig as a program, for the real helper's subprocess calls (the function is exported).
+mkdir -p "$GH_STATE/vmbin" && printf '#!/usr/bin/env bash\nrig "$@"\n' >"$GH_STATE/vmbin/rig" && chmod +x "$GH_STATE/vmbin/rig"
 export HERDR_STATE="$WORK/herdr.json" HERDR_LOG="$WORK/herdr.log"
 OUT="$WORK/out"
 export LAUNCH_LOG="$WORK/launch.log"
@@ -439,6 +475,14 @@ set_cfg OPEN_IN herdr
 expect "cmux: a valid seat is sent to its surface" 'attach dev-lead@lab-team' "$CMUX_LOG"
 expect_not "cmux: no hostile name is sent" 'pwn|evil|\$\(id\)|`id`|a;b|a b@|a.b@|-x@|example-team' "$CMUX_LOG"
 expect_not "cmux: no escape byte is sent" $'\033' "$CMUX_LOG"
+# Through the real helper: it leaves the pattern to the host, which still counts what it skips.
+: >"$HERDR_LOG"
+HELPER_REAL=1 RIG_NODES=$(seat_nodes 'dev-a@lab-team' 'dev+b@lab-team' 'dev-c@lab-team' 'dev-a@lab-team') o open lab-team
+expect "real helper: an invalid name is counted" 'skipped 1 seat name\(s\) from the VM that are not valid'
+expect_not "real helper: the invalid name is not printed" 'dev\+b'
+expect "real helper: the valid seats open" '"name":"dev-c"' "$HERDR_LOG"
+printf '%s\n' "$(grep -c '"name":"dev-a"' "$HERDR_LOG")" >"$WORK/dup-count"
+expect "real helper: a repeated name, one tab" '^1$' "$WORK/dup-count"
 RIG_NODES=$(python3 -c 'import json; print(json.dumps({"entries": [{"canonicalSessionName": "bad %d" % i} for i in range(1200)]}))') o open lab-team
 expect "a cut answer: warned once" 'longer than 1000 lines'
 expect "a cut answer: the names read are counted" 'skipped 1000 seat name'
@@ -478,7 +522,19 @@ m 'g'
 expect "g opens the sign-in page" 'Sign in to Claude Code'
 expect "g page: h is an entry, so only Backspace goes back" 'GitHub account of the agents'
 m 'v?q'
-(printf 'g\033'; sleep 0.4; printf 's') | o menu
+# Esc and s must not arrive together, or they read as one escape sequence: s goes only after
+# the menu has shown the sign-in page and then the main page again, at most 2 s.
+rm -f "$WORK/keys" && mkfifo "$WORK/keys" && : >"$OUT"
+o menu <"$WORK/keys" &
+exec 3>"$WORK/keys"
+printf 'g\033' >&3
+for _ in $(seq 40); do
+  awk '/Sign in to Claude Code/ { g = 1 } g && /Work with teams/ { f = 1 } END { exit !f }' "$OUT" && break
+  sleep 0.05
+done
+printf 's' >&3
+exec 3>&-
+wait "$!"
 [ "${BASH_VERSINFO[0]}" -lt 4 ] || expect "Esc alone returns to the main page" 'argv: <status>'
 m 'q' --page v
 expect "--page v: opens the VM page" 'Start the VM'
@@ -1364,16 +1420,76 @@ expect "seat context: the setting" '^  ok    automatic compaction on at 40 %$'
 dc doctor::seat_context COMPACT_FAIL=1
 expect "seat context: a failed answer is a note, never a failure" '^  note  seat context: the VM.s answer about the seats failed'
 expect "seat context: nothing counted" '^fails=0$'
-pre 'vm_answer "rig ps --json" 0 "[{\"name\":\"example-team\",\"status\":\"running\",\"runningCount\":4,\"nodeCount\":4}]"'
+pre ':'
 dc 'doctor_daemon=1; doctor::check_rigs'
 dc_ok "rigs"
-expect "rigs: one line per rig" '^   example-team running 4/4 seats running$'
-pre 'vm_answer "rig ps --json" 1'
+expect "rigs: one line per rig (omarig-vm rig-status)" '^   example-team running 4/4 seats running$'
+pre 'vm_answer "omarig-vm --api 1 rig-status" 1'
 dc 'doctor_daemon=1; doctor::check_rigs'
 expect "rigs: rig ps failing with the daemon up is a failure" '^  FAIL  rig ps --json failed$'
 expect "rigs: one failure counted" '^fails=1$'
 dc 'doctor_daemon=0; doctor::check_rigs'
 expect "rigs: the daemon down is only a note" '^  note  no rigs yet \(daemon not running\)$'
+
+echo "the VM helper's API (OMARIG-22)"
+pre ':'
+o status --short
+expect "api: the numbers match: status --short counts the rigs" '^\{"vm":"omarig","state":"running","rigs":2\}$'
+o doctor
+expect_not "api: the numbers match: doctor says nothing new" 'out of date'
+for st in 78 2 127; do
+  HELPER_EXIT=$st o status --short
+  expect "api: helper exit $st: status --short keeps its line, rigs null" '^\{"vm":"omarig","state":"running","rigs":null\}$'
+  expect_not "api: helper exit $st: status --short prints nothing else" 'out of date|setup'
+done
+SSH_EXIT=255 o status --short
+expect "api: the VM unreachable: status --short, rigs null" '^\{"vm":"omarig","state":"running","rigs":null\}$'
+for st in 78 2; do
+  HELPER_EXIT=$st o open example-team
+  expect "api: helper exit $st: open says to run setup" '^omarig: The VM helper is out of date \(omarig expects API 1\)\. Run: omarig setup$'
+  expect "api: helper exit $st: open stops (exit 1)" '^exit=1$'
+  expect_not "api: helper exit $st: open opens nothing" 'herdr space|opened'
+  dc 'doctor_daemon=1; doctor::check_rigs' HELPER_EXIT=$st
+  expect "api: helper exit $st: doctor fails with the fix" '^  FAIL  The VM helper is out of date \(omarig expects API 1\)\. Run: omarig setup$'
+  expect "api: helper exit $st: one failure counted" '^fails=1$'
+  HELPER_EXIT=$st m 'oxq'
+  expect "api: helper exit $st: the menu's picker says to run setup" 'The VM helper is out of date \(omarig expects API 1\)\. Run: omarig setup'
+  expect "api: helper exit $st: back on the page, the menu goes on (exit 0)" '^exit=0$'
+  expect_not "api: helper exit $st: the menu opens nothing" "herdr space"
+done
+HELPER_EXIT=127 o open example-team
+expect "api: no helper (127): open keeps its message" "no valid seats found for rig 'example-team'"
+expect_not "api: no helper (127): not the setup message" 'out of date'
+dc 'doctor_daemon=1; doctor::check_rigs' SSH_EXIT=255
+expect "api: the VM unreachable (255): doctor keeps its message" '^  FAIL  rig ps --json failed$'
+expect_not "api: the VM unreachable (255): not the setup message" 'out of date'
+dc 'doctor_daemon=0; doctor::check_rigs' HELPER_EXIT=127
+expect "api: no helper (127), daemon down: doctor keeps its note" '^  note  no rigs yet \(daemon not running\)$'
+HELPER_EXIT=78 o doctor
+expect "api: doctor as a whole: FAIL with the fix" '^  FAIL  The VM helper is out of date'
+expect "api: doctor as a whole: still ends with its summary" '^doctor: [0-9]+ failed$'
+# A VM that passes anything on (RIG_JSON): doctor prints only lines of the fixed shape (A11).
+dc 'doctor_daemon=1; doctor::check_rigs' RIG_JSON='[{"name":"$(id)","status":"running","runningCount":1,"nodeCount":1},{"name":"ok-team","status":"running","runningCount":1,"nodeCount":2},{"name":"x-team","status":"up;id","runningCount":1,"nodeCount":1}]'
+expect "rigs from a hostile VM: the valid rig is shown" '^   ok-team running 1/2 seats running$'
+expect_not "rigs from a hostile VM: no other line" '\$\(id\)|x-team|up;id'
+# The host's number is the one it sends.
+o open example-team
+expect "api: open sends omarig-vm --api 1 seat-names <rig>" '^-F .* lima-omarig omarig-vm --api 1 seat-names example-team$' "$GH_STATE/ssh_argv"
+
+echo "the menu's pickers leave the keyboard alone (R1-1)"
+# A vm_ssh that reads stdin, as the real ssh does without -n: keys typed while a picker loads stay
+# for the picker.
+pre 'vm_ssh() { cat >/dev/null; printf "%s\n" "$ANSWER"; }'
+printf 'abc\n' | dc 'menu::load_seats lab-team; read -r k; echo "left=$k"' ANSWER=dev-lead@lab-team
+expect "load_seats: the typed keys are left" '^left=abc$'
+printf 'abc\n' | dc 'menu::load_rigs; read -r k; echo "left=$k"' ANSWER=$'lab-team\t1\t2'
+expect "load_rigs: the typed keys are left" '^left=abc$'
+# The helper leaves the rig to the host (R1-2), so the picker's own same-rig check keeps another
+# rig's seat out (A21, R2-1).
+pre 'vm_ssh() { printf "%s\n" dev-a@lab-team dev-b@other-team; }'
+dc 'menu::load_seats lab-team; printf "pick=%s\n" "${PICK_NAME[@]}"'
+expect "load_seats: the seat of the asked rig is listed" '^pick=dev-a@lab-team$'
+expect_not "load_seats: a seat of another rig is not" 'other-team'
 
 echo
 echo "cli: $PASS ok, $FAIL failed"

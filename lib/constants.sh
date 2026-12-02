@@ -56,3 +56,7 @@ readonly STATUS_TIMEOUT=${OMARIG_STATUS_TIMEOUT:-5}
 # rig-status) this host expects; HOST_API in vm/omarig-vm is the same number.
 # Raised in the commit that changes one of their output formats.
 readonly VM_HELPER_API=1
+# What open, the menu and doctor say when the helper answers with another API
+# number (or doesn't know --api yet).
+# long-line: one quoted value
+readonly VM_HELPER_STALE="The VM helper is out of date (omarig expects API ${VM_HELPER_API}). Run: omarig setup"
