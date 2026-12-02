@@ -1,6 +1,20 @@
 # shellcheck shell=bash
 # omarig self-update.
 
+# Prints self-update's entry in omarig --help (help::usage puts it under its
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+self_update::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  self-update [--yes]
+                     Update omarig (git pull --ff-only in its repo), then run setup:
+                     host tools, VM provisioning and the Claude Code skill.
+EOF
+  printf '%s' "${text}"
+}
+
 # Pulls the latest omarig and runs setup with the new code.
 # Globals:
 #   REPO_ROOT (read)

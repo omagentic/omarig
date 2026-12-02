@@ -1,0 +1,120 @@
+# Architecture of the host CLI
+
+How `bin/omarig` is put together: where a command's code lives, what it calls, which language
+does what, and how to add a command. For contributors and coding agents; `docs/dev/internals.md`
+explains what happens at run time (provisioning, the bridge, OpenRig).
+
+## The pieces
+
+```
+bin/omarig            finds its checkout, sources the three below, dispatches in main (one case)
+lib/common.sh         shared helpers, unprefixed: config (load_config, config::*), VM and SSH
+                      (vm_ssh, vm_lines, vm_helper, vm_command), output (info, warn, die,
+                      strip_ctl), checks (valid_seat, have_python3); the version pins
+lib/constants.sh      every constant of the host CLI, readonly: limits, patterns, timeouts,
+                      VM_HELPER_API
+lib/cmd/<command>.sh  one module per command, <ns>::main last; a big one has parts
+                      (<command>-<part>.sh)
+lib/py/*.py           the host's Python: stdlib only, run as python3 -I
+vm/omarig-vm          the VM-side helper (Python, root-owned in the VM); the host reaches it
+                      over SSH
+```
+
+`bin/omarig` sources `lib/common.sh`, `lib/constants.sh` and every `lib/cmd/*.sh`; a module only
+defines functions. `omarig --help` is assembled by `help::usage` (`lib/cmd/help.sh`): the header
+and the group headings there, each command's entry from its module's `<ns>::help`.
+
+## Commands
+
+| Command | Module (`lib/cmd/`) | What it uses besides `lib/common.sh` |
+|---|---|---|
+| `setup` | `setup.sh` | `host/install.sh`, `host/desktop.sh`, `bridge::start`; copies `vm/` into the VM and runs `vm/provision-*.sh` |
+| `hotkey`, `bar-icon`, `desktop` | `desktop.sh` | `host/desktop.sh` |
+| `menu` | `menu.sh`, `menu-view.sh`, `menu-pick.sh`, `menu-actions.sh` | `omarig-vm rig-list`, `seat-names` (pickers only); `vm_state` (limactl, no ssh) for the first page; runs the other commands through `bin/omarig` |
+| `up` | `up.sh` | `bridge::start` |
+| `down` | `down.sh` | |
+| `status` | `status.sh` | `omarig-vm rig-count` (`--short`), `rig status` and `rig ps` in the VM |
+| `shell` | `shell.sh` | |
+| `editor` | `editor.sh` | |
+| `rig` | `rig.sh` | `rig` in the VM |
+| `attach`, `dashboard` | `attach.sh` | `rig terminal attach` in the VM |
+| `logs` | `logs.sh` | |
+| `ui` | `ui.sh` | |
+| `login` | `login.sh` | `omarig-vm login-token`, `bridge::start` |
+| `git-setup` | `git-setup.sh`, `git-setup-account.sh`, `git-setup-access.sh` | `gh` on the host, `omarig-vm forge-login` |
+| `forge-login` | `forge-login.sh` | `omarig-vm forge-login`, `forge-status` |
+| `git-token` | `git-token.sh` | |
+| `secret` | `secret.sh` | `omarig-vm secret-set`, `secret-list`, `secret-remove` |
+| `rigs` | `rigs.sh` | `omarig-vm rigs-pull`, `rigs-up` |
+| `open` | `open.sh`, `open-herdr.sh`, `open-cmux.sh` | `omarig-vm seat-names`, `omarig-vm attach` (in each tab); `lib/py/kv_state.py`, `herdr_state.py`, `cmux_ref.py` |
+| `bridge` | `bridge.sh` | `lib/py/seat_known.py`, `omarig open` |
+| `doctor` | `doctor.sh`, `doctor-isolation.sh`, `doctor-net.sh`, `doctor-ssh.sh`, `doctor-openrig.sh`, `doctor-seats.sh` | `omarig-vm rig-status`, `secret-check`, `compact-check`, `firewall-allow`, `auth-check`, `forge-status` |
+| `ssh-config` | (`bin/omarig` prints it; its help entry is in `help.sh`) | |
+| `self-update` | `self-update.sh` | `git` on the host, then `setup` |
+| `self-destroy` | `self-destroy.sh` | |
+
+`tests/smoke.sh` checks that every command in `omarig --help` has a row here.
+
+## Names
+
+- A module's functions carry its command's namespace, `-` as `_`: `doctor::main`,
+  `git_setup::token`. The entry is `<ns>::main`, the last function of the module; the others
+  follow in the order `main` calls them, level by level. A part without `<ns>::main` reads from
+  its first function. A function name is defined once across `lib/`.
+- `lib/common.sh`'s helpers keep plain names (`info`, `vm_ssh`; `docs/decisions.md`, "Shell
+  style"); the steps of `load_config` are `config::read`, `config::defaults`, `config::validate`.
+- Constants go into `lib/constants.sh`, `readonly` and UPPER_CASE. The version pins stay in
+  `lib/common.sh`, because `host/install.sh` and `host/desktop.sh` read them without the rest.
+- No function is over about 40 code lines, except the ones whose comment says why
+  (`bin/omarig`'s `main`, `install.sh`'s `main`, `menu::table`).
+
+## Bash or Python
+
+New code keeps its flow and its calls in Bash and puts its logic (parsing, validation, data
+structures) in Python, stdlib only. Where that Python runs depends on whose data it reads:
+
+- **The VM's data** (OpenRig's JSON, files in the VM): in the VM, as a subcommand of
+  `vm/omarig-vm`. The data is there, the helper is root-owned and reviewed, and the host needs no
+  Python for it. The subcommand prints only lines of a fixed shape; the host checks every line
+  again (`docs/security.md`, "Anything the host reads from the VM is untrusted").
+- **The host's data** (state files, herdr-app's or cmux's answers): a file in `lib/py`, run as
+  `python3 -I "${REPO_ROOT}/lib/py/<name>.py"`. It reads arguments or stdin, exits with its own
+  status on bad input and prints no traceback; its docstring names its attack-pattern row.
+
+No Python goes into a shell string any more (`python3 -c` with a program, or a program sent to the
+VM). The only `python3 -c` left are the presence checks (`have_python3`, `host/install.sh`): they
+test that a working Python exists.
+
+Existing code moves only when tests secure the same behavior **and** Python gives that part a real
+advantage; otherwise it is only split. The candidates are follow-up tickets.
+
+### The API number
+
+The host's code and the helper in the VM can be from different omarig versions: after a `git pull`
+without `omarig setup`, a setup that stopped before it provisioned the VM, or a VM set up from
+another checkout. The host's queries therefore pass
+`--api VM_HELPER_API` (`lib/constants.sh`) first; `vm/omarig-vm` compares it with its `HOST_API`
+and exits 78 when they differ. A helper from before the queries answers `--api` with its usage and
+exit 2. `vm_helper` (`lib/common.sh`) maps both to one message, "The VM helper is out of date …
+Run: omarig setup"; `status --short` prints `"rigs":null` instead. omarig reports this and never
+runs `setup` itself.
+
+Raise both numbers in the commit that changes the output format of one of these queries
+(`rig-count`, `rig-list`, `seat-names`, `rig-status`); `tests/vm-helper.sh` keeps them equal and
+pins each format. The other subcommands (`rigs-up`, `secret-check`, …) take no number.
+
+## Adding a command
+
+1. A module `lib/cmd/<command>.sh`: `# shellcheck shell=bash`, a line on what it is for,
+   `<ns>::main` last, and `<ns>::help` with the command's entry for `omarig --help`.
+2. A line in `bin/omarig`'s `case`, and the entry under its group in `help::usage`.
+3. The README cheatsheet, `skills/omarig/` (`references/commands.md`, the apply table in
+   `SKILL.md`) and a row in the table above.
+4. Cases in `tests/cli.sh`: what reaches the VM, every failure path it catches before acting.
+5. If it reads anything from the VM: a row in `docs/security.md` → "Attack patterns", and the
+   checks on the host.
+6. If it needs logic on the VM's data: a subcommand of `vm/omarig-vm` with a fixed output shape,
+   cases in `tests/vm-helper.sh`, and, if the host calls it with `--api`, a raise of
+   `VM_HELPER_API` and `HOST_API` when a format changes.
+7. If it needs logic on host data: a file in `lib/py` and its cases in `tests/py.sh`.
+8. A section in `docs/decisions.md` if it brings in a technology.

@@ -924,6 +924,42 @@ read it, but OpenRig's hygiene check would then warn about the guidance files in
 `reviews` folders (fit only software teams); listing each result folder per project in `shared_dirs`
 (repeats entries for every project).
 
+## Bash and Python: what goes where
+
+**Choice:** new code keeps its flow and its calls (the order of steps, the commands it runs, the
+messages) in Bash, and its logic (parsing, validation, data structures) in Python, stdlib only.
+Logic that reads the VM's data runs in the VM, as a subcommand of the root-owned helper
+`vm/omarig-vm`; logic on the host's own data is a file in `lib/py`, run as `python3 -I`. No
+Python program goes into a shell string. Existing code moves only when tests secure the same
+behavior **and** Python gives that part a real advantage; otherwise it is only split, and the
+candidates become follow-up tickets (OMARIG-22).
+
+**Why**
+- Bash is good at running commands and poor at JSON, nested data and validation; Python's standard
+  library does those in a few readable lines, and both are already required (`python3` on the
+  host for `open` and the bridge, in the VM for the helper).
+- The VM's data stays in the VM: the helper reads OpenRig's JSON where it is, prints only lines
+  of a fixed shape, and the host checks them again. The host parses no JSON from the VM for these
+  queries, and they need no Python on the host.
+- A file can be tested, reviewed and linted; a program inside an ssh string is none of that, and
+  it ran with whatever the shell made of its quotes.
+- The one thing snippets had over files, host and VM always running the same version, is paid for
+  by the API number: the host passes `--api N`, a helper of another version exits 78, and omarig
+  says to run `omarig setup` (`docs/dev/architecture.md`).
+- Moving only what gains something keeps the risk of a rewrite away from code that works: the
+  Bash that stays is split into small functions instead.
+
+**Alternatives**
+- Everything in Python (a Python CLI): one language, but a rewrite of tested code, a Python
+  dependency for every command and a slower start for `status --short`, which the bar icon runs
+  every 30 seconds.
+- Keep the snippets: no new files, but untested programs in shell strings, and the VM's JSON
+  parsed on the host where a snippet ran there.
+- The bridge's seat check as a VM query too (`seat-names` and `grep -Fx` on the host): the host
+  would parse no VM JSON at all, but the bridge's loop, the most security-sensitive one, would
+  change; proposed as a follow-up, as is moving the address validation in `lib/common.sh`
+  (`valid_ip_or_cidr` and its helpers, about 100 lines that `ipaddress` does).
+
 ## Dependencies omarig inherits
 
 These are not omarig's choices but requirements of OpenRig, listed for completeness:

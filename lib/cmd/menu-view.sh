@@ -3,40 +3,25 @@
 
 # Clears the screen and prints a page: header, entries, footer.
 # Globals:
-#   C_0, C_B, C_D, MENU_STATE, M_ARGS, M_KEY, M_LABEL, M_MODE, M_PAGE, VM_NAME
-#   (read)
+#   C_0, C_B, MENU_STATE, VM_NAME (read)
 # Arguments:
 #   $1: the page
 # Outputs:
 #   Its result to stdout.
 menu::draw() {
-  local page=$1 i=0 cols=80 wide=0 title="omarig" cmd chain=' && omarig '
+  local page=$1 cols=80 wide=0 title="omarig"
   [[ -t 1 ]] && printf '\033[H\033[2J'
   [[ -t 1 ]] && cols=${COLUMNS:-$(tput cols 2>/dev/null || echo 80)}
   [[ "${cols}" -lt 100 ]] || wide=1
   if [[ "${page}" != main ]]; then title=$(menu::page_title "${page}"); fi
   case ${MENU_STATE} in
-    running) printf '\n %s%s%s · VM %s · running · %s\n' "${C_B}" "${title}" \
-      "${C_0}" "${VM_NAME}" "$(menu::rigs_text)" ;;
+    running) printf '\n %s%s%s · VM %s · running\n' "${C_B}" "${title}" \
+      "${C_0}" "${VM_NAME}" ;;
     stopped) printf '\n %s%s%s · VM %s · stopped\n' "${C_B}" "${title}" \
       "${C_0}" "${VM_NAME}" ;;
     *) printf '\n %s%s%s · no VM yet\n' "${C_B}" "${title}" "${C_0}" ;;
   esac
-  while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
-    if [[ "${M_PAGE[${i}]}" = "${page}" ]] && menu::visible "${i}"; then
-      if [[ "${M_MODE[${i}]}" = section ]]; then
-        printf '\n %s\n' "${M_LABEL[${i}]}"
-      else
-        cmd=""
-        if [[ "${wide}" = 1 ]] && [[ "${M_MODE[${i}]}" != page ]]; then
-          cmd="omarig ${M_ARGS[${i}]// && /"${chain}"}"
-        fi
-        printf '   %s  %-38s %s%s%s\n' "${M_KEY[${i}]}" "${M_LABEL[${i}]}" \
-          "${C_D}" "${cmd}" "${C_0}"
-      fi
-    fi
-    i=$((i + 1))
-  done
+  menu::draw_entries "${page}" "${wide}"
   [[ "${MENU_STATE}" != missing ]] \
     || printf '\n No VM yet: press m, then s to set one up\n'
   [[ "${MENU_STATE}" != stopped ]] \
@@ -73,16 +58,49 @@ menu::page_title() {
   printf 'omarig'
 }
 
-# Prints "N rigs running" for the header.
+# Prints the entries of one page that are visible in the VM's state: section
+# headings, and per entry its key, label and (on a wide terminal) its command.
 # Globals:
-#   MENU_RIGS (read)
-menu::rigs_text() {
-  case ${MENU_RIGS} in
-    null) printf 'rigs unknown' ;;
-    0) printf 'no rigs running' ;;
-    1) printf '1 rig running' ;;
-    *) printf '%s rigs running' "${MENU_RIGS}" ;;
-  esac
+#   C_0, C_D, M_ARGS, M_KEY, M_LABEL, M_MODE, M_PAGE (read)
+# Arguments:
+#   $1: the page
+#   $2: 1 on a terminal of 100 columns or more, else 0
+# Outputs:
+#   Its result to stdout.
+menu::draw_entries() {
+  local page=$1 wide=$2 i=0 cmd chain=' && omarig '
+  while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
+    if [[ "${M_PAGE[${i}]}" = "${page}" ]] && menu::visible "${i}"; then
+      if [[ "${M_MODE[${i}]}" = section ]]; then
+        printf '\n %s\n' "${M_LABEL[${i}]}"
+      else
+        cmd=""
+        if [[ "${wide}" = 1 ]] && [[ "${M_MODE[${i}]}" != page ]]; then
+          cmd="omarig ${M_ARGS[${i}]// && /"${chain}"}"
+        fi
+        printf '   %s  %-38s %s%s%s\n' "${M_KEY[${i}]}" "${M_LABEL[${i}]}" \
+          "${C_D}" "${cmd}" "${C_0}"
+      fi
+    fi
+    i=$((i + 1))
+  done
+}
+
+# Succeeds if a page has an entry with this key.
+# Globals:
+#   M_KEY, M_PAGE (read)
+# Arguments:
+#   $1: the page
+#   $2: the key
+# Returns:
+#   0 if a page has an entry with this key, 1 otherwise.
+menu::has_key() {
+  local i=0
+  while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
+    [[ "${M_PAGE[${i}]}" = "$1" ]] && [[ "${M_KEY[${i}]}" = "$2" ]] && return 0
+    i=$((i + 1))
+  done
+  return 1
 }
 
 # Succeeds if entry <index> is shown: with no VM only the "omarig itself" page
@@ -101,23 +119,6 @@ menu::visible() {
       return 0
       ;;
   esac
-  return 1
-}
-
-# Succeeds if a page has an entry with this key.
-# Globals:
-#   M_KEY, M_PAGE (read)
-# Arguments:
-#   $1: the page
-#   $2: the key
-# Returns:
-#   0 if a page has an entry with this key, 1 otherwise.
-menu::has_key() {
-  local i=0
-  while [[ "${i}" -lt "${#M_PAGE[@]}" ]]; do
-    [[ "${M_PAGE[${i}]}" = "$1" ]] && [[ "${M_KEY[${i}]}" = "$2" ]] && return 0
-    i=$((i + 1))
-  done
   return 1
 }
 
@@ -157,7 +158,7 @@ menu::key() {
 #   C_0, C_B, C_D, M_ARGS, M_KEY, M_LABEL, M_MODE, M_PAGE (read)
 # Outputs:
 #   Its result to stdout.
-menu::help() {
+menu::help_page() {
   local i=0 page="" chain=' && omarig '
   [[ -t 1 ]] && printf '\033[H\033[2J'
   printf \

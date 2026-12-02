@@ -54,18 +54,6 @@ shfmt_sha256() {
     *) return 1 ;;
   esac
 }
-readonly UI_PORT=7433 # OpenRig web UI inside the VM
-# Unprivileged VM user that runs the OpenRig daemon and all seats (no sudo).
-# shellcheck disable=SC2034 # used by the scripts that source this file
-readonly AGENT_USER=agent
-# Provisioning files in the VM (root-owned, readable for the agent user).
-# shellcheck disable=SC2034 # used by the scripts that source this file
-readonly VM_DIR=/opt/omarig/vm
-# lines read from the VM for secret list and doctor
-readonly SECRET_LIST_MAX=1000
-# bytes read from the VM for secret list and doctor
-readonly SECRET_BYTES_MAX=262144
-
 # Prints a progress line.
 # Arguments:
 #   $*: the words of the message, joined by spaces
@@ -137,13 +125,11 @@ host_os() {
   esac
 }
 
-# have_python3: a working python3 on the host (omarig open, the bridge). Runs it
-# instead of only looking it up: macOS has a /usr/bin/python3 stub without the
-# Xcode command line tools.
+# have_python3: a working python3 on the host (omarig open, the bridge, and
+# lib/py). Runs it instead of only looking it up: macOS has a /usr/bin/python3
+# stub without the Xcode command line tools. A presence check, not logic, so it
+# stays here rather than in lib/py (OMARIG-22).
 have_python3() { python3 -c 'import json, sys' >/dev/null 2>&1; }
-
-# long-line: one quoted value
-readonly PYTHON3_HINT="python3 is needed on the host for this. Install it with host/install.sh or your package manager (SETUP.md)"
 
 # mib_of <size>: a Lima size (12GiB, 512MiB, 2TiB; G/M/T accepted) in MiB, or
 # empty
@@ -363,22 +349,34 @@ confirm() {
   esac
 }
 
-# Versions of what runs in the VM: pinned in versions.env (part of omarig, so
-# self-update brings new pins); a line in config.env overrides one.
-# long-line: one quoted value
-readonly PIN_VARS="OPENRIG_VERSION NODE_VERSION MISE_VERSION GH_VERSION GLAB_VERSION TASK_VERSION HERDR_VERSION"
-
 # Loads versions.env and config.env, fills in defaults and validates the values.
 # Globals:
-#   GIT_USER_NAME, LIMA_HOME, PIN_VARS, REPO_ROOT (read)
-#   CONFIG_FILE, GIT_USER_EMAIL, LIMA_HOME_DIR, OMARIG_CFG_DIR, OMARIG_MENU_KEY,
-#   OPEN_IN, PINNED, PRIVATE_NET_ALLOW, RENDERED_YAML, RIGS_LOCAL_PATH,
-#   RIGS_REPO_REF, RIGS_REPO_URL, SEAT_COMPACT_PERCENT, SSH_ALIAS, SSH_CONF,
-#   STATE_DIR, UI_HOST_PORT, UI_PORT_FORWARD, VM_CPUS, VM_DISK,
-#   VM_EXTRA_PACKAGES, VM_MEMORY, VM_NAME (changed)
+#   HOME, LIMA_HOME, REPO_ROOT, VM_NAME (read)
+#   LIMA_HOME_DIR, OMARIG_CFG_DIR, RENDERED_YAML, SSH_ALIAS, SSH_CONF, STATE_DIR
+#   (changed; config::read, ::defaults and ::validate set the rest)
 # Outputs:
 #   The error it stops with to stderr.
 load_config() {
+  config::read
+  config::defaults
+  config::validate
+
+  SSH_ALIAS="lima-${VM_NAME}"
+  LIMA_HOME_DIR=${LIMA_HOME:-${HOME}/.lima}
+  OMARIG_CFG_DIR="${HOME}/.config/omarig"
+  SSH_CONF="${OMARIG_CFG_DIR}/ssh/${VM_NAME}.conf"
+  STATE_DIR="${REPO_ROOT}/.state"
+  RENDERED_YAML="${STATE_DIR}/${VM_NAME}.yaml"
+}
+
+# Reads versions.env, notes the pins it set in PINNED, then reads config.env
+# (whose lines may override a pin).
+# Globals:
+#   PIN_VARS, REPO_ROOT (read)
+#   CONFIG_FILE, PINNED (changed), and whatever the two files set
+# Outputs:
+#   The error it stops with to stderr.
+config::read() {
   CONFIG_FILE="${REPO_ROOT}/config.env"
   [[ -f "${CONFIG_FILE}" ]] \
     || die "config.env missing: cp config.example.env config.env && \$EDITOR" \
@@ -390,6 +388,15 @@ load_config() {
   for v in ${PIN_VARS}; do PINNED="${PINNED} ${v}=${!v:-}"; done
   # shellcheck source=/dev/null
   . "${CONFIG_FILE}"
+}
+
+# Fills in the default of every setting config.env left empty or out.
+# Globals:
+#   GIT_USER_EMAIL, GIT_USER_NAME, OMARIG_MENU_KEY, OPEN_IN, PRIVATE_NET_ALLOW,
+#   RIGS_LOCAL_PATH, RIGS_REPO_REF, RIGS_REPO_URL, SEAT_COMPACT_PERCENT,
+#   UI_HOST_PORT, UI_PORT_FORWARD, VM_CPUS, VM_DISK, VM_EXTRA_PACKAGES,
+#   VM_MEMORY, VM_NAME (changed)
+config::defaults() {
   VM_NAME=${VM_NAME:-omarig}
   VM_CPUS=${VM_CPUS:-4}
   VM_MEMORY=${VM_MEMORY:-12GiB}
@@ -407,6 +414,17 @@ load_config() {
   OMARIG_MENU_KEY=${OMARIG_MENU_KEY:-}
   PRIVATE_NET_ALLOW=${PRIVATE_NET_ALLOW:-}
   SEAT_COMPACT_PERCENT=${SEAT_COMPACT_PERCENT:-40}
+}
+
+# Stops with one message at the first value that isn't allowed: every pin set,
+# then the names, numbers and choices, then config::validate_text.
+# Globals:
+#   OPEN_IN, PIN_VARS, REPO_ROOT, UI_HOST_PORT, UI_PORT_FORWARD, VM_CPUS,
+#   VM_NAME (read)
+# Outputs:
+#   The error it stops with to stderr.
+config::validate() {
+  local v
   for v in ${PIN_VARS}; do
     [[ -n "${!v:-}" ]] \
       || die \
@@ -439,6 +457,19 @@ load_config() {
       die "OPEN_IN must be herdr or cmux"
       ;;
   esac
+  config::validate_text
+}
+
+# The rest of config::validate: the menu key, the package list, the values that
+# end up in quoted lines (no quotes, $ or `), the private networks and the
+# compaction threshold.
+# Globals:
+#   GIT_USER_EMAIL, GIT_USER_NAME, OMARIG_MENU_KEY, RIGS_LOCAL_PATH,
+#   RIGS_REPO_REF, RIGS_REPO_URL, VM_EXTRA_PACKAGES (read)
+# Outputs:
+#   The error it stops with to stderr.
+config::validate_text() {
+  local v
   case ${OMARIG_MENU_KEY} in
     *[!A-Za-z0-9\ +]*)
       die "OMARIG_MENU_KEY may only contain letters, digits, spaces and +" \
@@ -460,13 +491,6 @@ load_config() {
   done
   check_private_net_allow
   check_seat_compact_percent
-
-  SSH_ALIAS="lima-${VM_NAME}"
-  LIMA_HOME_DIR=${LIMA_HOME:-${HOME}/.lima}
-  OMARIG_CFG_DIR="${HOME}/.config/omarig"
-  SSH_CONF="${OMARIG_CFG_DIR}/ssh/${VM_NAME}.conf"
-  STATE_DIR="${REPO_ROOT}/.state"
-  RENDERED_YAML="${STATE_DIR}/${VM_NAME}.yaml"
 }
 
 # A4 (docs/security.md#attack-patterns): checks PRIVATE_NET_ALLOW (IP addresses
@@ -807,6 +831,18 @@ vm_status() {
   limactl list --format '{{.Status}}' "${VM_NAME}" 2>/dev/null || true
 }
 
+# Prints the VM's state for status and the menu: running, stopped or missing.
+# Asks only limactl, never the VM.
+# Outputs:
+#   Its result to stdout.
+vm_state() {
+  case "$(vm_status)" in
+    Running) printf 'running\n' ;;
+    "") printf 'missing\n' ;;
+    *) printf 'stopped\n' ;;
+  esac
+}
+
 # Runs a command in the VM as the agent user.
 # Globals:
 #   SSH_ALIAS, SSH_CONF (read)
@@ -910,11 +946,6 @@ host_ipv6_port() {
     | awk '$1 >= 1 && $1 <= 65535 {print; exit}' || true
 }
 
-# The daemon runs if `rig ps` works (`rig daemon status` exits 0 even when
-# stopped).
-# shellcheck disable=SC2034 # used by the scripts that source this file
-readonly VM_DAEMON_CHECK='rig ps --json >/dev/null 2>&1'
-
 # Stops with a hint unless the VM is running.
 # Globals:
 #   VM_NAME (read)
@@ -1002,10 +1033,11 @@ open_url() {
 # Runs a command line in the VM and keeps at most SECRET_LIST_MAX lines and
 # SECRET_BYTES_MAX bytes of its output in VM_LINES (the VM's output is untrusted
 # and may never end). VM_LINES_CUT is 1 if more came. Fails if the command
-# failed; its status comes through a file, not the output.
+# failed; its status comes through a file, not the output, and is kept in
+# VM_LINES_STATUS (ssh's exit status: the command's, or 255 for ssh itself).
 # Globals:
 #   SECRET_BYTES_MAX, SECRET_LIST_MAX (read)
-#   VM_LINES, VM_LINES_CUT (changed)
+#   VM_LINES, VM_LINES_CUT, VM_LINES_STATUS (changed)
 # Arguments:
 #   $1: passed to vm_ssh
 vm_lines() {
@@ -1030,8 +1062,26 @@ vm_lines() {
   fi
   n=$(cat "${st}")
   rm -f "${st}"
+  VM_LINES_STATUS=${n}
   # A cut answer ends ssh with SIGPIPE: that isn't the command failing.
   [[ "${VM_LINES_CUT}" = 1 ]] || [[ "${n}" = 0 ]]
+}
+
+# Runs one of omarig-vm's queries (rig-count, rig-list, seat-names, rig-status)
+# with this host's API number, through vm_lines. A helper of another omarig
+# version exits 78; one from before the queries answers --api with its usage
+# and exit 2. Both mean: run omarig setup (VM_HELPER_STALE).
+# Globals:
+#   VM_HELPER_API, VM_LINES_STATUS (read)
+# Arguments:
+#   $@: the query and its arguments
+# Returns:
+#   0 if it succeeded, 2 if the helper is out of date, 1 otherwise (among them
+#   255, the VM unreachable, and 127, no helper in the VM yet).
+vm_helper() {
+  vm_lines "$(vm_command omarig-vm --api "${VM_HELPER_API}" "$@")" && return 0
+  case ${VM_LINES_STATUS} in 78 | 2) return 2 ;; esac
+  return 1
 }
 
 # Prints the host app that OPEN_IN names (herdr-app or cmux).

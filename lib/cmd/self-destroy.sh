@@ -1,6 +1,18 @@
 # shellcheck shell=bash
 # omarig self-destroy.
 
+# Prints self-destroy's entry in omarig --help (help::usage puts it under its
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+self_destroy::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  self-destroy       Delete the VM (after confirmation). Unpushed work is lost.
+EOF
+  printf '%s' "${text}"
+}
+
 # Deletes the VM after listing unpushed work and asking for its name.
 # Globals:
 #   SSH_ALIAS, SSH_CONF, STATE_DIR, VM_NAME (read)

@@ -1,6 +1,18 @@
 # shellcheck shell=bash
 # omarig up.
 
+# Prints up's entry in omarig --help (help::usage puts it under its
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+up::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  up                 Start the VM (the OpenRig daemon starts automatically)
+EOF
+  printf '%s' "${text}"
+}
+
 # Starts the VM and waits for the OpenRig daemon.
 # Globals:
 #   VM_DAEMON_CHECK, VM_NAME (read)

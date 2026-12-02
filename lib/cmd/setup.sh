@@ -1,6 +1,119 @@
 # shellcheck shell=bash
 # omarig setup: host tools, the VM and its provisioning.
 
+# Reads setup's options: --yes answers the questions with their default.
+# Globals:
+#   OMARIG_YES, inst_args (changed)
+# Arguments:
+#   $@: setup's arguments
+# Outputs:
+#   The error it stops with to stderr.
+setup::parse_args() {
+  local a
+  for a in "$@"; do
+    case ${a} in --yes)
+      OMARIG_YES=1
+      inst_args="--yes"
+      ;;
+    *) die "unknown option: ${a}" ;; esac
+  done
+  export OMARIG_YES=${OMARIG_YES:-0}
+}
+
+# Creates config.env from the example if there is none, then checks everything
+# that can stop setup, before host/install.sh installs anything.
+# Globals:
+#   REPO_ROOT (read)
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
+setup::check() {
+  if [[ ! -f "${REPO_ROOT}/config.env" ]]; then
+    cp "${REPO_ROOT}/config.example.env" "${REPO_ROOT}/config.env"
+    info "Created ${REPO_ROOT}/config.env from the example. Its defaults" \
+      "work for a first run;"
+    info "set RIGS_REPO_URL and the git identity of the agents' git account" \
+      "there later."
+  fi
+  # Everything that can stop setup is checked before host/install.sh installs
+  # anything.
+  load_config
+  check_vm_size
+  claim_vm_name
+  check_ui_port
+  warn_pin_overrides
+  setup::check_image
+}
+
+# Installs the host tools, writes the Lima template and the SSH config, links
+# the omarig command and offers the desktop extras.
+# Globals:
+#   HOME, REPO_ROOT (read)
+# Arguments:
+#   $1: --yes or empty, passed to host/install.sh and host/desktop.sh
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
+setup::host() {
+  local inst_args=$1
+  # shellcheck disable=SC2086 # unquoted on purpose: $inst_args is empty or --yes
+  "${REPO_ROOT}/host/install.sh" ${inst_args}
+  export PATH="${HOME}/.local/bin:${PATH}"
+  render_lima_yaml
+  write_ssh_conf
+  link_vm_command
+  # Optional desktop extras (hotkey, bar icon): they ask first, skip a desktop
+  # they don't support, and never stop setup.
+  local extra
+  for extra in hotkey bar-icon; do
+    # shellcheck disable=SC2086 # unquoted on purpose: $inst_args is empty or --yes
+    "${REPO_ROOT}/host/desktop.sh" ${extra} offer ${inst_args} \
+      || warn \
+        "The ${extra} step failed; omarig itself is set up (host/desktop.sh" \
+        "shows why)"
+  done
+}
+
+# Creates the VM or applies config.env to the existing one, starts it,
+# provisions it and starts the bridge.
+# Globals:
+#   RENDERED_YAML, STATE_DIR, VM_CPUS, VM_DISK, VM_MEMORY, VM_NAME (read)
+# Outputs:
+#   Progress lines to stdout.
+setup::vm() {
+  local st
+  st=$(vm_status)
+  if [[ -z "${st}" ]]; then
+    info "Creating VM ${VM_NAME} ($(vm_type), ${VM_CPUS} CPUs, ${VM_MEMORY}" \
+      "RAM, ${VM_DISK} disk)"
+    limactl create --tty=false --name "${VM_NAME}" "${RENDERED_YAML}"
+    setup::applied_state >"${STATE_DIR}/${VM_NAME}.applied"
+  else
+    info "VM ${VM_NAME} exists (status: ${st})"
+    setup::apply_vm_config
+  fi
+  [[ "$(vm_status)" = Running ]] || limactl start --tty=false "${VM_NAME}"
+  setup::provision
+  bridge::start
+}
+
+# Prints the next steps after a finished setup.
+# Outputs:
+#   Text to stdout.
+setup::report() {
+  cat <<EOF
+
+Done. Try it first, no git account needed:
+  omarig login                  sign in to Claude Code inside the VM
+  omarig rigs up --example      start the example team
+  omarig open example-team      its seats as tabs in herdr-app
+
+For your own team:
+  1. omarig git-setup github <org>/<repo>   gives the agents their own GitHub account
+     for your repos, step by step (other git hosts: docs/agent-identity.md)
+  2. omarig rigs pull && omarig rigs up
+  3. omarig doctor
+EOF
+}
+
 # check_image: before a VM is created, the pinned Ubuntu image is still on
 # cloud-images.ubuntu.com. Dated release folders are removed after some months;
 # Lima would otherwise fail mid-download with its own error.
@@ -141,11 +254,21 @@ SEAT_COMPACT_PERCENT='${SEAT_COMPACT_PERCENT}'
 EOF
 }
 
-# Installs the host tools, creates or updates the VM and provisions it.
-# Globals:
-#   RENDERED_YAML, REPO_ROOT, STATE_DIR, VM_CPUS, VM_DISK, VM_MEMORY, VM_NAME
-#   (read)
-#   OMARIG_YES (changed)
+# Prints setup's entry in omarig --help (help::usage puts it under its
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+setup::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  setup [--yes]      Install host tools, create or update the VM, provision it.
+                     Safe to run any number of times.
+EOF
+  printf '%s' "${text}"
+}
+
+# Installs the host tools, creates or updates the VM and provisions it: the
+# options, the checks that can stop it, the host, the VM, the next steps.
 # Arguments:
 #   $@: all arguments
 # Outputs:
@@ -153,70 +276,9 @@ EOF
 #     stderr.
 setup::main() {
   local inst_args=""
-  for a in "$@"; do
-    case ${a} in --yes)
-      OMARIG_YES=1
-      inst_args="--yes"
-      ;;
-    *) die "unknown option: ${a}" ;; esac
-  done
-  export OMARIG_YES=${OMARIG_YES:-0}
-  if [[ ! -f "${REPO_ROOT}/config.env" ]]; then
-    cp "${REPO_ROOT}/config.example.env" "${REPO_ROOT}/config.env"
-    info "Created ${REPO_ROOT}/config.env from the example. Its defaults" \
-      "work for a first run;"
-    info "set RIGS_REPO_URL and the git identity of the agents' git account" \
-      "there later."
-  fi
-  # Everything that can stop setup is checked before host/install.sh installs
-  # anything.
-  load_config
-  check_vm_size
-  claim_vm_name
-  check_ui_port
-  warn_pin_overrides
-  setup::check_image
-  # shellcheck disable=SC2086 # unquoted on purpose: $inst_args is empty or --yes
-  "${REPO_ROOT}/host/install.sh" ${inst_args}
-  export PATH="${HOME}/.local/bin:${PATH}"
-  render_lima_yaml
-  write_ssh_conf
-  link_vm_command
-  # Optional desktop extras (hotkey, bar icon): they ask first, skip a desktop
-  # they don't support, and never stop setup.
-  local extra
-  for extra in hotkey bar-icon; do
-    # shellcheck disable=SC2086 # unquoted on purpose: $inst_args is empty or --yes
-    "${REPO_ROOT}/host/desktop.sh" ${extra} offer ${inst_args} \
-      || warn \
-        "The ${extra} step failed; omarig itself is set up (host/desktop.sh" \
-        "shows why)"
-  done
-  local st
-  st=$(vm_status)
-  if [[ -z "${st}" ]]; then
-    info "Creating VM ${VM_NAME} ($(vm_type), ${VM_CPUS} CPUs, ${VM_MEMORY}" \
-      "RAM, ${VM_DISK} disk)"
-    limactl create --tty=false --name "${VM_NAME}" "${RENDERED_YAML}"
-    setup::applied_state >"${STATE_DIR}/${VM_NAME}.applied"
-  else
-    info "VM ${VM_NAME} exists (status: ${st})"
-    setup::apply_vm_config
-  fi
-  [[ "$(vm_status)" = Running ]] || limactl start --tty=false "${VM_NAME}"
-  setup::provision
-  bridge::start
-  cat <<EOF
-
-Done. Try it first, no git account needed:
-  omarig login                  sign in to Claude Code inside the VM
-  omarig rigs up --example      start the example team
-  omarig open example-team      its seats as tabs in herdr-app
-
-For your own team:
-  1. omarig git-setup github <org>/<repo>   gives the agents their own GitHub account
-     for your repos, step by step (other git hosts: docs/agent-identity.md)
-  2. omarig rigs pull && omarig rigs up
-  3. omarig doctor
-EOF
+  setup::parse_args "$@"
+  setup::check
+  setup::host "${inst_args}"
+  setup::vm
+  setup::report
 }

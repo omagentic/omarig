@@ -1,6 +1,20 @@
 # shellcheck shell=bash
 # omarig login.
 
+# Prints login's entries in omarig --help (help::usage puts them under their
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+login::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  login              Interactive: claude auth login inside the VM
+  login --token      Transfer a token from 'claude setup-token' into the VM
+  login --status     Show the sign-in state
+EOF
+  printf '%s' "${text}"
+}
+
 # Signs Claude Code in the VM in, interactively or with a token, and restarts
 # the daemon.
 # Arguments:

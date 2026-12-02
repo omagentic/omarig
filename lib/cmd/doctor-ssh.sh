@@ -6,11 +6,11 @@
 # each one session on the shared connection (OMARIG-16). Only a number is taken
 # from the VM's answer.
 # Globals:
-#   REPO_ROOT, SSH_ALIAS, SSH_CONF, VM_NAME (read)
+#   REPO_ROOT, VM_NAME (read)
 # Outputs:
 #   Check results to stdout.
 doctor::ssh_sessions() {
-  local want limit used master file_age conn_age
+  local want limit
   want=$(awk '$1 == "MaxSessions" {print $2; exit}' \
     "${REPO_ROOT}/vm/omarig-sshd.conf")
   # limactl directly, not vm_admin: with_timeout can then end it if the VM
@@ -29,6 +29,20 @@ doctor::ssh_sessions() {
       "print ssh warnings (omarig setup, then omarig down && omarig up)"
     return
   fi
+  doctor::ssh_sessions_used "${limit}"
+}
+
+# The rest of doctor's SSH session line, once the VM's limit is high enough: a
+# note if the shared connection is older than the limit, else the sessions in
+# use against the limit.
+# Globals:
+#   SSH_ALIAS, SSH_CONF (read)
+# Arguments:
+#   $1: the VM's MaxSessions (a checked number)
+# Outputs:
+#   Check results to stdout.
+doctor::ssh_sessions_used() {
+  local limit=$1 used master file_age conn_age
   # sshd gives a connection the limit that applied when it opened. The shared
   # connection's age comes from its master process on the host (ssh -O check
   # needs no session, so it works on a full one), the seconds since the drop-in

@@ -5,14 +5,11 @@
 # listed table ($1): the reject rules for both families, the exception sets
 # against PRIVATE_NET_ALLOW, and one real connection attempt. The listing comes
 # from the VM: only fixed text is matched and only address tokens are printed.
-# Globals:
-#   PRIVATE_NET_ALLOW, VM_LINES (read)
 # Arguments:
 #   $1: the omarig nftables table, as nft lists it
 # Outputs:
 #   Check results and text to stdout.
 doctor::private_nets() {
-  local sets want n4 n6 shown more rc e v cover=""
   # long-line: printf's format string is one argument
   if printf '%s\n' "$1" \
     | grep -qE '^[[:space:]]*ip daddr \{.*comment "private networks \(A4\)"' \
@@ -22,6 +19,20 @@ doctor::private_nets() {
   else
     doctor::bad "firewall rule for private networks missing (omarig setup)"
   fi
+  doctor::fw_exceptions "$1"
+  doctor::metadata_probe "$1"
+}
+
+# Doctor's exception lines: the loaded sets, then the same entries compared
+# with PRIVATE_NET_ALLOW as the VM merges it.
+# Globals:
+#   PRIVATE_NET_ALLOW, VM_LINES (read)
+# Arguments:
+#   $1: the omarig nftables table, as nft lists it
+# Outputs:
+#   Check results and text to stdout.
+doctor::fw_exceptions() {
+  local sets want n4 n6 shown more v
   n4=$(doctor::fw_set_elements "$1" allow4) \
   n6=$(doctor::fw_set_elements "$1" allow6)
   sets=$(printf '%s\n%s\n' "${n4}" "${n6}" | grep -v '^$' || true)
@@ -51,10 +62,22 @@ doctor::private_nets() {
         "firewall exceptions differ from PRIVATE_NET_ALLOW in config.env" \
         "(${PRIVATE_NET_ALLOW:-none}) (omarig setup)"
   fi
-  for e in ${n4}; do doctor::ipv4_covers "${e}" 169.254.169.254 && {
-    cover=${e}
-    break
-  }; done
+}
+
+# Doctor's connection attempt to 169.254.169.254 (link-local, cloud metadata),
+# skipped when a loaded IPv4 exception covers that address.
+# Arguments:
+#   $1: the omarig nftables table, as nft lists it
+# Outputs:
+#   Check results and text to stdout.
+doctor::metadata_probe() {
+  local rc e cover=""
+  for e in $(doctor::fw_set_elements "$1" allow4); do
+    doctor::ipv4_covers "${e}" 169.254.169.254 && {
+      cover=${e}
+      break
+    }
+  done
   if [[ -n "${cover}" ]]; then
     doctor::hint \
       "connection test to 169.254.169.254 skipped: the exception ${cover}" \

@@ -8,9 +8,11 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 
 | Path | What |
 |---|---|
-| `bin/omarig` | Host CLI (bash): finds its checkout, loads `lib/common.sh` and the command modules, dispatches in `main` |
-| `lib/cmd/*.sh` | The host CLI's commands, one module per command (a big one split into parts, e.g. `menu-view.sh`); sourced by `bin/omarig`, they only define functions and constants |
+| `bin/omarig` | Host CLI (bash): finds its checkout, loads `lib/common.sh`, `lib/constants.sh` and the command modules, dispatches in `main` |
+| `lib/cmd/*.sh` | The host CLI's commands, one module per command (a big one split into parts, e.g. `menu-view.sh`); sourced by `bin/omarig`, they only define functions |
 | `lib/common.sh` | Shared host helpers: config loading and validation, Lima/SSH helpers, pins |
+| `lib/constants.sh` | The host CLI's constants (`readonly`): limits, patterns, timeouts; sourced by `bin/omarig` after `lib/common.sh` |
+| `lib/py/*.py` | The host's Python (stdlib only), run as `python3 -I`: omarig open's state files, herdr-app's and cmux's answers, the bridge's seat check |
 | `install.sh` | One-line installer (`curl … \| bash`): clones to `~/.local/share/omarig`, runs `host/install.sh` |
 | `host/install.sh` | Host dependencies (Lima, QEMU, herdr-app, SSH include, Claude Code skill) |
 | `lima/omarig.yaml.tmpl` | Lima template, rendered to `.state/<vm>.yaml` |
@@ -25,7 +27,8 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | `skills/omarig/` | Claude Code skill for omarig users (config, commands, migrating OpenRig rigs); keep it in sync with CLI and config changes |
 | `tests/smoke.sh` | Smoke test: shellcheck, template variants, installer test, VM checks |
 | `tests/installer.sh` | `host/install.sh` against stubbed package managers in a sandbox HOME: every distro family and the failure paths |
-| `tests/vm-helper.sh` | `vm/omarig-vm` against stubbed rig/mise: rigs.yaml validation, tools, example team |
+| `tests/vm-helper.sh` | `vm/omarig-vm` against stubbed rig/mise: rigs.yaml validation, tools, example team, the host's queries |
+| `tests/py.sh` | `lib/py/*.py` with plain input: normal, empty, broken and hostile, each against the snippet it replaced |
 | `tests/lint-scripts.py` | Conventions shellcheck and shfmt don't check: with `--google` the Google Shell Style Guide's rules for the product (line length, `main` last, names, `readonly`, headers), without it the tests' older order (`main` first); in both a comment above every function and reasons on `shellcheck disable` |
 | `tests/desktop.sh` | `host/desktop.sh` in a sandbox HOME against stubbed omarchy/hyprctl: hotkey block, taken key, Hyprland errors, bar plugin |
 | `tests/cli.sh` | `bin/omarig` from a repo copy against stubbed ssh/limactl/herdr-app: argument pass-through, setup checks, tab names and reuse |
@@ -43,6 +46,7 @@ tests/installer.sh [-v]              # installer on apt/pacman/dnf/zypper + fail
 tests/cli.sh [-v]                    # CLI against stubs: pass-through, setup checks, herdr-app tabs, keyboard menu
 tests/desktop.sh [-v]                # Omarchy hotkey and bar icon in a sandbox HOME, no host changes
 tests/vm-helper.sh [-v]              # VM helper against stubs: rigs.yaml, tools, example team
+tests/py.sh [-v]                     # lib/py against plain input and the snippets they replaced
 tests/lint-scripts.py --google bin/omarig …   # the product's Google style rules (smoke runs it)
 tests/lint-scripts.py tests/cli.sh …         # the tests' older rules: comments, reasons, main first
 host/install.sh --dev                # installs shellcheck and shfmt (static releases, no sudo)
@@ -89,6 +93,12 @@ smoke test. There is no build step.
 - Bash must run on bash 3.2 (macOS): no associative arrays, no `${var,,}`, no `mapfile`.
   shellcheck must pass; file-level directives go before the first command.
 - VM-side helpers are Python 3 (stdlib, plus PyYAML in `omarig-vm`).
+- **Bash for flow, Python for logic** (`docs/decisions.md`, "Bash and Python"): new code keeps the
+  order of steps, the commands and the messages in Bash; parsing, validation and data structures
+  go into stdlib Python. Logic on the VM's data is a subcommand of `vm/omarig-vm` with a fixed
+  output shape that the host checks again; logic on host data is a file in `lib/py`, run as
+  `python3 -I`. No Python program inside a shell string. Existing code moves only when tests
+  secure the same behavior and Python gives a real advantage; otherwise it is only split.
 - The product's bash (`bin/`, `lib/`, `host/`, `vm/`, `install.sh`) follows the
   [Google Shell Style Guide](https://google.github.io/styleguide/shellguide.html); `tests/*.sh`
   keep the older rules (last bullet of this list). `tests/smoke.sh` checks it: shellcheck with
@@ -110,12 +120,15 @@ smoke test. There is no build step.
 - One file per script; `lib/common.sh` holds what several share. The host CLI is the exception:
   one module per command under `lib/cmd/` (no shebang, a `# shellcheck shell=bash` line first,
   nothing runs when it's sourced), loaded by `bin/omarig`. A function goes into the module of the
-  command that owns it; one that several commands use goes into `lib/common.sh`, unprefixed. A
+  command that owns it; one that several commands use goes into `lib/common.sh`, unprefixed. The
+  constants go into `lib/constants.sh`; the version pins stay in `lib/common.sh`. A
   module over about 250 lines is split into parts of the same command. Module functions carry the
   command's namespace (`-` becomes `_`): the entry is `<ns>::main` (`doctor::main`), the last
   function of the module, the helpers `<ns>::<name>` (`bridge::run`) in call order from it; a part
   without `<ns>::main` reads from its first function. A function name is defined once across
-  `lib/`; `tests/lint-scripts.py` checks the order and duplicates.
+  `lib/`; `tests/lint-scripts.py` checks the order and duplicates. A command's entry in
+  `omarig --help` is its module's `<ns>::help`; `help::usage` (`lib/cmd/help.sh`) prints the
+  header and the group headings and calls them.
 - Every function starts with a one-sentence comment that says what it does. Other comments only
   where code can't say why, and short; none that retell the next line.
 - The tests (`tests/*.sh`) keep the older rules: `main` first, then the functions it calls in
@@ -167,7 +180,7 @@ A change is done when every point that applies holds. The commit body ends with 
 that says what ran, where (OS, real or stubbed) and the result; anything not run says so.
 
 1. **Static checks:** `tests/smoke.sh` is green, which includes shellcheck and `tests/installer.sh`.
-   Quote its `smoke: N ok, M failed` line. `tests/installer.sh`, `tests/cli.sh`, `tests/desktop.sh` and `tests/vm-helper.sh` are part of it.
+   Quote its `smoke: N ok, M failed` line. `tests/installer.sh`, `tests/cli.sh`, `tests/desktop.sh`, `tests/vm-helper.sh` and `tests/py.sh` are part of it.
 2. **Real run on the primary platform.** Omarchy (Arch, x86_64) is the reference. Every changed
    command or script has run for real there at least once, not only against stubs. If you can't
    run it yourself (sudo, an interactive prompt, a VM you don't have), ask the user to run it with
@@ -201,6 +214,8 @@ that says what ran, where (OS, real or stubbed) and the result; anything not run
 
 ## More
 
+- `docs/dev/architecture.md`: the host CLI's pieces, every command's module and what it calls,
+  the naming rules, Bash or Python, the API number, and how to add a command.
 - `docs/dev/internals.md`: how provisioning, the bridge and the OpenRig integration work; state
   files and paths.
 - `docs/dev/gotchas.md`: verified pitfalls with OpenRig, Lima, Herdr, SSH and bash.

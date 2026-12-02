@@ -11,6 +11,8 @@ REPO_ROOT=$(cd "$(dirname "${self}")/.." && pwd -P)
 readonly REPO_ROOT
 # shellcheck source=../lib/common.sh
 . "${REPO_ROOT}/lib/common.sh"
+# shellcheck source=../lib/constants.sh
+. "${REPO_ROOT}/lib/constants.sh"
 
 # The commands, one module each; a module only defines functions and constants.
 for module in "${REPO_ROOT}"/lib/cmd/*.sh; do
@@ -26,7 +28,9 @@ for module in "${REPO_ROOT}"/lib/cmd/*.sh; do
       "checkout -- lib/cmd"
 done
 
-# Dispatches the command line to the commands' <ns>::main functions.
+# Dispatches the command line to the commands' <ns>::main functions. One flat
+# case over all commands, over 40 lines on purpose (OMARIG-21): split, the
+# dispatch would only be harder to follow.
 # Globals:
 #   SSH_CONF (read)
 # Arguments:

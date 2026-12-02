@@ -1,9 +1,6 @@
 # shellcheck shell=bash
 # omarig rigs pull, push and up.
 
-# bare repo in the VM, relative to the VM home
-readonly RIGS_DEV_REPO=".local/state/omarig/rigs-dev.git"
-
 # Pushes a local clone of the team rigs repo into the VM over git and SSH.
 # Globals:
 #   RIGS_DEV_REPO, RIGS_LOCAL_PATH, SSH_ALIAS, SSH_CONF (read)
@@ -67,6 +64,23 @@ rigs::up() {
   else
     vm_ssh 'omarig-vm rigs-up'
   fi
+}
+
+# Prints rigs' entries in omarig --help (help::usage puts them under their
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+rigs::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  rigs pull          Clone/update the team rigs repo in the VM from its remote
+  rigs push [path]   Transfer a local clone of the team rigs repo (default:
+                     RIGS_LOCAL_PATH) via git over SSH to ~/rigs in the VM. No mount.
+  rigs up [--example]
+                     Clone project repos and start the rigs from rigs.yaml. Without a
+                     team rigs repo, offers omarig's example team (--example: directly)
+EOF
+  printf '%s' "${text}"
 }
 
 # Dispatches rigs pull, push and up.

@@ -16,7 +16,9 @@
 set -euo pipefail
 
 # Everything runs from main(), called on the last line: a download cut off
-# halfway can't execute a partial script.
+# halfway can't execute a partial script. main stays one function over 40
+# lines on purpose (OMARIG-21): its helpers are nested in it for the same
+# reason, so nothing runs before the whole script has arrived.
 # Globals:
 #   OMARIG_DIR, OMARIG_REF, OMARIG_REPO, OMARIG_YES (read)
 # Arguments:

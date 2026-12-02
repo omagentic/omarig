@@ -15,6 +15,8 @@ set -euo pipefail
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 # shellcheck source=../lib/common.sh
 . "$REPO_ROOT/lib/common.sh"
+# shellcheck source=../lib/constants.sh
+. "$REPO_ROOT/lib/constants.sh"
 OMARIG="$REPO_ROOT/bin/omarig"
 
 RESTART=0 HERDR=0
@@ -109,6 +111,12 @@ check "script conventions of the tests: comments, reading order (details: tests/
 check "product scripts: the Google style (every rule; details: tests/lint-scripts.py --google)" \
   bash -c 'cd "$1" && shift && python3 -I tests/lint-scripts.py --google "$@"' \
   _ "$REPO_ROOT" $product
+# lib/constants.sh (OMARIG-21) is one of the product scripts above, so shellcheck, shfmt and the
+# Google style check it; it holds nothing but comments and readonly constants.
+check "lib/constants.sh: linted as a product script" \
+  bash -c 'printf "%s\n" "$1" | grep -qx lib/constants.sh' _ "$product"
+check "lib/constants.sh: only comments and readonly constants" \
+  bash -c '! grep -vE "^(#.*|readonly [A-Z][A-Z0-9_]*=.*)?$" "$1"' _ "$REPO_ROOT/lib/constants.sh"
 # The conventions check must catch each kind of violation, in throwaway modules.
 lintdir=$(mktemp -d)
 printf '# shellcheck shell=bash\nt::main() { :; }\n' >"$lintdir/no-comment.sh"
@@ -334,6 +342,7 @@ echo "VM helper (stubbed, no VM)"
 check "rigs.yaml validation, tools, example team (details: tests/vm-helper.sh)" "$REPO_ROOT/tests/vm-helper.sh"
 echo "CLI (stubbed, no VM)"
 check "pass-through, setup checks, herdr-app tabs, keyboard menu, status --short (details: tests/cli.sh)" "$REPO_ROOT/tests/cli.sh"
+check "the host's Python in lib/py, against the snippets it replaced (details: tests/py.sh)" "$REPO_ROOT/tests/py.sh"
 echo "Omarchy integration (stubbed, sandbox HOME)"
 check "hotkey and bar icon: added once, backup, taken key, Hyprland errors (details: tests/desktop.sh)" "$REPO_ROOT/tests/desktop.sh"
 
@@ -373,6 +382,23 @@ if command -v rig >/dev/null 2>&1; then
 else
   echo "  (rig not on the host – validation runs in the VM during rigs up)"
 fi
+
+echo "Architecture page (OMARIG-22)"
+# Succeeds if every command in omarig --help has a row in the command table of the page ($1).
+arch_covers() {
+  local c missing=""
+  for c in $("$OMARIG" --help | sed -n 's/^  \([a-z][a-z-]*\).*/\1/p' | sort -u); do
+    grep -qE "^\| [^|]*\`$c\`" "$1" || missing="$missing $c"
+  done
+  [ -z "$missing" ] || { echo "no row:$missing"; return 1; }
+}
+check "docs/dev/architecture.md: every command in omarig --help has a row" arch_covers "$REPO_ROOT/docs/dev/architecture.md"
+archdir=$(mktemp -d)
+grep -v '^| `open` |' "$REPO_ROOT/docs/dev/architecture.md" >"$archdir/architecture.md"
+# Succeeds if arch_covers fails on the page ($1).
+arch_misses() { ! arch_covers "$1"; }
+check "the check catches a command without a row" arch_misses "$archdir/architecture.md"
+rm -rf "$archdir"
 
 # ── 4. VM ────────────────────────────────────────────────────────────────────
 vm_checks() {

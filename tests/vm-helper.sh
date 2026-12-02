@@ -627,6 +627,165 @@ h compact-check
 expect "rig missing: fails, no traceback" '^exit=1$'
 expect_not "rig missing: no traceback, no setting" 'Traceback|^setting'
 
+echo "the host's queries: rig-count, rig-list, seat-names, rig-status (OMARIG-22)"
+# A rig stub that answers `rig ps --json` from $HQ/ps.json and `rig ps --nodes --rig <rig>` from
+# $HQ/nodes.json; HQ_FAIL makes both fail like a stopped daemon.
+HQ="$WORK/hq"
+mkdir -p "$HQ"
+stub rig "echo \"rig \$*\" >> '$CALLS'
+[ -z \"\${HQ_FAIL:-}\" ] || { echo 'daemon not reachable' >&2; exit 1; }
+case \"\$1 \$2\" in
+  'ps --json') cat '$HQ/ps.json' ;;
+  'ps --nodes') cat '$HQ/nodes.json' ;;
+esac"
+# The Python snippets these subcommands replace, copied from lib/cmd/ before OMARIG-22: the oracles
+# of the differential cases.
+ORACLE_COUNT='import json, sys
+print(sum(1 for r in json.load(sys.stdin) if int(r.get("runningCount") or 0) > 0))'
+ORACLE_RIGS='import json, sys
+for r in json.load(sys.stdin):
+    print(r["name"], r.get("runningCount", 0), r.get("nodeCount", 0), sep="\t")'
+ORACLE_SEATS='import json, sys
+for e in json.load(sys.stdin).get("entries", []):
+    print(e["canonicalSessionName"])'
+ORACLE_STATUS='import json,sys
+for r in json.load(sys.stdin): print("  ", r["name"], r["status"], str(r.get("runningCount"))+"/"+str(r.get("nodeCount")), "seats running")'
+# oracle <program> <file>: the old snippet's stdout for that input (nothing when it failed: the host
+# threw a failed answer away, or showed none).
+oracle() { python3 -c "$1" <"$2" 2>/dev/null || true; }
+# hq <subcommand…>: the helper with --api 1, its stdout only (the exit status in $HQ/rc).
+hq() { HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" python3 -I "$WORK/opt/omarig-vm" --api 1 "$@" 2>/dev/null; echo $? >"$HQ/rc"; }
+# Passes if the file (or stdin's copy) is empty.
+expect_empty() { if [ ! -s "$2" ]; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; else FAIL=$((FAIL + 1)); printf '  FAIL  %s (not empty: %s)\n' "$1" "$(head -c 200 "$2")"; fi; }
+# Model of the menu's and open's checks on seat names (valid_seat and the rig, A10/A21).
+host_seats() { grep -E "^[A-Za-z0-9][A-Za-z0-9._-]*@$1\$" | LC_ALL=C sort -u; }
+# Model of menu::load_rigs's checks: plain names, the counts only when both are whole numbers.
+host_rigs() { awk -F '\t' '$1 ~ /^[A-Za-z0-9][A-Za-z0-9._-]*$/ { i = ($2 $3 ~ /^[0-9]+$/) ? $2 " of " $3 : ""; print $1 "|" i }' | LC_ALL=C sort; }
+ps3='[{"name":"kernel","status":"running","runningCount":4,"nodeCount":4},{"name":"example-team","status":"running","runningCount":3,"nodeCount":6},{"name":"my-team","status":"stopped","runningCount":0,"nodeCount":2}]'
+printf '%s\n' "$ps3" >"$HQ/ps.json"
+printf '{"entries":[{"canonicalSessionName":"dev-lead@example-team"},{"canonicalSessionName":"reviewer-a@example-team"}]}\n' >"$HQ/nodes.json"
+expect "rig-count: the old snippet's number" "^$(oracle "$ORACLE_COUNT" "$HQ/ps.json")\$" <(hq rig-count)
+expect "rig-count: 2 rigs run" '^2$' <(hq rig-count)
+# Passes if files $2 and $3 hold the same text; shows the difference otherwise.
+same_out() { if [ "$(cat "$2")" = "$(cat "$3")" ]; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; else FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$1"; diff "$2" "$3" | head -5; fi; }
+oracle "$ORACLE_RIGS" "$HQ/ps.json" >"$HQ/old"; hq rig-list >"$HQ/new"
+same_out "rig-list: the old snippet's lines" "$HQ/old" "$HQ/new"
+oracle "$ORACLE_SEATS" "$HQ/nodes.json" >"$HQ/old"; hq seat-names example-team >"$HQ/new"
+same_out "seat-names: the old snippet's lines" "$HQ/old" "$HQ/new"
+expect "seat-names: the rig reaches rig as one argument" '^rig ps --nodes --rig example-team --json --fields canonicalSessionName$' "$CALLS"
+oracle "$ORACLE_STATUS" "$HQ/ps.json" >"$HQ/old"
+hq rig-status | awk -F '\t' '{printf "   %s %s %s/%s seats running\n", $1, $2, $3, $4}' >"$HQ/new"
+same_out "rig-status: doctor's old lines, once printed by the host" "$HQ/old" "$HQ/new"
+expect "rig-status: the fixed shape" '^kernel	running	4	4$' <(hq rig-status)
+# Empty answers.
+printf '[]\n' >"$HQ/ps.json"; printf '{"entries":[]}\n' >"$HQ/nodes.json"
+expect "empty: rig-count 0, as before" '^0$' <(hq rig-count)
+expect "empty: rig-list prints nothing, exit 0" '^0$' <(hq rig-list | wc -l; cat "$HQ/rc" >/dev/null)
+expect "empty: seat-names prints nothing" '^0$' <(hq seat-names example-team | wc -l)
+expect "empty: rig-status prints nothing" '^0$' <(hq rig-status | wc -l)
+expect "empty: exit 0" '^0$' "$HQ/rc"
+# Broken JSON: nothing on stdout, exit 3, no traceback.
+printf '[{"name":' >"$HQ/ps.json"; printf '{"entries": [' >"$HQ/nodes.json"
+for c in rig-count rig-list "seat-names example-team" rig-status; do
+  # shellcheck disable=SC2086 # the subcommand and its argument, two words
+  out=$(hq $c); rc=$(cat "$HQ/rc")
+  expect "broken JSON: $c prints nothing and exits 3" '^\|3$' <(printf '%s|%s\n' "$out" "$rc")
+done
+HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" python3 -I "$WORK/opt/omarig-vm" --api 1 rig-list >"$OUT" 2>&1
+expect_not "broken JSON: no traceback" 'Traceback'
+expect "broken JSON: says so in one line" '^omarig-vm: rig ps --json returned no JSON$'
+# The daemon down: exit 1 (doctor tells it from a failure by its own daemon check).
+printf '%s\n' "$ps3" >"$HQ/ps.json"
+for c in rig-count rig-list "seat-names example-team" rig-status; do
+  # shellcheck disable=SC2086 # the subcommand and its argument, two words
+  out=$(HQ_FAIL=1 hq $c); rc=$(cat "$HQ/rc")
+  expect "rig fails: $c prints nothing and exits 1" '^\|1$' <(printf '%s|%s\n' "$out" "$rc")
+done
+# Hostile values: shell syntax, backticks, a newline, ESC, a five-digit count, 1200 rigs.
+python3 - "$HQ" <<'PY'
+import json, sys
+d = sys.argv[1]
+bad = ["$(id)", "`id`", "a\nb", "x\x1b[31m", "dev-lead@example-team\ndev-x@example-team", "ok-team"]
+rigs = [{"name": n, "status": "running", "runningCount": 1, "nodeCount": 2} for n in bad]
+rigs.append({"name": "big", "status": "running\x1b]0;x\x07", "runningCount": 12345, "nodeCount": 99999})
+rigs.append({"name": "many", "status": "running", "runningCount": "3\n4", "nodeCount": 5})
+json.dump(rigs, open(d + "/hostile.json", "w"))
+json.dump([{"name": "r%d" % i, "status": "running", "runningCount": 1, "nodeCount": 1} for i in range(1200)],
+          open(d + "/many.json", "w"))
+seats = ["$(id)@example-team", "`id`@example-team", "dev-lead@example-team\ndev-x@example-team",
+         "esc\x1b[2J@example-team", "other@other-team", "dev-lead@example-team", "a" * 300 + "@example-team"]
+json.dump({"entries": [{"canonicalSessionName": n} for n in seats] + [{"x": 1}, "y"]}, open(d + "/hnodes.json", "w"))
+PY
+cp "$HQ/hostile.json" "$HQ/ps.json"; cp "$HQ/hnodes.json" "$HQ/nodes.json"
+for c in rig-count rig-list rig-status; do
+  hq $c >"$HQ/new"
+  expect_not "hostile: $c passes no shell syntax, backtick or control byte" '[$`]|'"$(printf '\033')" "$HQ/new"
+done
+# seat-names leaves the pattern, the rig and repeats to the host, which counts what it skips (R1-2);
+# it prints only what can be one line.
+hq seat-names example-team >"$HQ/new"
+expect_not "hostile: seat-names passes no control byte" "$(printf '\033')" "$HQ/new"
+expect "hostile: seat-names, no line over 200 characters" '^0$' <(awk 'length > 200' "$HQ/new" | wc -l)
+expect "hostile: seat-names, the names that are one line, nothing split" '^4$' <(wc -l <"$HQ/new")
+expect_not "hostile: seat-names, no fragment of a name with a newline" '^dev-x@' "$HQ/new"
+expect "hostile: rig-list keeps the plain names only" '^ok-team	1	2$' <(hq rig-list)
+expect "hostile: rig-list has no line but the fixed shape" '^0$' <(hq rig-list | grep -cvE '^[A-Za-z0-9][A-Za-z0-9._-]*	([0-9]{1,9}	[0-9]{1,9}|	)$')
+expect "hostile: a count it can't read leaves both fields empty" '^many		$' <(hq rig-list)
+expect "hostile: rig-status leaves out a status that isn't a word" '^0$' <(hq rig-status | grep -c '^big')
+hq seat-names example-team >/dev/null
+expect "hostile: seat-names, exit 0 with entries it can't read" '^0$' "$HQ/rc"
+expect "hostile: seat-names through the host's check, one valid name of the rig" '^dev-lead@example-team$' <(hq seat-names example-team | host_seats example-team)
+# Differential through the host's checks: what the host keeps from the helper is what it kept from
+# the old snippet, never more (a name split by a newline gave two names before; now none).
+oracle "$ORACLE_SEATS" "$HQ/nodes.json" | host_seats example-team >"$HQ/old"
+hq seat-names example-team | host_seats example-team >"$HQ/new"
+comm -13 "$HQ/old" "$HQ/new" >"$HQ/more"
+expect_empty "differential: seat-names keeps no name the old snippet's host check didn't" "$HQ/more"
+expect "differential: and keeps the valid one the old snippet's host check kept" '^dev-lead@example-team$' "$HQ/new"
+# The names only: a count with a newline split one rig into two lines before (two names, one of
+# them "4"); now that rig keeps its name without counts.
+oracle "$ORACLE_RIGS" "$HQ/ps.json" | host_rigs | cut -d '|' -f 1 | LC_ALL=C sort -u >"$HQ/old"
+hq rig-list | host_rigs | cut -d '|' -f 1 | LC_ALL=C sort -u >"$HQ/new"
+comm -13 "$HQ/old" "$HQ/new" >"$HQ/more"
+expect_empty "differential: rig-list keeps no rig the old snippet's host check didn't" "$HQ/more"
+cp "$HQ/many.json" "$HQ/ps.json"
+expect "1200 rigs: rig-count counts them" '^1200$' <(hq rig-count)
+expect "1200 rigs: rig-list, 1200 lines (the host keeps 1000)" '^1200$' <(hq rig-list | wc -l)
+oracle "$ORACLE_COUNT" "$HQ/hostile.json" >"$HQ/old"; cp "$HQ/hostile.json" "$HQ/ps.json"
+hq rig-count >"$HQ/new"
+same_out "differential: rig-count on the hostile rigs, the same as the old snippet (nothing)" "$HQ/old" "$HQ/new"
+printf '[{"name":"a","runningCount":"x"}]\n' >"$HQ/ps.json"
+expect "differential: a count int() can't read: nothing, as the old snippet" '^\|3$' <(printf '%s|%s\n' "$(hq rig-count)" "$(cat "$HQ/rc")")
+oracle "$ORACLE_COUNT" "$HQ/ps.json" >"$HQ/old"
+expect_empty "differential: the old snippet printed nothing there either" "$HQ/old"
+# The rig argument of seat-names: a plain name, checked before rig runs.
+printf '%s\n' "$ps3" >"$HQ/ps.json"
+h --api 1 seat-names '$(id)'
+expect "seat-names: a rig that isn't a plain name is refused (64, not 2: that is an old helper)" '^exit=64$'
+expect_empty "seat-names: rig never runs for it" "$CALLS"
+h --api 1 seat-names
+expect "seat-names: without a rig, usage" 'usage: omarig-vm seat-names <rig>'
+h --api 1 rig-count extra
+expect "rig-count: an extra argument is refused" '^exit=64$'
+# The API number (AK5).
+h --api 1 rig-count
+expect "api: the helper's number is accepted" '^2$'
+h --api 2 rig-count
+expect "api: another number exits 78" '^exit=78$'
+expect "api: one line that says what to do" '^omarig-vm: this helper speaks API 1, omarig on the host expects 2: run omarig setup$'
+expect "api: nothing else on the line, no count" '^2$' <(wc -l <"$OUT")
+h --api x rig-count
+expect "api: not a number: usage" '^exit=64$'
+h --api 1 rigs-root
+expect "api: only the host's queries take it" '^exit=64$'
+h rig-count
+expect "api: the queries also run without it (by hand in the VM)" '^2$'
+h rigs-root
+expect "api: old subcommands still work without it" '/rigs$'
+grep -q '^HOST_API = 1$' "$WORK/opt/omarig-vm"
+expect "api: HOST_API matches the host's VM_HELPER_API" "^readonly VM_HELPER_API=$(sed -n 's/^HOST_API = //p' "$WORK/opt/omarig-vm")\$" "$REPO_ROOT/lib/constants.sh"
+rm -f "$WORK/bin/rig"
+
 echo "shared_dirs (OMARIG-17)"
 # A rig stub that also reports team-a as stopped (TEAM_STOPPED=1) and fails set-permissions (SP_FAIL=1).
 stub rig "echo \"rig \$*\" >> '$CALLS'

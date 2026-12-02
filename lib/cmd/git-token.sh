@@ -1,6 +1,18 @@
 # shellcheck shell=bash
 # omarig git-token.
 
+# Prints git-token's entry in omarig --help (help::usage puts it under its
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+git_token::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  git-token <host>   Store HTTPS git access (user + token) in the VM, for other hosts
+EOF
+  printf '%s' "${text}"
+}
+
 # Stores HTTPS git credentials for one host in the VM.
 # Arguments:
 #   $1: the host (optional)

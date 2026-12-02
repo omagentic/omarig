@@ -68,7 +68,12 @@ A fixed value of a documented interface is fine when its source is cited next to
     raised (the guide's 100-line rule, a stated deviation).
 - A command's code is in its module under `lib/cmd/` (the command that owns a function holds it),
   its functions carry the command's namespace (`<ns>::main`, `<ns>::<name>`); a helper several
-  commands use is in `lib/common.sh`, unprefixed; no module is much over 250 lines.
+  commands use is in `lib/common.sh`, unprefixed; constants are in `lib/constants.sh`; no module is
+  much over 250 lines.
+- Bash for flow, Python for logic (`docs/decisions.md`, "Bash and Python"): new parsing or
+  validation in bash, or a Python program inside a shell string, is a finding. Logic on the VM's
+  data belongs in `vm/omarig-vm` with a fixed output shape and a check on the host; a change of
+  one of the host's queries' output raises `VM_HELPER_API` and `HOST_API`.
 - A failure the user has to fix on their own system is caught before omarig acts and ends with one
   message that names the fix. Raw output of package managers, curl, ssh or Lima is a finding.
 - Users configure once: a manual step the docs ask for that omarig could do itself is a finding
@@ -79,7 +84,8 @@ A fixed value of a documented interface is fine when its source is cited next to
 
 - The commit's `Tested:` section says what ran where (real or stubbed) and what didn't run. Every
   changed command ran for real on the primary platform (Omarchy) at least once.
-- New failure paths have a test case (`tests/installer.sh`, `tests/cli.sh`, `tests/desktop.sh`, `tests/vm-helper.sh`).
+- New failure paths have a test case (`tests/installer.sh`, `tests/cli.sh`, `tests/desktop.sh`, `tests/vm-helper.sh`,
+  `tests/py.sh`).
 - Docs changed in the same commit: `omarig --help`, README (cheatsheet in the order a user needs the
   commands, columns Command | Purpose / description; configuration, test status), `SETUP.md`, `docs/security.md`, `skills/omarig/`,
   `docs/decisions.md` for new technology. Docs that contradict the code are a finding, and so are

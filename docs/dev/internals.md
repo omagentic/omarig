@@ -1,6 +1,7 @@
 # Internals
 
 How omarig works under the hood. For contributors and coding agents; users read `README.md`.
+Where a command's code lives and what it calls: `docs/dev/architecture.md`.
 
 ## `omarig setup`, step by step
 
@@ -128,7 +129,7 @@ web UI ─▶ daemon ─▶ cmux CLI ─────▶ vm/omarig-cmux ───
   `HERDR_VERSION`).
 - **Request file**: both adapters append `<seat> rw|ro` lines and truncate the file once it
   exceeds 64 KiB (nobody empties it while the bridge is off; `tail -F` follows the truncation).
-- **Bridge** (`bridge::run` in `lib/cmd/bridge.sh`): accepts only
+- **Bridge** (`bridge::run` and `bridge::handle` in `lib/cmd/bridge.sh`): accepts only
   `^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]* (rw|ro)$` (≤ 200 chars), seats present in
   `rig ps --nodes --rig <rig>`, identical requests within 3 s once, at most 30 per minute. It
   re-connects every 5 s when SSH drops. `bridge::stop` kills the whole process tree (`bridge::kill_tree`).
@@ -163,6 +164,22 @@ The patched file starts with `/*omarig-ui-labels*/`; the original is kept as
 taken as the new original. Missing strings print a note and are skipped; `omarig doctor` notes when
 the marker is missing.
 
+## The host's queries to the VM (`omarig-vm --api N …`)
+
+`status --short`, the menu's pickers, `open <rig>` and doctor's Rigs section ask the VM's helper
+instead of sending Python snippets along: `rig-count`, `rig-list`, `seat-names <rig>` and
+`rig-status` (`vm/omarig-vm`). Each runs `rig` itself and prints only lines of a fixed shape
+(`seat-names`: one name per line, left to the host's check so `open` can count what it skips); the
+host checks every line again (A10, A11, A21, A22). The host calls them through `vm_helper`
+(`lib/common.sh`), which passes `--api VM_HELPER_API` (`lib/constants.sh`) first. The helper
+compares it with its own `HOST_API`: another number exits 78, and a helper from before the queries
+answers `--api` with its usage and exit 2. `vm_lines` keeps ssh's exit status in
+`VM_LINES_STATUS`, so `vm_helper` tells both apart from a failed query (1, 3), no helper (127) and
+an unreachable VM (255). Both mean that `omarig setup` hasn't run since the last update; omarig
+says so (`VM_HELPER_STALE`) and doesn't run it itself. `status --short` prints `"rigs":null`
+instead, and nothing else. Raise both numbers in the commit that changes one of the output
+formats; `tests/vm-helper.sh` keeps them equal and pins each format.
+
 ## OpenRig internals omarig relies on
 
 Re-check these after every OpenRig upgrade (`docs/dev/testing.md`):
@@ -174,5 +191,6 @@ Re-check these after every OpenRig upgrade (`docs/dev/testing.md`):
 | Herdr socket `~/.config/herdr/herdr.sock`, qualified Herdr version | `daemon/dist/domain/terminal/herdr-transport.js`, `daemon/docs/reference/terminal-sessions.md` | `HERDR_VERSION`, `herdr-server.service` |
 | UI strings `"Open in cmux"`, `label:"CMUX"` etc. | `ui/dist/assets/index-*.js` | `ui-labels` |
 | `ui.enabled`, `recovery.provider_auth_env_allowlist`, `policies.claude_compaction.enabled` and `.threshold_percent` (integer 1–100) config keys; the compaction keys are read on every context sample | `rig config get`; `dist/config-store.js`, `daemon/dist/domain/user-settings/settings-store.js` (`resolveClaudeCompactionPolicy`) | `provision-user.sh` |
+| `rig ps --json` (a list: `name`, `status`, `runningCount`, `nodeCount`); `rig ps --nodes --rig <rig> --json --fields canonicalSessionName` (`entries[].canonicalSessionName`) | `dist/commands/ps.js` | `omarig-vm rig-count`, `rig-list`, `rig-status`, `seat-names` |
 | `rig ps --nodes -A --json --fields logicalId,canonicalSessionName,runtime,contextUsage` (`-A`: outside a seat, e.g. over SSH, `rig ps --nodes` without `-A` or `--rig` is refused; `entries[]`, `contextUsage.availability`, `.usedPercentage`, `.fresh`); `rig seat status <seat> --json` (`terminalPolicy.rules.{peer,openrig}.compaction`: `allow`, `deny`, `named helpers only`) | `dist/commands/ps.js`, `daemon/dist/domain/terminal-policy.js` | `omarig-vm compact-check` |
 | `GET /api/ps` (`name`, `rigId`), `GET /api/rigs/:rigId/nodes` (`canonicalSessionName`, `runtime`, `agentActivity.state`: `running`, `needs_input`, `idle`, `unknown`), the port in `rig status --json` | `dist/commands/ps.js` (`ALLOWED_AGENT_ACTIVITY_STATES`), `daemon/docs/reference/daemon-http-clients.md`, `agent-state-taxonomy.md` | `omarig-vm attach` |
