@@ -49,6 +49,7 @@ stub limactl 'case "$1" in
                       [ -z "${LIMA_OTHER:-}" ] || echo "${LIMA_OTHER% *} [{\"guestPort\":7433,\"hostPort\":${LIMA_OTHER#* }}]" ;;
       *) echo "${LIMA_STATUS:-Running}" ;;
     esac ;;
+  delete) printf "%s\n" "$*" >>"$GH_STATE/limactl_argv" ;;
   shell) case "$*" in
       *"nft list table"*) cat "${NFT_TABLE:-'"$WORK"'/nft-table}" ;;
       *"sshd -T"*) [ -z "${SSHD_T_FAIL:-}" ] || exit 1; printf "%b" "${SSHD_T-port 22\nmaxsessions 100\nmaxstartups 10:30:100\n}" ;;
@@ -699,6 +700,67 @@ if [ "$(uname -s)" = Linux ]; then
 else echo "  skip  hotkey add for a second VM (host/desktop.sh needs Linux for Omarchy)"; fi
 set_cfg VM_NAME omarig
 set_cfg OMARIG_MENU_KEY ''
+
+echo "self-destroy cleans up (OMARIG-35, A30)"
+VMS="$WORK/home/.config/omarig/vms"
+LB="$WORK/home/.local/bin"
+mkdir -p "$VMS" "$LB" "$WORK/home/.config/omarig/ssh"
+# sd_prepare <vm>: VM_NAME=<vm> with its entry, this checkout's command link and its SSH config
+sd_prepare() {
+  set_cfg VM_NAME "$1"
+  echo "$REPO" >"$VMS/$1"
+  : >"$WORK/home/.config/omarig/ssh/$1.conf"
+  [ "$1" = omarig ] || ln -sfn "$REPO/bin/omarig" "$LB/omarig-$1"
+  : >"$GH_STATE/limactl_argv"
+}
+sd_prepare omarig-b
+printf 'nope\n' | o self-destroy
+expect "wrong name: aborted" 'Aborted'
+expect_not "wrong name: the VM isn't deleted" 'delete' "$GH_STATE/limactl_argv"
+# check_kept <case>: the entry and the link of omarig-b are still there
+check_kept() {
+  expect "$1: the entry stays" '.' <(ls "$VMS/omarig-b")
+  expect "$1: the link stays" '.' <(ls "$LB/omarig-omarig-b")
+}
+check_kept "wrong name"
+o self-destroy </dev/null
+expect "no answer: aborted" 'Aborted'
+check_kept "no answer"
+printf 'omarig-b\n' | o self-destroy
+expect "right name: the VM is deleted" '^delete --force omarig-b$' "$GH_STATE/limactl_argv"
+expect "right name: the entry is gone" '^gone$' <([ -e "$VMS/omarig-b" ] || echo gone)
+expect "right name: the link is gone" '^gone$' <([ -e "$LB/omarig-omarig-b" ] || [ -L "$LB/omarig-omarig-b" ] || echo gone)
+expect "right name: says what it removed" 'Removed: ~/\.config/omarig/vms/omarig-b, ~/\.local/bin/omarig-omarig-b\.'
+expect "right name: config.env and the SSH config are kept" 'config\.env and the SSH config .*/ssh/omarig-b\.conf are kept'
+expect "right name: config.env is still there" '^ok$' <([ -f "$REPO/config.env" ] && echo ok)
+expect "right name: the SSH config is still there" '^ok$' <([ -f "$WORK/home/.config/omarig/ssh/omarig-b.conf" ] && echo ok)
+expect "right name: the default VM's entry stays" '^ok$' <([ -f "$VMS/omarig" ] && echo ok)
+# A second setup with the same name starts clean: claim_vm_name and link_vm_command as setup calls them.
+(cd "$REPO" && HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" REPO_ROOT="$REPO" bash -c 'set -euo pipefail
+  . lib/common.sh; . lib/constants.sh; load_config; claim_vm_name; link_vm_command') >"$OUT" 2>&1
+expect "setup again: the entry is back" "^$REPO\$" "$VMS/omarig-b"
+expect "setup again: the link is back, without a question" "omarig-omarig-b → $REPO/bin/omarig"
+sd_prepare omarig-b
+ln -sfn "$WORK/vm-b/bin/omarig" "$LB/omarig-omarig-b"
+printf 'omarig-b\n' | o self-destroy
+expect "a link to another checkout: kept and named" "$LB/omarig-omarig-b kept: it is not a link to this checkout's bin/omarig"
+expect "a link to another checkout: it still points there" "^$WORK/vm-b/bin/omarig\$" <(readlink "$LB/omarig-omarig-b")
+expect "a link to another checkout: the entry goes anyway" '^gone$' <([ -e "$VMS/omarig-b" ] || echo gone)
+sd_prepare omarig-b
+rm -f "$LB/omarig-omarig-b" && echo '#!/bin/sh' >"$LB/omarig-omarig-b"
+printf 'omarig-b\n' | o self-destroy
+expect "a regular file: kept and named" "$LB/omarig-omarig-b kept"
+expect "a regular file: still there" '^ok$' <([ -f "$LB/omarig-omarig-b" ] && echo ok)
+rm -f "$LB/omarig-omarig-b"
+sd_prepare omarig
+echo '#!/bin/sh' >"$LB/omarig"
+printf 'omarig\n' | o self-destroy
+expect "default VM: its entry goes" '^gone$' <([ -e "$VMS/omarig" ] || echo gone)
+expect "default VM: ~/.local/bin/omarig stays" '^ok$' <([ -f "$LB/omarig" ] && echo ok)
+expect_not "default VM: no link to report" 'kept: it is not a link'
+rm -f "$LB/omarig" "$WORK/home/.config/omarig/ssh/omarig.conf" "$WORK/home/.config/omarig/ssh/omarig-b.conf"
+set_cfg VM_NAME omarig
+echo "$WORK/other" >"$VMS/omarig"
 
 echo "git-setup"
 # g <input lines> <args…>: git-setup with these lines typed, yes to every question.

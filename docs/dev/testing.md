@@ -82,7 +82,7 @@ must compile under `python3 -I`, import only the standard library and name its a
 | `agent` privileges | as `agent`: `sudo -n true`, `nft list ruleset`, writing `/opt/omarig` must all fail |
 | `omarig open` | run twice: no duplicate tabs; close a tab's ssh, run again: the dead tab is replaced |
 | Bridge | `omarig bridge stop` leaves no `ssh … tail -F` process (`pgrep -af "tail -n 0 -F"`) |
-| `self-destroy` | wrong name aborts, right name deletes; a fresh `setup` works |
+| `self-destroy` | wrong name aborts and removes nothing, right name deletes; afterwards `ls ~/.config/omarig/vms/` no longer lists the VM and, for a second VM, `command -v omarig-<vm>` prints nothing; a fresh `setup` works and writes both again |
 | Several VMs (menu, hotkey) | two checkouts, the second with its own `VM_NAME` and `UI_HOST_PORT`, both set up: the second `setup` says the hotkey and bar icon belong to the default VM, and `sha256sum ~/.config/hypr/bindings.lua` and the hash of `~/.config/omarchy/plugins/omarig.bar` are the same before and after it; move the default checkout and run its `setup`: `Omarchy hotkey now runs <new path>` and `omarig bar icon updated`. Each menu lists the other under "Other VMs" with its state; `V` opens the other's menu; stop one: it shows as stopped and the page opens as fast as before (`echo q \| (time omarig menu >/dev/null)`) |
 
 ## Web UI paths without a browser

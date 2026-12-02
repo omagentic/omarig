@@ -258,7 +258,7 @@ and what it does, including what runs underneath.
 | `omarig setup` | **Set up or re-provision**<br>Installs missing host tools (asks first where it needs sudo), creates the VM or brings an existing one in line with `config.env`, copies the provisioning scripts into the VM and runs them. Steps that are already done are skipped, so you can run it any time |
 | `omarig doctor` | **Check everything**<br>Runs every check: host tools, isolation (mounts, SSH agent, firewall, ports), daemon, Claude sign-in, the agents' git account, secrets, seat context (compaction) and rigs. Prints one `ok` or `FAIL` line per check; each `FAIL` names the fix |
 | `omarig self-update` | **Update omarig**<br>`git pull --ff-only` in the omarig repo, then `omarig setup` (also refreshes the Claude Code skill; starts the VM if it's stopped) |
-| `omarig self-destroy` | **Delete the VM**<br>Lists unpushed work in the VM, asks you to type the VM name, then deletes the VM with everything in it |
+| `omarig self-destroy` | **Delete the VM**<br>Lists unpushed work in the VM, asks you to type the VM name, then deletes the VM with everything in it. On the host it also removes the VM's entry in `~/.config/omarig/vms` and its command `omarig-<vm>` (only if that points to this checkout; otherwise it says so); `config.env`, the SSH config, the hotkey and the bar icon stay |
 
 ### 2. Sign in
 Sign in before you start a team: OpenRig, and with it every team, starts only after the first
@@ -700,7 +700,8 @@ damage and keep teams productive. The full security model, including its known l
 
 ### Disposability: when in doubt, rebuild
 - `omarig self-destroy && omarig setup` gives you a clean environment. Before deleting,
-  `self-destroy` lists unpushed work.
+  `self-destroy` lists unpushed work. Nothing on the host pretends the deleted VM still exists:
+  the other VMs' menus no longer list it, and a new `setup` with the same name starts clean.
 - **Why it matters:** an agent can also bend an environment without breaking it, for example with
   globally installed packages or changed configuration. Rebuilding is then cheaper than cleaning up.
 
@@ -1280,6 +1281,8 @@ conveniences, and the others are [planned](#next-steps).
 - the hotkey and the bar icon belong to the default VM: a second VM's `setup` offers neither and says so in one line, `hotkey`/`bar-icon`/`desktop add` refuse it with the same line, `remove` still works for an older setup's entries; `bindings.lua` and `omarig.bar` keep their hashes (`tests/desktop.sh`, `tests/cli.sh`)
 - `setup` passes `VM_NAME` and `OMARIG_MENU_KEY` to `host/desktop.sh` like `omarig desktop add`, so a key in `config.env` is used; a hotkey that runs another checkout is pointed at this one (backup, restored if Hyprland objects, the key kept), a current one is left alone (`tests/desktop.sh`)
 - Not yet run for real: `setup` of a second VM, a moved checkout and a custom key on Omarchy
+- `self-destroy` removes the VM's entry in `~/.config/omarig/vms` and, for a VM other than `omarig`, its command link if it points to this checkout; a link elsewhere or a file is kept and named; a wrong name or no answer removes nothing; `config.env` and the SSH config stay; a new `setup` writes both again (`tests/cli.sh`)
+- Not yet run for real: `self-destroy` of a second VM on Omarchy and on macOS
 
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
@@ -1327,11 +1330,6 @@ conveniences, and the others are [planned](#next-steps).
 Features omarig works on next, in order. Ideas and requests are welcome as
 [issues](https://github.com/omagentic/omarig/issues); how to help is in
 [CONTRIBUTING.md](CONTRIBUTING.md).
-
-**Now**
-- **Several VMs on one host:** each VM gets its own command (`omarig-<vm>`), its herdr spaces and
-  tabs are labelled with the VM name, and `setup` refuses a VM name or web UI port that is already
-  taken ([A second VM](#a-second-vm)).
 
 **Next**
 1. **A faster, smaller first setup:** the first `omarig setup` downloads about 700 MB today, most

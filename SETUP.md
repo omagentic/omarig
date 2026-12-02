@@ -111,6 +111,9 @@ CI script. Only Arch (x86_64) is tested.
 - `~/.config/omarig/vms/<vm>`: which checkout the VM belongs to.
 - `~/.local/bin/omarig-<vm>`: only for a VM with a non-default `VM_NAME`.
 
+`omarig self-destroy` removes the last two along with the VM (the link only if it points to this
+checkout); the rest stays for a later `setup`.
+
 `bin/omarig` works without the include line, because it uses
 `ssh -F ~/.config/omarig/ssh/<vm>.conf` internally. Only the short form `ssh lima-omarig` stops
 working. That affects the cheatsheet, herdr-app tabs, VS Code and Zed.
