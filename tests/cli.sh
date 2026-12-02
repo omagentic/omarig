@@ -1205,6 +1205,153 @@ chmod 644 "$REPO/lib/cmd/ui.sh"
 o --help
 expect "lib/cmd back: help again" '^Usage: omarig <command>'
 
+echo "doctor checks, each called alone (OMARIG-21)"
+cp "$REPO/config.example.env" "$REPO/config.env"
+# dc <call> [VAR=value…]: sources the library and the modules, runs load_config and $WORK/dc-pre
+# (the case's overrides), then the call alone, with errexit as under `filtered`, no doctor::main.
+# vm_ssh answers from VM_ANS (lines "<glob>|<status>|<output>", added by vm_answer) and passes
+# every other command to the ssh stub. Prints fails= after the call. Output in $OUT.
+dc() {
+  local call=$1; shift
+  (cd "$REPO" && env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" PATH="$WORK/bin:/usr/bin:/bin" \
+    REPO_ROOT="$REPO" "$@" bash -c 'set -euo pipefail
+    . lib/common.sh; . lib/constants.sh; for m in lib/cmd/*.sh; do . "$m"; done
+    load_config
+    VM_ANS=""
+    vm_answer() { VM_ANS="$VM_ANS$1|$2|${3:-}"$'"'"'\n'"'"'; }
+    vm_ssh() {
+      local pat rc out
+      while IFS="|" read -r pat rc out; do
+        [ -n "$pat" ] || continue
+        case $1 in $pat) [ -z "$out" ] || printf "%s\n" "$out"; return "$rc" ;; esac
+      done <<<"$VM_ANS"
+      ssh -F "$SSH_CONF" "$SSH_ALIAS" "$@"
+    }
+    . "$1"
+    eval "$2"
+    echo "fails=${fails:-0}"' _ "$WORK/dc-pre" "$call") >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- dc $call"; cat "$OUT"; }
+  return 0
+}
+# pre <shell code>: the overrides of the next dc calls.
+pre() { printf '%s\n' "$1" >"$WORK/dc-pre"; }
+# Passes if the check printed no FAIL line and counted nothing.
+dc_ok() { expect_not "$1: no failure" '^  FAIL'; expect "$1: nothing counted" '^fails=0$'; }
+mkdir -p "$WORK/home/.config/omarig/ssh" && touch "$WORK/home/.config/omarig/ssh/omarig.conf"
+pre ':'
+dc doctor::check_host
+dc_ok "host"
+expect "host: Lima's version" '^  ok    Lima 2\.3\.0$'
+mv "$WORK/home/.config/omarig/ssh/omarig.conf" "$WORK/conf.away"
+dc doctor::check_host
+expect "host: no SSH config is a failure" '^  FAIL  SSH config missing \(omarig setup\)$'
+expect "host: one failure counted" '^fails=1$'
+mv "$WORK/conf.away" "$WORK/home/.config/omarig/ssh/omarig.conf"
+dc doctor::check_vm
+dc_ok "vm"
+expect "vm: running" '^  ok    VM omarig is running$'
+dc 'doctor::check_vm; echo after' LIMA_STATUS=Stopped
+expect "vm: a stopped VM is a failure" '^  FAIL  VM omarig: Stopped$'
+expect "vm: a stopped VM ends doctor with the summary" '^doctor: 1 failed$'
+expect "vm: status 1" '^exit=1$'
+expect_not "vm: nothing runs after it" '^after$'
+pre 'limactl() { case "$*" in *Config.Mounts*) echo null ;; *) command limactl "$@" ;; esac; }
+vm_answer "test ! -e /Users*" 0'
+dc doctor::isolation_mounts
+dc_ok "isolation, mounts"
+expect "isolation, mounts: three ok lines" '^  ok    neither /Users nor the host home'
+pre 'limactl() { case "$*" in *Config.Mounts*) echo "[{\"location\":\"~\"}]" ;; *) command limactl "$@" ;; esac; }
+vm_answer "test ! -e /Users*" 0'
+dc doctor::isolation_mounts
+expect "isolation, mounts: a mount in Lima's config is a failure" '^  FAIL  Lima config contains mounts: \[\{"location":"~"\}\] \(omarig setup\)$'
+expect "isolation, mounts: one failure counted" '^fails=1$'
+pre 'vm_answer "id -un" 0 agent; vm_answer "id -nG" 0 agent; vm_answer "sudo -n true" 1
+vm_answer "ssh-add -l*" 0'
+dc doctor::isolation_user
+dc_ok "isolation, user"
+expect "isolation, user: no sudo" "^  ok    seats run as 'agent' without sudo or admin groups$"
+pre 'vm_answer "id -un" 0 agent; vm_answer "id -nG" 0 "agent sudo"; vm_answer "sudo -n true" 1
+vm_answer "ssh-add -l*" 0'
+dc doctor::isolation_user
+expect "isolation, user: an admin group is a failure" "^  FAIL  agent user 'agent' has privileges \(groups: agent sudo\)"
+expect "isolation, user: one failure counted" '^fails=1$'
+pre ':'
+dc doctor::isolation_firewall
+dc_ok "isolation, firewall"
+expect "isolation, firewall: the private networks too" '^  ok    firewall blocks private networks'
+nft_table '/ip daddr 192.168.5.2/d'
+dc doctor::isolation_firewall NFT_TABLE="$WORK/nft-variant"
+expect "isolation, firewall: no loopback rule is a failure" '^  FAIL  firewall rule for the host loopback missing \(omarig setup\)$'
+expect "isolation, firewall: one failure counted" '^fails=1$'
+dc doctor::isolation_localhost
+dc_ok "isolation, localhost"
+expect "isolation, localhost: IPv6 refused" '^  ok    VM cannot reach the host.s localhost over IPv6'
+dc doctor::isolation_localhost FAKE_CONNECT6=0
+expect "isolation, localhost: IPv6 reached is a failure" '^  FAIL  VM reaches the host.s localhost over IPv6'
+expect "isolation, localhost: one failure counted" '^fails=1$'
+pre 'limactl() { case "$*" in *PortForwards*) echo "[{\"guestPort\":7433,\"hostPort\":17433},{\"ignore\":true},{\"ignore\":true}]" ;; *) command limactl "$@" ;; esac; }'
+dc doctor::isolation_ports
+dc_ok "isolation, ports"
+expect "isolation, ports: only the UI port" '^  ok    only VM port 7433 forwarded \(to host port 17433\)$'
+pre ':'
+dc doctor::isolation_ports
+expect "isolation, ports: no catch-all rules is a failure" '^  FAIL  unexpected port rules: '
+expect "isolation, ports: one failure counted" '^fails=1$'
+openrig_ok='vm_answer "command -v rig*" 0; vm_answer "rig --version" 0 "rig 0.7.13"
+vm_answer "systemctl --user is-enabled*" 0; vm_answer "rig ps --json >/dev/null 2>&1" 0
+vm_answer "command -v gh*" 0; vm_answer "systemctl --user is-active*" 0; vm_answer "head -c 20*" 0
+  host_port_owner() { echo limactl; }; curl() { return 0; }'
+pre "$openrig_ok"
+dc 'doctor::check_openrig; echo "daemon=$doctor_daemon"'
+dc_ok "openrig"
+expect "openrig: the daemon runs, for the Rigs section" '^daemon=1$'
+expect "openrig: the web UI answers" '^  ok    web UI http://127\.0\.0\.1:17433$'
+# The first matching answer counts: the failing one goes first.
+pre 'vm_answer "systemctl --user is-enabled*" 1'"
+$openrig_ok"
+dc doctor::check_openrig
+expect "openrig: the unit not enabled is a failure" '^  FAIL  systemd unit openrig-daemon not enabled$'
+expect "openrig: one failure counted" '^fails=1$'
+pre ':'
+dc doctor::check_signin
+dc_ok "sign-in"
+pre 'vm_answer "omarig-vm auth-check" 1 "not signed in"'
+dc doctor::check_signin
+expect "sign-in: not signed in is a failure" '^  FAIL  Claude Code: not signed in \(omarig login\)$'
+expect "sign-in: one failure counted" '^fails=1$'
+pre 'vm_answer "omarig-vm forge-status" 0 "GitHub: signed in as agents-bot"'
+dc doctor::check_git_account
+dc_ok "git account"
+expect "git account: the login" '^  ok    GitHub: signed in as agents-bot$'
+pre 'vm_answer "omarig-vm forge-status" 0 "GitHub: NOT signed in"'
+dc doctor::check_git_account
+expect "git account: not signed in is a failure" '^  FAIL  GitHub: NOT signed in$'
+expect "git account: one failure counted" '^fails=1$'
+pre ':'
+dc doctor::secrets SECRET_CHECK='dir 700\nfile API_TOKEN 600\n'
+dc_ok "secrets"
+expect "secrets: one stored" '^  ok    1 secret\(s\) stored'
+dc doctor::secrets SECRET_CHECK='dir 755\n'
+expect "secrets: a wrong mode is a failure" '^  FAIL  ~/\.config/omarig/secrets has mode 755'
+expect "secrets: one failure counted" '^fails=1$'
+dc doctor::seat_context
+dc_ok "seat context"
+expect "seat context: the setting" '^  ok    automatic compaction on at 40 %$'
+dc doctor::seat_context COMPACT_FAIL=1
+expect "seat context: a failed answer is a note, never a failure" '^  note  seat context: the VM.s answer about the seats failed'
+expect "seat context: nothing counted" '^fails=0$'
+pre 'vm_answer "rig ps --json" 0 "[{\"name\":\"example-team\",\"status\":\"running\",\"runningCount\":4,\"nodeCount\":4}]"'
+dc 'doctor_daemon=1; doctor::check_rigs'
+dc_ok "rigs"
+expect "rigs: one line per rig" '^   example-team running 4/4 seats running$'
+pre 'vm_answer "rig ps --json" 1'
+dc 'doctor_daemon=1; doctor::check_rigs'
+expect "rigs: rig ps failing with the daemon up is a failure" '^  FAIL  rig ps --json failed$'
+expect "rigs: one failure counted" '^fails=1$'
+dc 'doctor_daemon=0; doctor::check_rigs'
+expect "rigs: the daemon down is only a note" '^  note  no rigs yet \(daemon not running\)$'
+
 echo
 echo "cli: $PASS ok, $FAIL failed"
 [ "$FAIL" = 0 ]

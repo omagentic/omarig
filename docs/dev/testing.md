@@ -51,6 +51,11 @@ reuse and replacement of ended tabs are checked. `host/install.sh` in the copy i
 that fails loudly: `setup`'s checks must stop before it. New commands and every new failure path
 of the CLI get a case there.
 
+Each of `doctor`'s checks (`doctor::check_<section>`, the isolation checks, secrets, seat context)
+is also called on its own: `dc` sources the library and the modules, answers chosen VM commands
+from a table, and calls exactly one check with errexit on, as `doctor` runs it. A new check gets an
+OK case and a failure case there, and the failure case says how many failures were counted.
+
 ## Manual checks that matter
 
 | Change | Check |

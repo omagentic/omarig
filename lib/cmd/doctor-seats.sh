@@ -6,12 +6,12 @@
 # policy restricts compaction. Notes only, never failures. Only lines that
 # match the expected form are used (A28).
 # Globals:
-#   DOCTOR_COMPACT_MARGIN, SECRET_BYTES_MAX,
-#   SECRET_LIST_MAX, SEAT_COMPACT_PERCENT, VM_LINES, VM_LINES_CUT (read)
+#   SECRET_BYTES_MAX, SECRET_LIST_MAX, SEAT_COMPACT_PERCENT, VM_LINES,
+#   VM_LINES_CUT (read)
 # Outputs:
 #   Check results to stdout.
 doctor::seat_context() {
-  local line failed=0 enabled="" threshold="" seats="" n=0 high=0 LC_ALL=C \
+  local line failed=0 enabled="" threshold="" seats="" n=0 LC_ALL=C \
     name actor word \
     re_enabled='^setting enabled (true|false)$' \
     re_threshold='^setting threshold ([1-9][0-9]?|100)$' \
@@ -34,16 +34,7 @@ doctor::seat_context() {
   done <<<"${VM_LINES}"
   doctor::compact_setting "${enabled}" "${threshold}"
   if [[ -n "${threshold}" ]]; then
-    while read -r line n; do
-      [[ -n "${line}" ]] || continue
-      if [[ "${n}" -ge $((threshold + DOCTOR_COMPACT_MARGIN)) ]]; then
-        doctor::hint "${line} is at ${n} % (threshold ${threshold} %)"
-        high=$((high + 1))
-      fi
-    done <<<"${seats}"
-    [[ "${high}" -gt 0 ]] || [[ -z "${seats}" ]] \
-      || doctor::ok "no Claude seat ${DOCTOR_COMPACT_MARGIN} or more points" \
-        "above the threshold"
+    doctor::seats_high "${threshold}" "${seats}"
   fi
   [[ "${VM_LINES_CUT}" = 0 ]] \
     || doctor::hint \
@@ -116,4 +107,27 @@ doctor::compact_setting() {
   else
     doctor::ok "automatic compaction on at $2 %"
   fi
+}
+
+# Doctor's notes on Claude seats at the margin or more above the threshold, or
+# one ok line when there are seats and none is.
+# Globals:
+#   DOCTOR_COMPACT_MARGIN (read)
+# Arguments:
+#   $1: the threshold (a checked number)
+#   $2: the seats, one "<seat> <percent>" per line (checked)
+# Outputs:
+#   Check results to stdout.
+doctor::seats_high() {
+  local line n high=0
+  while read -r line n; do
+    [[ -n "${line}" ]] || continue
+    if [[ "${n}" -ge $(($1 + DOCTOR_COMPACT_MARGIN)) ]]; then
+      doctor::hint "${line} is at ${n} % (threshold $1 %)"
+      high=$((high + 1))
+    fi
+  done <<<"$2"
+  [[ "${high}" -gt 0 ]] || [[ -z "$2" ]] \
+    || doctor::ok "no Claude seat ${DOCTOR_COMPACT_MARGIN} or more points" \
+      "above the threshold"
 }
