@@ -125,9 +125,10 @@ host_os() {
   esac
 }
 
-# have_python3: a working python3 on the host (omarig open, the bridge). Runs it
-# instead of only looking it up: macOS has a /usr/bin/python3 stub without the
-# Xcode command line tools.
+# have_python3: a working python3 on the host (omarig open, the bridge, and
+# lib/py). Runs it instead of only looking it up: macOS has a /usr/bin/python3
+# stub without the Xcode command line tools. A presence check, not logic, so it
+# stays here rather than in lib/py (OMARIG-22).
 have_python3() { python3 -c 'import json, sys' >/dev/null 2>&1; }
 
 # mib_of <size>: a Lima size (12GiB, 512MiB, 2TiB; G/M/T accepted) in MiB, or

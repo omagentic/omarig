@@ -46,7 +46,9 @@ open::herdr_state_file() { echo "$(bridge::state_dir)/herdr-${VM_NAME}.json"; }
 # "tab <id> <live 0|1>". Live means the attach still runs: when it ends,
 # herdr-app leaves a host shell in the tab. A tab from before omarig-vm attach
 # counts as ended, so omarig open replaces it with one that reports the seat's
-# status.
+# status. lib/py/herdr_state.py reads herdr-app's answer.
+# Globals:
+#   REPO_ROOT (read)
 # Arguments:
 #   $1: id
 # Returns:
@@ -54,26 +56,8 @@ open::herdr_state_file() { echo "$(bridge::state_dir)/herdr-${VM_NAME}.json"; }
 open::herdr_state() {
   local ls_json
   ls_json=$(herdr-app ls 2>/dev/null) || return 0
-  # long-line: one quoted python3 program
-  python3 -c '
-import json, subprocess, sys
-sid, ls_json = sys.argv[1], sys.argv[2]
-def attached(term):
-    try:
-        t = json.loads(subprocess.run(["hc", "get", term], capture_output=True, text=True).stdout)
-    except (OSError, ValueError):
-        return False
-    fg = " ".join((t.get("foreground") or {}).get("argv") or [])
-    return t.get("state") == "live" and "omarig-vm attach" in fg
-for sp in json.loads(ls_json).get("spaces", []):
-    if sp.get("id") != sid:
-        continue
-    print("space", sp["id"], sp.get("name") or "")
-    for tab in sp.get("tabs", []):
-        terms = [t.get("terminal") for t in tab.get("terminals", [])]
-        print("tab", tab["id"], int(bool(terms) and all(attached(t) for t in terms)))
-    break
-' "$1" "${ls_json}"
+  printf '%s' "${ls_json}" \
+    | python3 -I "${REPO_ROOT}/lib/py/herdr_state.py" "$1"
 }
 
 # Opens a tab per seat, or one tab with a pane per seat (--panes), reusing live

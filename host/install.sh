@@ -151,6 +151,9 @@ install_herdr_app() {
 install_python3() {
   command -v herdr-app >/dev/null 2>&1 || command -v cmux >/dev/null 2>&1 \
     || return 0
+  # A presence check, not logic (OMARIG-22: no Python in lib/py for this):
+  # running it tells a working python3 from macOS's stub without the Xcode
+  # command line tools.
   if python3 -c 'import json, sys' >/dev/null 2>&1; then
     info "$(python3 --version 2>&1) present"
     return 0
@@ -163,6 +166,7 @@ install_python3() {
   else
     pkg_install python3 python python3 python3 || true
   fi
+  # The same presence check after the install.
   python3 -c 'import json, sys' >/dev/null 2>&1 \
     || warn "python3 still missing: omarig open and the web UI's open buttons" \
       "won't work until it is installed"

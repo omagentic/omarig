@@ -79,32 +79,14 @@ open::cmux_workspace() {
 open::cmux_state() { open::kv_state "$(open::cmux_state_file)" "$@"; }
 
 # open::cmux_ref <workspace|surface> <reply>: the handle in a cmux reply, read
-# like OpenRig does
+# like OpenRig does (lib/py/cmux_ref.py)
+# Globals:
+#   REPO_ROOT (read)
 # Arguments:
 #   $1: workspace|surface
 #   $2: reply
 open::cmux_ref() {
-  # long-line: one quoted python3 program
-  python3 -c '
-import json, re, sys
-kind, raw = sys.argv[1], sys.argv[2]
-keys = {"workspace": ["workspace_ref", "workspace_id", "ref", "id"],
-        "surface": ["created_surface_ref", "created_surface_id", "surface_ref", "surface_id", "ref", "id"]}[kind]
-try:
-    data = json.loads(raw)
-except ValueError:
-    data = raw
-if isinstance(data, dict):
-    rows = data.get("surfaces") or data.get("panels") or data.get("pane_surfaces")
-    if isinstance(rows, list) and rows:
-        data = rows[0]
-    for k in keys:
-        if isinstance(data.get(k), str) and data[k].strip():
-            print(data[k].strip()); break
-else:
-    m = re.search(kind + r":\S+", str(data))
-    print(m.group(0) if m else "")
-' "$1" "$2"
+  python3 -I "${REPO_ROOT}/lib/py/cmux_ref.py" "$1" "$2"
 }
 
 # Prints the file with this VM's cmux workspace and surface handles.

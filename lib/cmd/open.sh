@@ -110,24 +110,13 @@ open::print_attach() {
 }
 
 # open::kv_state <file> get <key> | set <key> <value>: a small JSON object on
-# the host
+# the host (lib/py/kv_state.py)
+# Globals:
+#   REPO_ROOT (read)
 # Arguments:
 #   $@: all arguments
 open::kv_state() {
-  python3 -c '
-import json, os, sys
-path, op, key = sys.argv[1], sys.argv[2], sys.argv[3]
-try:
-    data = json.load(open(path))
-except (OSError, ValueError):
-    data = {}
-if op == "get":
-    print(data.get(key, ""))
-else:
-    data[key] = sys.argv[4]
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    json.dump(data, open(path, "w"))
-' "$@"
+  python3 -I "${REPO_ROOT}/lib/py/kv_state.py" "$@"
 }
 
 # Prints its argument as a JSON string literal.

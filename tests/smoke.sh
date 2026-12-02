@@ -342,6 +342,7 @@ echo "VM helper (stubbed, no VM)"
 check "rigs.yaml validation, tools, example team (details: tests/vm-helper.sh)" "$REPO_ROOT/tests/vm-helper.sh"
 echo "CLI (stubbed, no VM)"
 check "pass-through, setup checks, herdr-app tabs, keyboard menu, status --short (details: tests/cli.sh)" "$REPO_ROOT/tests/cli.sh"
+check "the host's Python in lib/py, against the snippets it replaced (details: tests/py.sh)" "$REPO_ROOT/tests/py.sh"
 echo "Omarchy integration (stubbed, sandbox HOME)"
 check "hotkey and bar icon: added once, backup, taken key, Hyprland errors (details: tests/desktop.sh)" "$REPO_ROOT/tests/desktop.sh"
 

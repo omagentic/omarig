@@ -145,10 +145,9 @@ bridge::handle() {
     return 0
   fi
   seat=${line% *} mode=${line##* } rig=${seat#*@}
-  # long-line: one quoted python3 program
+  # long-line: one command string for the VM
   if ! vm_ssh "rig ps --nodes --rig '${rig}' --json --fields canonicalSessionName" </dev/null 2>/dev/null \
-    | python3 -c 'import json,sys
-sys.exit(0 if sys.argv[1] in {e.get("canonicalSessionName") for e in json.load(sys.stdin).get("entries", [])} else 1)' "${seat}"; then
+    | python3 -I "${REPO_ROOT}/lib/py/seat_known.py" "${seat}" 2>/dev/null; then
     echo "$(date '+%F %T') unknown seat, ignored: ${seat}"
     return 0
   fi

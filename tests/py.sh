@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# The host's Python programs in lib/py (OMARIG-22) without a VM: each with normal, empty and
+# broken input, hostile values, and against the snippet it replaced (copied in below as the
+# oracle). Also: each compiles under python3 -I, imports only the standard library, and names
+# its attack-pattern row or says why it has none.
+#
+#   tests/py.sh        all cases
+#   tests/py.sh -v     also print each program's output
+# shellcheck disable=SC2016 # for the whole file: the hostile values ($(id), backticks) are literal
+set -uo pipefail
+
+REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
+PY="$REPO_ROOT/lib/py"
+VERBOSE=0
+[ "${1:-}" = -v ] && VERBOSE=1
+PASS=0 FAIL=0
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+mkdir -p "$WORK/bin"
+OUT="$WORK/out"
+
+# r <program> <args…>: run one lib/py program (stdin passed on); stdout in $OUT, the exit
+# status in $WORK/rc, stderr in $WORK/err.
+r() {
+  local p=$1; shift
+  PATH="$WORK/bin:/usr/bin:/bin" python3 -I "$PY/$p" "$@" >"$OUT" 2>"$WORK/err"
+  echo $? >"$WORK/rc"
+  [ "$VERBOSE" = 1 ] && { echo "--- $p $*"; cat "$OUT" "$WORK/err"; }
+  return 0
+}
+# o <program text> <args…>: run an old snippet the same way, into $WORK/old (stdin passed on).
+o() {
+  local p=$1; shift
+  PATH="$WORK/bin:/usr/bin:/bin" python3 -c "$p" "$@" >"$WORK/old" 2>/dev/null
+  echo $? >"$WORK/oldrc"
+  return 0
+}
+# Passes if the output (or the given file) matches the pattern.
+expect() {
+  if grep -qE -- "$2" "${3:-$OUT}"; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"
+  else FAIL=$((FAIL + 1)); printf '  FAIL  %s (no match for /%s/)\n' "$1" "$2"; fi
+}
+# Passes if the output (or the given file) doesn't match the pattern.
+expect_not() {
+  if grep -qE -- "$2" "${3:-$OUT}"; then FAIL=$((FAIL + 1)); printf '  FAIL  %s (unexpected /%s/)\n' "$1" "$2"
+  else PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; fi
+}
+# Passes if the program printed nothing on stdout.
+expect_empty() {
+  if [ ! -s "$OUT" ]; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"
+  else FAIL=$((FAIL + 1)); printf '  FAIL  %s (printed: %s)\n' "$1" "$(head -c 200 "$OUT")"; fi
+}
+# Passes if the program's stdout and exit status equal the old snippet's.
+same() {
+  if cmp -s "$OUT" "$WORK/old" && cmp -s "$WORK/rc" "$WORK/oldrc"; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"
+  else FAIL=$((FAIL + 1)); printf '  FAIL  %s (exit %s, old %s)\n' "$1" "$(cat "$WORK/rc")" "$(cat "$WORK/oldrc")"; diff "$WORK/old" "$OUT" | head -5; fi
+}
+
+echo "every file"
+# sys.stdlib_module_names came with Python 3.10; macOS's own python3 is 3.9, so there the
+# imports case is skipped and says so.
+STDLIB_LIST=$(python3 -I -c 'import sys; print(int(hasattr(sys, "stdlib_module_names")))')
+for f in "$PY"/*.py; do
+  n=$(basename "$f")
+  cp "$f" "$WORK/$n"
+  expect "$n compiles (python3 -I -m py_compile)" '^0$' <(cd "$WORK" && python3 -I -m py_compile "$n"; echo $?)
+  [ "$STDLIB_LIST" = 1 ] || echo "  skip  $n imports only the standard library (needs Python 3.10)"
+  [ "$STDLIB_LIST" != 1 ] || expect "$n imports only the standard library" '^ok$' <(python3 -I - "$f" <<'PYCHECK'
+import ast, sys
+tree = ast.parse(open(sys.argv[1]).read())
+mods = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+mods |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+print("ok" if mods <= set(sys.stdlib_module_names) else "not stdlib: %s" % sorted(mods - set(sys.stdlib_module_names)))
+PYCHECK
+)
+  expect "$n: its docstring names its attack-pattern row, or why it has none" 'A[0-9]+|No attack-pattern row' <(python3 -I -c 'import ast, sys; print(ast.get_docstring(ast.parse(open(sys.argv[1]).read())) or "")' "$f")
+done
+expect "four programs, one per moved snippet" '^4$' <(find "$PY" -name '*.py' | wc -l)
+
+echo "kv_state.py (omarig open's state files)"
+ORACLE_KV='
+import json, os, sys
+path, op, key = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    data = json.load(open(path))
+except (OSError, ValueError):
+    data = {}
+if op == "get":
+    print(data.get(key, ""))
+else:
+    data[key] = sys.argv[4]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    json.dump(data, open(path, "w"))
+'
+f="$WORK/kv/state.json" g="$WORK/kv-old/state.json"
+r kv_state.py "$f" get space:example-team; o "$ORACLE_KV" "$g" get space:example-team
+same "no file: an empty line, as before"
+for v in s1 '$(id)' '`id`' "$(printf 'a\nb')" "$(printf 'esc\033[2J')" ''; do
+  r kv_state.py "$f" set "tab:x" "$v"; o "$ORACLE_KV" "$g" set "tab:x" "$v"
+  r kv_state.py "$f" get "tab:x"; o "$ORACLE_KV" "$g" get "tab:x"
+  same "set, then get $(printf '%q' "$v"): the same as before"
+done
+expect "the file the old snippet wrote and this one are the same" '^same$' <(cmp -s "$f" "$g" && echo same)
+printf '{"tab:x":' >"$f"; cp "$f" "$g"
+r kv_state.py "$f" get tab:x; o "$ORACLE_KV" "$g" get tab:x
+same "broken JSON in the file: empty, as before"
+r kv_state.py "$f" set tab:y t2
+expect "broken JSON in the file: set starts over" '^\{"tab:y": "t2"\}$' "$f"
+printf '[1, 2]' >"$f"
+r kv_state.py "$f" get tab:x
+expect "a list in the file: empty (the old snippet stopped with a traceback)" '^0$' "$WORK/rc"
+r kv_state.py "$f" get
+expect "wrong arguments: exit 2" '^2$' "$WORK/rc"
+expect_empty "wrong arguments: nothing on stdout"
+r kv_state.py "$f" del tab:x
+expect "an unknown operation: exit 2" '^2$' "$WORK/rc"
+mkdir -p "$WORK/ro" && chmod 500 "$WORK/ro"
+r kv_state.py "$WORK/ro/sub/state.json" set k v
+expect "a folder it can't write: exit 3" '^3$' "$WORK/rc"
+expect "a folder it can't write: one line, no traceback" '^kv_state\.py: can.t write ' "$WORK/err"
+expect_not "a folder it can't write: no traceback" 'Traceback' "$WORK/err"
+chmod 700 "$WORK/ro"
+
+echo "herdr_state.py (omarig open in herdr-app)"
+# hc get <terminal>: x-live runs omarig-vm attach, x-shell is back at a host shell, x-old attached
+# the way omarig did before omarig-vm attach, x-dead ended; x-junk answers no JSON.
+cat >"$WORK/bin/hc" <<'HC'
+#!/bin/sh
+case $2 in
+  x-live*) echo '{"state":"live","foreground":{"argv":["sh","-c","ssh … omarig-vm attach a@r"]}}' ;;
+  x-shell*) echo '{"state":"live","foreground":{"argv":["/usr/bin/zsh","-i"]}}' ;;
+  x-old*) echo '{"state":"live","foreground":{"argv":["sh","-c","ssh … rig terminal attach a@r"]}}' ;;
+  x-dead*) echo '{"state":"dead"}' ;;
+  *) echo 'not json' ;;
+esac
+HC
+chmod +x "$WORK/bin/hc"
+ORACLE_HERDR='
+import json, subprocess, sys
+sid, ls_json = sys.argv[1], sys.argv[2]
+def attached(term):
+    try:
+        t = json.loads(subprocess.run(["hc", "get", term], capture_output=True, text=True).stdout)
+    except (OSError, ValueError):
+        return False
+    fg = " ".join((t.get("foreground") or {}).get("argv") or [])
+    return t.get("state") == "live" and "omarig-vm attach" in fg
+for sp in json.loads(ls_json).get("spaces", []):
+    if sp.get("id") != sid:
+        continue
+    print("space", sp["id"], sp.get("name") or "")
+    for tab in sp.get("tabs", []):
+        terms = [t.get("terminal") for t in tab.get("terminals", [])]
+        print("tab", tab["id"], int(bool(terms) and all(attached(t) for t in terms)))
+    break
+'
+ls1='{"spaces":[{"id":"s0","name":"other","tabs":[]},{"id":"s1","name":"example-team@omarig","tabs":[{"id":"t1","terminals":[{"terminal":"x-live1"}]},{"id":"t2","terminals":[{"terminal":"x-shell"}]},{"id":"t3","terminals":[{"terminal":"x-old"}]},{"id":"t4","terminals":[{"terminal":"x-dead"}]},{"id":"t5","terminals":[]},{"id":"t6","terminals":[{"terminal":"x-live2"},{"terminal":"x-junk"}]},{"id":"t7","terminals":[{"terminal":"x-live3"},{"terminal":"x-live4"}]}]}]}'
+printf '%s' "$ls1" | r herdr_state.py s1; o "$ORACLE_HERDR" s1 "$ls1"
+same "a space with live, ended, old, empty and mixed tabs: the same lines as before"
+expect "only the tabs that still run omarig-vm attach are live" '^tab t1 1$'
+expect "a tab back at a host shell is not live" '^tab t2 0$'
+printf '%s' "$ls1" | r herdr_state.py s9; o "$ORACLE_HERDR" s9 "$ls1"
+same "another space's id: nothing, as before"
+printf '{"spaces":[]}' | r herdr_state.py s1; o "$ORACLE_HERDR" s1 '{"spaces":[]}'
+same "no spaces: nothing, as before"
+ls2='{"spaces":[{"id":"s1","name":"$(id) `id` \u001b[2J","tabs":[{"id":"t;id","terminals":[{"terminal":"x-live"}]}]}]}'
+printf '%s' "$ls2" | r herdr_state.py s1; o "$ORACLE_HERDR" s1 "$ls2"
+same "names and ids with shell syntax and ESC: printed as before, never run"
+printf '{"spaces":[{"id":' | r herdr_state.py s1
+expect "broken JSON: exit 3" '^3$' "$WORK/rc"
+expect_empty "broken JSON: nothing on stdout"
+expect_not "broken JSON: no traceback" 'Traceback' "$WORK/err"
+printf '{"spaces":[{"id":"s1"},' | r herdr_state.py s1
+expect "cut JSON: exit 3" '^3$' "$WORK/rc"
+printf '{"spaces":[{"name":"no id"},{"id":"s1","tabs":[{"terminals":[]}]}]}' | r herdr_state.py s1
+expect "a tab without an id: exit 3, nothing half printed" '^3$' "$WORK/rc"
+expect_empty "a tab without an id: nothing on stdout"
+r herdr_state.py </dev/null
+expect "wrong arguments: exit 2" '^2$' "$WORK/rc"
+
+echo "cmux_ref.py (omarig open in cmux)"
+ORACLE_CMUX='
+import json, re, sys
+kind, raw = sys.argv[1], sys.argv[2]
+keys = {"workspace": ["workspace_ref", "workspace_id", "ref", "id"],
+        "surface": ["created_surface_ref", "created_surface_id", "surface_ref", "surface_id", "ref", "id"]}[kind]
+try:
+    data = json.loads(raw)
+except ValueError:
+    data = raw
+if isinstance(data, dict):
+    rows = data.get("surfaces") or data.get("panels") or data.get("pane_surfaces")
+    if isinstance(rows, list) and rows:
+        data = rows[0]
+    for k in keys:
+        if isinstance(data.get(k), str) and data[k].strip():
+            print(data[k].strip()); break
+else:
+    m = re.search(kind + r":\S+", str(data))
+    print(m.group(0) if m else "")
+'
+n=0
+while IFS= read -r line; do
+  kind=${line%% *} reply=${line#* }
+  n=$((n + 1))
+  r cmux_ref.py "$kind" "$reply"; o "$ORACLE_CMUX" "$kind" "$reply"
+  same "reply $n ($kind): the same handle as before"
+done <<'REPLIES'
+workspace {"workspace_ref":"workspace:3"}
+workspace {"workspace_id":"  w7  ","ref":"r"}
+workspace {"ok":true}
+workspace OK workspace:12 created
+workspace no handle here
+workspace [1,2]
+surface {"created_surface_ref":"surface:9"}
+surface {"surfaces":[{"surface_ref":"surface:1"},{"surface_ref":"surface:2"}]}
+surface {"panels":[{"id":"p1"}]}
+surface {"pane_surfaces":[]}
+surface OK surface:4 $(id)
+surface {"surface_id":"surface:5;id"}
+surface
+REPLIES
+r cmux_ref.py surface '{"surfaces":["not an object"]}'
+expect "a list of strings: no handle, exit 0 (the old snippet stopped with a traceback)" '^0$' "$WORK/rc"
+expect_empty "a list of strings: nothing on stdout"
+r cmux_ref.py pane '{}'
+expect "an unknown kind: exit 2" '^2$' "$WORK/rc"
+expect_empty "an unknown kind: nothing on stdout"
+
+echo "seat_known.py (omarig bridge, A8 and A9)"
+ORACLE_SEAT='import json,sys
+sys.exit(0 if sys.argv[1] in {e.get("canonicalSessionName") for e in json.load(sys.stdin).get("entries", [])} else 1)'
+nodes='{"entries":[{"canonicalSessionName":"dev-lead@example-team"},{"canonicalSessionName":"$(id)@example-team"},{"x":1}]}'
+for seat in dev-lead@example-team reviewer@example-team '$(id)@example-team' "$(printf 'dev-lead@example-team\n')" ''; do
+  printf '%s' "$nodes" | r seat_known.py "$seat"; printf '%s' "$nodes" | o "$ORACLE_SEAT" "$seat"
+  same "seat $(printf '%q' "$seat"): known or unknown as before"
+done
+expect "a listed seat is known (exit 0)" '^0$' <(printf '%s' "$nodes" | PATH=/usr/bin:/bin python3 -I "$PY/seat_known.py" dev-lead@example-team; echo $?)
+printf '{"entries":[]}' | r seat_known.py dev-lead@example-team
+expect "no seats: unknown (exit 1)" '^1$' "$WORK/rc"
+expect_empty "no seats: nothing on stdout"
+printf '{"entries":[' | r seat_known.py dev-lead@example-team
+expect "broken JSON: exit 3, never 0" '^3$' "$WORK/rc"
+expect_not "broken JSON: no traceback" 'Traceback' "$WORK/err"
+printf '[1,2]' | r seat_known.py dev-lead@example-team
+expect "a list instead of the object: exit 3" '^3$' "$WORK/rc"
+printf '{"entries":[{"canonicalSessionName":["a"]}]}' | r seat_known.py dev-lead@example-team
+expect "a name that isn't a string: exit 3, never 0" '^3$' "$WORK/rc"
+python3 -I -c 'import json; print(json.dumps({"entries": [{"canonicalSessionName": "s%d@r" % i} for i in range(1200)]}))' >"$WORK/many.json"
+r seat_known.py s1199@r <"$WORK/many.json"
+expect "1200 seats: the last one is found" '^0$' "$WORK/rc"
+r seat_known.py
+expect "wrong arguments: exit 2" '^2$' "$WORK/rc"
+
+echo
+echo "py: $PASS ok, $FAIL failed"
+[ "$FAIL" = 0 ]

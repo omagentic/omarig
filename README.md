@@ -1235,6 +1235,7 @@ conveniences, and the others are [planned](#next-steps).
 - `status --short`, the menu's pickers, `open <rig>` and `doctor` ask `omarig-vm rig-count`, `rig-list`, `seat-names` and `rig-status` instead of sending Python along; against stubs they show the same as before, and the host still checks every name (`tests/cli.sh`, `tests/vm-helper.sh`, the old snippets as oracles)
 - a VM whose helper is older than omarig on the host: `open`, the menu and `doctor` say "The VM helper is out of date … Run: omarig setup"; `status --short` keeps its one line with `"rigs":null`
 - the four queries against a real OpenRig 0.7.13 (outside an omarig VM)
+- the host's Python (`open`'s state files, herdr-app's and cmux's answers, the bridge's seat check) moved into `lib/py`, run with `python3 -I`; the same output as the snippets it replaced (`tests/py.sh`)
 - Not yet run for real: `omarig setup`, `doctor`, `open`, the menu and the bar icon on an omarig VM, and the same with a VM that wasn't set up again after the update
 
 **Untested on Linux:**

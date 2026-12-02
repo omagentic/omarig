@@ -42,6 +42,7 @@ Omarchy.
 ```bash
 tests/cli.sh [-v]         # part of tests/smoke.sh
 tests/desktop.sh [-v]     # part of tests/smoke.sh
+tests/py.sh [-v]          # part of tests/smoke.sh
 ```
 
 Runs `bin/omarig` from a copy of the repo (own `config.env`, sandbox `HOME` and state dir) against
@@ -55,6 +56,13 @@ Each of `doctor`'s checks (`doctor::check_<section>`, the isolation checks, secr
 is also called on its own: `dc` sources the library and the modules, answers chosen VM commands
 from a table, and calls exactly one check with errexit on, as `doctor` runs it. A new check gets an
 OK case and a failure case there, and the failure case says how many failures were counted.
+
+`tests/py.sh` runs the host's Python in `lib/py` with plain input, no stubs but a fake `hc`:
+normal, empty, broken and hostile input for each program, and the Python snippet it replaced
+copied in as the oracle (the same output and exit status where the old one didn't fail). Each file
+must compile under `python3 -I`, import only the standard library and name its attack-pattern row
+(or say why it has none). The VM helper's queries have the same kind of cases in
+`tests/vm-helper.sh`.
 
 ## Manual checks that matter
 

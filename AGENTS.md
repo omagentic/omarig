@@ -12,6 +12,7 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | `lib/cmd/*.sh` | The host CLI's commands, one module per command (a big one split into parts, e.g. `menu-view.sh`); sourced by `bin/omarig`, they only define functions |
 | `lib/common.sh` | Shared host helpers: config loading and validation, Lima/SSH helpers, pins |
 | `lib/constants.sh` | The host CLI's constants (`readonly`): limits, patterns, timeouts; sourced by `bin/omarig` after `lib/common.sh` |
+| `lib/py/*.py` | The host's Python (stdlib only), run as `python3 -I`: omarig open's state files, herdr-app's and cmux's answers, the bridge's seat check |
 | `install.sh` | One-line installer (`curl … \| bash`): clones to `~/.local/share/omarig`, runs `host/install.sh` |
 | `host/install.sh` | Host dependencies (Lima, QEMU, herdr-app, SSH include, Claude Code skill) |
 | `lima/omarig.yaml.tmpl` | Lima template, rendered to `.state/<vm>.yaml` |
@@ -26,7 +27,8 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | `skills/omarig/` | Claude Code skill for omarig users (config, commands, migrating OpenRig rigs); keep it in sync with CLI and config changes |
 | `tests/smoke.sh` | Smoke test: shellcheck, template variants, installer test, VM checks |
 | `tests/installer.sh` | `host/install.sh` against stubbed package managers in a sandbox HOME: every distro family and the failure paths |
-| `tests/vm-helper.sh` | `vm/omarig-vm` against stubbed rig/mise: rigs.yaml validation, tools, example team |
+| `tests/vm-helper.sh` | `vm/omarig-vm` against stubbed rig/mise: rigs.yaml validation, tools, example team, the host's queries |
+| `tests/py.sh` | `lib/py/*.py` with plain input: normal, empty, broken and hostile, each against the snippet it replaced |
 | `tests/lint-scripts.py` | Conventions shellcheck and shfmt don't check: with `--google` the Google Shell Style Guide's rules for the product (line length, `main` last, names, `readonly`, headers), without it the tests' older order (`main` first); in both a comment above every function and reasons on `shellcheck disable` |
 | `tests/desktop.sh` | `host/desktop.sh` in a sandbox HOME against stubbed omarchy/hyprctl: hotkey block, taken key, Hyprland errors, bar plugin |
 | `tests/cli.sh` | `bin/omarig` from a repo copy against stubbed ssh/limactl/herdr-app: argument pass-through, setup checks, tab names and reuse |
@@ -44,6 +46,7 @@ tests/installer.sh [-v]              # installer on apt/pacman/dnf/zypper + fail
 tests/cli.sh [-v]                    # CLI against stubs: pass-through, setup checks, herdr-app tabs, keyboard menu
 tests/desktop.sh [-v]                # Omarchy hotkey and bar icon in a sandbox HOME, no host changes
 tests/vm-helper.sh [-v]              # VM helper against stubs: rigs.yaml, tools, example team
+tests/py.sh [-v]                     # lib/py against plain input and the snippets they replaced
 tests/lint-scripts.py --google bin/omarig …   # the product's Google style rules (smoke runs it)
 tests/lint-scripts.py tests/cli.sh …         # the tests' older rules: comments, reasons, main first
 host/install.sh --dev                # installs shellcheck and shfmt (static releases, no sudo)
@@ -171,7 +174,7 @@ A change is done when every point that applies holds. The commit body ends with 
 that says what ran, where (OS, real or stubbed) and the result; anything not run says so.
 
 1. **Static checks:** `tests/smoke.sh` is green, which includes shellcheck and `tests/installer.sh`.
-   Quote its `smoke: N ok, M failed` line. `tests/installer.sh`, `tests/cli.sh`, `tests/desktop.sh` and `tests/vm-helper.sh` are part of it.
+   Quote its `smoke: N ok, M failed` line. `tests/installer.sh`, `tests/cli.sh`, `tests/desktop.sh`, `tests/vm-helper.sh` and `tests/py.sh` are part of it.
 2. **Real run on the primary platform.** Omarchy (Arch, x86_64) is the reference. Every changed
    command or script has run for real there at least once, not only against stubs. If you can't
    run it yourself (sudo, an interactive prompt, a VM you don't have), ask the user to run it with

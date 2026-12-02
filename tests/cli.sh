@@ -1491,6 +1491,34 @@ dc 'menu::load_seats lab-team; printf "pick=%s\n" "${PICK_NAME[@]}"'
 expect "load_seats: the seat of the asked rig is listed" '^pick=dev-a@lab-team$'
 expect_not "load_seats: a seat of another rig is not" 'other-team'
 
+echo "bridge: one request at a time (bridge::handle, A8, A9)"
+# A stand-in checkout whose bin/omarig prints what it was asked to open; lib/py is the real one.
+mkdir -p "$WORK/bfake/bin" "$WORK/bfake/lib"
+printf '#!/bin/sh\necho "omarig $*"\n' >"$WORK/bfake/bin/omarig" && chmod +x "$WORK/bfake/bin/omarig"
+ln -sfn "$REPO/lib/py" "$WORK/bfake/lib/py"
+pre 'vm_ssh() { printf "%s\n" "{\"entries\":[{\"canonicalSessionName\":\"dev-lead@lab-team\"}]}"; }'
+# bh <requests…>: bridge::handle for each line, with bridge::run's start values.
+bh() {
+  local calls='REPO_ROOT=$FAKE; last="" last_at=0 window_start=0 count=0; for r in "$@"; do bridge::handle "$r"; done'
+  dc "set -- $(printf '%q ' "$@"); $calls" FAKE="$WORK/bfake"
+}
+bh 'dev-lead@lab-team rw' 'ghost@lab-team rw' 'dev-lead@lab-team; id rw' "$(printf 'a%.0s' $(seq 190))@lab-team ro" 'dev-lead@lab-team ro'
+expect "bridge: a listed seat opens" '^omarig open dev-lead@lab-team$'
+expect "bridge: read-only opens with --read-only" '^omarig open dev-lead@lab-team --read-only$'
+expect "bridge: an unlisted seat is ignored" 'unknown seat, ignored: ghost@lab-team$'
+expect_not "bridge: the unlisted seat never opens" '^omarig open ghost'
+expect "bridge: a malformed request and one over 200 characters are ignored" '^2$' <(grep -c 'ignored malformed request' "$OUT")
+expect_not "bridge: nothing malformed reaches omarig open" '^omarig open .*(;|aaaa)'
+bh 'dev-lead@lab-team rw' 'dev-lead@lab-team rw'
+printf '%s\n' "$(grep -c '^omarig open' "$OUT")" >"$WORK/bridge-count"
+expect "bridge: the same request twice within 3 s opens once" '^1$' "$WORK/bridge-count"
+# 30 opens a minute: the 31st request is ignored (distinct seats, so the repeat check doesn't hit).
+REQS=(); for i in $(seq 30); do REQS+=("s$i@lab-team rw"); done
+bh "${REQS[@]}" 'dev-lead@lab-team rw'
+expect "bridge: the 31st request in a minute is ignored" 'rate limit, ignored: dev-lead@lab-team rw$'
+expect_not "bridge: and does not open" '^omarig open'
+expect "bridge: the 30 before it were counted (all unlisted)" '^30$' <(grep -c 'unknown seat, ignored' "$OUT")
+
 echo
 echo "cli: $PASS ok, $FAIL failed"
 [ "$FAIL" = 0 ]
