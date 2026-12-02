@@ -16,21 +16,7 @@ open::cmux_open() {
   local rig=$1 ro=$2 ws out seat key surf first="" attach title
   shift 2
   title=$(space_name "${rig}")
-  ws=$(open::cmux_state get "workspace:${rig}")
-  if [[ -n "${ws}" ]] && ! cmux list-workspaces --json 2>/dev/null \
-    | grep -qF "\"${ws}\""; then
-    ws=""
-  fi
-  if [[ -z "${ws}" ]]; then
-    out=$(cmux rpc workspace.create "{\"title\":$(open::json_str \
-      "${title}")}") || die "cmux: creating a workspace failed"
-    ws=$(open::cmux_ref workspace "${out}")
-    [[ -n "${ws}" ]] || die "cmux did not return a workspace: ${out}"
-    open::cmux_state set "workspace:${rig}" "${ws}"
-    # A new workspace comes with one empty surface: use it for the first seat.
-    first=$(open::cmux_ref surface "$(cmux list-panels --workspace "${ws}" \
-      --json 2>/dev/null || true)")
-  fi
+  open::cmux_workspace "${rig}" "${title}"
   for seat in "$@"; do
     key="${seat}${ro:+:ro}"
     surf=$(open::cmux_state get "surface:${key}")
@@ -57,6 +43,34 @@ open::cmux_open() {
     open::cmux_state set "surface:${key}" "${surf}"
     info "opened ${seat}${ro:+ (read-only)} in cmux (workspace ${title})"
   done
+}
+
+# Sets open::cmux_open's ws to the rig's workspace: the remembered one if cmux
+# still has it, else a new one, whose empty surface it puts in first.
+# Globals:
+#   first, ws (changed; open::cmux_open's locals)
+# Arguments:
+#   $1: the rig
+#   $2: the workspace's title
+# Outputs:
+#   The error it stops with to stderr.
+open::cmux_workspace() {
+  local rig=$1 title=$2 out
+  ws=$(open::cmux_state get "workspace:${rig}")
+  if [[ -n "${ws}" ]] && ! cmux list-workspaces --json 2>/dev/null \
+    | grep -qF "\"${ws}\""; then
+    ws=""
+  fi
+  if [[ -z "${ws}" ]]; then
+    out=$(cmux rpc workspace.create "{\"title\":$(open::json_str \
+      "${title}")}") || die "cmux: creating a workspace failed"
+    ws=$(open::cmux_ref workspace "${out}")
+    [[ -n "${ws}" ]] || die "cmux did not return a workspace: ${out}"
+    open::cmux_state set "workspace:${rig}" "${ws}"
+    # A new workspace comes with one empty surface: use it for the first seat.
+    first=$(open::cmux_ref surface "$(cmux list-panels --workspace "${ws}" \
+      --json 2>/dev/null || true)")
+  fi
 }
 
 # Reads or writes one cmux handle in this VM's cmux state file.

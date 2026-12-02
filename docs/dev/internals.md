@@ -128,7 +128,7 @@ web UI ─▶ daemon ─▶ cmux CLI ─────▶ vm/omarig-cmux ───
   `HERDR_VERSION`).
 - **Request file**: both adapters append `<seat> rw|ro` lines and truncate the file once it
   exceeds 64 KiB (nobody empties it while the bridge is off; `tail -F` follows the truncation).
-- **Bridge** (`bridge::run` in `lib/cmd/bridge.sh`): accepts only
+- **Bridge** (`bridge::run` and `bridge::handle` in `lib/cmd/bridge.sh`): accepts only
   `^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]* (rw|ro)$` (≤ 200 chars), seats present in
   `rig ps --nodes --rig <rig>`, identical requests within 3 s once, at most 30 per minute. It
   re-connects every 5 s when SSH drops. `bridge::stop` kills the whole process tree (`bridge::kill_tree`).

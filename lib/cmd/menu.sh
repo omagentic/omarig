@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # omarig menu: the keyboard menu, its table and its loop.
 
-# Reads the entry table once into parallel arrays.
+# Reads the entry table (menu::table) once into parallel arrays.
 # Globals:
 #   M_ARGS, M_CONF, M_KEY, M_LABEL, M_MODE, M_PAGE (changed)
 menu::load_table() {
@@ -15,53 +15,7 @@ menu::load_table() {
     M_MODE[${#M_MODE[@]}]=${m}
     M_CONF[${#M_CONF[@]}]=${c}
     M_ARGS[${#M_ARGS[@]}]=${a}
-  done <<'TABLE'
-main||Work with teams|section||
-main|o|Open a team in herdr-app|close||open <rig>
-main|a|Attach one agent in this terminal|take||attach <seat>
-main|d|Dashboard|take||dashboard
-main|w|Web UI in the browser|close||ui
-main|s|Status|show||status
-main||Start and stop|section||
-main|u|Start the teams|show||rigs up
-main|p|Fetch the team rigs repo, start|show||rigs pull && rigs up
-main|x|Stop a team|show|Stop @?|rig down <rig>
-main||More|section||
-main|t|Teams and agents …|page||t
-main|g|Sign-in and git …|page||g
-main|v|VM …|page||v
-main|m|omarig itself …|page||m
-main|l|Logs and checks …|page||l
-t|r|All rigs|show||rig ps
-t|n|A rig's agents|show||rig ps --nodes --rig <rig>
-t|p|A team side by side|close||open <rig> --panes
-t|w|Watch an agent (read-only)|close||open <seat> --read-only
-t|e|Start and open the example team|close||rigs up --example && open example-team
-t|s|Snapshot a rig|show||rig snapshot <rig>
-t|b|Back to the last state of a rig|show||rig up <rig> --existing
-g|l|Sign in to Claude Code|take||login
-g|t|Sign in with a token|take||login --token
-g|s|Sign-in status|show||login --status
-g|h|GitHub account of the agents|take||forge-login github
-g|g|GitLab account of the agents|take||forge-login gitlab
-g|a|Which accounts|show||forge-login --status
-g|k|Secrets in the VM (names)|show||secret list
-v|u|Start the VM|show||up
-v|d|Stop the VM|show|Stop the VM?|down
-v|s|Shell in the VM|take||shell
-v|a|Admin shell|take||shell --admin
-v|c|VS Code|take||editor
-v|z|Zed|take||editor zed
-m|s|Setup, re-provision the VM|take||setup
-m|u|Update omarig|take||self-update
-m|c|Check everything|show||doctor
-m|X|Delete the VM|take||self-destroy
-l|c|Check everything|show||doctor
-l|l|Daemon log, follow|take||logs -f
-l|j|Daemon journal|show||logs --journal
-l|b|Bridge state|show||bridge status
-l|k|Daemon dead? Recovery verdict|show||rig crash-cart
-TABLE
+  done <<<"$(menu::table)"
 }
 
 # Succeeds if the table has a page with this key (main or a category).
@@ -138,6 +92,60 @@ menu::loop() {
         ;;
     esac
   done
+}
+
+# Prints the menu's entries, one per line: page|key|label|mode|confirm|args.
+# Over 40 lines on purpose: it is data, one line per entry, with no logic.
+# Outputs:
+#   Its result to stdout.
+menu::table() {
+  cat <<'TABLE'
+main||Work with teams|section||
+main|o|Open a team in herdr-app|close||open <rig>
+main|a|Attach one agent in this terminal|take||attach <seat>
+main|d|Dashboard|take||dashboard
+main|w|Web UI in the browser|close||ui
+main|s|Status|show||status
+main||Start and stop|section||
+main|u|Start the teams|show||rigs up
+main|p|Fetch the team rigs repo, start|show||rigs pull && rigs up
+main|x|Stop a team|show|Stop @?|rig down <rig>
+main||More|section||
+main|t|Teams and agents …|page||t
+main|g|Sign-in and git …|page||g
+main|v|VM …|page||v
+main|m|omarig itself …|page||m
+main|l|Logs and checks …|page||l
+t|r|All rigs|show||rig ps
+t|n|A rig's agents|show||rig ps --nodes --rig <rig>
+t|p|A team side by side|close||open <rig> --panes
+t|w|Watch an agent (read-only)|close||open <seat> --read-only
+t|e|Start and open the example team|close||rigs up --example && open example-team
+t|s|Snapshot a rig|show||rig snapshot <rig>
+t|b|Back to the last state of a rig|show||rig up <rig> --existing
+g|l|Sign in to Claude Code|take||login
+g|t|Sign in with a token|take||login --token
+g|s|Sign-in status|show||login --status
+g|h|GitHub account of the agents|take||forge-login github
+g|g|GitLab account of the agents|take||forge-login gitlab
+g|a|Which accounts|show||forge-login --status
+g|k|Secrets in the VM (names)|show||secret list
+v|u|Start the VM|show||up
+v|d|Stop the VM|show|Stop the VM?|down
+v|s|Shell in the VM|take||shell
+v|a|Admin shell|take||shell --admin
+v|c|VS Code|take||editor
+v|z|Zed|take||editor zed
+m|s|Setup, re-provision the VM|take||setup
+m|u|Update omarig|take||self-update
+m|c|Check everything|show||doctor
+m|X|Delete the VM|take||self-destroy
+l|c|Check everything|show||doctor
+l|l|Daemon log, follow|take||logs -f
+l|j|Daemon journal|show||logs --journal
+l|b|Bridge state|show||bridge status
+l|k|Daemon dead? Recovery verdict|show||rig crash-cart
+TABLE
 }
 
 # Shows the cursor again.

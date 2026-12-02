@@ -28,7 +28,9 @@ for module in "${REPO_ROOT}"/lib/cmd/*.sh; do
       "checkout -- lib/cmd"
 done
 
-# Dispatches the command line to the commands' <ns>::main functions.
+# Dispatches the command line to the commands' <ns>::main functions. One flat
+# case over all commands, over 40 lines on purpose (OMARIG-21): split, the
+# dispatch would only be harder to follow.
 # Globals:
 #   SSH_CONF (read)
 # Arguments:

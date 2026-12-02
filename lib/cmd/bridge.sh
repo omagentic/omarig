@@ -42,9 +42,8 @@ bridge::stop() {
 }
 
 # Follows the VM's request file over SSH and opens each valid request with
-# omarig open. A8, A9 (docs/security.md#attack-patterns): agents can write that
-# file, so only the strict format, only seats `rig ps` lists, never a shell, at
-# most 30 opens a minute.
+# omarig open (bridge::handle). Reconnects when the VM stops or the connection
+# is lost.
 # Globals:
 #   BRIDGE_QUEUE, OPEN_IN, PYTHON3_HINT (read)
 # Outputs:
@@ -54,47 +53,12 @@ bridge::run() {
     || die "$(open_in_cmd) is not installed (OPEN_IN=${OPEN_IN}); the bridge" \
       "opens seats there"
   have_python3 || die "${PYTHON3_HINT}"
-  local line seat rig mode last="" last_at=0 window_start=0 count=0 now
+  local line last="" last_at=0 window_start=0 count=0
   while :; do
     # long-line: one command string for the VM
     vm_ssh "mkdir -p ~/.local/state/omarig && touch ${BRIDGE_QUEUE} && exec tail -n 0 -F ${BRIDGE_QUEUE}" </dev/null 2>/dev/null \
       | while IFS= read -r line; do
-        now=$(date +%s)
-        # Strict format; anything else is ignored.
-        # long-line: printf's format string is one argument
-        if [[ "${#line}" -gt 200 ]] || ! printf '%s\n' "${line}" \
-          | grep -Eq \
-            '^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]* (rw|ro)$'; then
-          echo "$(date '+%F %T') ignored malformed request"
-          continue
-        fi
-        # The same request again within 3 s (one click, several calls) opens
-        # once.
-        if [[ "${line}" = "${last}" ]] && [[ $((now - last_at)) -lt 3 ]]; then
-          continue
-        fi
-        last=${line} last_at=${now}
-        # At most 30 opens per minute.
-        if [[ $((now - window_start)) -ge 60 ]]; then
-          window_start=${now} count=0
-        fi
-        count=$((count + 1))
-        if [[ "${count}" -gt 30 ]]; then
-          echo "$(date '+%F %T') rate limit, ignored: ${line}"
-          continue
-        fi
-        seat=${line% *} mode=${line##* } rig=${seat#*@}
-        # long-line: one quoted python3 program
-        if ! vm_ssh "rig ps --nodes --rig '${rig}' --json --fields canonicalSessionName" </dev/null 2>/dev/null \
-          | python3 -c 'import json,sys
-sys.exit(0 if sys.argv[1] in {e.get("canonicalSessionName") for e in json.load(sys.stdin).get("entries", [])} else 1)' "${seat}"; then
-          echo "$(date '+%F %T') unknown seat, ignored: ${seat}"
-          continue
-        fi
-        echo "$(date '+%F %T') open ${seat} (${mode})"
-        if [[ "${mode}" = ro ]]; then
-          "${REPO_ROOT}/bin/omarig" open "${seat}" --read-only </dev/null
-        else "${REPO_ROOT}/bin/omarig" open "${seat}" </dev/null; fi
+        bridge::handle "${line}"
       done
     # VM stopped or connection lost: try again.
     sleep 5
@@ -141,6 +105,57 @@ bridge::kill_tree() {
     bridge::kill_tree "${child}"
   done
   kill "$1" 2>/dev/null || true
+}
+
+# Opens one request from the VM's request file with omarig open. A8, A9
+# (docs/security.md#attack-patterns): agents can write that file, so only the
+# strict format, only seats `rig ps` lists, never a shell, at most 30 opens a
+# minute; anything else is logged and ignored.
+# Globals:
+#   REPO_ROOT (read)
+#   count, last, last_at, window_start (changed; bridge::run's locals)
+# Arguments:
+#   $1: the request line, <seat@rig> rw|ro
+# Outputs:
+#   Its result to stdout.
+bridge::handle() {
+  local line=$1 seat rig mode now
+  now=$(date +%s)
+  # Strict format; anything else is ignored.
+  # long-line: printf's format string is one argument
+  if [[ "${#line}" -gt 200 ]] || ! printf '%s\n' "${line}" \
+    | grep -Eq \
+      '^[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]* (rw|ro)$'; then
+    echo "$(date '+%F %T') ignored malformed request"
+    return 0
+  fi
+  # The same request again within 3 s (one click, several calls) opens
+  # once.
+  if [[ "${line}" = "${last}" ]] && [[ $((now - last_at)) -lt 3 ]]; then
+    return 0
+  fi
+  last=${line} last_at=${now}
+  # At most 30 opens per minute.
+  if [[ $((now - window_start)) -ge 60 ]]; then
+    window_start=${now} count=0
+  fi
+  count=$((count + 1))
+  if [[ "${count}" -gt 30 ]]; then
+    echo "$(date '+%F %T') rate limit, ignored: ${line}"
+    return 0
+  fi
+  seat=${line% *} mode=${line##* } rig=${seat#*@}
+  # long-line: one quoted python3 program
+  if ! vm_ssh "rig ps --nodes --rig '${rig}' --json --fields canonicalSessionName" </dev/null 2>/dev/null \
+    | python3 -c 'import json,sys
+sys.exit(0 if sys.argv[1] in {e.get("canonicalSessionName") for e in json.load(sys.stdin).get("entries", [])} else 1)' "${seat}"; then
+    echo "$(date '+%F %T') unknown seat, ignored: ${seat}"
+    return 0
+  fi
+  echo "$(date '+%F %T') open ${seat} (${mode})"
+  if [[ "${mode}" = ro ]]; then
+    "${REPO_ROOT}/bin/omarig" open "${seat}" --read-only </dev/null
+  else "${REPO_ROOT}/bin/omarig" open "${seat}" </dev/null; fi
 }
 
 # Starts, stops or shows the bridge for the web UI's open buttons.

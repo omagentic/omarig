@@ -57,7 +57,7 @@ menu::load_seats() {
 # Shows PICK_NAME as a numbered list, nine per page, and sets PICKED; fails on
 # back.
 # Globals:
-#   C_0, C_B, C_D, KEY, KEY_BACK, PICK_INFO, PICK_NAME (read)
+#   KEY, KEY_BACK, PICK_NAME (read)
 #   MENU_QUIT, PICKED (changed)
 # Arguments:
 #   $1: the title
@@ -67,7 +67,7 @@ menu::load_seats() {
 # Returns:
 #   0 on success, 1 otherwise.
 menu::pick() {
-  local title=$1 n=${#PICK_NAME[@]} pg=0 i from to
+  local title=$1 n=${#PICK_NAME[@]} pg=0 from to
   if [[ "${n}" -eq 0 ]]; then
     [[ -t 1 ]] && printf '\033[H\033[2J'
     # long-line: printf's format string is one argument
@@ -83,17 +83,7 @@ menu::pick() {
     from=$((pg * 9))
     to=$((from + 9))
     [[ "${to}" -le "${n}" ]] || to=${n}
-    [[ -t 1 ]] && printf '\033[H\033[2J'
-    printf '\n %s%s%s\n' "${C_B}" "${title}" "${C_0}"
-    i=${from}
-    while [[ "${i}" -lt "${to}" ]]; do
-      printf '   %s  %-24s %s%s%s\n' "$((i - from + 1))" "${PICK_NAME[${i}]}" \
-        "${C_D}" "${PICK_INFO[${i}]}" "${C_0}"
-      i=$((i + 1))
-    done
-    printf '\n   Backspace back'
-    [[ "${n}" -le 9 ]] || printf '   ] next page   [ previous page'
-    printf '\n'
+    menu::pick_page "${title}" "${from}" "${to}" "${n}"
     menu::key || return 1
     case ${KEY} in
       "${KEY_BACK}") return 1 ;;
@@ -152,6 +142,32 @@ menu::load_rigs() {
 menu::vm_query() {
   vm_ssh "$2 2>/dev/null | python3 -c $(printf '%q' "$1")" </dev/null \
     2>/dev/null
+}
+
+# Clears the screen and prints one page of the picker: entries $2 to $3 - 1 of
+# PICK_NAME, numbered from 1, and the keys.
+# Globals:
+#   C_0, C_B, C_D, PICK_INFO, PICK_NAME (read)
+# Arguments:
+#   $1: the title
+#   $2: the first entry's index
+#   $3: the index after the last entry
+#   $4: the number of entries
+# Outputs:
+#   Its result to stdout.
+menu::pick_page() {
+  local from=$2 to=$3 i
+  [[ -t 1 ]] && printf '\033[H\033[2J'
+  printf '\n %s%s%s\n' "${C_B}" "$1" "${C_0}"
+  i=${from}
+  while [[ "${i}" -lt "${to}" ]]; do
+    printf '   %s  %-24s %s%s%s\n' "$((i - from + 1))" "${PICK_NAME[${i}]}" \
+      "${C_D}" "${PICK_INFO[${i}]}" "${C_0}"
+    i=$((i + 1))
+  done
+  printf '\n   Backspace back'
+  [[ "$4" -le 9 ]] || printf '   ] next page   [ previous page'
+  printf '\n'
 }
 
 # Asks a yes/no question with one key; anything but y means no.

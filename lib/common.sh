@@ -350,15 +350,32 @@ confirm() {
 
 # Loads versions.env and config.env, fills in defaults and validates the values.
 # Globals:
-#   GIT_USER_NAME, LIMA_HOME, PIN_VARS, REPO_ROOT (read)
-#   CONFIG_FILE, GIT_USER_EMAIL, LIMA_HOME_DIR, OMARIG_CFG_DIR, OMARIG_MENU_KEY,
-#   OPEN_IN, PINNED, PRIVATE_NET_ALLOW, RENDERED_YAML, RIGS_LOCAL_PATH,
-#   RIGS_REPO_REF, RIGS_REPO_URL, SEAT_COMPACT_PERCENT, SSH_ALIAS, SSH_CONF,
-#   STATE_DIR, UI_HOST_PORT, UI_PORT_FORWARD, VM_CPUS, VM_DISK,
-#   VM_EXTRA_PACKAGES, VM_MEMORY, VM_NAME (changed)
+#   HOME, LIMA_HOME, REPO_ROOT, VM_NAME (read)
+#   LIMA_HOME_DIR, OMARIG_CFG_DIR, RENDERED_YAML, SSH_ALIAS, SSH_CONF, STATE_DIR
+#   (changed; config::read, ::defaults and ::validate set the rest)
 # Outputs:
 #   The error it stops with to stderr.
 load_config() {
+  config::read
+  config::defaults
+  config::validate
+
+  SSH_ALIAS="lima-${VM_NAME}"
+  LIMA_HOME_DIR=${LIMA_HOME:-${HOME}/.lima}
+  OMARIG_CFG_DIR="${HOME}/.config/omarig"
+  SSH_CONF="${OMARIG_CFG_DIR}/ssh/${VM_NAME}.conf"
+  STATE_DIR="${REPO_ROOT}/.state"
+  RENDERED_YAML="${STATE_DIR}/${VM_NAME}.yaml"
+}
+
+# Reads versions.env, notes the pins it set in PINNED, then reads config.env
+# (whose lines may override a pin).
+# Globals:
+#   PIN_VARS, REPO_ROOT (read)
+#   CONFIG_FILE, PINNED (changed), and whatever the two files set
+# Outputs:
+#   The error it stops with to stderr.
+config::read() {
   CONFIG_FILE="${REPO_ROOT}/config.env"
   [[ -f "${CONFIG_FILE}" ]] \
     || die "config.env missing: cp config.example.env config.env && \$EDITOR" \
@@ -370,6 +387,15 @@ load_config() {
   for v in ${PIN_VARS}; do PINNED="${PINNED} ${v}=${!v:-}"; done
   # shellcheck source=/dev/null
   . "${CONFIG_FILE}"
+}
+
+# Fills in the default of every setting config.env left empty or out.
+# Globals:
+#   GIT_USER_EMAIL, GIT_USER_NAME, OMARIG_MENU_KEY, OPEN_IN, PRIVATE_NET_ALLOW,
+#   RIGS_LOCAL_PATH, RIGS_REPO_REF, RIGS_REPO_URL, SEAT_COMPACT_PERCENT,
+#   UI_HOST_PORT, UI_PORT_FORWARD, VM_CPUS, VM_DISK, VM_EXTRA_PACKAGES,
+#   VM_MEMORY, VM_NAME (changed)
+config::defaults() {
   VM_NAME=${VM_NAME:-omarig}
   VM_CPUS=${VM_CPUS:-4}
   VM_MEMORY=${VM_MEMORY:-12GiB}
@@ -387,6 +413,17 @@ load_config() {
   OMARIG_MENU_KEY=${OMARIG_MENU_KEY:-}
   PRIVATE_NET_ALLOW=${PRIVATE_NET_ALLOW:-}
   SEAT_COMPACT_PERCENT=${SEAT_COMPACT_PERCENT:-40}
+}
+
+# Stops with one message at the first value that isn't allowed: every pin set,
+# then the names, numbers and choices, then config::validate_text.
+# Globals:
+#   OPEN_IN, PIN_VARS, REPO_ROOT, UI_HOST_PORT, UI_PORT_FORWARD, VM_CPUS,
+#   VM_NAME (read)
+# Outputs:
+#   The error it stops with to stderr.
+config::validate() {
+  local v
   for v in ${PIN_VARS}; do
     [[ -n "${!v:-}" ]] \
       || die \
@@ -419,6 +456,19 @@ load_config() {
       die "OPEN_IN must be herdr or cmux"
       ;;
   esac
+  config::validate_text
+}
+
+# The rest of config::validate: the menu key, the package list, the values that
+# end up in quoted lines (no quotes, $ or `), the private networks and the
+# compaction threshold.
+# Globals:
+#   GIT_USER_EMAIL, GIT_USER_NAME, OMARIG_MENU_KEY, RIGS_LOCAL_PATH,
+#   RIGS_REPO_REF, RIGS_REPO_URL, VM_EXTRA_PACKAGES (read)
+# Outputs:
+#   The error it stops with to stderr.
+config::validate_text() {
+  local v
   case ${OMARIG_MENU_KEY} in
     *[!A-Za-z0-9\ +]*)
       die "OMARIG_MENU_KEY may only contain letters, digits, spaces and +" \
@@ -440,13 +490,6 @@ load_config() {
   done
   check_private_net_allow
   check_seat_compact_percent
-
-  SSH_ALIAS="lima-${VM_NAME}"
-  LIMA_HOME_DIR=${LIMA_HOME:-${HOME}/.lima}
-  OMARIG_CFG_DIR="${HOME}/.config/omarig"
-  SSH_CONF="${OMARIG_CFG_DIR}/ssh/${VM_NAME}.conf"
-  STATE_DIR="${REPO_ROOT}/.state"
-  RENDERED_YAML="${STATE_DIR}/${VM_NAME}.yaml"
 }
 
 # A4 (docs/security.md#attack-patterns): checks PRIVATE_NET_ALLOW (IP addresses
