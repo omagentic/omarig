@@ -4,7 +4,7 @@
 #
 #   host/install.sh [--yes] [--dev]
 #     --yes  answer prompts with yes (package installation, ~/.ssh/config)
-#     --dev  also install shellcheck and shfmt (for tests/smoke.sh)
+#     --dev  also install shellcheck, shfmt, gitleaks; turn on the git hooks
 #
 # What gets installed is listed in SETUP.md.
 # shellcheck disable=SC2088 # for the whole file: ~ in messages is meant literally
@@ -203,6 +203,52 @@ install_shfmt() {
   else
     install_shfmt_release \
       || warn "shfmt not installed: tests/smoke.sh will report it"
+  fi
+}
+
+# Installs gitleaks for --dev if it's missing; another version than the pin is
+# kept, with a warning.
+# Globals:
+#   GITLEAKS_VERSION_PIN (read)
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
+install_gitleaks() {
+  local have
+  if command -v gitleaks >/dev/null 2>&1; then
+    have=$(gitleaks version 2>/dev/null || true)
+    info "gitleaks ${have} present ($(command -v gitleaks))"
+    [[ "${have#v}" = "${GITLEAKS_VERSION_PIN}" ]] \
+      || warn \
+        "the commit check expects gitleaks ${GITLEAKS_VERSION_PIN}; another" \
+        "version may report differently"
+  else
+    install_gitleaks_release \
+      || warn "gitleaks not installed: commits stay blocked until it is" \
+        "(host/install.sh --dev)"
+  fi
+}
+
+# Points this checkout's git at .githooks, which checks every commit for
+# secrets and private e-mail addresses, unless another hooks path is set.
+# Globals:
+#   REPO_ROOT (read)
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
+# Returns:
+#   0, also outside a git checkout.
+activate_git_hooks() {
+  local cur
+  git -C "${REPO_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+    || return 0
+  cur=$(git -C "${REPO_ROOT}" config --get core.hooksPath || true)
+  if [[ -z "${cur}" ]]; then
+    git -C "${REPO_ROOT}" config --local core.hooksPath .githooks
+    info "git hooks on: .githooks checks each commit (this checkout only)"
+  elif [[ "${cur}" = .githooks ]]; then
+    info "git hooks already on (.githooks)"
+  else
+    warn "core.hooksPath is '${cur}', so the commit check in .githooks is" \
+      "off. To use it here: git config --local core.hooksPath .githooks"
   fi
 }
 
@@ -549,6 +595,72 @@ install_shfmt_release() {
   info "shfmt ${v} installed (~/.local/bin/shfmt)"
 }
 
+# Installs the pinned gitleaks release (a tarball with one binary, about
+# 8 MB) into ~/.local/bin, no sudo.
+# Globals:
+#   ARCH, LOCAL_BIN, OS, GITLEAKS_VERSION_PIN (read)
+# Outputs:
+#   Progress lines to stdout; warnings and the error it stops with to stderr.
+# Returns:
+#   0 on success, 1 otherwise.
+install_gitleaks_release() {
+  local v=${GITLEAKS_VERSION_PIN} os arch want have tmp f
+  case ${OS} in linux) os=linux ;; macos) os=darwin ;; *) os=${OS} ;; esac
+  case ${ARCH} in
+    x86_64 | amd64)
+      arch=x64
+      ;;
+    aarch64 | arm64)
+      arch=arm64
+      ;;
+    *)
+      arch=${ARCH}
+      ;;
+  esac
+  if ! want=$(gitleaks_sha256 "${os}_${arch}"); then
+    warn "No gitleaks release for ${os}/${arch}. Install gitleaks ${v} with" \
+      "your package manager."
+    return 1
+  fi
+  if [[ ! -w "${LOCAL_BIN}" ]]; then
+    warn "Can't write to ~/.local/bin. Fix its permissions (chmod" \
+      "u+w ~/.local/bin), then run host/install.sh --dev again."
+    return 1
+  fi
+  if [[ -d "${LOCAL_BIN}/gitleaks" ]]; then
+    warn "~/.local/bin/gitleaks is a folder. Move it away, then run" \
+      "host/install.sh --dev again."
+    return 1
+  fi
+  f="gitleaks_${v}_${os}_${arch}.tar.gz"
+  tmp=$(mktemp -d)
+  # shellcheck disable=SC2064 # expanded now on purpose: $tmp is local, the trap may run after return
+  trap "rm -rf '${tmp}'" EXIT
+  info "Downloading gitleaks ${v} (${f})"
+  if ! curl -fsSL --proto '=https' --proto-redir '=https' \
+    "https://github.com/gitleaks/gitleaks/releases/download/v${v}/${f}" -o "${tmp}/${f}"; then
+    rm -rf "${tmp}"
+    trap - EXIT
+    warn "Download of ${f} failed (network?). Run host/install.sh --dev" \
+      "again later."
+    return 1
+  fi
+  have=$(sha256_of "${tmp}/${f}")
+  [[ "${want}" = "${have}" ]] || {
+    rm -rf "${tmp}"
+    die "checksum of ${f} does not match the pin in lib/common.sh; nothing" \
+      "installed"
+  }
+  tar -C "${tmp}" -xzf "${tmp}/${f}" gitleaks
+  mv "${tmp}/gitleaks" "${LOCAL_BIN}/gitleaks" \
+    || die "can't write ~/.local/bin/gitleaks. Move what is there away, then" \
+      "run host/install.sh --dev again."
+  chmod 755 "${LOCAL_BIN}/gitleaks"
+  rm -rf "${tmp}"
+  trap - EXIT
+  info "gitleaks ${v} installed (~/.local/bin/gitleaks)"
+}
+
 # Copies the skill into ~/.claude/skills/omarig with a marker of what was
 # installed.
 # Globals:
@@ -667,6 +779,8 @@ main() {
   install_python3
   [[ "${want_dev}" = 0 ]] || install_shellcheck
   [[ "${want_dev}" = 0 ]] || install_shfmt
+  [[ "${want_dev}" = 0 ]] || install_gitleaks
+  [[ "${want_dev}" = 0 ]] || activate_git_hooks
   link_omarig_command
   add_ssh_include
   [[ ! -d "${HOME}/.claude" ]] || install_skill

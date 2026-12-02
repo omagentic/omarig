@@ -1204,7 +1204,13 @@ conveniences, and the others are [planned](#next-steps).
 - `install_shfmt` from `host/install.sh` for real, into a scratch folder instead of `~/.local/bin`: shfmt 3.14.1 downloaded from the release, checksum matched, `shfmt --version` ran; a second run keeps it
 - `tests/installer.sh` with the KVM check stubbed (this host has no usable `/dev/kvm`): `installer: 57 ok, 0 failed` (2026-11-30), with shfmt present, another version (kept, warning), no network, a wrong checksum (stops, nothing installed), a matching checksum (installed, mode 755), no checksum tool, `~/.local/bin` not writable or a folder named `shfmt` in it (both caught before the download), and SIGTERM during the shfmt or the shellcheck download (no temp folder left)
 - `tests/smoke.sh` reports a missing shfmt and passes with the pinned one
-- Not yet run for real: `host/install.sh --dev` on Omarchy and macOS
+- Not yet run for real: `host/install.sh --dev` on macOS (it has run on Omarchy, see the gitleaks entry below)
+
+**Tested on Linux (Omarchy, x86_64), 2026-12-02: the commit hook and the gitleaks check:**
+- `host/install.sh --dev` for real: gitleaks 8.30.1 downloaded, checksum matched, installed into `~/.local/bin`, `core.hooksPath` set to `.githooks` in the checkout; a second run changed nothing
+- the hook in the checkout: a staged file with a foreign e-mail address and a commit with a private author address were both blocked, no commit was made
+- `tests/hooks.sh`: `hooks: 30 ok, 0 failed`; `tests/installer.sh`: `installer: 86 ok, 0 failed`; `tests/smoke.sh`: `smoke: 176 ok, 0 failed`
+- Not run: the CI workflow on GitHub (its steps were replayed locally: pinned download, checksum, scan, warning loop); the hook on macOS (bash 3.2); the installer's gitleaks download on a real Debian/Fedora/openSUSE host
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no VM), 2026-11-30: the scripts in the Google Shell Style Guide (OMARIG-23):**
 - every product script reformatted (shfmt), `${var}` and `[[ ]]`, lines wrapped at 80, `main` last, `readonly` constants, function headers; `tests/smoke.sh` checks each rule and shows that it catches its case
@@ -1268,7 +1274,8 @@ conveniences, and the others are [planned](#next-steps).
 
 **Untested: macOS.** Checklist for the first run:
 - [ ] `host/install.sh` on Apple Silicon and Intel: Homebrew present, `brew install lima`, note about `~/.local/bin` in PATH
-- [ ] `host/install.sh --dev`: shellcheck and shfmt from the darwin releases (aarch64/arm64 and x86_64/amd64)
+- [ ] `host/install.sh --dev`: shellcheck, shfmt and gitleaks from the darwin releases (aarch64/arm64 and x86_64/amd64)
+- [ ] `.githooks/pre-commit` on bash 3.2 (`git commit` with a private and a noreply address, a secret in the staged changes)
 - [ ] the restyled scripts on bash 3.2 (`[[ ]]`, `${var}`, `readonly`): `host/install.sh`, `omarig setup`, `doctor`, `menu`
 - [ ] python3: with the Xcode command line tools present, no `brew install python3` prompt; `omarig doctor` shows python3 when herdr-app is installed
 - [ ] herdr-app installer on Apple Silicon; on Intel only the warning appears

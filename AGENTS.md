@@ -25,8 +25,12 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | `vm/*.service`, `vm/omarig-firewall.nft` | systemd user/system units and the nftables rule |
 | `templates/team-rigs/` | Template for a team's own rigs repo |
 | `skills/omarig/` | Claude Code skill for omarig users (config, commands, migrating OpenRig rigs); keep it in sync with CLI and config changes |
+| `.githooks/pre-commit` | The commit hook (`host/install.sh --dev` sets `core.hooksPath`): blocks a private author/committer e-mail and, with gitleaks, a secret or foreign e-mail address in the staged changes |
+| `.gitleaks.toml` | gitleaks rules for the hook, CI and smoke: the defaults plus a rule for e-mail addresses (placeholders and noreply allowed) |
+| `.github/workflows/gitleaks.yml` | CI: the same scan over the history with the pinned gitleaks, and a warning for private commit e-mails |
 | `tests/smoke.sh` | Smoke test: shellcheck, template variants, installer test, VM checks |
 | `tests/installer.sh` | `host/install.sh` against stubbed package managers in a sandbox HOME: every distro family and the failure paths |
+| `tests/hooks.sh` | `.githooks/pre-commit` and `.gitleaks.toml` in throwaway repos: identity check, override, missing gitleaks, secret, foreign e-mail, placeholders, `--no-verify` |
 | `tests/vm-helper.sh` | `vm/omarig-vm` against stubbed rig/mise: rigs.yaml validation, tools, example team, the host's queries |
 | `tests/py.sh` | `lib/py/*.py` with plain input: normal, empty, broken and hostile, each against the snippet it replaced |
 | `tests/lint-scripts.py` | Conventions shellcheck and shfmt don't check: with `--google` the Google Shell Style Guide's rules for the product (line length, `main` last, names, `readonly`, headers), without it the tests' older order (`main` first); in both a comment above every function and reasons on `shellcheck disable` |
@@ -47,9 +51,10 @@ tests/cli.sh [-v]                    # CLI against stubs: pass-through, setup ch
 tests/desktop.sh [-v]                # Omarchy hotkey and bar icon in a sandbox HOME, no host changes
 tests/vm-helper.sh [-v]              # VM helper against stubs: rigs.yaml, tools, example team
 tests/py.sh [-v]                     # lib/py against plain input and the snippets they replaced
+tests/hooks.sh [-v]                  # commit hook and gitleaks rules in throwaway repos (needs gitleaks)
 tests/lint-scripts.py --google bin/omarig …   # the product's Google style rules (smoke runs it)
 tests/lint-scripts.py tests/cli.sh …         # the tests' older rules: comments, reasons, main first
-host/install.sh --dev                # installs shellcheck and shfmt (static releases, no sudo)
+host/install.sh --dev                # installs shellcheck, shfmt and gitleaks (no sudo), turns on the commit hook
 shellcheck -x -P lib bin/omarig      # single file (smoke runs it for all scripts)
 shellcheck -x -P lib/cmd lib/cmd/open.sh   # one command module
 bin/omarig setup                     # idempotent: re-provisions the VM after changes in vm/ or lib/
@@ -71,8 +76,10 @@ smoke test. There is no build step.
   `provision-system.sh` or `VM_EXTRA_PACKAGES`.
 - **Pin versions** (`versions.env`; Lima and image digest in `lib/common.sh` and the template); only Claude Code
   tracks latest. Downloads omarig adds itself are checksum-verified (Lima, Herdr logo, and
-  shellcheck and shfmt for `--dev`; mise verifies gh, glab and Herdr).
+  shellcheck, shfmt and gitleaks for `--dev`; mise verifies gh, glab and Herdr).
 - **No secrets and no personal data** in the repo. Credentials reach the VM only via SSH stdin.
+  Commits carry a GitHub noreply address, never a private one: the commit hook (`.githooks/`) and CI
+  check it and run gitleaks; don't skip them (`--no-verify`) to get a change through.
 - **Never change existing host state without asking:** `~/.openrig`, running rigs, `~/.ssh/config`
   (only the one include line, with backup), herdr-app spaces, an installed Herdr.
 - **Don't guess install paths or interfaces.** Use official docs or OpenRig's/Herdr's own source
@@ -180,7 +187,7 @@ A change is done when every point that applies holds. The commit body ends with 
 that says what ran, where (OS, real or stubbed) and the result; anything not run says so.
 
 1. **Static checks:** `tests/smoke.sh` is green, which includes shellcheck and `tests/installer.sh`.
-   Quote its `smoke: N ok, M failed` line. `tests/installer.sh`, `tests/cli.sh`, `tests/desktop.sh`, `tests/vm-helper.sh` and `tests/py.sh` are part of it.
+   Quote its `smoke: N ok, M failed` line. `tests/installer.sh`, `tests/cli.sh`, `tests/desktop.sh`, `tests/hooks.sh`, `tests/vm-helper.sh` and `tests/py.sh` are part of it.
 2. **Real run on the primary platform.** Omarchy (Arch, x86_64) is the reference. Every changed
    command or script has run for real there at least once, not only against stubs. If you can't
    run it yourself (sudo, an interactive prompt, a VM you don't have), ask the user to run it with

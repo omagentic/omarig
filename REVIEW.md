@@ -44,7 +44,8 @@ A fixed value of a documented interface is fine when its source is cited next to
 ## 3. Secrets and host state
 
 - No secrets or personal data in the repo, including tests and examples. Credentials reach the VM
-  only over SSH stdin.
+  only over SSH stdin. The commits carry a GitHub noreply address, and the gitleaks check (commit
+  hook, CI) is green without a new allowlist entry or `# gitleaks:allow` that hides a real finding.
 - Existing host state (`~/.openrig`, running rigs, `~/.ssh/config`, herdr-app spaces, an installed
   Herdr) changes only after asking.
 
@@ -84,8 +85,8 @@ A fixed value of a documented interface is fine when its source is cited next to
 
 - The commit's `Tested:` section says what ran where (real or stubbed) and what didn't run. Every
   changed command ran for real on the primary platform (Omarchy) at least once.
-- New failure paths have a test case (`tests/installer.sh`, `tests/cli.sh`, `tests/desktop.sh`, `tests/vm-helper.sh`,
-  `tests/py.sh`).
+- New failure paths have a test case (`tests/installer.sh`, `tests/cli.sh`, `tests/desktop.sh`, `tests/hooks.sh`,
+  `tests/vm-helper.sh`, `tests/py.sh`).
 - Docs changed in the same commit: `omarig --help`, README (cheatsheet in the order a user needs the
   commands, columns Command | Purpose / description; configuration, test status), `SETUP.md`, `docs/security.md`, `skills/omarig/`,
   `docs/decisions.md` for new technology. Docs that contradict the code are a finding, and so are

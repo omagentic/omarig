@@ -32,12 +32,31 @@ privately as described in [SECURITY.md](SECURITY.md).
 
 ```bash
 git clone https://github.com/omagentic/omarig.git && cd omarig
-host/install.sh --dev        # host dependencies plus shellcheck and shfmt (static releases, no sudo)
+host/install.sh --dev        # host dependencies plus shellcheck, shfmt and gitleaks, and the commit hook (no sudo)
 tests/smoke.sh               # static checks, installer and CLI tests; VM checks if a VM runs
 bin/omarig setup             # creates config.env from the example, then the VM
 ```
 
-Run the checkout's `bin/omarig` directly while you work on it. `docs/dev/` explains the internals,
+Run the checkout's `bin/omarig` directly while you work on it.
+
+## Commit checks
+
+`host/install.sh --dev` turns on a hook for this checkout (`core.hooksPath` = `.githooks`). Before
+every commit it blocks:
+
+- an author or committer e-mail that is not a GitHub noreply address. Commits are public for good,
+  so use yours from [github.com/settings/emails](https://github.com/settings/emails)
+  (`<id>+<user>@users.noreply.github.com`) and set it with
+  `git config --local user.email …`. For one commit, `OMARIG_ALLOW_ANY_EMAIL=1` skips this check.
+- a secret, or an e-mail address that is not a placeholder (`example.com`, a noreply address, an
+  SSH URL), in the staged changes ([gitleaks](https://github.com/gitleaks/gitleaks), rules in
+  `.gitleaks.toml`). A false alarm: add `# gitleaks:allow` on that line or extend the rules.
+
+`git commit --no-verify` skips the hook. The same gitleaks scan runs in CI on every pull request
+and push to `main`, which a contributor can't skip, and CI warns about commits with a private
+address. The hook doesn't run for `git cherry-pick`, `rebase` or `merge`; CI and GitHub's account
+setting "Block command line pushes that expose my email" cover those. Turn that setting on too.
+ `docs/dev/` explains the internals,
 known pitfalls and how to test each part, including the web UI without a browser.
 
 ## Before you open a pull request
@@ -45,7 +64,8 @@ known pitfalls and how to test each part, including the web UI without a browser
 A change is done when the [Definition of Done in AGENTS.md](AGENTS.md#definition-of-done) holds;
 reviewers check it with [REVIEW.md](REVIEW.md). In short:
 
-1. `tests/smoke.sh` is green (shellcheck, `tests/installer.sh`, `tests/cli.sh`, `tests/desktop.sh`).
+1. `tests/smoke.sh` is green (shellcheck, `tests/installer.sh`, `tests/cli.sh`, `tests/desktop.sh`,
+   `tests/hooks.sh`).
 2. Every changed command has run for real at least once, on the platform you have. Say which one.
 3. Changes under `vm/` or to provisioning: `omarig setup` twice (the second run changes nothing),
    `omarig doctor` green, `tests/smoke.sh --herdr --restart`.
@@ -91,7 +111,8 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
 
 - Anything that weakens the isolation: mounts, agent or X11 forwarding, extra port forwards, a host
   socket in the VM, sudo for the `agent` user. The reasons are in [docs/security.md](docs/security.md).
-- Secrets or personal data in the repo, including in examples and tests.
+- Secrets or personal data in the repo, including in examples and tests, and commits with a private
+  e-mail address (see [commit checks](#commit-checks)).
 - Anything from your own machine or setup: IP addresses, host names, user names, home paths, your
   team's or project's names. Use placeholders and the documentation address ranges
   (`192.0.2.0/24`).

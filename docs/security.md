@@ -341,3 +341,6 @@ These are real and not solved yet. Read them before you give an agent team broad
 - Anything that must move between host and VM goes over SSH, initiated by the host: git, a tar
   stream, or stdin.
 - If a feature seems to need a weaker boundary, open an issue to discuss alternatives first.
+- No secrets and no private e-mail addresses in commits. The commit hook and CI check this (gitleaks,
+  noreply identity); see [CONTRIBUTING.md](../CONTRIBUTING.md#commit-checks) for what they cover
+  and what they don't.

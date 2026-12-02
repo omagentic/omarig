@@ -623,6 +623,7 @@ verifying a signature. Whoever can push to `main` can run code on every host tha
 | Claude Code | latest | The harness follows the model and the API. Fixes there matter more than reproducibility |
 | shellcheck (0.11.0, `--dev` only) | pinned, official static release | Same version for every contributor on every OS, no sudo. The package-manager route was dropped: on Arch it pulls in ~200 MiB of Haskell libraries and fails on an outdated package database, RHEL needs EPEL, Debian ships old versions |
 | shfmt (3.14.1, `--dev` only) | pinned, official static release | A formatter's output changes between versions, so only one version gives every contributor the same result. Same route as shellcheck: one binary, no sudo (see "Shell formatter: shfmt") |
+| gitleaks (8.30.1, `--dev` only) | pinned, official release, SHA256 in `lib/common.sh` | The commit hook, CI and smoke must report the same findings, so every contributor and the CI runner use one version. One binary in a tarball, no sudo (see "Secret and e-mail checks on commits") |
 
 Upgrades are deliberate: omarig changes a pin in `versions.env` (or `lib/common.sh` and the
 template) after the checklist in `docs/dev/testing.md`, and `omarig self-update` brings it to
@@ -646,6 +647,49 @@ HTTPS only).
 
 **Trade-off:** one more download for contributors (not for users: `--dev` only). The asset digests
 come from GitHub's release page; there is no signature check.
+
+## Secret and e-mail checks on commits: gitleaks and a plain git hook
+
+**Choice:** gitleaks ([MIT](https://github.com/gitleaks/gitleaks/blob/master/LICENSE)), pinned to
+8.30.1, installed by `host/install.sh --dev` from the project's GitHub release (a tarball with one
+binary, about 8 MB, checked against the SHA256 in `lib/common.sh`, over HTTPS only). It runs in
+three places with the same rules (`.gitleaks.toml`): a pre-commit hook in `.githooks/`, switched on
+with `core.hooksPath`; a CI workflow on every pull request and push to `main`; and `tests/smoke.sh`.
+The hook also checks that the author and committer e-mail are GitHub noreply addresses.
+
+**Why**
+- Commits and the files in them are public for good once the repository is. A leaked token or a
+  private address can't be taken back, only rotated or rewritten out of the history, which changes
+  every hash after it. A check before the commit is the cheap place to stop it.
+- gitleaks reads the staged changes offline and prints what it found with file and line, the value
+  redacted. Its rules are a file in the repo, so a false alarm is fixed with one line and a review.
+- One rule of our own covers e-mail addresses in files, with `example.com`, noreply addresses and
+  SSH URLs allowed. Docs, examples and tests already use placeholders (AGENTS.md), so a real address
+  is nearly always a mistake.
+- `core.hooksPath` is plain git: no framework, no Python, no download of third-party hook
+  repositories at commit time. `host/install.sh --dev` sets it, unless another hooks path is
+  already set, and then says so.
+- CI runs the same pinned binary, verified against the same checksum. gitleaks' own GitHub action
+  needs a paid license key for organization accounts, and an action is one more thing to pin.
+
+**Trade-offs and limits**
+- A hook is local: a fresh clone has it only after `host/install.sh --dev`, and `git commit
+  --no-verify` skips it. CI is the check that can't be skipped, but it reports after the push. It
+  only warns about a private commit e-mail, because a contributor may use their own address.
+- The hook runs for `git commit` (also `--amend` and `--author`), not for `cherry-pick`, `rebase`
+  or `merge`. The strongest guard for the maintainer's own address is on GitHub's side: "Keep my
+  email addresses private" with "Block command line pushes that expose my email" rejects such a
+  push. A `pre-push` hook would close the gap locally; it isn't built.
+- Detection is by rule and entropy: a secret in an unusual format passes. gitleaks lowers the risk
+  and doesn't replace rotating a credential that did leak.
+- One more download for contributors (not for users: `--dev` only). The asset digests come from
+  GitHub's release page; there is no signature check.
+
+**Instead**
+- trufflehog: its strength is verifying a finding against the service it belongs to, which sends the
+  candidate secret out. omarig doesn't want a check that makes a leak worse; trufflehog's
+  `--no-verification` was used once to audit the history before publishing.
+- The pre-commit framework: another tool and runtime, with hooks fetched from other repositories.
 
 ## Keyboard menu: bash and one key press
 

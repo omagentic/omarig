@@ -47,6 +47,12 @@ done
 # The pinned shfmt checksum for this machine's architecture (the sum-ok option reports it).
 SHFMT_PIN=$(bash -c '. "$1/lib/common.sh"; case $(uname -m) in aarch64|arm64) a=arm64 ;; *) a=amd64 ;; esac
   shfmt_sha256 "linux_$a"' _ "$REPO_ROOT")
+# The pinned gitleaks checksum for this machine's architecture (the gl-sum-ok option reports it).
+GITLEAKS_PIN=$(bash -c '. "$1/lib/common.sh"; case $(uname -m) in aarch64|arm64) a=arm64 ;; *) a=x64 ;; esac
+  gitleaks_sha256 "linux_$a"' _ "$REPO_ROOT")
+# A tarball with one file named gitleaks: what the curl-gl option serves as the download.
+mkdir -p "$WORK/gl" && printf '#!/bin/sh\necho 8.30.1\n' >"$WORK/gl/gitleaks" && chmod +x "$WORK/gl/gitleaks"
+tar -C "$WORK/gl" -czf "$WORK/gitleaks.tar.gz" gitleaks
 # run_case <name> <tools to hide, comma-separated> <stubbed package managers> [options]
 # options: root (id -u reports 0), stale (pacman -Sp names a URL that 404s),
 #          offline (pacman -Sp names an unreachable URL), dev (runs --dev, shellcheck present),
@@ -54,8 +60,14 @@ SHFMT_PIN=$(bash -c '. "$1/lib/common.sh"; case $(uname -m) in aarch64|arm64) a=
 #          no network), curl-junk (curl saves a wrong file), ro-bin (~/.local/bin not writable),
 #          sum-ok (sha256sum reports the pinned shfmt checksum), bin-folder (~/.local/bin/shfmt is
 #          a folder), curl-int (SIGTERM stops the run during the download), dev-sc (runs
-#          --dev without a shellcheck, so its download runs). Each case has its own TMPDIR, so a
-#          temp folder left behind shows.
+#          --dev without a shellcheck, so its download runs). --dev cases have gitleaks 8.30.1
+#          present, a sandbox git directory instead of the checkout's, and nothing to download
+#          unless an option says so: gl-old (gitleaks 8.20.0 present), gl-missing (no gitleaks),
+#          gl-bin-folder (~/.local/bin/gitleaks is a folder), gl-sum-ok (sha256sum reports the
+#          pinned gitleaks checksum), curl-gl (curl serves a
+#          gitleaks tarball), hooks-set (core.hooksPath is .githooks), hooks-other (core.hooksPath
+#          is another folder), no-git (no git checkout). Each case has its own TMPDIR, so a temp
+#          folder left behind shows.
 run_case() {
   local name=$1 hide=",$2," pms=",$3," opts=" ${4:-} " d f b
   d="$WORK/$name"
@@ -100,18 +112,44 @@ run_case() {
     *" dev-sc "*) args=--dev; stub shfmt 'echo v3.14.1' ;;
   esac
   case $opts in *" shfmt "*) stub shfmt 'echo v3.14.1' ;; *" shfmt-old "*) stub shfmt 'echo v3.8.0' ;; esac
+  # --dev: gitleaks present unless an option says otherwise (no real download in any case).
+  case $opts in
+    *" dev "*|*" dev-sc "*)
+      stub gitleaks 'echo 8.30.1'
+      case $opts in *" gl-old "*) stub gitleaks 'echo 8.20.0' ;; *" gl-missing "*) rm -f "$d/bin/gitleaks" ;; esac ;;
+  esac
+  # --dev: a git directory of its own, so the installer never writes to the checkout's config.
+  local gd=""
+  case $opts in
+    *" dev "*|*" dev-sc "*)
+      gd="$d/gitdir"
+      git init -q --bare "$gd" && git --git-dir="$gd" config core.bare false
+      case $opts in
+        *" hooks-set "*) git --git-dir="$gd" config core.hooksPath .githooks ;;
+        *" hooks-other "*) git --git-dir="$gd" config core.hooksPath /elsewhere/hooks ;;
+        *" no-git "*) gd="$d/none" ;;
+      esac ;;
+  esac
   case $opts in
     *" curl-fail "*) stub curl "echo \"curl \$*\" >> '$d/calls'; exit 22" ;;
     *" curl-junk "*) stub curl "echo \"curl \$*\" >> '$d/calls'
       while [ \$# -gt 0 ]; do [ \"\$1\" = -o ] && { echo junk > \"\$2\"; exit 0; }; shift; done" ;;
   esac
+  case $opts in *" curl-gl "*) stub curl "echo \"curl \$*\" >> '$d/calls'
+      while [ \$# -gt 0 ]; do [ \"\$1\" = -o ] && { cp '$WORK/gitleaks.tar.gz' \"\$2\"; exit 0; }; shift; done" ;; esac
+  case $opts in *" gl-sum-ok "*) stub sha256sum "echo '$GITLEAKS_PIN  '\"\$1\"" ;; esac
   case $opts in *" ro-bin "*) mkdir -p "$d/home/.local/bin" && chmod 555 "$d/home/.local/bin" ;; esac
   case $opts in *" sum-ok "*) stub sha256sum "echo '$SHFMT_PIN  '\"\$1\"" ;; esac
   case $opts in *" curl-int "*) stub curl "echo \"curl \$*\" >> '$d/calls'; kill -TERM \$PPID; sleep 2; exit 143" ;; esac
   case $opts in *" bin-folder "*) mkdir -p "$d/home/.local/bin/shfmt/old" ;; esac
+  case $opts in *" gl-bin-folder "*) mkdir -p "$d/home/.local/bin/gitleaks/old" ;; esac
   mkdir -p "$d/tmp"
   # shellcheck disable=SC2086 # $args is empty or one option
-  HOME="$d/home" PATH="$d/bin" TMPDIR="$d/tmp" OMARIG_YES=1 /usr/bin/bash "$REPO_ROOT/host/install.sh" $args >"$d/out" 2>&1
+  if [ -n "$gd" ]; then
+    GIT_DIR="$gd" GIT_WORK_TREE="$REPO_ROOT" HOME="$d/home" PATH="$d/bin" TMPDIR="$d/tmp" OMARIG_YES=1 /usr/bin/bash "$REPO_ROOT/host/install.sh" $args >"$d/out" 2>&1
+  else
+    HOME="$d/home" PATH="$d/bin" TMPDIR="$d/tmp" OMARIG_YES=1 /usr/bin/bash "$REPO_ROOT/host/install.sh" $args >"$d/out" 2>&1
+  fi
   echo "exit=$?" >>"$d/out"
   touch "$d/calls"
   CASE_DIR=$d
@@ -230,6 +268,56 @@ expect_not "shellcheck interrupted: the temp folder is removed (EXIT trap)" left
 run_case dev-folder - pacman "dev bin-folder"
 expect "a folder named shfmt in .local/bin: caught before the download, names the fix" out 'shfmt is a folder\. Move it away, then run host/install\.sh --dev again'
 expect_not "a folder named shfmt in .local/bin: nothing downloaded" calls '^curl '
+
+echo "Developer tools (--dev): gitleaks"
+run_case gl-present - pacman "dev shfmt"
+expect "gitleaks present: reported" out '==> gitleaks 8\.30\.1 present'
+expect_not "gitleaks present: nothing downloaded" calls '^curl '
+expect "gitleaks present: finishes" out '^exit=0$'
+run_case gl-old - pacman "dev shfmt gl-old"
+expect "another gitleaks version: kept, with a warning" out 'the commit check expects gitleaks 8\.30\.1'
+expect_not "another gitleaks version: nothing downloaded" calls '^curl '
+run_case gl-offline - pacman "dev shfmt gl-missing curl-fail"
+expect "gitleaks download fails: one line that names the fix" out 'Download of gitleaks_8\.30\.1_linux_[a-z0-9]*\.tar\.gz failed \(network\?\)\. Run host/install\.sh --dev again later'
+expect "gitleaks download fails: says that commits stay blocked" out 'gitleaks not installed: commits stay blocked until it is \(host/install\.sh --dev\)'
+expect "gitleaks download fails: the rest finishes" out '^exit=0$'
+expect "gitleaks download fails: from the pinned release" calls "^curl -fsSL --proto =https --proto-redir =https https://github\\.com/gitleaks/gitleaks/releases/download/v8\\.30\\.1/gitleaks_8\\.30\\.1_linux_"
+run_case gl-badsum - pacman "dev shfmt gl-missing curl-junk"
+expect "gitleaks with a wrong checksum: stops and says so" out 'checksum of gitleaks_8\.30\.1_linux_[a-z0-9]*\.tar\.gz does not match the pin in lib/common\.sh; nothing installed'
+expect "gitleaks with a wrong checksum: stops" out '^exit=1$'
+[ ! -e "$CASE_DIR/home/.local/bin/gitleaks" ] && echo none >"$CASE_DIR/installed" || echo present >"$CASE_DIR/installed"
+expect "gitleaks with a wrong checksum: nothing installed" installed '^none$'
+run_case gl-robin - pacman "dev shfmt gl-missing ro-bin"
+expect "gitleaks, .local/bin not writable: caught before the download, names the fix" out "Can't write to ~/\.local/bin\. Fix its permissions \(chmod u\+w ~/\.local/bin\)"
+expect_not "gitleaks, .local/bin not writable: nothing downloaded" calls '^curl '
+chmod 755 "$CASE_DIR/home/.local/bin"
+run_case gl-install - pacman "dev shfmt gl-missing curl-gl gl-sum-ok"
+expect "gitleaks with a matching checksum: installed" out '==> gitleaks 8\.30\.1 installed \(~/\.local/bin/gitleaks\)'
+stat -c %a "$CASE_DIR/home/.local/bin/gitleaks" >"$CASE_DIR/mode" 2>&1
+expect "gitleaks with a matching checksum: in ~/.local/bin, executable" mode '^755$'
+ls -A "$CASE_DIR/tmp" >"$CASE_DIR/left"
+expect_not "gitleaks installed: no temp folder left" left '.'
+expect "gitleaks installed: the rest finishes" out '^exit=0$'
+run_case gl-folder - pacman "dev shfmt gl-missing gl-bin-folder"
+expect "a folder named gitleaks in .local/bin: caught before the download, names the fix" out 'gitleaks is a folder\. Move it away, then run host/install\.sh --dev again'
+expect_not "a folder named gitleaks in .local/bin: nothing downloaded" calls '^curl '
+
+echo "Developer tools (--dev): git hooks"
+run_case hooks-on - pacman "dev shfmt"
+expect "hooks: turned on in this checkout" out '==> git hooks on: \.githooks checks each commit'
+git --git-dir="$CASE_DIR/gitdir" config core.hooksPath >"$CASE_DIR/hp" 2>&1
+expect "hooks: core.hooksPath is .githooks" hp '^\.githooks$'
+expect "hooks: the rest finishes" out '^exit=0$'
+run_case hooks-again - pacman "dev shfmt hooks-set"
+expect "hooks already on: said so, nothing changed" out '==> git hooks already on \(\.githooks\)'
+run_case hooks-other - pacman "dev shfmt hooks-other"
+expect "another hooks path: left alone, one line that names the fix" out "core\.hooksPath is '/elsewhere/hooks', so the commit check in \.githooks is off\. To use it here: git config --local core\.hooksPath \.githooks"
+git --git-dir="$CASE_DIR/gitdir" config core.hooksPath >"$CASE_DIR/hp" 2>&1
+expect "another hooks path: not changed" hp '^/elsewhere/hooks$'
+expect "another hooks path: the rest finishes" out '^exit=0$'
+run_case hooks-nogit - pacman "dev shfmt no-git"
+expect_not "no git checkout: no hooks message" out 'git hooks'
+expect "no git checkout: the rest finishes" out '^exit=0$'
 
 echo
 echo "installer: $PASS ok, $FAIL failed"

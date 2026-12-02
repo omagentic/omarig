@@ -4,7 +4,7 @@
 # its own default, tabs).
 root = true
 
-[{bin/omarig,install.sh,lib/**.sh,host/*.sh,vm/*.sh}]
+[{bin/omarig,install.sh,lib/**.sh,host/*.sh,vm/*.sh,.githooks/pre-commit}]
 indent_style = space
 indent_size = 2
 shell_variant = bash

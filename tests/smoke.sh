@@ -38,7 +38,7 @@ check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then t_ok "$d"; else t_bad
 
 # ── 1. ShellCheck ────────────────────────────────────────────────────────────
 echo "ShellCheck"
-scripts=$(cd "$REPO_ROOT" && grep -rlE '^#!/usr/bin/env (bash|sh)' install.sh bin host lib vm tests templates || true)
+scripts=$(cd "$REPO_ROOT" && grep -rlE '^#!/usr/bin/env (bash|sh)' install.sh bin host lib vm tests templates .githooks || true)
 # The command modules have no shebang (they are sourced by bin/omarig): add them by name.
 modules=$(cd "$REPO_ROOT" && ls lib/cmd/*.sh)
 scripts="$scripts $modules"
@@ -98,6 +98,16 @@ if command -v shfmt >/dev/null 2>&1; then
   rm -rf "$fmtdir"
 else
   t_bad "shfmt missing (host/install.sh --dev)"
+fi
+# gitleaks checks every commit (.githooks/pre-commit, the CI workflow): the pinned version, and a
+# scan of the history and the working tree with the repo's own rules (.gitleaks.toml).
+echo "gitleaks"
+if command -v gitleaks >/dev/null 2>&1; then
+  check "gitleaks is the pinned $GITLEAKS_VERSION_PIN (host/install.sh --dev)" bash -c '[ "$(gitleaks version 2>/dev/null | sed s/^v//)" = "$1" ]' _ "$GITLEAKS_VERSION_PIN"
+  check "gitleaks finds nothing in the history" bash -c 'cd "$1" && gitleaks git --no-banner --log-level warn' _ "$REPO_ROOT"
+  check "gitleaks finds nothing in the working tree" bash -c 'cd "$1" && gitleaks dir . --no-banner --log-level warn' _ "$REPO_ROOT"
+else
+  t_bad "gitleaks missing (host/install.sh --dev)"
 fi
 # The tests and the template's hook keep the old conventions (main first); the product scripts
 # follow the Google style below.
@@ -338,6 +348,8 @@ check "one table, replaced atomically; output hook with established first" fw_ru
 echo "Installer"
 check "host/install.sh on apt/pacman/dnf/zypper and its failure paths (details: tests/installer.sh)" \
   "$REPO_ROOT/tests/installer.sh"
+echo "Commit hook (sandbox repos)"
+check "identity check, gitleaks on staged changes, override (details: tests/hooks.sh)" "$REPO_ROOT/tests/hooks.sh"
 echo "VM helper (stubbed, no VM)"
 check "rigs.yaml validation, tools, example team (details: tests/vm-helper.sh)" "$REPO_ROOT/tests/vm-helper.sh"
 echo "CLI (stubbed, no VM)"

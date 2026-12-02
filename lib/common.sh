@@ -54,6 +54,30 @@ shfmt_sha256() {
     *) return 1 ;;
   esac
 }
+# gitleaks for host/install.sh --dev, the pre-commit hook and the CI check:
+# official release (one binary in a tarball), checksum-pinned.
+# shellcheck disable=SC2034 # used by the scripts that source this file
+readonly GITLEAKS_VERSION_PIN="8.30.1"
+# SHA256 per <os>_<arch> (gitleaks_sha256 <os>_<arch>) of
+# gitleaks_<pin>_<os>_<arch>.tar.gz, from the release's checksums file
+# (github.com/gitleaks/gitleaks/releases/tag/v8.30.1)
+# Arguments:
+#   $1: linux_x64, linux_arm64, darwin_x64 or darwin_arm64
+# Returns:
+#   0 on success, 1 otherwise.
+gitleaks_sha256() {
+  case $1 in
+    linux_x64) echo \
+      551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
+    linux_arm64) echo \
+      e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;;
+    darwin_x64) echo \
+      dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709 ;;
+    darwin_arm64) echo \
+      b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 ;;
+    *) return 1 ;;
+  esac
+}
 # Prints a progress line.
 # Arguments:
 #   $*: the words of the message, joined by spaces
