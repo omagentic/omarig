@@ -9,7 +9,8 @@ omarig's answer: **the blast radius is designed to end at the VM**. This documen
 that boundary is built, how it is checked, and where it is weaker than you might assume.
 
 > This describes the design of the setup, not a security guarantee. omarig is provided as is,
-> without warranty of any kind (see [LICENSE](../LICENSE)).
+> without warranty of any kind (see [LICENSE](../LICENSE)). To report a vulnerability, see
+> [SECURITY.md](../SECURITY.md).
 
 ---
 

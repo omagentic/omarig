@@ -96,6 +96,7 @@ next to it.*
 Further documents:
 - [docs/decisions.md](docs/decisions.md): why each technology was chosen, and what it was chosen over
 - [docs/security.md](docs/security.md): security model
+- [SECURITY.md](SECURITY.md): how to report a vulnerability
 - [docs/agent-identity.md](docs/agent-identity.md): a machine account for your agents (best practices and setup guide)
 - [docs/example-jira-mcp.md](docs/example-jira-mcp.md): an example of `omarig secret`: giving a team Jira through the Atlassian MCP server
 - [docs/adding-a-harness.md](docs/adding-a-harness.md): what to do in omarig and OpenRig to add a harness next to Claude Code, and what a harness must be able to do
@@ -591,6 +592,7 @@ vm/openrig-daemon.service  autostart of the OpenRig daemon (systemd user unit)
 vm/omarig-vm               helper inside the VM: rigs pull/up, token, auth check
 templates/team-rigs/       template for a team rigs repo
 docs/security.md           security model
+SECURITY.md                how to report a vulnerability
 docs/decisions.md          design decisions
 docs/agent-identity.md     machine account for agents: best practices and setup
 tests/smoke.sh             acceptance test
@@ -1404,6 +1406,8 @@ omarig is developed and tested mainly on Omarchy. Contributions that help most:
 
 [CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up a development checkout, what a change
 needs before it is done, and where help is needed most. Coding agents read [AGENTS.md](AGENTS.md).
+Found a way out of the VM or another vulnerability? Report it privately as described in
+[SECURITY.md](SECURITY.md), not in a public issue.
 
 ---
 
