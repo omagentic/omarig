@@ -1,9 +1,9 @@
 # Security model
 
-omarig runs autonomous agent teams. Nobody watches every command, agents run with broad permissions,
-and they read untrusted input all day: issues, dependencies, web pages, tool output. So the question
-is not only *"will the agent do the right thing?"* but *"what is the worst that can happen when it
-doesn't?"*
+omarig runs autonomous agentic teams. Nobody watches every command, agents run with broad
+permissions, and they read untrusted input all day: issues, dependencies, web pages, tool output. So
+the question is not only *"will the agent do the right thing?"* but *"what is the worst that can
+happen when it doesn't?"*
 
 omarig's answer: **the blast radius is designed to end at the VM**. This document describes how
 that boundary is built, how it is checked, and where it is weaker than you might assume.

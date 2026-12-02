@@ -4,7 +4,11 @@
 > omarig is in early, heavy development. Things can still change between versions. Issues and
 > feedback are welcome.
 
-**An opinionated setup for autonomous agent teams.**
+**An opinionated setup for autonomous agentic teams, isolated and ready to run.**
+
+Built for software development first; it works for other kinds of work too, though the defaults
+(the [team template](templates/team-rigs) and the [folder layout](docs/team-layout.md)) are tuned
+for code.
 
 omarig sets up an isolated VM and runs [OpenRig](https://openrig.dev) inside it. OpenRig gives you
 teams of coding agents, each in its own terminal.
@@ -24,7 +28,7 @@ One command, `omarig setup`, sets up the whole stack, fully integrated:
 - **And more:** sign-in to Claude Code, a separate git account for the agents, your team's rigs
   from its own repo, and `omarig doctor`, which checks the isolation and everything else.
 
-omarig is a foundation for a consistent setup across development teams. It solves the
+omarig is a foundation for a consistent setup across teams. It solves the
 groundwork, such as isolating agents from the host and integrating with herdr. The detailed
 decisions stay with each team: what their agent team looks like, which harness it uses, and which
 permissions it gets.
