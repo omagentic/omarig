@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/images/logo.svg" alt="omarig logo: a shield with an agent" width="140">
+</p>
+
 # omarig
 
 > [!NOTE]
