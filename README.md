@@ -1176,7 +1176,7 @@ conveniences, and the others are [planned](#next-steps).
 - `logs -f` on every awk: the first line arrives before the second is printed
 - `status`, `doctor`, `logs`, `logs -f` and `logs --journal` with hostile VM output on stdout and stderr: no control character reaches the output, the normal text and the checks stay, and `doctor` still ends with its status
 - a line longer than 4000 bytes is wrapped, and the lines after it come out (mawk); a failing command in `doctor` still stops it, as before, instead of printing `ok` for a check that didn't run
-- Not yet run for real: `logs -f` with Ctrl-C on a real VM (no `tail` left behind), and the commands on macOS (BSD awk; `tr` may hold lines back there without `stdbuf`)
+- `logs -f` with Ctrl-C ran for real on 2026-12-02 (see the section on #6 to #17 below). Not yet run for real: `logs --journal -f`, and the commands on macOS (BSD awk; `tr` may hold lines back there without `stdbuf`)
 
 **Stubbed and static only, 2026-11-28: 100 SSH sessions per connection (many seat tabs):**
 - `tests/smoke.sh` checks `vm/omarig-sshd.conf` (one line, `MaxSessions 100`) and that
@@ -1187,8 +1187,9 @@ conveniences, and the others are [planned](#next-steps).
 - `tests/cli.sh`: doctor's session line (limit and count, the note near the limit, the failure
   below 100, the note for a shared connection older than the new limit, junk from the VM, other
   ssh clients not counted) and the unchanged shared SSH connection
-- not yet run for real: 20 open tabs without the two ssh messages, `sshd -T` on Ubuntu 24.04,
-  `omarig doctor` on macOS (`ps -axww`)
+- run for real on 2026-12-02 (see the section on #6 to #17 below): 26 sessions on the shared
+  connection without ssh messages from `doctor`, `status` and `logs`; not yet run for real:
+  `open` with 20 or more tabs, `omarig doctor` on macOS (`ps -axww`)
 
 **Tested with stubs on Linux (Ubuntu 24.04, x86_64, no real VM, no real seats), 2026-11-28: shared directories (`shared_dirs`):**
 - `tests/vm-helper.sh`: every refused entry (relative, `..`, `/`, `/etc`, the home directory itself, dot directories, a symlink into one, the team repo, spaces, `)`, `*`, a newline, an ESC, 201 characters, an unknown `access` or key, a duplicate, 17 entries, a string entry): refused before anything starts, the entry named by its number, no value echoed
@@ -1198,7 +1199,7 @@ conveniences, and the others are [planned](#next-steps).
 - restriction per seat: `[]` gives none, a subset gives only its paths; a path outside the team's list, a raised access and an unknown seat key are refused
 - Codex: an envelope for a seat with a read-write directory, a read-only envelope left alone, other runtimes named in one line
 - an existing rig: `rig seat set-permissions` per changed seat, one restart note, nothing on a second run, the state left out after a failed call, revocation when a directory is removed
-- Not yet run for real: a seat reading and writing in the directories without a prompt, a `read` directory refused for writes, a Codex seat, and a restart of an existing rig on a real VM (`tests/smoke.sh --herdr --restart` and `omarig setup` twice are the maintainer's)
+- Run for real on 2026-12-02 (see the section on #6 to #17 below): seats writing in their `read-write` directory, one refused write in a `read` directory, `tests/smoke.sh --herdr --restart`. Not yet run for real: a Codex seat, and a refused write for every `read` directory (only one refusal was enforced by Claude's permissions; two seats declined on their own)
 
 **Tested on Linux (Ubuntu, x86_64, no `/dev/kvm`), 2026-11-29: shfmt for `--dev`:**
 - `install_shfmt` from `host/install.sh` for real, into a scratch folder instead of `~/.local/bin`: shfmt 3.14.1 downloaded from the release, checksum matched, `shfmt --version` ran; a second run keeps it
@@ -1230,7 +1231,7 @@ conveniences, and the others are [planned](#next-steps).
 - `omarig-vm compact-check` against a real OpenRig 0.7.13 (read-only, inside an OpenRig VM): both settings and one line per Claude seat
 - `tests/cli.sh`: doctor's "Seat context" against stubbed answers: the threshold + 20 margin, stale samples, the VM's setting against `config.env`, policies, the daemon down, and hostile lines (shell syntax, ESC sequences, numbers out of range, extra words, 1100 lines): none is printed, a cut answer is named, never a failure
 - `tests/vm-helper.sh`: `compact-check` against a stubbed `rig` with hostile names and numbers, other runtimes, invalid JSON, the daemon down and 250 seats
-- Not yet run for real: `omarig setup` twice and `rig config get policies.claude_compaction.threshold_percent` in the VM; `omarig doctor` on the real VM and its run time with every seat; an automatic compaction of an idle seat
+- Run for real on 2026-12-02 (see the section on #6 to #17 below): `omarig setup` twice, `rig config get policies.claude_compaction.threshold_percent`, `omarig doctor` and its run time, a manual `rig compact`. Not yet run for real: an automatic compaction of an idle seat above the threshold
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM, real git), 2026-12-01: the team home (`team_home`):**
 - `tests/vm-helper.sh` with the template: the folders (`projects/<name>/repo` and the template's `project_dirs`, `specs` and `reviews`; `seats/<rig>/<pod>-<member>`), each owner only; the clone in `projects/<name>/repo`; the team rules as a rig startup file in the staged spec (merged as guidance, required), copied beside it, and no team file in the team home; each seat's `cwd` in the staged spec; the Claude rules per seat as the template's table says, and a Codex seat's writable roots
@@ -1241,18 +1242,32 @@ conveniences, and the others are [planned](#next-steps).
 - without `team_home`: main's helper and this one give the same staged spec, files and `rig` calls
 - refused before anything is made: a relative `team_home`, `/`, the home itself, an empty one or an unquoted `~`, a dot directory, `..`, 201 characters, a list, a symlink out of the home, a file; a symlinked `seats/` or project folder out of the home (no other folder made first, nothing written outside), a seat id with `/`
 - the delivery of a rig startup file to Claude Code and Codex: from OpenRig 0.7.13's source (`buildResolvedStartupFiles`, the adapters' `deliverStartup`), not run
-- Not yet run for real: `omarig rigs up` with the template on a real VM, a seat's loaded files there, a Codex seat, moving a running seat
+- Run for real on 2026-12-02 (see the section on #6 to #17 below): `omarig rigs up --example`, a seat's loaded files, the rules in a new conversation, the shared folders' rights, moving a seat back into its folder. Not yet run for real: a Codex seat, the note `rigs up` prints for a rig started before `team_home`, moving a seat into a folder Claude hasn't seen (it fails, see [gotchas](docs/dev/gotchas.md#openrig))
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-02: the VM's answers about rigs and seats (OMARIG-22):**
 - `status --short`, the menu's pickers, `open <rig>` and `doctor` ask `omarig-vm rig-count`, `rig-list`, `seat-names` and `rig-status` instead of sending Python along; against stubs they show the same as before, and the host still checks every name (`tests/cli.sh`, `tests/vm-helper.sh`, the old snippets as oracles)
 - a VM whose helper is older than omarig on the host: `open`, the menu and `doctor` say "The VM helper is out of date … Run: omarig setup"; `status --short` keeps its one line with `"rigs":null`
 - the four queries against a real OpenRig 0.7.13 (outside an omarig VM)
 - the host's Python (`open`'s state files, herdr-app's and cmux's answers, the bridge's seat check) moved into `lib/py`, run with `python3 -I`; the same output as the snippets it replaced (`tests/py.sh`)
-- Not yet run for real: `omarig setup`, `doctor`, `open`, the menu and the bar icon on an omarig VM, and the same with a VM that wasn't set up again after the update
+- Run for real on 2026-12-02 (see the section on #6 to #17 below): `omarig setup`, `doctor`, `open`, `status --short` and the menu on an omarig VM. Not yet run for real: a VM that wasn't set up again after the update, and the bar icon's refresh
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-02: the menu opens without asking the VM:**
 - `omarig menu` draws its first page from limactl's VM state alone, with no ssh call; its header no longer shows how many rigs run (`s` and the bar icon still do). Against stubs it starts in about 20 ms instead of 70 to 150 ms (`tests/cli.sh`)
-- Not yet run for real: the menu's start time on Omarchy with a running VM
+- On Omarchy with a running VM (2026-12-02): `echo q | omarig menu` takes 0.055 to 0.058 s, against 0.33 to 0.39 s while the header still asked the VM for the rig count
+
+**Tested on Linux (Omarchy, x86_64, Lima 2.3.0 with QEMU 11.1, OpenRig 0.7.13), a real VM with a team's seats and the example team, and a throwaway second VM (2 CPUs, 4 GiB), 2026-12-02: the changes of #6 to #17:**
+- `omarig setup` twice: `/etc/ssh/sshd_config.d/10-omarig.conf` holds `MaxSessions 100` and the nft rules are loaded; the second run prints no `Firewall:` or `sshd:` line and changes nothing (2.7 s on the throwaway VM). The first run's `sshd:` line was not captured
+- `omarig doctor` is all good, with the firewall lines, `SSH: n of 100 sessions`, `automatic compaction on at 40 %`, and `rig config get policies.claude_compaction.threshold_percent` prints `40`. With the old limit of 10 sessions and the seat tabs open, the same `doctor` failed five checks and printed `Session open refused by peer`
+- SSH sessions: with 25 more sessions held open on the shared connection, `doctor` says `SSH: 26 of 100`, `status` takes 0.45 s, and `doctor`, `status` and `logs -n 5` print no ssh messages
+- the firewall on the throwaway VM: the host loopback (IPv4 and IPv6), the LAN gateway and a LAN neighbour, and `169.254.169.254` are refused while the internet works; with `PRIVATE_NET_ALLOW` set to the gateway, only the gateway answers; with `192.168.0.0/16 fec0::/10` the host's `192.168.5.2` and `fec0::2` stay refused; overlapping and adjacent networks merge and `doctor` shows no difference; a changed value without `setup` makes `doctor` fail; `10.0.0.256` stops `setup` with one line (every other command stops with it too, since the value is checked when the config loads); after `omarig down && omarig up` the rules are still loaded. Neighbour discovery works through the rules (a neighbour entry for the gateway's `fe80::` address, IPv6 HTTPS to `example.com`), while a ping to that `fe80::` address is refused by design. The rules were checked through `doctor`, not listed (the `agent` user has no sudo); `git ls-remote` from the VM wasn't run
+- after #17, `doctor`, `status --short` and `--help` give the same lines as before it (only the session count differs)
+- `logs -f` in a real terminal with an OSC 0, an OSC 52 and a colour sequence in the log of the throwaway VM: they show as text, the window title and the clipboard stay as they were, there is no colour, new lines appear at once in column 0, and Ctrl-C leaves no `tail` of the log behind
+- the team home with `omarig rigs up --example`: the folders as in the template, the seats start in `seats/example-team/<seat>`, the repo is clean and `.git/info/exclude` has `/CLAUDE.md`; a Claude seat loaded one file, the `CLAUDE.md` in its folder (culture and team rules), and no project file; after `omarig rig down example-team --delete` and `rigs up` the new conversation got the shared-folders note; `spec-req` wrote in `specs`, `dev-review` in `reviews`, and the lead's write to `specs` was refused by Claude's permissions (two other forbidden writes were declined by the seats themselves, so they show nothing about the rights)
+- moving a seat: `rig seat set-cwd` and `rig handover --source rebuild` back into the folder the seat knew worked, the address stayed and a pending queue item was kept and worked on; into a folder Claude hadn't seen, the handover failed at Claude's question whether to trust the folder (see [gotchas](docs/dev/gotchas.md#openrig))
+- `omarig rig compact dev-impl@example-team`: the stages `compact-sent`, `restore-sent`, `audit-sent`, then the seat restored and idle; `omarig doctor` with 17 seats took 13.0, 14.3 and 16.5 s in three runs
+- `tests/installer.sh`: 57 ok, 0 failed; `host/install.sh --dev` installed shfmt 3.14.1 once and the second run kept it
+- `tests/smoke.sh --herdr --restart`: first run 182 ok, 1 failed (`bridge opened dev-review@example-team`: no log line within the test's 5 s after the web UI's "Open in cmux"; not explained, the bridge was alive and handled the next request); second run, same code: 183 ok, 0 failed. Without flags, with the example team running: 169 ok, 0 failed
+- a problem found: narrow tmux clients, for example `omarig open <rig> --panes` with four seats, stop new seats from starting ([gotchas](docs/dev/gotchas.md#openrig))
 
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
@@ -1270,7 +1285,10 @@ conveniences, and the others are [planned](#next-steps).
 - `omarig git-setup` (only tested with stubbed `gh` on host and VM: checks before acting, commit
   identity, invitation, token form, HTTPS setup, ruleset)
 - several VMs on one host (one checkout per VM): only the `setup` checks and tab names are tested,
-  with stubs; two real VMs side by side are untested
+  with stubs; two real VMs side by side are untested (a throwaway second VM was set up, started
+  and deleted again on 2026-12-02, with the checks above)
+- `omarig doctor`, `open` and the menu with a VM whose helper is older than omarig on the host, the
+  automatic compaction of an idle seat above `SEAT_COMPACT_PERCENT`, and `omarig self-update`
 
 **Untested: macOS.** Checklist for the first run:
 - [ ] `host/install.sh` on Apple Silicon and Intel: Homebrew present, `brew install lima`, note about `~/.local/bin` in PATH

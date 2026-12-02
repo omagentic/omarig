@@ -158,8 +158,17 @@ then `omarig rigs up`, with new conversations) to give its seats the rules.
 
 ## What stays open
 
-These have only been checked against stubs or the docs, not run in a real VM:
-- `omarig rigs up` with the template on a real VM;
-- what a Claude seat really loads there, and the team rules in its `CLAUDE.md`;
-- a Codex seat, which omarig doesn't install, and the team rules in its instructions;
-- moving a running seat with `set-cwd` and a handover.
+Run in a real VM (Omarchy, OpenRig 0.7.13, 2026-12-02): `omarig rigs up --example` with the
+template; what a Claude seat loads (one file, the `CLAUDE.md` in its folder with the culture and the
+team rules, and no project file); the rules reaching a new conversation after
+`omarig rig down <rig> --delete` and `rigs up`; the rights on `specs` and `reviews` (only the lead's
+refused write came from Claude's permissions, two seats declined a forbidden write on their own);
+moving a seat with `set-cwd` and a handover back into the folder it knew, which kept its address and
+a pending queue item.
+
+Still open, only checked against stubs or the docs:
+- moving a seat into a folder Claude hasn't seen: the handover stops at Claude's question whether to
+  trust the folder ([gotchas](dev/gotchas.md#openrig)), so the two steps above can fail for an old
+  rig; how to get past the question hasn't been tried;
+- the note `rigs up` prints for a rig started before `team_home`;
+- a Codex seat, which omarig doesn't install, and the team rules in its instructions.
