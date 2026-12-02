@@ -51,3 +51,8 @@ readonly SECRET_NAME_RE='^[A-Z][A-Z0-9_]{0,63}$'
 
 # seconds for status --short (the bar icon) to reach the VM
 readonly STATUS_TIMEOUT=${OMARIG_STATUS_TIMEOUT:-5}
+
+# The output version of omarig-vm's queries (rig-count, rig-list, seat-names,
+# rig-status) this host expects; HOST_API in vm/omarig-vm is the same number.
+# Raised in the commit that changes one of their output formats.
+readonly VM_HELPER_API=1
