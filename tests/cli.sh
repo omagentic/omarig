@@ -719,6 +719,12 @@ expect_not "doctor: 0700 and 0600 with four digits are fine" 'has mode 07|OTHER_
 expect "doctor: both files counted" 'ok    2 secret\(s\) stored'
 SECRET_CHECK='' o doctor
 expect "doctor: no secrets is only a note" 'note  no secrets stored'
+# fails is doctor::bad's own count (OMARIG-21): a value in the environment isn't counted, and
+# no other function writes it.
+# Two failures here: no SSH config in this test home, and the stopped VM.
+LIMA_STATUS=Stopped fails=7 o doctor
+expect "doctor: a fails from the environment isn't counted" '^doctor: 2 failed$'
+expect "doctor: only doctor::bad writes fails" '^1$' <(grep -rhE '(^|[^A-Za-z_])fails=' "$REPO/lib" "$REPO/bin" | wc -l)
 
 echo "private networks (PRIVATE_NET_ALLOW, doctor)"
 o doctor

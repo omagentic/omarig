@@ -1,9 +1,6 @@
 # shellcheck shell=bash
 # omarig doctor: the checks and their summary.
 
-# Failed checks so far; doctor::summary reports them.
-fails=0
-
 # Prints a passed doctor check.
 # Arguments:
 #   $*: the words of the message, joined by spaces
@@ -11,14 +8,18 @@ fails=0
 #   Check results to stdout.
 doctor::ok() { printf '  ok    %s\n' "$*"; }
 
-# Prints a failed doctor check and counts it.
+# Prints a failed doctor check and counts it in fails, the number of failed
+# checks so far. Only this function writes fails; doctor::summary reads it, and
+# an unset fails counts as 0 (a check called on its own).
+# Globals:
+#   fails (changed)
 # Arguments:
 #   $*: the words of the message, joined by spaces
 # Outputs:
 #   Check results and text to stdout.
 doctor::bad() {
   printf '  FAIL  %s\n' "$*"
-  fails=$((fails + 1))
+  fails=$((${fails:-0} + 1))
 }
 
 # Prints a doctor note that is not a failure.
@@ -35,7 +36,7 @@ doctor::hint() { printf '  note  %s\n' "$*"; }
 #   Its result to stdout.
 doctor::summary() {
   echo
-  if [[ "${fails}" -eq 0 ]]; then echo "doctor: all good"; else
+  if [[ "${fails:-0}" -eq 0 ]]; then echo "doctor: all good"; else
     echo "doctor: ${fails} failed"
     exit 1
   fi
@@ -96,6 +97,9 @@ doctor::secrets() {
 # Outputs:
 #   Progress lines and check results and text to stdout.
 doctor::main() {
+  # Declared without a value: the count starts at 0 (unset), and a fails from
+  # the environment doesn't count.
+  local fails
   echo "Host"
   local lv
   if command -v limactl >/dev/null 2>&1; then
