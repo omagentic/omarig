@@ -20,8 +20,8 @@ the script; `--rules=` checks only some). Smoke also shows that each of these ca
 throwaway files. The tests keep the older rules (`tests/.shellcheckrc`, and the lint without
 `--google`: a comment above every function, a reason on every `shellcheck disable`, `main` first
 and then by call order). A function name that only appears in a string counts as a call.
-`host/install.sh --dev` installs the pinned shellcheck and shfmt; smoke reports a missing or
-different shfmt.
+`host/install.sh --dev` installs the pinned shellcheck, shfmt and gitleaks; smoke reports a missing
+or different shfmt, and a missing or different gitleaks.
 
 ## Installer without touching the host
 
@@ -44,6 +44,13 @@ tests/cli.sh [-v]         # part of tests/smoke.sh
 tests/desktop.sh [-v]     # part of tests/smoke.sh
 tests/py.sh [-v]          # part of tests/smoke.sh
 ```
+
+`tests/hooks.sh` runs `.githooks/pre-commit` and `.gitleaks.toml` in throwaway repos (sandbox
+`HOME`, no global git config) with the real gitleaks. Examples that look like a secret or a
+private address are built at run time, so the file passes the scan it tests. A change to the rules
+or to the hook gets a case there. The installer's side (`--dev`: gitleaks download, checksum,
+`core.hooksPath`) is in `tests/installer.sh`, with a git directory of its own so the checkout's
+config is never touched.
 
 Runs `bin/omarig` from a copy of the repo (own `config.env`, sandbox `HOME` and state dir) against
 stubs: `limactl` reports a running VM, `ssh` evaluates the remote string with a fake `rig`, so the
