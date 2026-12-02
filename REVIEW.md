@@ -70,6 +70,10 @@ A fixed value of a documented interface is fine when its source is cited next to
   its functions carry the command's namespace (`<ns>::main`, `<ns>::<name>`); a helper several
   commands use is in `lib/common.sh`, unprefixed; constants are in `lib/constants.sh`; no module is
   much over 250 lines.
+- Bash for flow, Python for logic (`docs/decisions.md`, "Bash and Python"): new parsing or
+  validation in bash, or a Python program inside a shell string, is a finding. Logic on the VM's
+  data belongs in `vm/omarig-vm` with a fixed output shape and a check on the host; a change of
+  one of the host's queries' output raises `VM_HELPER_API` and `HOST_API`.
 - A failure the user has to fix on their own system is caught before omarig acts and ends with one
   message that names the fix. Raw output of package managers, curl, ssh or Lima is a finding.
 - Users configure once: a manual step the docs ask for that omarig could do itself is a finding

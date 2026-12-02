@@ -93,6 +93,12 @@ smoke test. There is no build step.
 - Bash must run on bash 3.2 (macOS): no associative arrays, no `${var,,}`, no `mapfile`.
   shellcheck must pass; file-level directives go before the first command.
 - VM-side helpers are Python 3 (stdlib, plus PyYAML in `omarig-vm`).
+- **Bash for flow, Python for logic** (`docs/decisions.md`, "Bash and Python"): new code keeps the
+  order of steps, the commands and the messages in Bash; parsing, validation and data structures
+  go into stdlib Python. Logic on the VM's data is a subcommand of `vm/omarig-vm` with a fixed
+  output shape that the host checks again; logic on host data is a file in `lib/py`, run as
+  `python3 -I`. No Python program inside a shell string. Existing code moves only when tests
+  secure the same behavior and Python gives a real advantage; otherwise it is only split.
 - The product's bash (`bin/`, `lib/`, `host/`, `vm/`, `install.sh`) follows the
   [Google Shell Style Guide](https://google.github.io/styleguide/shellguide.html); `tests/*.sh`
   keep the older rules (last bullet of this list). `tests/smoke.sh` checks it: shellcheck with
@@ -208,6 +214,8 @@ that says what ran, where (OS, real or stubbed) and the result; anything not run
 
 ## More
 
+- `docs/dev/architecture.md`: the host CLI's pieces, every command's module and what it calls,
+  the naming rules, Bash or Python, the API number, and how to add a command.
 - `docs/dev/internals.md`: how provisioning, the bridge and the OpenRig integration work; state
   files and paths.
 - `docs/dev/gotchas.md`: verified pitfalls with OpenRig, Lima, Herdr, SSH and bash.

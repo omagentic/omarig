@@ -1,6 +1,7 @@
 # Internals
 
 How omarig works under the hood. For contributors and coding agents; users read `README.md`.
+Where a command's code lives and what it calls: `docs/dev/architecture.md`.
 
 ## `omarig setup`, step by step
 

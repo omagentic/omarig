@@ -383,6 +383,23 @@ else
   echo "  (rig not on the host – validation runs in the VM during rigs up)"
 fi
 
+echo "Architecture page (OMARIG-22)"
+# Succeeds if every command in omarig --help has a row in the command table of the page ($1).
+arch_covers() {
+  local c missing=""
+  for c in $("$OMARIG" --help | sed -n 's/^  \([a-z][a-z-]*\).*/\1/p' | sort -u); do
+    grep -qE "^\| [^|]*\`$c\`" "$1" || missing="$missing $c"
+  done
+  [ -z "$missing" ] || { echo "no row:$missing"; return 1; }
+}
+check "docs/dev/architecture.md: every command in omarig --help has a row" arch_covers "$REPO_ROOT/docs/dev/architecture.md"
+archdir=$(mktemp -d)
+grep -v '^| `open` |' "$REPO_ROOT/docs/dev/architecture.md" >"$archdir/architecture.md"
+# Succeeds if arch_covers fails on the page ($1).
+arch_misses() { ! arch_covers "$1"; }
+check "the check catches a command without a row" arch_misses "$archdir/architecture.md"
+rm -rf "$archdir"
+
 # ── 4. VM ────────────────────────────────────────────────────────────────────
 vm_checks() {
   echo "VM: omarig doctor"

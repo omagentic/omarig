@@ -67,6 +67,9 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
   commands use goes into `lib/common.sh`, without a namespace; constants go into
   `lib/constants.sh`. A command's entry in `omarig --help` is its module's `<ns>::help`.
 - VM-side helpers are Python 3 (stdlib, plus PyYAML in `omarig-vm`).
+- Bash for flow, Python for logic: new parsing, validation or data handling is stdlib Python, in
+  `vm/omarig-vm` when it reads the VM's data, in `lib/py` when it works on the host's; never a
+  Python program inside a shell string (`docs/dev/architecture.md`).
 - Every script is idempotent; rerunning `setup` must be safe and quick.
 - Users configure everything once: where a setting has to take effect in several places, omarig
   does that itself, within the hard rules (no root for agents, no change to host state without
