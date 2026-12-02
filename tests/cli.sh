@@ -1205,6 +1205,29 @@ chmod 644 "$REPO/lib/cmd/ui.sh"
 o --help
 expect "lib/cmd back: help again" '^Usage: omarig <command>'
 
+echo "help in the modules (OMARIG-21)"
+# Every command module (one with a <ns>::main) has its <ns>::help, and each module's entry is in
+# omarig --help line by line, in the same order.
+missing=""
+for m in "$REPO"/lib/cmd/*.sh; do
+  ns=$(sed -n 's/^\([a-z_]*\)::main() {$/\1/p' "$m")
+  [ -z "$ns" ] || grep -q "^$ns::help() {" "$m" || missing="$missing $ns"
+done
+expect "help: every command module has its <ns>::help" '^$' <(printf '%s\n' "${missing# }")
+o --help
+cp "$OUT" "$WORK/help-all"
+bad=""
+for m in "$REPO"/lib/cmd/*.sh; do
+  # shellcheck disable=SC2013 # one function name per line, without spaces
+  for f in $(sed -n 's/^\([a-z_]*::help\)() {$/\1/p; s/^\(help::ssh_config\)() {$/\1/p' "$m"); do
+    (cd "$REPO" && bash -c '. lib/common.sh; . lib/constants.sh; for m in lib/cmd/*.sh; do . "$m"; done; "$1"' _ "$f") >"$WORK/entry"
+    [ -s "$WORK/entry" ] && grep -qF -f "$WORK/entry" "$WORK/help-all" \
+      && python3 -c 'import sys; e, a = (open(p).read() for p in sys.argv[1:]); sys.exit(e not in a)' "$WORK/entry" "$WORK/help-all" \
+      || bad="$bad $f"
+  done
+done
+expect "help: each module's entry is in omarig --help as one block" '^$' <(printf '%s\n' "${bad# }")
+
 echo "doctor checks, each called alone (OMARIG-21)"
 cp "$REPO/config.example.env" "$REPO/config.env"
 # dc <call> [VAR=value…]: sources the library and the modules, runs load_config and $WORK/dc-pre

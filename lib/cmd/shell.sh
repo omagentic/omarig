@@ -1,6 +1,20 @@
 # shellcheck shell=bash
 # omarig shell.
 
+# Prints shell's entries in omarig --help (help::usage puts them under their
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+shell::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  shell [command…]   Shell in the VM as the agent user, or run a command line
+  shell --admin [command…]
+                     Admin shell with sudo (Lima's default user), for maintenance
+EOF
+  printf '%s' "${text}"
+}
+
 # Opens a shell in the VM as the agent user (or the admin with --admin), or runs
 # a command there.
 # Globals:

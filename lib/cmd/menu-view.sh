@@ -170,7 +170,7 @@ menu::key() {
 #   C_0, C_B, C_D, M_ARGS, M_KEY, M_LABEL, M_MODE, M_PAGE (read)
 # Outputs:
 #   Its result to stdout.
-menu::help() {
+menu::help_page() {
   local i=0 page="" chain=' && omarig '
   [[ -t 1 ]] && printf '\033[H\033[2J'
   printf \

@@ -1,6 +1,22 @@
 # shellcheck shell=bash
 # omarig hotkey and bar-icon: the menu's hotkey and the bar icon on the desktop.
 
+# Prints the entries of hotkey, bar-icon and desktop in omarig --help
+# (help::usage puts them under their group's heading).
+# Outputs:
+#   Its result to stdout.
+desktop::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  hotkey add|remove  Add or remove the hotkey for the menu (OMARIG_MENU_KEY); looks at the
+                     desktop it runs on and changes only what omarig added
+  bar-icon add|remove
+                     Add or remove the bar icon (VM state, opens the menu), same rules
+  desktop add|remove Both of them in one go (and nothing else)
+EOF
+  printf '%s' "${text}"
+}
+
 # Adds or removes the menu's hotkey, the bar icon, or both (desktop) on the
 # desktop this runs on.
 # Globals:

@@ -66,6 +66,23 @@ rigs::up() {
   fi
 }
 
+# Prints rigs' entries in omarig --help (help::usage puts them under their
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+rigs::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  rigs pull          Clone/update the team rigs repo in the VM from its remote
+  rigs push [path]   Transfer a local clone of the team rigs repo (default:
+                     RIGS_LOCAL_PATH) via git over SSH to ~/rigs in the VM. No mount.
+  rigs up [--example]
+                     Clone project repos and start the rigs from rigs.yaml. Without a
+                     team rigs repo, offers omarig's example team (--example: directly)
+EOF
+  printf '%s' "${text}"
+}
+
 # Dispatches rigs pull, push and up.
 # Arguments:
 #   $1: pull, push or up (optional)

@@ -1,6 +1,18 @@
 # shellcheck shell=bash
 # omarig ui.
 
+# Prints ui's entry in omarig --help (help::usage puts it under its
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+ui::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  ui                 Open the OpenRig web UI in the browser (http://127.0.0.1:UI_HOST_PORT)
+EOF
+  printf '%s' "${text}"
+}
+
 # Opens the OpenRig web UI in the host's browser.
 # Globals:
 #   SSH_ALIAS, UI_HOST_PORT, UI_PORT, UI_PORT_FORWARD (read)

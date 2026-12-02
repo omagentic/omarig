@@ -254,6 +254,19 @@ SEAT_COMPACT_PERCENT='${SEAT_COMPACT_PERCENT}'
 EOF
 }
 
+# Prints setup's entry in omarig --help (help::usage puts it under its
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+setup::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  setup [--yes]      Install host tools, create or update the VM, provision it.
+                     Safe to run any number of times.
+EOF
+  printf '%s' "${text}"
+}
+
 # Installs the host tools, creates or updates the VM and provisions it: the
 # options, the checks that can stop it, the host, the VM, the next steps.
 # Arguments:

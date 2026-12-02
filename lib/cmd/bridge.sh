@@ -158,6 +158,21 @@ sys.exit(0 if sys.argv[1] in {e.get("canonicalSessionName") for e in json.load(s
   else "${REPO_ROOT}/bin/omarig" open "${seat}" </dev/null; fi
 }
 
+# Prints bridge's entry in omarig --help (help::usage puts it under its
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+bridge::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  bridge [start|stop|status]
+                     Make the web UI's open buttons (per seat, and "Open in terminal"
+                     with herdr or cmux) open seats here as with omarig open.
+                     Started by setup, up and login when the OPEN_IN app is installed.
+EOF
+  printf '%s' "${text}"
+}
+
 # Starts, stops or shows the bridge for the web UI's open buttons.
 # Arguments:
 #   $1: start, stop, run or status (optional, default status)

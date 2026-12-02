@@ -207,6 +207,22 @@ git_setup::set_config_value() {
   cat "${tmp}" >"${CONFIG_FILE}" && rm -f "${tmp}"
 }
 
+# Prints git-setup's entry in omarig --help (help::usage puts it under its
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+git_setup::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  git-setup github <owner>/<repo> [<owner>/<repo>…]
+                     Set up the agents' account step by step, using gh on this computer:
+                     your name on their commits, write access, a prefilled token form,
+                     git over HTTPS in the VM, a protected default branch. Other git
+                     hosts: docs/agent-identity.md
+EOF
+  printf '%s' "${text}"
+}
+
 # Sets up the agents' account on a git host for repos: the name on their
 # commits, write access, the token, git over HTTPS and a protected default
 # branch. Today GitHub, with gh on this computer.

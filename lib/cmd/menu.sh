@@ -77,7 +77,7 @@ menu::loop() {
     case ${KEY} in
       "") ;;
       q) return 0 ;;
-      '?') menu::help ;;
+      '?') menu::help_page ;;
       "${KEY_BACK}") page=main ;;
       *)
         if menu::dispatch "${page}" "${KEY}"; then
@@ -198,6 +198,22 @@ menu::dispatch() {
     i=$((i + 1))
   done
   return 1
+}
+
+# Prints menu's entry in omarig --help (help::usage puts it under its
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+menu::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  menu [--page <key>] [--popup]
+                     Every command on one key, with pickers for teams and agents; ? lists
+                     the keys. --page v opens the VM page. --popup: commands that need a
+                     terminal (attach, shell, login, …) open in a new terminal window (Omarchy). On Omarchy, setup offers the
+                     hotkey Super+Alt+O and a bar icon (OMARIG_MENU_KEY).
+EOF
+  printf '%s' "${text}"
 }
 
 # Opens the keyboard menu: one key per command, pickers for rigs and seats.

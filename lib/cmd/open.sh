@@ -142,6 +142,27 @@ open::json_str() {
   printf '"%s"' "${v}"
 }
 
+# Prints open's entries in omarig --help (help::usage puts them under their
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+open::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  open <rig> [--read-only] [--panes]
+                     Open all seats of a rig in the herdr space "<rig>@omarig",
+                     one tab per seat, named after the seat (longer than 16
+                     characters: architectur…ewer; a non-default VM_NAME is
+                     appended in brackets).
+                     Reuses the space and live tabs on every call. --panes: all
+                     seats side by side in one tab. Without herdr-app, prints the
+                     attach commands instead.
+  open <seat@rig> [--read-only]
+                     Open (or show) one seat in its rig's space
+EOF
+  printf '%s' "${text}"
+}
+
 # Opens a rig's seats (or one seat) on the host: herdr-app tabs, cmux, or attach
 # commands.
 # Globals:

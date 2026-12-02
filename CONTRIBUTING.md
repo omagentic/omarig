@@ -65,7 +65,7 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
 - The host CLI's commands live in `lib/cmd/`, one module per command; `bin/omarig` loads them.
   Their functions carry the command's namespace (`doctor::main`, `bridge::run`). A helper several
   commands use goes into `lib/common.sh`, without a namespace; constants go into
-  `lib/constants.sh`.
+  `lib/constants.sh`. A command's entry in `omarig --help` is its module's `<ns>::help`.
 - VM-side helpers are Python 3 (stdlib, plus PyYAML in `omarig-vm`).
 - Every script is idempotent; rerunning `setup` must be safe and quick.
 - Users configure everything once: where a setting has to take effect in several places, omarig

@@ -1,6 +1,20 @@
 # shellcheck shell=bash
 # omarig editor.
 
+# Prints editor's entry in omarig --help (help::usage puts it under its
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+editor::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  editor [vscode|zed] [dir]
+                     Open a VM directory in VS Code or Zed over SSH (default ~/work;
+                     a relative dir is taken below ~/work)
+EOF
+  printf '%s' "${text}"
+}
+
 # Opens a VM directory in VS Code or Zed over SSH.
 # Globals:
 #   AGENT_USER, SSH_ALIAS (read)

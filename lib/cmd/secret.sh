@@ -120,6 +120,23 @@ secret::valid_value() {
   case $1 in *[![:graph:]]*) return 1 ;; esac
 }
 
+# Prints secret's entries in omarig --help (help::usage puts them under their
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+secret::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  secret set <NAME>  Store a value in the VM: hidden prompt, or one line on stdin, sent over
+                     SSH stdin. NAME is A-Z, 0-9 and _. Seats read it in the VM with
+                     omarig-vm secret-get <NAME>
+  secret list        Names of the secrets in the VM (never their values)
+  secret remove <NAME>
+                     Delete a secret from the VM
+EOF
+  printf '%s' "${text}"
+}
+
 # Dispatches secret set, list and remove; checks the arguments before anything
 # reaches the VM.
 # Arguments:

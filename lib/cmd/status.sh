@@ -59,6 +59,19 @@ status::probe() {
   esac
 }
 
+# Prints status's entry in omarig --help (help::usage puts it under its
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+status::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  status [--short]   State of VM, daemon and rigs; --short: one line of JSON
+                     ({"vm":…,"state":running|stopped|missing,"rigs":N|null}), for the bar icon
+EOF
+  printf '%s' "${text}"
+}
+
 # Shows the VM, the daemon and the rigs.
 # Globals:
 #   VM_NAME (read)

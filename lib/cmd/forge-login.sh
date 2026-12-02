@@ -1,6 +1,22 @@
 # shellcheck shell=bash
 # omarig forge-login.
 
+# Prints forge-login's entries in omarig --help (help::usage puts them under
+# their group's heading).
+# Outputs:
+#   Its result to stdout.
+forge_login::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  forge-login github|gitlab [host]
+                     Sign in gh/glab inside the VM with a token of the agents' git account
+                     (host defaults to github.com / gitlab.com)
+  forge-login --status
+                     Show which account gh/glab use per host
+EOF
+  printf '%s' "${text}"
+}
+
 # Signs gh or glab in the VM in with the machine account's token.
 # Arguments:
 #   $1: the forge (optional)

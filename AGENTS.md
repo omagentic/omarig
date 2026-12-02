@@ -117,7 +117,9 @@ smoke test. There is no build step.
   command's namespace (`-` becomes `_`): the entry is `<ns>::main` (`doctor::main`), the last
   function of the module, the helpers `<ns>::<name>` (`bridge::run`) in call order from it; a part
   without `<ns>::main` reads from its first function. A function name is defined once across
-  `lib/`; `tests/lint-scripts.py` checks the order and duplicates.
+  `lib/`; `tests/lint-scripts.py` checks the order and duplicates. A command's entry in
+  `omarig --help` is its module's `<ns>::help`; `help::usage` (`lib/cmd/help.sh`) prints the
+  header and the group headings and calls them.
 - Every function starts with a one-sentence comment that says what it does. Other comments only
   where code can't say why, and short; none that retell the next line.
 - The tests (`tests/*.sh`) keep the older rules: `main` first, then the functions it calls in

@@ -1,6 +1,20 @@
 # shellcheck shell=bash
 # omarig attach.
 
+# Prints the entries of attach and dashboard in omarig --help (help::usage puts
+# them under their group's heading).
+# Outputs:
+#   Its result to stdout.
+attach::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  attach <seat@rig> [--read-only]
+                     Attach this terminal to a seat (leave with Ctrl-b, then d)
+  dashboard          Attach to OpenRig's dashboard (seat operator-human@kernel)
+EOF
+  printf '%s' "${text}"
+}
+
 # Attaches this terminal to a seat in the VM.
 # Arguments:
 #   $1: the seat

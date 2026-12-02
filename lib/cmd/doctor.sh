@@ -171,6 +171,18 @@ doctor::bad() {
 #   Check results to stdout.
 doctor::hint() { printf '  note  %s\n' "$*"; }
 
+# Prints doctor's entry in omarig --help (help::usage puts it under its
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+doctor::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  doctor             Check everything (host, isolation, daemon, sign-in, rigs)
+EOF
+  printf '%s' "${text}"
+}
+
 # Checks host, VM, isolation, daemon, sign-in, machine account, secrets, seat
 # context and rigs, one section after the other, and prints the summary. Each
 # check prints through doctor::ok, ::bad and ::hint and counts a failure

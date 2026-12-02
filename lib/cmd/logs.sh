@@ -1,6 +1,19 @@
 # shellcheck shell=bash
 # omarig logs.
 
+# Prints logs's entry in omarig --help (help::usage puts it under its
+# group's heading).
+# Outputs:
+#   Its result to stdout.
+logs::help() {
+  local text
+  IFS= read -r -d '' text <<'EOF' || true
+  logs [-n N] [-f] [--journal]
+                     Daemon log (~/.openrig/daemon.log), or its systemd journal
+EOF
+  printf '%s' "${text}"
+}
+
 # Shows the daemon log or its systemd journal.
 # Globals:
 #   SSH_ALIAS, SSH_CONF (read)
