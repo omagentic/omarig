@@ -76,6 +76,31 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
   directory's when it finds no git root (<https://learn.chatgpt.com/docs/agent-configuration/agents-md>,
   from the docs, not run). A seat folder isn't a repo, so a Codex seat there reads no file in the team
   home; it gets the rules as an OpenRig startup file, like the culture.
+- **A narrow attached tmux client makes new seats narrow, and OpenRig then doesn't see them become
+  ready.** New tmux sessions in the VM took the width of the narrowest attached client: `28x48` with
+  a 28-column client, `80x24` with none. Claude Code's interface wraps at that width, and OpenRig
+  ends every seat with `Readiness timeout after 30s — harness did not become interactive`.
+  `omarig open <rig> --panes` builds such clients: each split halves the pane split last, so four
+  seats in a 256-column tab were 125, 60, 28 and 28 columns wide. `omarig rigs up --example` took
+  10 to 12 s without a narrow client, 121 s and exit 1 with a 28-column one, and 12 s again after
+  that tab was closed. CPU (66 to 96 % idle), RAM (no swap) and the number of running seats were not
+  the cause. Whether the wrapping is what breaks the readiness check wasn't traced, the width was
+  the only difference between the passing and the failing run. Close the narrow tab, or open the
+  rig without `--panes`. A tmux option in the VM (`window-size manual`) was tried once and the
+  result was inconclusive.
+- **`rig up` gives up after 120 s, while the rig may still be starting.** The OpenRig CLI's
+  `LONG_RUNNING_UP_TIMEOUT_MS` is a fixed 120_000 (`dist/commands/up.js` and `start.js`, 0.7.13;
+  no flag or environment variable found). Seats start one after the other, so four seats that each
+  wait out the 30 s readiness window pass it. The CLI says the operation "may STILL BE IN PROGRESS";
+  in the failing runs the rig was gone again after a few seconds, and omarig then says `not fully
+  started`. Why the rig disappears wasn't traced.
+- **A folder Claude Code hasn't seen asks "Is this a project you created or one you trust?", and an
+  unattended seat stops there.** Seen with `rig seat set-cwd` to a new folder followed by
+  `rig handover <seat> --source rebuild`: `Handover failed at step "start_agent": … Claude is
+  waiting for workspace trust approval`, the old occupant already ended, the pane left with a shell,
+  the seat's registration unchanged. A second handover into the folder it came from worked, with
+  the address and a pending queue item kept. On a fresh VM, `rigs up --example` met the same
+  question at one seat of four.
 
 ## Herdr
 
