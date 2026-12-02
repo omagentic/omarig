@@ -23,6 +23,11 @@ What omarig works on next is in the README's [next steps](README.md#next-steps).
 A test report is a contribution on its own. Open an issue with: platform and version, the command,
 its full output, and what you expected.
 
+## Security issues
+
+A way out of the VM, or another vulnerability, is not an issue to open in public. Report it
+privately as described in [SECURITY.md](SECURITY.md).
+
 ## Development setup
 
 ```bash
