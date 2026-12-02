@@ -831,6 +831,18 @@ vm_status() {
   limactl list --format '{{.Status}}' "${VM_NAME}" 2>/dev/null || true
 }
 
+# Prints the VM's state for status and the menu: running, stopped or missing.
+# Asks only limactl, never the VM.
+# Outputs:
+#   Its result to stdout.
+vm_state() {
+  case "$(vm_status)" in
+    Running) printf 'running\n' ;;
+    "") printf 'missing\n' ;;
+    *) printf 'stopped\n' ;;
+  esac
+}
+
 # Runs a command in the VM as the agent user.
 # Globals:
 #   SSH_ALIAS, SSH_CONF (read)

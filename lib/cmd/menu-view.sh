@@ -15,8 +15,8 @@ menu::draw() {
   [[ "${cols}" -lt 100 ]] || wide=1
   if [[ "${page}" != main ]]; then title=$(menu::page_title "${page}"); fi
   case ${MENU_STATE} in
-    running) printf '\n %s%s%s · VM %s · running · %s\n' "${C_B}" "${title}" \
-      "${C_0}" "${VM_NAME}" "$(menu::rigs_text)" ;;
+    running) printf '\n %s%s%s · VM %s · running\n' "${C_B}" "${title}" \
+      "${C_0}" "${VM_NAME}" ;;
     stopped) printf '\n %s%s%s · VM %s · stopped\n' "${C_B}" "${title}" \
       "${C_0}" "${VM_NAME}" ;;
     *) printf '\n %s%s%s · no VM yet\n' "${C_B}" "${title}" "${C_0}" ;;
@@ -56,18 +56,6 @@ menu::page_title() {
     i=$((i + 1))
   done
   printf 'omarig'
-}
-
-# Prints "N rigs running" for the header.
-# Globals:
-#   MENU_RIGS (read)
-menu::rigs_text() {
-  case ${MENU_RIGS} in
-    null) printf 'rigs unknown' ;;
-    0) printf 'no rigs running' ;;
-    1) printf '1 rig running' ;;
-    *) printf '%s rigs running' "${MENU_RIGS}" ;;
-  esac
 }
 
 # Prints the entries of one page that are visible in the VM's state: section

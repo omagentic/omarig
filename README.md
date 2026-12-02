@@ -1238,6 +1238,10 @@ conveniences, and the others are [planned](#next-steps).
 - the host's Python (`open`'s state files, herdr-app's and cmux's answers, the bridge's seat check) moved into `lib/py`, run with `python3 -I`; the same output as the snippets it replaced (`tests/py.sh`)
 - Not yet run for real: `omarig setup`, `doctor`, `open`, the menu and the bar icon on an omarig VM, and the same with a VM that wasn't set up again after the update
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-02: the menu opens without asking the VM:**
+- `omarig menu` draws its first page from limactl's VM state alone, with no ssh call; its header no longer shows how many rigs run (`s` and the bar icon still do). Against stubs it starts in about 20 ms instead of 70 to 150 ms (`tests/cli.sh`)
+- Not yet run for real: the menu's start time on Omarchy with a running VM
+
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
   quoting, seat validation, TTY detection): `attach`, `dashboard`, `editor`, `shell --admin`,

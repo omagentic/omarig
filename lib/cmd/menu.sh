@@ -218,8 +218,7 @@ EOF
 
 # Opens the keyboard menu: one key per command, pickers for rigs and seats.
 # Globals:
-#   MENU_STATE, PROBE_RIGS, PROBE_STATE (read)
-#   MENU_POPUP (changed)
+#   MENU_POPUP, MENU_STATE (changed)
 # Arguments:
 #   $1: --page or --popup
 #   $2: the page
@@ -243,9 +242,9 @@ menu::main() {
   done
   menu::load_table
   menu::page_exists "${page}" || page=main
-  status::probe
-  # shellcheck disable=SC2034 # MENU_RIGS is read in menu-view.sh
-  MENU_STATE=${PROBE_STATE} MENU_RIGS=${PROBE_RIGS}
+  # No ssh before the first page: limactl alone says running, stopped or
+  # missing. How many rigs run is status's (key s), not the header's.
+  MENU_STATE=$(vm_state)
   [[ "${MENU_STATE}" != missing ]] || page=main
   menu::start_terminal
   menu::loop "${page}"

@@ -495,8 +495,11 @@ o attach $'dev-lead@lab-team\nevil'
 expect "attach: a seat name with a newline refused" 'Usage: omarig attach'
 
 echo "menu"
+: >"$GH_STATE/ssh_argv"
 m 'q'
-expect "q quits with exit 0 and shows the main page" 'omarig · VM omarig · running · 2 rigs running'
+expect "q quits with exit 0 and shows the main page" 'omarig · VM omarig · running$'
+expect_not "main page: no rig count in the header" 'rigs? running|rigs unknown'
+expect_not "menu: no ssh call before its first page" '.' "$GH_STATE/ssh_argv"
 expect "main page: exit 0" 'exit=0'
 expect "main page: sections" 'Work with teams'
 m 's'

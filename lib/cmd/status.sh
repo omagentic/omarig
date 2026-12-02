@@ -29,17 +29,10 @@ status::short() {
 status::probe() {
   local out
   PROBE_RIGS=null
-  case "$(vm_status)" in
-    Running) PROBE_STATE=running ;;
-    "")
-      PROBE_STATE=missing
-      return 0
-      ;;
-    *)
-      PROBE_STATE=stopped
-      return 0
-      ;;
-  esac
+  PROBE_STATE=$(vm_state)
+  if [[ "${PROBE_STATE}" != running ]]; then
+    return 0
+  fi
   # A22 (docs/security.md#attack-patterns): a number only; nothing else the VM
   # sends is passed on.
   out=$(with_timeout "${STATUS_TIMEOUT}" ssh -F "${SSH_CONF}" -o BatchMode=yes \
