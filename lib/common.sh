@@ -294,6 +294,25 @@ link_vm_command() {
   info "${link} → ${target} (the command for VM ${VM_NAME})"
 }
 
+# export_desktop_env: what host/desktop.sh reads from omarig, exported the same
+# way for setup and for omarig hotkey|bar-icon|desktop.
+# Globals:
+#   OMARIG_MENU_KEY, VM_NAME (read, exported)
+export_desktop_env() {
+  export VM_NAME OMARIG_MENU_KEY
+}
+
+# desktop_default_only: says in one line that the hotkey and the bar icon
+# belong to the default VM, for setup and host/desktop.sh.
+# Globals:
+#   VM_NAME (read)
+# Outputs:
+#   Progress lines to stdout.
+desktop_default_only() {
+  info "Hotkey and bar icon belong to the default VM (omarig); this VM" \
+    "(${VM_NAME}) is listed in its menu."
+}
+
 # ── Names of seats on the host (herdr-app tabs, cmux workspaces) ─────────────
 # space_name <rig>: the herdr space or cmux workspace of a rig, the team first:
 # <rig>@omarig.
@@ -434,7 +453,7 @@ config::defaults() {
   UI_HOST_PORT=${UI_HOST_PORT:-17433}
   VM_EXTRA_PACKAGES=${VM_EXTRA_PACKAGES:-}
   OPEN_IN=${OPEN_IN:-herdr}
-  # empty: SUPER + ALT + O for the default VM, none for another
+  # empty: SUPER + ALT + O; only the default VM has a hotkey
   OMARIG_MENU_KEY=${OMARIG_MENU_KEY:-}
   PRIVATE_NET_ALLOW=${PRIVATE_NET_ALLOW:-}
   SEAT_COMPACT_PERCENT=${SEAT_COMPACT_PERCENT:-40}

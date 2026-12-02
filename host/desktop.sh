@@ -14,7 +14,8 @@
 #     --yes   answer prompts with yes
 #
 # Reads VM_NAME and OMARIG_MENU_KEY from the environment (omarig passes them
-# on).
+# on). Only the default VM (omarig) gets a hotkey and a bar icon; for another
+# VM, offer and add say so, remove still works.
 # shellcheck disable=SC2088 # for the whole file: ~ in messages is meant literally
 set -euo pipefail
 
@@ -56,23 +57,20 @@ desktop_env() {
 #   0 on success, else the status of the step that failed.
 omarchy_hotkey() {
   local mode=$1 key=${MENU_KEY:-SUPER + ALT + O} cmd mark bound
+  # A block of an older setup may carry another VM's name; remove takes it out.
+  mark="omarig menu (${VM_NAME})"
+  if [[ "${mode}" = remove ]]; then
+    remove_binding "${mark}"
+    return
+  fi
   # The path of this checkout, so the hotkey runs the omarig that was set up
   # here, whatever `omarig` on the PATH points to; the plain name only if the
   # path has unusual characters.
   cmd="${REPO_ROOT}/bin/omarig"
-  case ${cmd} in *[!A-Za-z0-9/._-]*)
-    cmd=omarig
-    [[ "${VM_NAME}" = omarig ]] || cmd=omarig-${VM_NAME}
-    ;;
-  esac
-  if [[ "${VM_NAME}" != omarig ]]; then
-    # The default key belongs to the default VM; a second VM only gets one that
-    # was set for it.
-    [[ -n "${MENU_KEY}" ]] || {
-      info "Hotkey for VM ${VM_NAME}: set OMARIG_MENU_KEY in config.env to" \
-        "add one"
-      return 0
-    }
+  case ${cmd} in *[!A-Za-z0-9/._-]*) cmd=omarig ;; esac
+  if grep -qF -- "-- >>> ${mark}" "${BINDINGS}"; then
+    update_binding "${cmd}" "${mark}"
+    return
   fi
   case ${key} in *[!A-Za-z0-9\ +]*)
     warn "OMARIG_MENU_KEY=${key}: only letters, digits, spaces and + (e.g." \
@@ -80,16 +78,6 @@ omarchy_hotkey() {
     return 0
     ;;
   esac
-  mark="omarig menu (${VM_NAME})"
-  if [[ "${mode}" = remove ]]; then
-    remove_binding "${mark}"
-    return
-  fi
-  if grep -qF -- "-- >>> ${mark}" "${BINDINGS}"; then
-    info "Omarchy hotkey for omarig's menu is in place" \
-      "(~/.config/hypr/bindings.lua)"
-    return 0
-  fi
   if [[ "${mode}" = add ]]; then
     rm -f "${KEY_DECLINED}"
   else
@@ -190,7 +178,7 @@ omarchy_bar() {
 #   0 on success, 1 otherwise.
 remove_binding() {
   local mark=$1 backup
-  mkdir -p "$(dirname "${KEY_DECLINED}")" && touch "${KEY_DECLINED}"
+  remember_declined "${KEY_DECLINED}"
   if ! grep -qF -- "-- >>> ${mark}" "${BINDINGS}"; then
     info "No omarig hotkey for VM ${VM_NAME} in ~/.config/hypr/bindings.lua;" \
       "nothing to remove"
@@ -203,6 +191,34 @@ remove_binding() {
   check_hyprland "${backup}" || return 1
   info "Hotkey for omarig's menu removed (backup of the file:" \
     "${backup/#${HOME}/\~}). To add it again: omarig hotkey add"
+}
+
+# Points the marked block at this checkout's omarig: the command between
+# "--app-id=TUI.float " and " menu --popup" is replaced, the key and the rest
+# stay. A block that already runs it is left alone (no backup, no reload). A30.
+# Globals:
+#   BINDINGS (read)
+# Arguments:
+#   $1: the command the block should run (checked by omarchy_hotkey)
+#   $2: the mark
+# Outputs:
+#   Progress lines to stdout.
+# Returns:
+#   0 on success, 1 otherwise.
+update_binding() {
+  local cmd=$1 mark=$2 now backup
+  now=$(binding_cmd "${mark}" "" <"${BINDINGS}")
+  if [[ -z "${now}" ]] || [[ "${now}" = "${cmd}" ]]; then
+    info "Omarchy hotkey for omarig's menu is in place" \
+      "(~/.config/hypr/bindings.lua)"
+    return 0
+  fi
+  backup="${BINDINGS}.omarig-backup-$(date +%Y%m%d%H%M%S)"
+  cp -p "${BINDINGS}" "${backup}" || return 1
+  binding_cmd "${mark}" "${cmd}" <"${backup}" >"${BINDINGS}"
+  check_hyprland "${backup}" || return 1
+  info "Omarchy hotkey now runs ${cmd} (backup of the file:" \
+    "${backup/#${HOME}/\~})"
 }
 
 # Prints what an Omarchy key binding does if the key is taken (empty if free or
@@ -256,7 +272,7 @@ LUA
 #   Progress lines to stdout; warnings to stderr.
 remove_plugin() {
   local id=$1 dst=$2 recorded
-  mkdir -p "$(dirname "${BAR_DECLINED}")" && touch "${BAR_DECLINED}"
+  remember_declined "${BAR_DECLINED}"
   if [[ ! -e "${dst}" ]]; then
     info "No omarig bar icon (${id}) found; nothing to remove"
     return 0
@@ -356,6 +372,20 @@ enable_plugin() {
   warn "Try: omarchy plugin enable $1"
 }
 
+# Remembers that the user removed an extra, so setup doesn't offer it again:
+# only for the default VM, whose extras the flag files are (they are shared by
+# all VMs, and a second VM has no extras to offer).
+# Globals:
+#   VM_NAME (read)
+# Arguments:
+#   $1: the flag file
+# Returns:
+#   0 on success, else the status of the step that failed.
+remember_declined() {
+  [[ "${VM_NAME}" = omarig ]] || return 0
+  mkdir -p "$(dirname "$1")" && touch "$1"
+}
+
 # Reloads Hyprland and restores the backup (given as $1) if it reports errors;
 # fails then.
 # Globals:
@@ -378,6 +408,26 @@ check_hyprland() {
     "was:"
   warn "${errors}"
   return 1
+}
+
+# Without a new command ($2 empty), prints the command the marked block's
+# binding runs; with one, prints the whole file with that command put in.
+# Arguments:
+#   $1: the mark
+#   $2: the new command, or empty
+# Outputs:
+#   Its result to stdout.
+binding_cmd() {
+  # long-line: one quoted awk program
+  awk -v s="-- >>> $1" -v e="-- <<< $1" -v new="$2" -v pre="--app-id=TUI.float " -v post=" menu --popup" '
+    index($0, s) == 1 { inb = 1 }
+    inb && index($0, "o.bind(") && (a = index($0, pre)) && (b = index($0, post)) > a {
+      p = a + length(pre)
+      if (new == "") { print substr($0, p, b - p); exit }
+      $0 = substr($0, 1, p - 1) new substr($0, b)
+    }
+    index($0, e) == 1 { inb = 0 }
+    new != "" { print }'
 }
 
 # Restarts the Omarchy shell so it loads a new or changed plugin (the bar
@@ -429,6 +479,13 @@ main() {
     [[ "${mode}" = offer ]] && exit 0
     die "no supported desktop found (supported: Omarchy), so there is no" \
       "${what} to ${mode}. Nothing changed."
+  fi
+  # One hotkey and one bar icon for all VMs (A30); remove stays allowed, for
+  # the entries older setups made for a second VM.
+  if [[ "${VM_NAME}" != omarig ]] && [[ "${mode}" != remove ]]; then
+    desktop_default_only
+    [[ "${mode}" = offer ]] && exit 0
+    exit 1
   fi
   case ${env} in
     omarchy)

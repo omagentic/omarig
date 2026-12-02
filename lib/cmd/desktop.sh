@@ -12,7 +12,8 @@ desktop::help() {
                      desktop it runs on and changes only what omarig added
   bar-icon add|remove
                      Add or remove the bar icon (VM state, opens the menu), same rules
-  desktop add|remove Both of them in one go (and nothing else)
+  desktop add|remove Both of them in one go (and nothing else). Only the default VM (omarig)
+                     has them; its menu lists the other VMs
 EOF
   printf '%s' "${text}"
 }
@@ -34,7 +35,7 @@ desktop::main() {
     *) die "Usage: omarig ${what} add|remove" ;;
   esac
   [[ $# -eq 1 ]] || die "Usage: omarig ${what} add|remove"
-  export VM_NAME OMARIG_MENU_KEY
+  export_desktop_env
   for target in $(if [[ "${what}" = desktop ]]; then
     echo hotkey bar-icon
   else echo "${what}"; fi); do

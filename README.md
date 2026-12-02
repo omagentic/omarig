@@ -331,8 +331,8 @@ what the team needs, with the shortest practical expiry. A worked example:
 | Command | Purpose / description |
 |---|---|
 | `omarig status` | **VM, daemon and rigs at a glance**<br>Shows the VM's state, then the output of `rig status` and `rig ps` from the VM. Terminal control characters from the VM are removed from the output; error messages go to stdout as well |
-| `omarig hotkey add\|remove` | **Hotkey for the menu**<br>Adds or removes the key that opens the menu (`OMARIG_MENU_KEY`, default `Super+Alt+O`) on the desktop you run on; today Omarchy, elsewhere it says so and changes nothing. `remove` takes out only what omarig added and keeps `setup` from offering it again |
-| `omarig bar-icon add\|remove` | **Bar icon**<br>The same for the bar icon that shows the VM state and running rigs; a click opens the menu |
+| `omarig hotkey add\|remove` | **Hotkey for the menu**<br>Adds or removes the key that opens the menu (`OMARIG_MENU_KEY`, default `Super+Alt+O`) on the desktop you run on; today Omarchy, elsewhere it says so and changes nothing. `remove` takes out only what omarig added and keeps `setup` from offering it again. If the hotkey runs another checkout's omarig (the checkout was moved or cloned again), `setup` and `add` point it at this one and keep your key. One hotkey for all VMs: only the default VM (`omarig`) has one; for another VM, `add` says so and `remove` still takes out what an older setup added |
+| `omarig bar-icon add\|remove` | **Bar icon**<br>The same for the bar icon that shows the VM state and running rigs; a click opens the menu. Like the hotkey, only the default VM has one |
 | `omarig desktop add\|remove` | **Both in one go**<br>Hotkey and bar icon together, and nothing else |
 | `omarig status --short` | **One line of JSON**<br>`{"vm":"omarig","state":"running","rigs":2}` (`state` is `running`, `stopped` or `missing`; `rigs` is a number or `null`). Fast, never hangs: the bar icon on Omarchy reads it every 30 s |
 | `omarig rig ps` | **All rigs**<br>`omarig rig <args>` runs OpenRig's `rig` in the VM; arguments are passed on unchanged |
@@ -451,7 +451,7 @@ Each omarig checkout runs one VM. For a second one, use a second checkout with i
 |---|---|
 | `OMARIG_DIR=~/.local/share/omarig-b bash install.sh` | **Second checkout**<br>Or a `git clone` anywhere; creates its own `config.env` |
 | `VM_NAME=b`, `UI_HOST_PORT=17434` in its `config.env` | **Configure it**<br>`setup` stops early if the name belongs to another checkout or the port is taken, and names a free port |
-| `~/.local/share/omarig-b/bin/omarig setup` | **Create it**<br>Also creates the command `omarig-<VM_NAME>` in `~/.local/bin`, here `omarig-b` (`omarig` stays the first VM's) |
+| `~/.local/share/omarig-b/bin/omarig setup` | **Create it**<br>Also creates the command `omarig-<VM_NAME>` in `~/.local/bin`, here `omarig-b` (`omarig` stays the first VM's). The hotkey and the bar icon stay the default VM's: setup says so in one line and changes neither |
 | `omarig-b status`, `omarig-b open example-team`, … | **Use it**<br>Every command, for that VM. Its herdr spaces and tabs carry ` (b)` |
 | `omarig menu`, section "Other VMs" | **See all VMs**<br>Each VM's menu lists the others with their state and command; `V` opens another VM's menu. A VM shows there once `setup` has run for it with this version (it writes `~/.config/omarig/vms/<vm>`) |
 
@@ -741,7 +741,7 @@ Copy `config.example.env` to `config.env`. `config.env` is listed in `.gitignore
 | `UI_HOST_PORT` | `17433` | Host port for the web UI. Not 7433, so it doesn't clash with an OpenRig daemon running on the host |
 | `PRIVATE_NET_ALLOW` | empty | Private addresses the agents may reach anyway, e.g. an internal git server or mirror: IPv4 or IPv6 addresses or CIDR networks, separated by spaces or commas (`192.0.2.10 198.51.100.0/24 2001:db8::/32`). Everything else in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10` and `fec0::/10` stays blocked. Each exception is open to every agent; the host's loopback stays blocked even if an exception covers it. No host names. Apply with `omarig setup` |
 | `SEAT_COMPACT_PERCENT` | `40` | Claude seats compact themselves at this share of their context window: OpenRig's automatic compaction, for every rig in the VM, once a seat is idle. `omarig setup` replaces a value you set by hand with `rig config set`; `0` leaves OpenRig's setting alone, so set `0` to keep your own. Going back to `0` doesn't switch the compaction off again (`omarig shell rig config set policies.claude_compaction.enabled false` does). Codex seats compact by themselves. Apply with `omarig setup` |
-| `OMARIG_MENU_KEY` | empty | Omarchy only: the Hyprland hotkey for `omarig menu`, written as in a Hyprland binding, with `+` between all keys. Empty means `SUPER + ALT + O` for the default VM; a second VM gets a hotkey only if you set one in its `config.env` |
+| `OMARIG_MENU_KEY` | empty | Omarchy only: the Hyprland hotkey for `omarig menu`, written as in a Hyprland binding, with `+` between all keys. Empty means `SUPER + ALT + O`. Only the default VM (`omarig`) has a hotkey; its menu lists the other VMs, so a second VM's setting is not used |
 | `OPEN_IN` | `herdr` | Where `omarig open` and the web UI's open buttons open seats on the host: `herdr` (herdr-app), or `cmux` (macOS, not yet fully covered, see [cmux on macOS](#opening-seats-in-cmux-on-macos-open_incmux-not-yet-fully-covered)) |
 
 `omarig setup` applies changes to CPUs, memory or ports and asks before restarting the VM.
@@ -1277,6 +1277,9 @@ conveniences, and the others are [planned](#next-steps).
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-02: other VMs in the menu (OMARIG-35):**
 - `omarig menu` lists the host's other omarig VMs (in `~/.config/omarig/vms` and in `limactl list`) with their state and command, and `V` opens another VM's menu; foreign Lima VMs, orphaned entries and hostile names or paths are not shown; still no ssh and one `limactl` call before the first page (`tests/cli.sh`, `tests/py.sh`)
 - Not yet run for real: two VMs on Omarchy, the menu and `V` between them; the menu on macOS
+- the hotkey and the bar icon belong to the default VM: a second VM's `setup` offers neither and says so in one line, `hotkey`/`bar-icon`/`desktop add` refuse it with the same line, `remove` still works for an older setup's entries; `bindings.lua` and `omarig.bar` keep their hashes (`tests/desktop.sh`, `tests/cli.sh`)
+- `setup` passes `VM_NAME` and `OMARIG_MENU_KEY` to `host/desktop.sh` like `omarig desktop add`, so a key in `config.env` is used; a hotkey that runs another checkout is pointed at this one (backup, restored if Hyprland objects, the key kept), a current one is left alone (`tests/desktop.sh`)
+- Not yet run for real: `setup` of a second VM, a moved checkout and a custom key on Omarchy
 
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument

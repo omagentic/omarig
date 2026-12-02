@@ -653,6 +653,53 @@ expect "desktop remove without a supported desktop: says so, once" 'no supported
 o desktop
 expect "desktop: usage without an action" 'Usage: omarig desktop add\|remove'
 
+echo "setup and the desktop extras (OMARIG-35, A30)"
+# setup::host alone, with the host steps before the extras stubbed: host/desktop.sh records how
+# it was called and which VM_NAME and OMARIG_MENU_KEY it got.
+mkdir -p "$WORK/fake/host"
+printf '#!/bin/sh\nexit 0\n' >"$WORK/fake/host/install.sh"
+printf '#!/bin/sh\necho "$* VM_NAME=${VM_NAME:-unset} KEY=${OMARIG_MENU_KEY:-unset}" >>"%s/desktop-calls"\n' "$WORK" >"$WORK/fake/host/desktop.sh"
+chmod +x "$WORK/fake/host/install.sh" "$WORK/fake/host/desktop.sh"
+# sh_host: setup::host from the test copy's config.env, without VM_NAME or OMARIG_MENU_KEY in the
+# environment; output in $OUT, desktop.sh's calls in $WORK/desktop-calls.
+sh_host() {
+  : >"$WORK/desktop-calls"
+  (cd "$REPO" && env -u VM_NAME -u OMARIG_MENU_KEY HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" \
+    REPO_ROOT="$REPO" bash -c 'set -euo pipefail
+    . lib/common.sh; . lib/constants.sh; for m in lib/cmd/*.sh; do . "$m"; done
+    load_config
+    render_lima_yaml() { :; }; write_ssh_conf() { :; }; link_vm_command() { :; }
+    REPO_ROOT=$1; setup::host ""' _ "$WORK/fake") >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- setup::host"; cat "$OUT" "$WORK/desktop-calls"; }
+  return 0
+}
+set_cfg OMARIG_MENU_KEY '"SUPER + ALT + M"'
+sh_host
+expect "default VM: setup offers the hotkey with VM_NAME and the key from config.env" '^hotkey offer VM_NAME=omarig KEY=SUPER \+ ALT \+ M$' "$WORK/desktop-calls"
+expect "default VM: and the bar icon with the same environment" '^bar-icon offer VM_NAME=omarig KEY=SUPER \+ ALT \+ M$' "$WORK/desktop-calls"
+expect_not "default VM: no refusal" 'belong to the default VM'
+set_cfg VM_NAME omarig-b
+sh_host
+expect_not "second VM: setup calls host/desktop.sh for neither" '.' "$WORK/desktop-calls"
+expect "second VM: setup says it once" '^1$' <(grep -c 'Hotkey and bar icon belong to the default VM (omarig); this VM (omarig-b) is listed in its menu\.' "$OUT")
+expect "second VM: setup goes on" 'exit=0'
+if [ "$(uname -s)" = Linux ]; then
+  # An Omarchy-like home, so host/desktop.sh gets past its desktop check.
+  stub omarchy 'exit 0'
+  mkdir -p "$WORK/home/.config/hypr" && printf -- '-- my bindings\n' >"$WORK/home/.config/hypr/bindings.lua"
+  o hotkey add
+  expect "second VM: hotkey add says it belongs to the default VM" 'belong to the default VM \(omarig\); this VM \(omarig-b\)'
+  expect "second VM: hotkey add exits 1" '^exit=1$'
+  o desktop add
+  expect "second VM: desktop add stops at the first target, one message" '^1$' <(grep -c 'belong to the default VM' "$OUT")
+  expect "second VM: desktop add exits 1" '^exit=1$'
+  expect_not "second VM: bindings.lua untouched" 'omarig' "$WORK/home/.config/hypr/bindings.lua"
+  rm -f "$WORK/bin/omarchy" && rm -r "$WORK/home/.config/hypr"
+else echo "  skip  hotkey add for a second VM (host/desktop.sh needs Linux for Omarchy)"; fi
+set_cfg VM_NAME omarig
+set_cfg OMARIG_MENU_KEY ''
+
 echo "git-setup"
 # g <input lines> <args…>: git-setup with these lines typed, yes to every question.
 # Lines in order: the agents' login, name, email, then one Enter per browser step, then the token.
