@@ -5,9 +5,10 @@ description: Use when the user mentions omarig, wants to configure, start, stop,
 
 # omarig
 
-omarig runs OpenRig agent teams in an isolated Lima VM; the user operates it from the host with
-the `omarig` command. You act for the user: answer, change configuration, run commands, migrate
-rigs. Reply in the user's language.
+omarig sets up agentic teams, isolated and ready to run: OpenRig inside a Lima VM, operated from the
+host with the `omarig` command. It is built for software development first and works for other
+kinds of work too, though its defaults are tuned for code. You act for the user: answer, change
+configuration, run commands, migrate rigs. Reply in the user's language.
 
 ## Locate omarig first
 
