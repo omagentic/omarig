@@ -21,14 +21,17 @@ in the VM as ~/.local/bin/omarig-vm.
   omarig-vm secret-list              Names of the stored secrets, never values
   omarig-vm secret-remove <NAME>     Delete a secret
   omarig-vm secret-check             Modes and the secrets rigs.yaml declares, for `omarig doctor`
-  omarig-vm compact-check            Compaction settings, Claude seats' context use and policies
-                                     that deny compaction, for `omarig doctor`
+  omarig-vm compact-check            Compaction settings, Claude seats' context use, policies
+                                     that deny compaction and seats whose Claude was quit, for
+                                     `omarig doctor`
   omarig-vm firewall-allow [-]       PRIVATE_NET_ALLOW from vm.env (or with -, from stdin),
                                      validated, as the firewall's exception sets (for
                                      provision-system.sh; - for `omarig doctor`)
   omarig-vm attach <seat@rig> [--read-only]
                                      rig terminal attach, plus the seat's status for
                                      herdr-app (OSC 7501): working, waiting, idle
+  omarig-vm resume-seat <seat@rig>   Restart Claude where it was quit (a shell in the seat's
+                                     pane) with OpenRig's resume command; prints one word
 
 The host's queries, each in a fixed shape (`--api N` first: the output version the host
 expects; another number exits 78):
@@ -1447,8 +1450,9 @@ def used_percent(usage):
 def cmd_compact_check():
     """Lines for `omarig doctor`: `setting enabled <true|false>`, `setting threshold <1-100>`,
     `seat <name> <0-100> <fresh|stale>` per Claude seat with a known context use (at most 200), and
-    `policy <name> <peer|openrig> <deny|helpers>` per seat whose policy restricts compaction, as far as
-    COMPACT_CHECK_SECONDS allow for all calls together. Fails when `rig ps --nodes` does or gets no
+    `policy <name> <peer|openrig> <deny|helpers>` per seat whose policy restricts compaction, and
+    `pane <name> gone` per running Claude seat whose pane shows a shell (A33; at most 200, one tmux
+    call), as far as COMPACT_CHECK_SECONDS allow for all calls together. Fails when `rig ps --nodes` does or gets no
     time. Every rig and the kernel (`-A`): the
     setting is VM-wide, and over SSH there is no seat whose rig `rig ps --nodes` could default to."""
     deadline = time.monotonic() + COMPACT_CHECK_SECONDS
@@ -1459,7 +1463,7 @@ def cmd_compact_check():
                  or "").strip()
     if re.fullmatch(r"[1-9][0-9]?|100", threshold):
         print(f"setting threshold {threshold}")
-    out = rig_out(["ps", "--nodes", "-A", "--json", "--fields", "logicalId,canonicalSessionName,runtime,contextUsage"],
+    out = rig_out(["ps", "--nodes", "-A", "--json", "--fields", "logicalId,canonicalSessionName,runtime,contextUsage,lifecycleState"],
                   deadline - time.monotonic())
     if out is None:
         die("rig ps --nodes -A failed or took too long")
@@ -1498,6 +1502,207 @@ def cmd_compact_check():
             word = COMPACT_POLICY_WORDS.get(rule.get("compaction")) if isinstance(rule, dict) else None
             if word:
                 print(f"policy {name} {actor} {word}")
+    for name in gone_seats(entries, deadline):
+        print(f"pane {name} gone")
+
+
+# ── Claude in a seat's pane: resume-seat and compact-check's pane lines ─────
+# A33 (docs/security.md#attack-patterns): `omarig resume` types into a seat's pane and `omarig doctor`
+# notes seats whose Claude was quit. What decides is the pane's live foreground command, never text
+# from the screen. Only a fixed word or `pane <seat> gone` leaves the VM. Typing happens only into the
+# single pane of a seat that equals an entry of `rig ps`, runs Claude Code and shows a known shell,
+# and only OpenRig's own resumeCommand in one fixed shape, to the pane id with `send-keys -l`.
+#
+# OpenRig 0.7.13 keeps the seats' tmux sessions on the daemon's server. The daemon runs outside tmux
+# (a systemd unit), so that is tmux's default socket (`tmuxServerArgs`, adapters/tmux-server.js).
+PANE_FORMAT = "#{session_name}\t#{pane_id}\t#{pane_current_command}"
+# OpenRig's shells, SHELL_FOREGROUND_BASENAMES in domain/shell-classifier.js (0.7.13); compared after
+# one leading "-" is removed, as its isShellForeground does.
+SHELLS = {"bash", "zsh", "sh", "fish", "nu", "dash", "ksh", "tcsh", "csh"}
+# The foreground command of a running Claude seat's pane: `claude`, `node`, or Claude Code's version
+# (measured with OpenRig 0.7.13 and Claude Code 2.1: `2.1.334` on most seats, `claude` on others).
+CLAUDE_FOREGROUND_RE = re.compile(r"claude|node|[0-9]+(?:\.[0-9]+){1,3}")
+PANE_ID_RE = re.compile(r"%[0-9]{1,9}")
+# tmux's stderr when no server runs: no socket (tmux 3.4: `error connecting to <socket> (No such file or
+# directory)`; a server removes its socket when its last session ends) or one that refuses the connection.
+NO_SERVER_RE = re.compile(rb"no server running on |error connecting to .* \(No such file or directory\)")
+# OpenRig's resumeCommand for a Claude seat, buildNativeResumeCommand in domain/native-resume-probe.js
+# (0.7.13): `claude <posture> --resume <token>`, then optionally `--name <session>` and the empty-MCP
+# trio, every value through shellQuote (single quotes). The posture is claudePostureFlag's
+# (adapters/yolo-mode.js): `--dangerously-skip-permissions` or `--permission-mode <mode>`, the mode
+# `^[A-Za-z][A-Za-z0-9]*$`.
+RESUME_RE = re.compile(
+    r"claude"
+    r"(?: --permission-mode [A-Za-z][A-Za-z0-9]{0,31}| --dangerously-skip-permissions)?"
+    r" --resume '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'"
+    r"(?: --name '(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*)')?"
+    r"(?: '--strict-mcp-config' '--mcp-config' '\{\"mcpServers\":\{\}\}')?")
+RESUME_MAX = 512
+# The lifecycleStates of a seat with a live session: `running`, and `attention_required`, which a
+# seat whose Claude was quit gets within one identity sweep (5 s): a shell where Claude was expected
+# and no Claude process under the pane make the verdict `mismatch`, and a running session with that
+# verdict shows as `attention_required` (OpenRig 0.7.13: computeVerdict in
+# domain/seat-identity-reconciler.js, identityVerdictDownranksRunning in domain/types.js,
+# deriveNodeLifecycleState in domain/node-inventory.js). The pane test decides; other states are refused.
+LIVE_STATES = ("running", "attention_required")
+# Seconds: one tmux call; the wait for Claude to leave the shell; the wait for OpenRig to bind it.
+TMUX_SECONDS = 5
+RESUME_START_SECONDS = 20
+RESUME_BIND_SECONDS = 10
+RESUME_POLL = 0.5
+RESUME_FIELDS = "logicalId,canonicalSessionName,runtime,lifecycleState,resumeCommand"
+BIND_FIELDS = "canonicalSessionName,lifecycleState,identityVerdict"
+
+
+def seat_panes(timeout):
+    """{session name: [(pane id, foreground command)]} from one `tmux list-panes -a`; {} when no tmux
+    server runs; None when tmux is missing, fails or takes longer than `timeout` s."""
+    if timeout <= 0:
+        return None
+    try:
+        res = subprocess.run(["tmux", "list-panes", "-a", "-F", PANE_FORMAT], capture_output=True,
+                             timeout=min(timeout, TMUX_SECONDS))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return {} if NO_SERVER_RE.search(res.stderr) else None
+    panes = {}
+    for line in res.stdout.decode("utf-8", "replace").split("\n"):
+        fields = line.split("\t")
+        if len(fields) == 3:
+            panes.setdefault(fields[0], []).append((fields[1], fields[2]))
+    return panes
+
+
+def pane_state(command):
+    """gone (one of OpenRig's shells), running (Claude) or unknown, for a pane's foreground command."""
+    if (command[1:] if command.startswith("-") else command) in SHELLS:
+        return "gone"
+    return "running" if CLAUDE_FOREGROUND_RE.fullmatch(command) else "unknown"
+
+
+def seat_pane(panes, seat):
+    """(state, pane id) of the seat's single pane: no-session without one, unknown for several or a
+    pane id of another form."""
+    rows = panes.get(seat, [])
+    if not rows:
+        return "no-session", None
+    if len(rows) > 1 or not PANE_ID_RE.fullmatch(rows[0][0]):
+        return "unknown", None
+    return pane_state(rows[0][1]), rows[0][0]
+
+
+def seat_entry(seat, fields, timeout=30):
+    """(answered, entry): the `rig ps --nodes -A` entry whose name equals the seat (None if there is
+    none); answered is False when rig failed or gave no list."""
+    try:
+        entries = json.loads(rig_out(["ps", "--nodes", "-A", "--json", "--fields", fields], timeout)
+                             or "")["entries"]
+    except (ValueError, TypeError, KeyError):
+        return False, None
+    if not isinstance(entries, list):
+        return False, None
+    return True, next((e for e in entries if isinstance(e, dict)
+                       and e.get("canonicalSessionName") == seat), None)
+
+
+def cmd_resume_seat(args):
+    """Restarts Claude in a seat where it was quit (`omarig resume`): prints one word, exit 0 for
+    resumed-bound and running, else 1 (A33)."""
+    if len(args) != 1 or len(args[0]) > SEAT_NAME_MAX or not SEAT_RE.fullmatch(args[0]):
+        die("usage: omarig-vm resume-seat <seat@rig>", 2)
+    word = resume_seat(args[0])
+    print(word)
+    sys.exit(0 if word in ("resumed-bound", "running") else 1)
+
+
+def resume_seat(seat):
+    """The steps of resume-seat; returns its word. Nothing is typed unless every check passed."""
+    answered, entry = seat_entry(seat, RESUME_FIELDS)
+    if not answered:
+        return "no-daemon"
+    if entry is None:
+        return "no-seat"
+    if entry.get("runtime") != "claude-code":
+        return "not-claude"
+    command = entry.get("resumeCommand")
+    if not isinstance(command, str) or not command:
+        return "no-conversation"
+    if entry.get("lifecycleState") not in LIVE_STATES:
+        return "not-running"
+    panes = seat_panes(TMUX_SECONDS)
+    if panes is None:
+        return "unknown"
+    state, pane = seat_pane(panes, seat)
+    if state != "gone":
+        return state
+    m = RESUME_RE.fullmatch(command) if len(command) <= RESUME_MAX else None
+    if m is None or m.group("name") not in (None, seat):
+        return "bad-command"
+    if not type_into(pane, command) or not wait_started(pane):
+        return "not-started"
+    if rig_out(["reconcile-session", seat, "--no-launch"]) is None:
+        return "reconcile-failed"
+    return "resumed-bound" if wait_bound(seat) else "resumed-unbound"
+
+
+def type_into(pane, command):
+    """Clears the pane's input line, types the command literally and presses Enter; False if tmux
+    failed. The target is the pane id, the arguments a list: no shell, no key names."""
+    for keys in (["C-u"], ["-l", "--", command], ["Enter"]):
+        try:
+            res = subprocess.run(["tmux", "send-keys", "-t", pane, *keys], capture_output=True,
+                                 timeout=TMUX_SECONDS)
+        except (OSError, subprocess.SubprocessError):
+            return False
+        if res.returncode != 0:
+            return False
+    return True
+
+
+def wait_started(pane):
+    """True once the pane's foreground is no longer a shell, within RESUME_START_SECONDS."""
+    deadline = time.monotonic() + RESUME_START_SECONDS
+    while True:
+        rows = [r for rs in (seat_panes(deadline - time.monotonic()) or {}).values() for r in rs]
+        command = next((c for p, c in rows if p == pane), None)
+        if command is not None and pane_state(command) != "gone":
+            return True
+        if time.monotonic() + RESUME_POLL > deadline:
+            return False
+        time.sleep(RESUME_POLL)
+
+
+def wait_bound(seat):
+    """True once OpenRig shows the seat running and its identity verified, within
+    RESUME_BIND_SECONDS."""
+    deadline = time.monotonic() + RESUME_BIND_SECONDS
+    while True:
+        _, e = seat_entry(seat, BIND_FIELDS, deadline - time.monotonic())
+        verdict = e.get("identityVerdict") if isinstance(e, dict) else None
+        if isinstance(verdict, dict) and verdict.get("verdict") == "verified" \
+                and e.get("lifecycleState") == "running":
+            return True
+        if time.monotonic() + RESUME_POLL > deadline:
+            return False
+        time.sleep(RESUME_POLL)
+
+
+def gone_seats(entries, deadline):
+    """The Claude seats of `rig ps` with a live session (LIVE_STATES) and a shell in their one pane, at most
+    COMPACT_SEATS_MAX; none when tmux fails or no time is left (compact-check's pane lines)."""
+    names = [e["canonicalSessionName"] for e in entries
+             if isinstance(e, dict) and e.get("runtime") == "claude-code"
+             and e.get("lifecycleState") in LIVE_STATES
+             and isinstance(e.get("canonicalSessionName"), str)
+             and len(e["canonicalSessionName"]) <= SEAT_NAME_MAX
+             and SEAT_RE.fullmatch(e["canonicalSessionName"])]
+    if not names:
+        return []
+    panes = seat_panes(deadline - time.monotonic())
+    if panes is None:
+        return []
+    return [n for n in names if seat_pane(panes, n)[0] == "gone"][:COMPACT_SEATS_MAX]
 
 
 # ── The host's queries about rigs and seats ────────────────────────────────
@@ -1951,6 +2156,7 @@ def main():
         "compact-check": cmd_compact_check,
         "firewall-allow": cmd_firewall_allow,
         "attach": cmd_attach,
+        "resume-seat": cmd_resume_seat,
     }
     queries = {
         "rig-count": cmd_rig_count,
@@ -1979,7 +2185,8 @@ def main():
         sys.exit(2)
     name, args = argv[0], argv[1:]
     if name in ("rigs-pull", "rigs-up", "rigs-root", "forge-login", "ui-labels",
-                "secret-set", "secret-get", "secret-remove", "firewall-allow", "attach"):
+                "secret-set", "secret-get", "secret-remove", "firewall-allow", "attach",
+                "resume-seat"):
         cmds[name](args)
     elif args:
         die(f"{name}: no arguments expected")

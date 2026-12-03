@@ -2,9 +2,10 @@
 # omarig doctor: the seats' context use and compaction.
 
 # Doctor's seat context section: the VM's compaction settings against
-# SEAT_COMPACT_PERCENT, Claude seats far above the threshold, and seats whose
-# policy restricts compaction. Notes only, never failures. Only lines that
-# match the expected form are used (A28).
+# SEAT_COMPACT_PERCENT, Claude seats far above the threshold, seats whose
+# policy restricts compaction, and Claude seats whose Claude was quit (A33).
+# Notes only, never failures. Only lines that match the expected form are used
+# (A28).
 # Globals:
 #   SECRET_BYTES_MAX, SECRET_LIST_MAX, SEAT_COMPACT_PERCENT, VM_LINES,
 #   VM_LINES_CUT (read)
@@ -16,7 +17,8 @@ doctor::seat_context() {
     re_enabled='^setting enabled (true|false)$' \
     re_threshold='^setting threshold ([1-9][0-9]?|100)$' \
     re_seat='^seat ([^ ]+) ([0-9]|[1-9][0-9]|100) (fresh|stale)$' \
-    re_policy='^policy ([^ ]+) (peer|openrig) (deny|helpers)$'
+    re_policy='^policy ([^ ]+) (peer|openrig) (deny|helpers)$' \
+    re_pane='^pane ([^ ]+) gone$'
   vm_lines 'omarig-vm compact-check' || failed=1
   while IFS= read -r line; do
     if [[ ${line} =~ ${re_enabled} ]]; then
@@ -26,6 +28,9 @@ doctor::seat_context() {
     elif [[ ${line} =~ ${re_seat} ]] && [[ "${BASH_REMATCH[3]}" = fresh ]]; then
       name=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
       doctor::seat_name "${name}" && seats="${seats}${name} ${n}"$'\n'
+    elif [[ ${line} =~ ${re_pane} ]]; then
+      name=${BASH_REMATCH[1]}
+      doctor::seat_name "${name}" && doctor::pane_gone "${name}"
     elif [[ ${line} =~ ${re_policy} ]]; then
       name=${BASH_REMATCH[1]} actor=${BASH_REMATCH[2]} word=${BASH_REMATCH[3]}
       doctor::seat_name "${name}" \
@@ -55,6 +60,17 @@ doctor::seat_context() {
 #   0 if doctor may print it, 1 otherwise.
 doctor::seat_name() {
   [[ "${#1}" -le "${DOCTOR_SEAT_NAME_MAX}" ]] && valid_seat "$1"
+}
+
+# Prints a note for a Claude seat that runs but shows a shell in its terminal:
+# Claude was quit there (A33).
+# Arguments:
+#   $1: the seat (<member>@<rig>, already checked)
+# Outputs:
+#   Check results to stdout.
+doctor::pane_gone() {
+  doctor::hint "$1: Claude is not running here (a shell is in the" \
+    "foreground); $(omarig_cmd) resume $1"
 }
 
 # Prints a note for a seat whose policy restricts compaction.

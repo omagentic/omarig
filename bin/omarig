@@ -87,6 +87,7 @@ main() {
     shell) shell::main "$@" ;;
     rig) rig::main "$@" ;;
     attach) attach::main "$@" ;;
+    resume) resume::main "$@" ;;
     dashboard)
       [[ $# -eq 0 ]] || die "Usage: omarig dashboard"
       attach::main operator-human@kernel

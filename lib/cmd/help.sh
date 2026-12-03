@@ -19,8 +19,8 @@ help::usage() {
   help::group "Keyboard menu" desktop::help menu::help
   help::group "VM" up::help down::help status::help shell::help \
     editor::help vm::help
-  help::group "OpenRig (inside the VM)" rig::help attach::help logs::help \
-    ui::help
+  help::group "OpenRig (inside the VM)" rig::help attach::help resume::help \
+    logs::help ui::help
   help::group "Signing in to Claude Code (inside the VM)" login::help
   help::group "The agents' own git account (see docs/agent-identity.md)" \
     git_setup::help forge_login::help git_token::help

@@ -38,6 +38,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `editor` | `editor.sh` | |
 | `rig` | `rig.sh` | `rig` in the VM |
 | `attach`, `dashboard` | `attach.sh` | `rig terminal attach` in the VM |
+| `resume` | `resume.sh` | `omarig-vm resume-seat` |
 | `logs` | `logs.sh` | |
 | `ui` | `ui.sh` | |
 | `login` | `login.sh` | `omarig-vm login-token`, `bridge::start` |
@@ -48,7 +49,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `rigs` | `rigs.sh` | `omarig-vm rigs-pull`, `rigs-up` |
 | `open` | `open.sh`, `open-herdr.sh`, `open-grid.sh`, `open-cmux.sh` | `omarig-vm seat-names`, `omarig-vm attach` (in each tab); `lib/py/kv_state.py`, `herdr_state.py`, `cmux_ref.py` |
 | `bridge` | `bridge.sh` | `lib/py/seat_known.py`, `omarig open` |
-| `doctor` | `doctor.sh`, `doctor-isolation.sh`, `doctor-net.sh`, `doctor-ssh.sh`, `doctor-openrig.sh`, `doctor-seats.sh` | `omarig-vm rig-status`, `secret-check`, `compact-check`, `firewall-allow`, `auth-check`, `forge-status` |
+| `doctor` | `doctor.sh`, `doctor-isolation.sh`, `doctor-net.sh`, `doctor-ssh.sh`, `doctor-openrig.sh`, `doctor-seats.sh` | `omarig-vm rig-status`, `secret-check`, `compact-check` (with its `pane` lines), `firewall-allow`, `auth-check`, `forge-status` |
 | `ssh-config` | (`bin/omarig` prints it; its help entry is in `help.sh`) | |
 | `self-update` | `self-update.sh` | `git` on the host, then `setup` for the chosen VM, which names the checkout's other VMs |
 | `self-destroy` | `self-destroy.sh` | |
