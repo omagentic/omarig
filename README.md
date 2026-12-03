@@ -325,6 +325,7 @@ what the team needs, with the shortest practical expiry. A worked example:
 | `omarig open orch-lead@example-team` | **One seat**<br>Shows that seat's tab in the team's space, or opens it |
 | `omarig open … --read-only` | **Watch only**<br>Watch without typing (`rig terminal attach --read-only`); its own tabs with the suffix `(ro)` |
 | `omarig attach orch-lead@example-team [--read-only]` | **One seat in this terminal**<br>No herdr-app needed; leave without stopping the seat with `Ctrl-b`, then `d` |
+| `omarig resume orch-lead@example-team` | **Claude quit in a seat**<br>After Ctrl-C, `/exit` or a crash the seat's terminal shows a shell. This types OpenRig's own resume command there, so Claude continues the same conversation at the same address with the same queue, then binds the seat again (`rig reconcile-session --no-launch`). It does nothing when Claude still runs or when it can't tell what runs there, and says so in one line. Claude seats only |
 
 **See what's running**
 
@@ -1319,6 +1320,12 @@ conveniences, and the others are [planned](#next-steps).
 - the default `VM_MEMORY` is 8 GiB (`tests/cli.sh`)
 - Not yet run for real: `vm add`, `vm list` and `vm remove` on Omarchy (with a real team), `setup` lowering an existing VM from 12 to 8 GiB
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-03: `omarig resume` (OMARIG-36):**
+- `omarig resume <seat@rig>`: the host sends only a checked seat name and prints its own line for each word the VM helper answers; an answer of another form, an unreachable VM and a missing helper each end in one line, and nothing from the VM is printed (`tests/cli.sh`)
+- `omarig-vm resume-seat`: types only into the single pane of a Claude seat with one of OpenRig's shells in the foreground, only OpenRig's `resumeCommand` in its known form, to the pane id: `C-u`, the command, `Enter`; then `rig reconcile-session --no-launch` and a wait for the binding. Claude running, another program, two panes, no session or no tmux server, a seat without a live session in OpenRig (neither `running` nor `attention_required`, the state of a seat whose Claude was quit), a hostile or missing `resumeCommand`, a Codex seat, tmux missing, failing or hanging: nothing typed; a failing `send-keys` stops before the next key (`tests/vm-helper.sh`)
+- the facts it relies on, from OpenRig 0.7.13's source and a VM with running seats: the shell list, the form of `resumeCommand`, tmux's default server, and a running Claude seat's foreground command (Claude Code's version, e.g. `2.1.334`, or `claude`)
+- Not yet run for real: quitting Claude in a seat and `omarig resume` on Omarchy, and whether `rig reconcile-session` is needed after it
+
 **Untested on Linux:**
 - `omarig open <rig> --panes` as a grid (`OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB`, tabs `all-2` …) in a real herdr-app on Omarchy and on macOS, until the maintainer's run (OMARIG-37)
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
@@ -1340,6 +1347,7 @@ conveniences, and the others are [planned](#next-steps).
   again on 2026-12-02, with the checks above)
 - `omarig doctor`, `open` and the menu with a VM whose helper is older than omarig on the host, the
   automatic compaction of an idle seat above `SEAT_COMPACT_PERCENT`, and `omarig self-update`
+- `omarig resume` in a real seat (only with stubbed `ssh`, `rig` and `tmux`)
 
 **Untested: macOS.** Checklist for the first run:
 - [ ] `host/install.sh` on Apple Silicon and Intel: Homebrew present, `brew install lima`, note about `~/.local/bin` in PATH
@@ -1356,6 +1364,7 @@ conveniences, and the others are [planned](#next-steps).
 - [ ] `omarig vm add`, `vm list`, `vm remove`: the free port from `lsof`, the host's size from `sysctl`
 - [ ] `omarig doctor`: isolation checks (`/Users` absent in the VM, no virtiofs mounts)
 - [ ] `omarig rigs push` from a host clone
+- [ ] `omarig resume <seat@rig>` after `/exit` in a seat: one line, Claude back in the same conversation
 - [ ] `tests/smoke.sh` green
 - [ ] `omarig logs -f` shows lines as they come (no `stdbuf` there: `tr` in the output filter may buffer); `omarig logs` and `omarig status` print no escape sequences from the VM; the `strip_ctl` awk tests with BSD awk
 - [ ] `OPEN_IN=cmux` with a real cmux: `omarig open <rig>` and `<seat@rig>`, running again, the web

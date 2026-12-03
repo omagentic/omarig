@@ -1003,6 +1003,40 @@ Codex's `codex_permissions.writable_roots`. Existing rigs get the change through
 - A value set by hand in the VM is overwritten by the next `setup` unless `SEAT_COMPACT_PERCENT=0`.
   Going back to `0` doesn't switch the policy off again.
 
+## Restarting Claude in a seat: tmux's foreground command and OpenRig's own resume command
+
+**Choice:** `omarig resume <seat@rig>` asks the VM helper, which looks at the live foreground
+command of the seat's one tmux pane. Only when that is one of OpenRig's shells does it type
+OpenRig's own `resumeCommand` for the seat into the pane, then run `rig reconcile-session
+<seat> --no-launch`.
+
+**Why**
+- After Ctrl-C, `/exit` or a crash, the seat's tmux session keeps a shell. OpenRig keeps the
+  session as live: within one identity sweep (5 s) it marks the seat `attention_required`, its
+  verdict `mismatch` (`computeVerdict` in `seat-identity-reconciler.js`, `deriveNodeLifecycleState`
+  in `node-inventory.js`, OpenRig 0.7.13), but nothing restarts Claude. `rig launch` leaves such
+  seats alone and `rig seat launch --fresh` loses the conversation; typing the resume command by
+  hand works but is easy to get wrong.
+- tmux answers what runs now, without reading screen text; OpenRig's verdict is an earlier
+  observation. The shells are OpenRig's own list (`SHELL_FOREGROUND_BASENAMES`).
+- OpenRig's `resumeCommand` carries the conversation and the seat's flags; `reconcile-session`
+  is the command OpenRig's help names for a hand-resumed seat, and it never launches or types.
+- Everything that decides runs in the VM, as `compact-check` does; the host sends one checked name
+  and maps one word to its own sentence. `omarig resume`, not `omarig rig resume`: `omarig rig`
+  passes everything to OpenRig and would hide a later `rig resume` of its own.
+
+**Alternatives considered**
+- `rig seat launch --fresh` or `rig launch`: a new conversation, or nothing for a running seat.
+- `identityVerdict` or `lifecycleState` as the test: they are the last sweep's view (up to 5 s
+  old) and `attention_required` has other causes too, such as a resume prompt. omarig reads the
+  state only to refuse a seat without a live session (anything but `running` and
+  `attention_required`); the pane decides.
+
+**Trade-offs**
+- An unexpected foreground name (a new Claude Code naming its process differently, a split pane)
+  reads as unknown: the command does nothing and says so.
+- A program that calls itself like a shell would receive the command: it is the agent's own pane.
+
 ## Team home: a folder per project and per seat
 
 **Choice:** an opt-in `team_home` in `rigs.yaml`. omarig lays out `projects/<name>/repo`, the folders

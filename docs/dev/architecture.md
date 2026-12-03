@@ -38,6 +38,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `editor` | `editor.sh` | |
 | `rig` | `rig.sh` | `rig` in the VM |
 | `attach`, `dashboard` | `attach.sh` | `rig terminal attach` in the VM |
+| `resume` | `resume.sh` | `omarig-vm resume-seat` |
 | `logs` | `logs.sh` | |
 | `ui` | `ui.sh` | |
 | `login` | `login.sh` | `omarig-vm login-token`, `bridge::start` |

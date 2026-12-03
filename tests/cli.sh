@@ -116,6 +116,10 @@ omarig-vm() {
     # COMPACT_CHECK replaces the answer of compact-check, COMPACT_FAIL makes it fail (daemon down).
     compact-check) printf "%b" "${COMPACT_CHECK-setting enabled true\nsetting threshold 40\nseat dev-lead@example-team 12 fresh\n}"
       [ -z "${COMPACT_FAIL:-}" ] || return 1; return ;;
+    # resume-seat: its argument count and arguments (resume-seat first) go to $GH_STATE/resume_argv;
+    # RESUME_ANSWER (printf %b) and RESUME_EXIT replace its answer and status.
+    resume-seat) printf "%s\n" "$#" "$@" >"$GH_STATE/resume_argv"; printf "%b" "${RESUME_ANSWER-resumed-bound\n}"
+      return "${RESUME_EXIT:-0}" ;;
     # The real helper merges the value from stdin; FW_ALLOW replaces its answer, FW_ALLOW_FAIL fails it.
     firewall-allow) if [ -n "${FW_ALLOW_FAIL:-}" ]; then return 1; elif [ -n "${FW_ALLOW+x}" ]; then printf "%b" "$FW_ALLOW"; return; fi
       python3 -I "'"$REPO"'/vm/omarig-vm" firewall-allow "$2"; return ;;
@@ -1825,6 +1829,78 @@ expect_not "1100 lines: still never a failure" 'FAIL  .*seat context'
 COMPACT_CHECK="setting enabled true\nsetting threshold 40\nseat $(head -c 100000 /dev/zero | tr '\0' a)@example-team 90 fresh\n" o doctor
 expect_not "an over-long name: dropped, not printed" 'aaaaaaaaaa'
 expect "an over-long name: the settings still count" 'ok    automatic compaction on at 40 %$'
+
+echo "resume (OMARIG-36)"
+# r <args…>: omarig resume with a fresh record of what reached the VM
+r() { rm -f "$GH_STATE/resume_argv"; : >"$GH_STATE/ssh_argv"; o resume "$@"; }
+o --help
+expect "help: resume under OpenRig" '^  resume <seat@rig>  Restart Claude in a seat where it was quit, same$'
+r dev-lead@example-team
+expect "resumed and bound: one line" '^dev-lead@example-team: Claude is running again in the same conversation; OpenRig shows the seat as bound$'
+expect "resumed and bound: exit 0" '^exit=0$'
+expect "the VM gets the seat as its one argument" '^2 resume-seat dev-lead@example-team $' <(tr '\n' ' ' <"$GH_STATE/resume_argv"; echo)
+expect "one call into the VM" '^1$' <(grep -c 'omarig-vm resume-seat' "$GH_STATE/ssh_argv")
+for a in '' 'a;id@example-team' '$(id)@example-team' 'noat' '-x@example-team' "$(head -c 201 /dev/zero | tr '\0' a)@t"; do
+  r "$a"
+  expect "a bad seat name: usage" '^omarig: Usage: omarig resume <seat@rig>  \(seats: omarig rig ps --nodes --rig <rig>\)$'
+  expect "a bad seat name: exit 1" '^exit=1$'
+  expect_not "a bad seat name: nothing reaches the VM" '.' "$GH_STATE/ssh_argv"
+done
+r
+expect "no seat: usage" '^omarig: Usage: omarig resume <seat@rig>'
+r dev-lead@example-team reviewer-a@example-team
+expect "two seats: usage, nothing sent" '^omarig: Usage: omarig resume'
+expect_not "two seats: nothing reaches the VM" '.' "$GH_STATE/ssh_argv"
+LIMA_STATUS=Stopped r dev-lead@example-team
+expect "VM stopped: says so" 'VM omarig is not running'
+expect_not "VM stopped: nothing reaches the VM" 'resume-seat' "$GH_STATE/ssh_argv"
+# rw <word> <exit> <line>: the VM's word and status, the host's line and its exit
+rw() {
+  RESUME_ANSWER="$1\n" RESUME_EXIT=$2 r dev-lead@example-team
+  expect "$1: its line" "$3"
+  expect "$1: exit $4" "^exit=$4\$"
+}
+rw running 0 '^dev-lead@example-team: Claude is already running; nothing to do$' 0
+rw resumed-unbound 1 '^omarig: dev-lead@example-team: Claude was restarted in the same conversation, but OpenRig does not show the seat as bound yet; wait a moment and run omarig doctor$' 1
+rw unknown 1 "^omarig: dev-lead@example-team: cannot tell what runs in the seat's terminal; nothing changed \(attach with omarig attach dev-lead@example-team and look\)$" 1
+rw not-started 1 '^omarig: dev-lead@example-team: the resume command was typed, but Claude did not start within the time; look with omarig attach dev-lead@example-team$' 1
+rw reconcile-failed 1 '^omarig: dev-lead@example-team: Claude runs again, but OpenRig could not bind it \(rig reconcile-session failed\); run omarig doctor$' 1
+rw no-seat 1 '^omarig: dev-lead@example-team: no such seat \(omarig rig ps --nodes --rig example-team\)$' 1
+rw not-claude 1 '^omarig: dev-lead@example-team: only Claude seats can be resumed \(this one runs another harness\)$' 1
+rw no-conversation 1 '^omarig: dev-lead@example-team: OpenRig has no saved conversation for this seat$' 1
+rw not-running 1 '^omarig: dev-lead@example-team: OpenRig shows no live session for the seat; nothing changed \(omarig rig ps --nodes --rig example-team\)$' 1
+rw no-session 1 '^omarig: dev-lead@example-team: the seat has no terminal session \(stopped\? omarig rig up\)$' 1
+rw bad-command 1 "^omarig: dev-lead@example-team: OpenRig's resume command has an unexpected form; nothing was typed$" 1
+rw no-daemon 1 '^omarig: dev-lead@example-team: the OpenRig daemon did not answer; nothing changed \(omarig doctor\)$' 1
+# A wrong status doesn't turn a word into another: the word decides.
+rw running 1 '^dev-lead@example-team: Claude is already running; nothing to do$' 0
+not_understood='^omarig: dev-lead@example-team: the VM.s answer was not understood; run omarig setup \(the helper may be out of date\), then omarig doctor$'
+for bad in '' 'RESUMED-BOUND' 'resumed-bound ' ' running' 'resumed-bound;id' 'Traceback (most recent call last):' '\e]0;PWNED\aresumed-bound' "$(head -c 5000 /dev/zero | tr '\0' a)"; do
+  RESUME_ANSWER="$bad\nresumed-bound\n" RESUME_EXIT=1 r dev-lead@example-team
+  expect "an answer of another form: one fixed line" "$not_understood"
+  expect "an answer of another form: exit 1" '^exit=1$'
+  expect_not "an answer of another form: none of it printed" 'PWNED|Traceback|RESUMED|;id|aaaa|bound$'
+done
+if LC_ALL=C grep -q "$(printf '\033')" "$OUT"; then FAIL=$((FAIL + 1)); echo "  FAIL  resume: no ESC byte in the output"
+else PASS=$((PASS + 1)); echo "  ok    resume: no ESC byte in the output"; fi
+HOSTILE_VM=1 HOSTILE_PAYLOAD=$'\n\e]0;PWNED\a evil\n' r dev-lead@example-team
+expect "extra lines after the word: only the word counts" 'OpenRig shows the seat as bound$'
+expect_not "extra lines after the word: not printed" 'PWNED|evil'
+SSH_EXIT=255 r dev-lead@example-team
+expect "VM unreachable: one line" '^omarig: dev-lead@example-team: the VM could not be reached over SSH \(omarig doctor\)$'
+expect "VM unreachable: exit 1" '^exit=1$'
+RESUME_ANSWER='bash: omarig-vm: command not found\n' RESUME_EXIT=127 r dev-lead@example-team
+expect "no helper: one line" '^omarig: dev-lead@example-team: the VM has no omarig helper; run omarig setup$'
+expect_not "no helper: no raw error" 'command not found'
+RESUME_ANSWER='usage: omarig-vm <command>\n' RESUME_EXIT=2 r dev-lead@example-team
+expect "a helper from before resume: not understood" "$not_understood"
+expect "every result is one line" '^2$' <(wc -l <"$OUT" | tr -d ' ')
+: >"$GH_STATE/ssh_argv"
+o --vm work resume dev-lead@example-team
+expect "--vm work: resumed in work's VM" 'OpenRig shows the seat as bound$'
+expect "--vm work: to work's VM" 'lima-work' "$GH_STATE/ssh_argv"
+RESUME_ANSWER='unknown\n' RESUME_EXIT=1 o --vm work resume dev-lead@example-team
+expect "--vm work: the hint names work's command" '\(attach with omarig --vm work attach dev-lead@example-team and look\)$'
 
 echo "doctor: SSH sessions on the shared connection (OMARIG-16)"
 o doctor

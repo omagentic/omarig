@@ -24,6 +24,7 @@ handle it on the user's behalf.
 | `omarig shell <cmd>` | depends on `<cmd>` | runs the command line in the VM's shell as `agent` (e.g. `omarig shell 'ls ~/work'`) |
 | `omarig shell --admin [cmd]` | depends on `<cmd>`, root | Lima's default user with sudo, for maintenance only; never for things seats need |
 | `omarig attach <seat@rig> [--read-only]` | interactive | attaches the terminal to a seat; the user runs it (`! omarig attach …`) |
+| `omarig resume <seat@rig>` | changes state | restarts Claude in a seat where it was quit (a shell in the seat's terminal): types OpenRig's resume command into that pane in the VM, same conversation, address and queue, then `rig reconcile-session --no-launch`; does nothing when Claude runs or the state is unclear; Claude seats only. One line, exit 0 when Claude runs |
 | `omarig dashboard` | interactive | attaches to `operator-human@kernel` (OpenRig's dashboard) |
 | `omarig editor [vscode\|zed] [dir]` | changes state (UI only) | opens `~/work` or `~/work/<dir>` in VS Code (Remote-SSH) or Zed; needs the `~/.ssh/config` include |
 | `omarig up` | changes state | starts the VM; the daemon and rigs come back; starts the bridge |
