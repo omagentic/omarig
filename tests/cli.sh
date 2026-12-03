@@ -458,13 +458,13 @@ expect "read-only: own tab with (ro)" '"name":"dev-lead \(ro\)"' "$HERDR_LOG"
 expect "read-only: flag passed last" '"omarig","--read-only"\]' "$HERDR_LOG"
 o open example-team --panes
 expect "panes: one tab all" '"name":"all"' "$HERDR_LOG"
-set_cfg VM_NAME omarig-b
+set_cfg VM_NAME work
 : >"$HERDR_LOG"
 o open example-team
-expect "other VM: own space with the VM name at the end" 'space.new \{"name":"example-team@omarig \(omarig-b\)"' "$HERDR_LOG"
-expect "other VM: tabs with the VM name at the end" '"tab":"dev-lead \(omarig-b\)"' "$HERDR_LOG"
+expect "other VM: own space with the VM name at the end" 'space.new \{"name":"example-team@omarig \(work\)"' "$HERDR_LOG"
+expect "other VM: tabs with the VM name at the end" '"tab":"dev-lead \(work\)"' "$HERDR_LOG"
 o open dev-lead@example-team --read-only
-expect "other VM, read-only: (ro, <vm>)" '"name":"dev-lead \(ro, omarig-b\)"' "$HERDR_LOG"
+expect "other VM, read-only: (ro, <vm>)" '"name":"dev-lead \(ro, work\)"' "$HERDR_LOG"
 set_cfg VM_NAME omarig
 
 echo "open: seat names from the VM (A10)"
