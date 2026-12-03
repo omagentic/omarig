@@ -373,6 +373,11 @@ set_cfg RIGS_REPO_URL ""
 mkdir -p "$WORK/home/rigs" && echo "version: 1" >"$WORK/home/rigs/rigs.yaml"
 o rigs up
 expect "team repo present: starts it" 'omarig-vm: <rigs-up>$'
+expect "rigs up: the VM gets omarig's own name (OMARIG-46)" "OMARIG_CMD='omarig' omarig-vm rigs-up\$" "$GH_STATE/ssh_argv"
+: >"$GH_STATE/ssh_argv"
+o rigs pull
+expect "rigs pull: the VM's output passed on" 'omarig-vm: <rigs-pull>$'
+expect "rigs pull: the VM gets omarig's own name (OMARIG-46)" "OMARIG_CMD='omarig' omarig-vm rigs-pull\$" "$GH_STATE/ssh_argv"
 rm -rf "$WORK/home/rigs"
 
 echo "setup checks (before anything is installed)"
@@ -2155,6 +2160,8 @@ expect "--vm work: resumed in work's VM" 'OpenRig shows the seat as bound$'
 expect "--vm work: to work's VM" 'lima-work' "$GH_STATE/ssh_argv"
 RESUME_ANSWER='unknown\n' RESUME_EXIT=1 o --vm work resume dev-lead@example-team
 expect "--vm work: the hint names work's command" '\(attach with omarig --vm work attach dev-lead@example-team and look\)$'
+o --vm work rigs pull
+expect "--vm work: rigs pull names work's command to the VM (OMARIG-46)" "lima-work OMARIG_CMD='omarig --vm work' omarig-vm rigs-pull\$" "$GH_STATE/ssh_argv"
 
 echo "doctor: seats whose Claude was quit (OMARIG-36, A33)"
 COMPACT_CHECK='setting enabled true\nsetting threshold 40\npane dev-lead@example-team gone\npane reviewer-a@example-team gone\n' o doctor

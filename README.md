@@ -1035,6 +1035,11 @@ and how many sessions are in use, and says when the open connection still has th
 `omarig shell systemctl --user status openrig-daemon`, `omarig logs --journal`,
 `omarig rig crash-cart`. Then `omarig shell systemctl --user restart openrig-daemon`.
 
+**`omarig rigs pull` or `rigs up` fails: no access:** the first line names the cause and the
+command that fixes it, git's own lines follow. An SSH URL needs the VM's SSH key on the agents'
+account, an HTTPS URL needs `omarig git-token <host>`
+([what goes where](docs/agent-identity.md#what-goes-where)).
+
 **`omarig rigs pull/push` aborts with "local changes":** someone changed `~/rigs` inside the VM.
 Commit and fetch the change to the host (`git fetch lima-omarig:rigs`), or discard it with
 `omarig shell git -C rigs checkout -- .`.
@@ -1332,6 +1337,10 @@ conveniences, and the others are [planned](#next-steps).
 - `omarig-vm resume-seat`: types only into the single pane of a Claude seat with one of OpenRig's shells in the foreground, only OpenRig's `resumeCommand` in its known form, to the pane id: `C-u`, the command, `Enter`; then `rig reconcile-session --no-launch` and a wait for the binding. Claude running, another program, two panes, no session or no tmux server, a seat without a live session in OpenRig (neither `running` nor `attention_required`, the state of a seat whose Claude was quit), a hostile or missing `resumeCommand`, a Codex seat, tmux missing, failing or hanging: nothing typed; a failing `send-keys` stops before the next key (`tests/vm-helper.sh`)
 - the facts it relies on, from OpenRig 0.7.13's source and a VM with running seats: the shell list, the form of `resumeCommand`, tmux's default server, and a running Claude seat's foreground command (Claude Code's version, e.g. `2.1.334`, or `claude`)
 - Not yet run for real: quitting Claude in a seat, `omarig resume` and `omarig doctor`'s note on Omarchy, and whether `rig reconcile-session` is needed after it
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-03: `rigs pull`/`up` explain a failed git access (OMARIG-46):**
+- a failed clone or fetch of a remote (`rigs-pull` clone and fetch, the repos of `rigs.yaml`; `git@host:`, `ssh://…:port` and HTTPS URLs) starts with one line of cause and fix: the VM's SSH key (printed, with `git-setup`), `git-token`, the host key step or, for anything else, the URL and git's last line; then git's last five lines, printable only and cut at 200 characters; a hostile URL (an escape sequence or a line break, also in the echo lines), key file or git text never reaches the screen raw; `--vm` names its own command; success is unchanged with a real git (`tests/vm-helper.sh`, `tests/cli.sh`)
+- Not yet run for real: GitLab's, GitHub's and other hosts' real wording (the words are one table in `vm/omarig-vm`), `omarig setup` twice, `doctor` and `tests/smoke.sh --herdr --restart` for the changed VM helper
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-03: `git-setup gitlab` (OMARIG-43):**
 - `git-setup gitlab`: a bad host or path (shell syntax, a space, a line break, one segment, a port) ends in one usage line before any `ssh`; the five steps in order for gitlab.com and `--host` with a subgroup's project; OMARIG-41's hint once, the token only on stdin; a sign-in kept on `n`; the check's three outcomes; a hostile key, role level or login never printed raw; `setup`'s report, doctor's note, `--help` and the abort line for Bitbucket, Gitea and Forgejo name both ways (`tests/cli.sh`)

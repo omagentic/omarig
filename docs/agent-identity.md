@@ -64,6 +64,11 @@ step by step for GitHub and GitLab.
 | Your personal account | your laptop only | nothing: you review and merge the agents' pull requests with it | – |
 | Your own account's token (only if you choose it in `git-setup`) | VM only | everything you can do in the selected repos, including merging, and branch rules don't stop it, because your bypass is theirs too | `omarig git-setup github`, after a warning |
 
+**Which access git uses depends on the URL** in `RIGS_REPO_URL` and `rigs.yaml`: an SSH URL
+(`git@<host>:…`, `ssh://`) needs the VM's SSH key on the agents' account, an HTTPS URL needs
+`omarig git-token <host>` (or, on GitHub, `git-setup github`). `forge-login` signs in only the API
+(`gh`, `glab`). When `rigs pull` or `rigs up` can't clone, its first line says which one is missing.
+
 ---
 
 ## GitHub
