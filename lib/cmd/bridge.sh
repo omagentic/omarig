@@ -22,8 +22,8 @@ bridge::start() {
     return 0
   fi
   mkdir -p "$(bridge::state_dir)"
-  nohup "${REPO_ROOT}/bin/omarig" bridge run >>"$(bridge::log_file)" 2>&1 \
-  </dev/null &
+  nohup "${REPO_ROOT}/bin/omarig" --vm "${VM_NAME}" bridge run \
+    >>"$(bridge::log_file)" 2>&1 </dev/null &
   echo $! >"$(bridge::pid_file)"
   info "bridge started: OpenRig's open buttons open seats in $(open_in_cmd)" \
     "(log: $(bridge::log_file))"
@@ -153,8 +153,9 @@ bridge::handle() {
   fi
   echo "$(date '+%F %T') open ${seat} (${mode})"
   if [[ "${mode}" = ro ]]; then
-    "${REPO_ROOT}/bin/omarig" open "${seat}" --read-only </dev/null
-  else "${REPO_ROOT}/bin/omarig" open "${seat}" </dev/null; fi
+    "${REPO_ROOT}/bin/omarig" --vm "${VM_NAME}" open "${seat}" --read-only \
+      </dev/null
+  else "${REPO_ROOT}/bin/omarig" --vm "${VM_NAME}" open "${seat}" </dev/null; fi
 }
 
 # Prints bridge's entry in omarig --help (help::usage puts it under its

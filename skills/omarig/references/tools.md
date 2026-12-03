@@ -16,8 +16,9 @@ ls ~/.config/omarig/vms/ 2>/dev/null     # one file per VM; its content is the o
 ```
 
 - One VM: use it. Its command is `omarig`.
-- Several: ask which one. A VM named `<vm>` other than `omarig` has the command `omarig-<vm>`;
-  its checkout is the path in `~/.config/omarig/vms/<vm>`.
+- Several: ask which one. The default VM of a checkout is `omarig`, any other VM `<vm>` is
+  `omarig --vm <vm>`; the checkout is the path in `~/.config/omarig/vms/<vm>` (for an old
+  second checkout, run its `<checkout>/bin/omarig`).
 - None listed (older setups): fall back to `$OMARIG_ROOT` from SKILL.md.
 - The user sees the same list in `omarig menu` ("Other VMs"); a VM shows there and here only
   once `setup` has run for it with a current omarig.

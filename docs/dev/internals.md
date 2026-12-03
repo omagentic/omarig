@@ -6,7 +6,9 @@ Where a command's code lives and what it calls: `docs/dev/architecture.md`.
 ## `omarig setup`, step by step
 
 1. `host/install.sh`: host dependencies (idempotent, prompts before sudo or `~/.ssh/config`).
-2. `load_config` (`lib/common.sh`): reads `config.env`, applies defaults, validates values. Every
+2. `load_config` (`lib/common.sh`): reads the VM's settings file (`config.env` for the default
+   VM; for `omarig --vm <vm>`, `~/.config/omarig/vm-config/<vm>.env` instead), applies defaults,
+   validates values. Every
    new setting needs a default, a validation line and an entry in `config.example.env` and the
    README configuration table.
 3. `render_lima_yaml`: `lima/omarig.yaml.tmpl` → `.state/<vm>.yaml` (`@@NAME@@` placeholders;
@@ -17,8 +19,9 @@ Where a command's code lives and what it calls: `docs/dev/architecture.md`.
    `.state/<vm>.applied` (`cpus|memory|[]|portforwards`) and uses `limactl edit --set` (only works
    while the VM is stopped, so it asks before restarting). `mounts` is always reset to `[]`.
 6. `setup::provision`:
-   - `vm/` plus a generated `vm.env` (`setup::write_vm_env`) go as a tar stream over `limactl shell`
-     (admin user) into `/opt/omarig/vm`, root-owned, world-readable.
+   - `vm/` plus a generated `vm.env` (`setup::write_vm_env`), staged in `.state/provision-<vm>.tmp`
+     (one folder per VM, removed afterwards), go as a tar stream over `limactl shell` (admin
+     user) into `/opt/omarig/vm`, root-owned, world-readable.
    - `sudo bash provision-system.sh` (admin user): packages, `agent` user, firewall, linger.
    - `ssh lima-<vm> bash provision-user.sh` (as `agent`): tools, OpenRig config, units, UI labels.
 7. `bridge::start` (host).

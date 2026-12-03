@@ -186,7 +186,7 @@ check_vm_size() {
   fi
   if [[ -n "${cpus}" ]] && [[ "${VM_CPUS}" -gt "${cpus}" ]]; then
     die "VM_CPUS=${VM_CPUS}, but this host has ${cpus} CPUs. Set VM_CPUS to" \
-      "${cpus} or less in ${CONFIG_FILE}, then run omarig setup again."
+      "${cpus} or less in ${CONFIG_FILE}, then run $(omarig_cmd) setup again."
   fi
   want_mib=$(mib_of "${VM_MEMORY}")
   [[ -n "${want_mib}" ]] \
@@ -197,14 +197,72 @@ check_vm_size() {
     die "VM_MEMORY=${VM_MEMORY}, but this host has $((mem_mib / 1024)) GiB" \
       "RAM and needs about 2 GiB for itself. Lower VM_MEMORY in" \
       "${CONFIG_FILE} (e.g. $(((mem_mib - spare) / 1024))GiB), then run" \
-      "omarig setup again."
+      "$(omarig_cmd) setup again."
   fi
 }
 
 # ── Several VMs per host ────────────────────────────────────────────────────
-# Each checkout runs one VM (VM_NAME). These checks run in `omarig setup` before
-# anything is created, so a second checkout can't take over another one's VM or
-# port.
+# One checkout runs all its VMs: the default VM from config.env, every other one
+# chosen with `omarig --vm <name>` and set up from its own settings file. The
+# checks below run in `omarig setup` before anything is created, so a VM can't
+# take over another checkout's VM or port.
+
+# valid_vm_name <name>: a VM name omarig accepts, for --vm, VM_NAME and the
+# settings files it lists (A31): A-Z, a-z, 0-9 and -, not first, at most
+# VM_NAME_MAX characters. Nothing else may reach a path, ssh or limactl.
+# Globals:
+#   VM_NAME_MAX (read)
+# Arguments:
+#   $1: the name
+# Returns:
+#   0 if it is valid, 1 otherwise.
+valid_vm_name() {
+  [[ "${#1}" -le "${VM_NAME_MAX}" ]] || return 1
+  case $1 in '' | -* | *[!A-Za-z0-9-]*) return 1 ;; esac
+}
+
+# vm_settings_file <name>: the settings file of a VM other than the default
+# one, ~/.config/omarig/vm-config/<name>.env. The name must be valid.
+# Globals:
+#   OMARIG_CFG_DIR (read)
+# Arguments:
+#   $1: the VM name
+# Outputs:
+#   Its result to stdout.
+vm_settings_file() {
+  printf '%s/vm-config/%s.env\n' "${OMARIG_CFG_DIR}" "$1"
+}
+
+# known_vm_names: the VMs of this checkout, one per line, sorted: the default
+# VM and every valid name with a settings file. A file whose name isn't valid
+# is left out, never printed (A31).
+# Globals:
+#   DEFAULT_VM, OMARIG_CFG_DIR (read)
+# Outputs:
+#   Its result to stdout.
+known_vm_names() {
+  local f n
+  {
+    ! valid_vm_name "${DEFAULT_VM}" || printf '%s\n' "${DEFAULT_VM}"
+    for f in "${OMARIG_CFG_DIR}/vm-config/"*.env; do
+      n=${f##*/}
+      n=${n%.env}
+      [[ -f "${f}" ]] && valid_vm_name "${n}" && printf '%s\n' "${n}"
+    done
+  } | LC_ALL=C sort -u
+}
+
+# omarig_cmd: the command that runs omarig for this VM, for messages that tell
+# the user what to run: omarig for the default VM, else omarig --vm <vm>.
+# Globals:
+#   DEFAULT_VM, VM_NAME (read)
+# Outputs:
+#   Its result to stdout.
+omarig_cmd() {
+  if [[ "${VM_NAME}" = "${DEFAULT_VM:-omarig}" ]]; then
+    printf 'omarig'
+  else printf 'omarig --vm %s' "${VM_NAME}"; fi
+}
 
 # claim_vm_name: VM_NAME belongs to this checkout. ~/.config/omarig/vms/<vm>
 # records the owning checkout; a checkout that no longer exists gives it up.
@@ -263,7 +321,7 @@ check_ui_port() {
   die "UI_HOST_PORT=${UI_HOST_PORT} is already used by" \
     "${other:+VM ${other}}${owner:+${owner}}. Set" \
     "UI_HOST_PORT=${free:-<a free port>} in ${CONFIG_FILE}, then run" \
-    "omarig setup again."
+    "$(omarig_cmd) setup again."
 }
 
 # link_vm_command: ~/.local/bin/omarig-<vm> for a VM with a non-default name, so
@@ -392,7 +450,8 @@ confirm() {
   esac
 }
 
-# Loads versions.env and config.env, fills in defaults and validates the values.
+# Loads versions.env and the VM's settings file (config.env for the default VM),
+# fills in defaults and validates the values.
 # Globals:
 #   HOME, LIMA_HOME, REPO_ROOT, VM_NAME (read)
 #   LIMA_HOME_DIR, OMARIG_CFG_DIR, RENDERED_YAML, SSH_ALIAS, SSH_CONF, STATE_DIR
@@ -400,37 +459,78 @@ confirm() {
 # Outputs:
 #   The error it stops with to stderr.
 load_config() {
+  OMARIG_CFG_DIR="${HOME}/.config/omarig"
   config::read
   config::defaults
   config::validate
 
   SSH_ALIAS="lima-${VM_NAME}"
   LIMA_HOME_DIR=${LIMA_HOME:-${HOME}/.lima}
-  OMARIG_CFG_DIR="${HOME}/.config/omarig"
   SSH_CONF="${OMARIG_CFG_DIR}/ssh/${VM_NAME}.conf"
   STATE_DIR="${REPO_ROOT}/.state"
   RENDERED_YAML="${STATE_DIR}/${VM_NAME}.yaml"
 }
 
-# Reads versions.env, notes the pins it set in PINNED, then reads config.env
-# (whose lines may override a pin).
+# Reads versions.env, notes the pins it set in PINNED, then reads the selected
+# VM's settings file (whose lines may override a pin): config.env for the
+# default VM, the VM's own file for any other, instead of config.env, not on
+# top of it. A31: SELECTED_VM was checked by bin/omarig before.
 # Globals:
-#   PIN_VARS, REPO_ROOT (read)
-#   CONFIG_FILE, PINNED (changed), and whatever the two files set
+#   PIN_VARS, REPO_ROOT, SELECTED_VM (read)
+#   CONFIG_FILE, DEFAULT_VM, PINNED, VM_NAME (changed), and whatever the files
+#   set
 # Outputs:
 #   The error it stops with to stderr.
 config::read() {
-  CONFIG_FILE="${REPO_ROOT}/config.env"
-  [[ -f "${CONFIG_FILE}" ]] \
-    || die "config.env missing: cp config.example.env config.env && \$EDITOR" \
-      "config.env"
-  local v
+  local v want
   # shellcheck source=../versions.env
   . "${REPO_ROOT}/versions.env"
   PINNED=""
   for v in ${PIN_VARS}; do PINNED="${PINNED} ${v}=${!v:-}"; done
+  config::choose
+  want=${VM_NAME}
+  unset VM_NAME
   # shellcheck source=/dev/null
   . "${CONFIG_FILE}"
+  [[ "${want}" = "${DEFAULT_VM}" ]] || [[ -z "${VM_NAME:-}" ]] \
+    || [[ "${VM_NAME}" = "${want}" ]] \
+    || die "${CONFIG_FILE}: VM_NAME is ${VM_NAME}; it must be ${want} or" \
+      "absent"
+  [[ "${want}" = "${DEFAULT_VM}" ]] || VM_NAME=${want}
+}
+
+# Learns the default VM from config.env (read in a subshell, so none of its
+# settings reach another VM) and chooses the settings file: config.env for the
+# default VM, ~/.config/omarig/vm-config/<vm>.env for any other.
+# Globals:
+#   OMARIG_CFG_DIR, REPO_ROOT, SELECTED_VM (read)
+#   CONFIG_FILE, DEFAULT_VM, VM_NAME (changed)
+# Outputs:
+#   The error it stops with to stderr.
+config::choose() {
+  local main="${REPO_ROOT}/config.env"
+  DEFAULT_VM=omarig
+  if [[ -f "${main}" ]]; then
+    # A broken config.env stops here with bash's line and the file named, so
+    # --vm never blames a missing settings file instead.
+    # shellcheck source=/dev/null
+    DEFAULT_VM=$(unset VM_NAME && . "${main}" >/dev/null \
+      && printf '%s' "${VM_NAME:-omarig}") \
+      || die "${main} could not be read: fix the line named above"
+  fi
+  VM_NAME=${SELECTED_VM:-${DEFAULT_VM}}
+  if [[ "${VM_NAME}" = "${DEFAULT_VM}" ]]; then
+    CONFIG_FILE=${main}
+    [[ -f "${CONFIG_FILE}" ]] \
+      || die "config.env missing: cp config.example.env config.env &&" \
+        "\$EDITOR config.env"
+    return 0
+  fi
+  CONFIG_FILE=$(vm_settings_file "${VM_NAME}")
+  [[ -f "${CONFIG_FILE}" ]] || die "no settings file for VM ${VM_NAME}:" \
+    "create ${CONFIG_FILE} (copy config.example.env, set VM_NAME=${VM_NAME}" \
+    "and a free UI_HOST_PORT; README \"A second VM\"). VMs of this" \
+    "checkout: $(known_vm_names | paste -sd, - | sed 's/,/, /g')"
 }
 
 # Fills in the default of every setting config.env left empty or out.
@@ -462,8 +562,8 @@ config::defaults() {
 # Stops with one message at the first value that isn't allowed: every pin set,
 # then the names, numbers and choices, then config::validate_text.
 # Globals:
-#   OPEN_IN, PIN_VARS, REPO_ROOT, UI_HOST_PORT, UI_PORT_FORWARD, VM_CPUS,
-#   VM_NAME (read)
+#   CONFIG_FILE, OPEN_IN, PIN_VARS, REPO_ROOT, UI_HOST_PORT, UI_PORT_FORWARD,
+#   VM_CPUS, VM_NAME (read)
 # Outputs:
 #   The error it stops with to stderr.
 config::validate() {
@@ -475,11 +575,9 @@ config::validate() {
         "omarig self-update)"
   done
 
-  case ${VM_NAME} in
-    *[!A-Za-z0-9-]* | '')
-      die "VM_NAME may only contain A-Z, a-z, 0-9 and -"
-      ;;
-  esac
+  valid_vm_name "${VM_NAME}" \
+    || die "VM_NAME in ${CONFIG_FILE} uses A-Z, a-z, 0-9 and - (not first)," \
+      "at most ${VM_NAME_MAX} characters"
   case ${VM_CPUS} in *[!0-9]* | '') die "VM_CPUS must be a number" ;; esac
   case ${UI_PORT_FORWARD} in
     on | off)
@@ -768,11 +866,11 @@ ipv6_expand() {
   esac
 }
 
-# warn_pin_overrides: config.env lines that override a pin from versions.env. An
-# older config.env still has all pins; this says so instead of silently keeping
-# them.
+# warn_pin_overrides: lines of the VM's settings file that override a pin from
+# versions.env. An older config.env still has all pins; this says so instead of
+# silently keeping them.
 # Globals:
-#   PINNED, PIN_VARS (read)
+#   CONFIG_FILE, PINNED, PIN_VARS (read)
 # Outputs:
 #   Warnings to stderr.
 warn_pin_overrides() {
@@ -782,8 +880,8 @@ warn_pin_overrides() {
       [[ "${p%%=*}" = "${v}" ]] || continue
       [[ "${!v}" = "${p#*=}" ]] \
         || warn \
-          "config.env sets ${v}=${!v}; omarig pins ${p#*=} (versions.env)." \
-          "Remove the line from config.env to follow omarig's pins."
+          "${CONFIG_FILE} sets ${v}=${!v}; omarig pins ${p#*=}" \
+          "(versions.env). Remove the line from it to follow omarig's pins."
     done
   done
 }
@@ -812,7 +910,7 @@ vm_type() {
   if [[ "$(host_os)" = macos ]]; then echo vz; else echo qemu; fi
 }
 
-# Renders the Lima template with the values from config.env into
+# Renders the Lima template with the values from the VM's settings file into
 # .state/<vm>.yaml.
 # Globals:
 #   RENDERED_YAML, REPO_ROOT, STATE_DIR, VM_CPUS, VM_DISK, VM_MEMORY (read)

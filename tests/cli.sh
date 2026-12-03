@@ -556,6 +556,169 @@ expect_not "no VM: team commands are hidden" 'Open a team'
 LIMA_STATUS=Stopped m 'q'
 expect "VM stopped: says how to start it" 'press v, then u to start it'
 
+echo "--vm: several VMs from one checkout (OMARIG-39, A31)"
+# work: a second VM of this checkout, with its own settings file.
+VMS="$WORK/home/.config/omarig/vms"
+VMC="$WORK/home/.config/omarig/vm-config"
+mkdir -p "$VMS" "$VMC"
+sed -e 's/^VM_NAME=.*/VM_NAME=work/' -e 's/^UI_HOST_PORT=.*/UI_HOST_PORT=17434/' \
+  "$REPO/config.example.env" >"$VMC/work.env"
+# vx <vm> <code>: sources the library and the modules, selects <vm> as bin/omarig's --vm does
+# (empty: the default VM), runs load_config, then the code. Output in $OUT.
+vx() {
+  (cd "$REPO" && env -u VM_NAME HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" PATH="$WORK/bin:/usr/bin:/bin" \
+    REPO_ROOT="$REPO" bash -c 'set -euo pipefail
+    . lib/common.sh; . lib/constants.sh; for m in lib/cmd/*.sh; do . "$m"; done
+    SELECTED_VM=$1; load_config
+    eval "$2"' _ "$1" "$2") </dev/null >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- vx $1: $2"; cat "$OUT"; }
+  return 0
+}
+# no_vm_call <case>: neither ssh nor limactl was called since the logs were emptied.
+no_vm_call() {
+  expect_not "$1: no ssh" '.' "$GH_STATE/ssh_argv"
+  expect_not "$1: no limactl" '.' "$GH_STATE/limactl_argv"
+}
+export LIMA_VMS='work Running\n'
+vx '' 'echo "file=$CONFIG_FILE vm=$VM_NAME default=$DEFAULT_VM port=$UI_HOST_PORT"'
+expect "without --vm: config.env and the default VM" "^file=$REPO/config\.env vm=omarig default=omarig port=17433$"
+vx omarig 'echo "file=$CONFIG_FILE vm=$VM_NAME"'
+expect "--vm with the default VM's name: config.env too" "^file=$REPO/config\.env vm=omarig$"
+printf 'VM_NAME=omarig\nUI_HOST_PORT=19999\n' >"$VMC/omarig.env"
+vx omarig 'echo "port=$UI_HOST_PORT"'
+expect "a settings file named after the default VM is ignored" '^port=17433$'
+rm -f "$VMC/omarig.env"
+vx work 'echo "file=$CONFIG_FILE vm=$VM_NAME default=$DEFAULT_VM"; render_lima_yaml'
+expect "--vm work: its own settings file" "^file=$VMC/work\.env vm=work default=omarig$"
+expect "--vm work: its port in its own Lima file" '"hostPort": 17434' "$REPO/.state/work.yaml"
+expect_not "--vm work: not the default VM's port" '"hostPort": 17433' "$REPO/.state/work.yaml"
+set_cfg VM_MEMORY 6GiB
+vx work 'echo "mem=$VM_MEMORY"'
+expect "--vm work: not layered, a setting the default VM changed doesn't reach it" '^mem=12GiB$'
+set_cfg VM_MEMORY 12GiB
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+o --vm work rig ps -o x --vm y
+expect "rig with --vm work: everything after the command passes on unchanged" 'argv: <ps> <-o> <x> <--vm> <y>'
+expect "rig with --vm work: to work's VM" 'lima-work' "$GH_STATE/ssh_argv"
+o status --vm x
+expect_not "--vm after the command is not omarig's" 'no settings file|omarig --vm <name>'
+expect "--vm after the command: status's own argument (its usage)" 'Usage: omarig status \[--short\]'
+for n in '' 'a b' '-x' '../x' 'x;id' '$(id)' "$(printf 'a%.0s' $(seq 5000))"; do
+  : >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+  o --vm "$n" status
+  expect "invalid --vm '${n:0:12}': one line with the form" '^omarig: omarig --vm <name> <command>; a name uses A-Z, a-z, 0-9 and - \(not first\)'
+  expect "invalid --vm '${n:0:12}': exit 1" '^exit=1$'
+  expect "invalid --vm '${n:0:12}': one line" '^2$' <(wc -l <"$OUT")
+  no_vm_call "invalid --vm '${n:0:12}'"
+done
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+o --vm
+expect "--vm without a name: the form" 'omarig --vm <name> <command>'
+no_vm_call "--vm without a name"
+# Hostile settings file names next to the valid one: never printed, never listed.
+esc=$(printf '\033[31mred')
+for f in 'x;id' "$esc" '-x' 'a b'; do : >"$VMC/$f.env"; done
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+o --vm nope status
+expect "unknown VM: the file to create and the VMs there are" "no settings file for VM nope: create $VMC/nope\.env \(copy config\.example\.env.*\)\. VMs of this checkout: omarig, work$"
+expect "unknown VM: exit 1" '^exit=1$'
+expect_not "unknown VM: no hostile file name printed" "$(printf '\033')|x;id|-x|a b"
+no_vm_call "unknown VM"
+for f in 'x;id' "$esc" '-x' 'a b'; do rm -f "$VMC/$f.env"; done
+printf 'VM_NAME=other\n' >"$VMC/bad.env"
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+o --vm bad status
+expect "a settings file with another VM_NAME: refused" "$VMC/bad\.env: VM_NAME is other; it must be bad or absent"
+no_vm_call "another VM_NAME"
+cp "$REPO/config.env" "$WORK/config.env.keep"
+printf 'VM_NAME=work\nUI_HOST_PORT=$(\n' >"$REPO/config.env"
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+o --vm work ssh-config
+expect "a broken config.env: --vm names config.env" "$REPO/config\.env could not be read: fix the line named above"
+expect_not "a broken config.env: no settings file blamed" 'no settings file'
+no_vm_call "a broken config.env"
+cp "$WORK/config.env.keep" "$REPO/config.env"
+printf 'UI_HOST_PORT=17435\n' >"$VMC/bad.env"
+vx bad 'echo "vm=$VM_NAME"'
+expect "a settings file without VM_NAME: the selected name" '^vm=bad$'
+rm -f "$VMC/bad.env"
+set_cfg UI_HOST_PORT abc
+vx work 'echo ok'
+expect "another VM doesn't read config.env's values" '^ok$'
+set_cfg UI_HOST_PORT 17433
+sed -i.bak 's/^UI_HOST_PORT=.*/UI_HOST_PORT=abc/' "$VMC/work.env"
+o --vm work status
+expect "a bad value in the VM's file: one line" 'UI_HOST_PORT must be a number'
+sed -i.bak 's/^UI_HOST_PORT=.*/UI_HOST_PORT=17434/' "$VMC/work.env"
+vx work 'VM_CPUS=999; check_vm_size'
+expect "a message names the VM's file and command" "in $VMC/work\.env, then run omarig --vm work setup again"
+
+# Two VMs: each its own provisioning folder under .state, gone afterwards.
+: >"$WORK/prov-ls"
+for v in '' work; do
+  vx "$v" 'require_running() { :; }; vm_ssh() { :; }
+    vm_admin() { cat >/dev/null; ls "$STATE_DIR" >>"'"$WORK"'/prov-ls"; }
+    setup::provision >/dev/null'
+done
+expect "two VMs: the default VM's provisioning folder" '^provision-omarig\.tmp$' "$WORK/prov-ls"
+expect "two VMs: work's provisioning folder" '^provision-work\.tmp$' "$WORK/prov-ls"
+expect_not "two VMs: no shared folder" '^provision\.tmp$' "$WORK/prov-ls"
+expect_not "two VMs: both removed afterwards" 'provision' <(ls "$REPO/.state")
+vx '' 'render_lima_yaml'
+expect "two VMs: a Lima file each" '^omarig\.yaml$' <(ls "$REPO/.state")
+expect "two VMs: a Lima file each" '^work\.yaml$' <(ls "$REPO/.state")
+
+# Re-calls of bin/omarig keep the VM (AK 2).
+# A stand-in checkout whose bin/omarig prints how it was called; lib/py is the real one.
+mkdir -p "$WORK/vfake/bin" "$WORK/vfake/lib"
+printf '#!/bin/sh\necho "omarig $*"\n' >"$WORK/vfake/bin/omarig" && chmod +x "$WORK/vfake/bin/omarig"
+ln -sfn "$REPO/lib/py" "$WORK/vfake/lib/py"
+vx work 'REPO_ROOT='"$WORK/vfake"'; last="" last_at=0 window_start=0 count=0
+  vm_ssh() { printf "%s\n" "{\"entries\":[{\"canonicalSessionName\":\"dev-lead@lab-team\"}]}"; }
+  bridge::handle "dev-lead@lab-team rw"'
+expect "bridge of work: opens the seat in work" '^omarig --vm work open dev-lead@lab-team$'
+vx work 'nohup() { shift; echo "nohup $*" >"'"$WORK"'/nohup-log"; }; bridge::pid() { return 1; }
+  have_python3() { :; }; open_in_cmd() { echo sh; }; bridge::start'
+expect "bridge of work: started as omarig --vm work bridge run" "^nohup --vm work bridge run$" "$WORK/nohup-log"
+vx work 'open::attach_argv dev-lead@example-team ""'
+expect "work's tab: Open it again names omarig --vm work" '"omarig --vm work"'
+vx '' 'open::attach_argv dev-lead@example-team ""'
+expect "the default VM's tab: plain omarig" '"omarig"\]'
+stub omarchy-launch-tui 'printf "launch-tui:" >>"$LAUNCH_LOG"; printf " <%s>" "$@" >>"$LAUNCH_LOG"; echo >>"$LAUNCH_LOG"'
+: >"$LAUNCH_LOG"
+printf 'a11' | o --vm work menu --popup
+sleep 1
+expect "work's menu: its commands run with --vm work" 'launch-tui:.*<--vm> <work> <attach>' "$LAUNCH_LOG"
+rm -f "$WORK/bin/omarchy-launch-tui"
+printf '1q' | o --vm work menu
+expect "work's menu: its own page" 'omarig · VM work · running$'
+
+# self-update with two VMs (AK 6): one pull, setup for the selected VM, the others named.
+mkdir -p "$WORK/sufake/bin"
+printf '#!/bin/sh\necho "omarig $* SELF_UPDATE=${OMARIG_SELF_UPDATE:-unset}"\n' >"$WORK/sufake/bin/omarig"
+chmod +x "$WORK/sufake/bin/omarig"
+vx work 'REPO_ROOT='"$WORK/sufake"'
+  git() { echo "git $*" >>"'"$WORK"'/git-log"; [ "$3" != describe ] || echo abc; [ "$3" != rev-parse ] || echo abc; }
+  self_update::main --yes'
+expect "self-update: one pull" '^1$' <(grep -c ' pull ' "$WORK/git-log")
+expect "self-update: setup for the selected VM, with the flag" '^omarig --vm work setup --yes SELF_UPDATE=1$'
+vx '' 'REPO_ROOT='"$WORK/sufake"'; git() { [ "$3" != describe ] || echo abc; [ "$3" != rev-parse ] || echo abc; }
+  self_update::main'
+expect "self-update without --vm: setup for the default VM" '^omarig setup SELF_UPDATE=1$'
+echo "$REPO" >"$VMS/omarig"; echo "$REPO" >"$VMS/work"; echo "$WORK/elsewhere" >"$VMS/foreign"
+STUBS='setup::parse_args() { :; }; setup::check() { :; }; setup::host() { :; }; setup::vm() { :; }; setup::report() { :; }'
+vx '' "$STUBS; OMARIG_SELF_UPDATE=1 setup::main"
+expect "after self-update: the other VM of this checkout, with its command" '^  omarig --vm work setup +apply the update to VM work$'
+expect_not "after self-update: not the VM just set up, nor another checkout's" 'VM omarig$|foreign'
+vx work "$STUBS; OMARIG_SELF_UPDATE=1 setup::main"
+expect "after self-update of work: the default VM as plain omarig" '^  omarig setup +apply the update to VM omarig$'
+vx '' "$STUBS; setup::main"
+expect "a plain setup names no other VM" '^1$' <(wc -l <"$OUT")
+rm -f "$VMS/work" "$VMS/foreign"
+echo "$WORK/other" >"$VMS/omarig"
+unset LIMA_VMS
+
 echo "menu: the other VMs (OMARIG-35, A29)"
 VMS="$WORK/home/.config/omarig/vms"
 : >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
@@ -634,7 +797,7 @@ unset LIMA_VMS
 stub omarchy-launch-tui 'printf "launch-tui:" >>"$LAUNCH_LOG"; printf " <%s>" "$@" >>"$LAUNCH_LOG"; echo >>"$LAUNCH_LOG"'
 m 'a11' --popup
 sleep 1   # the launcher is started in the background
-expect "popup: attach opens in a new terminal" 'launch-tui:.*<attach> <dev-lead@example-team>' "$LAUNCH_LOG"
+expect "popup: attach opens in a new terminal, for this VM" 'launch-tui:.*<--vm> <omarig> <attach> <dev-lead@example-team>' "$LAUNCH_LOG"
 expect_not "popup: not run in the menu's own window" 'argv: <terminal> <attach>'
 rm -f "$WORK/bin/omarchy-launch-tui"
 m 'a11'
@@ -1015,17 +1178,17 @@ nft_table '/type ipv4_addr/a\
 /type ipv6_addr/a\
 		elements = { 2001:db8::/32 }'
 NFT_TABLE="$WORK/nft-variant" o doctor
-expect "doctor: loaded exceptions without PRIVATE_NET_ALLOW is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in config\.env \(none\) \(omarig setup\)$'
+expect "doctor: loaded exceptions without PRIVATE_NET_ALLOW is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in [^ ]*/config\.env \(none\) \(omarig setup\)$'
 set_cfg PRIVATE_NET_ALLOW '"10.1.2.3, 192.0.2.0/24 2001:db8::/32"'
 NFT_TABLE="$WORK/nft-variant" o doctor
 expect "doctor: exceptions listed" 'ok    firewall exceptions: 10\.1\.2\.3 192\.0\.2\.0/24 2001:db8::/32$'
 expect_not "doctor: matching exceptions are no failure" 'differ from PRIVATE_NET_ALLOW'
 o doctor
-expect "doctor: PRIVATE_NET_ALLOW set but nothing loaded is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in config\.env \(10\.1\.2\.3 192\.0\.2\.0/24 2001:db8::/32\) \(omarig setup\)$'
+expect "doctor: PRIVATE_NET_ALLOW set but nothing loaded is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in [^ ]*/config\.env \(10\.1\.2\.3 192\.0\.2\.0/24 2001:db8::/32\) \(omarig setup\)$'
 # Same number of entries, other content: config.env changed and setup not run, or a changed file.
 set_cfg PRIVATE_NET_ALLOW '"10.1.2.4 192.0.2.0/24 2001:db8::/32"'
 NFT_TABLE="$WORK/nft-variant" o doctor
-expect "doctor: other exceptions loaded than configured is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in config\.env \(10\.1\.2\.4 '
+expect "doctor: other exceptions loaded than configured is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in [^ ]*/config\.env \(10\.1\.2\.4 '
 # Entries the VM merges, and the same networks written another way, are no difference.
 set_cfg PRIVATE_NET_ALLOW '"10.1.2.3/32 192.0.2.0/25 192.0.2.128/25 2001:0db8:0::/32"'
 NFT_TABLE="$WORK/nft-variant" o doctor
@@ -1167,9 +1330,9 @@ expect_not "threshold + 19: no note" 'reviewer-a@example-team is at'
 expect_not "a stale sample: no note" 'reviewer-b@example-team is at'
 expect_not "a seat noted: no ok line for the seats" 'no Claude seat 20'
 COMPACT_CHECK='setting enabled false\nsetting threshold 80\n' o doctor
-expect "off in the VM: a note with the fix" 'note  automatic compaction is off in the VM \(SEAT_COMPACT_PERCENT=40 in config\.env: run omarig setup\)$'
+expect "off in the VM: a note with the fix" 'note  automatic compaction is off in the VM \(SEAT_COMPACT_PERCENT=40 in [^ ]*/config\.env: run omarig setup\)$'
 COMPACT_CHECK='setting enabled true\nsetting threshold 80\nseat dev-lead@example-team 99 fresh\n' o doctor
-expect "another threshold in the VM: a note with the fix" 'note  automatic compaction is on at 80 % in the VM \(SEAT_COMPACT_PERCENT=40 in config\.env: run omarig setup\)$'
+expect "another threshold in the VM: a note with the fix" 'note  automatic compaction is on at 80 % in the VM \(SEAT_COMPACT_PERCENT=40 in [^ ]*/config\.env: run omarig setup\)$'
 expect_not "the VM's threshold counts: 99 is under 80 + 20" 'is at 99'
 set_cfg SEAT_COMPACT_PERCENT 0
 COMPACT_CHECK='setting enabled false\nsetting threshold 80\n' o doctor
@@ -1452,7 +1615,7 @@ expect "an unreadable module: exit 1" '^exit=1$'
 expect_not "an unreadable module: no shell error first" 'Permission denied|No such file|command not found|line [0-9]+:'
 chmod 644 "$REPO/lib/cmd/ui.sh"
 o --help
-expect "lib/cmd back: help again" '^Usage: omarig <command>'
+expect "lib/cmd back: help again" '^Usage: omarig \[--vm <name>\] <command>'
 
 echo "help in the modules (OMARIG-21)"
 # Every command module (one with a <ns>::main) has its <ns>::help, and each module's entry is in
@@ -1696,20 +1859,20 @@ bh() {
   dc "set -- $(printf '%q ' "$@"); $calls" FAKE="$WORK/bfake"
 }
 bh 'dev-lead@lab-team rw' 'ghost@lab-team rw' 'dev-lead@lab-team; id rw' "$(printf 'a%.0s' $(seq 190))@lab-team ro" 'dev-lead@lab-team ro'
-expect "bridge: a listed seat opens" '^omarig open dev-lead@lab-team$'
-expect "bridge: read-only opens with --read-only" '^omarig open dev-lead@lab-team --read-only$'
+expect "bridge: a listed seat opens, for the bridge's VM" '^omarig --vm omarig open dev-lead@lab-team$'
+expect "bridge: read-only opens with --read-only" '^omarig --vm omarig open dev-lead@lab-team --read-only$'
 expect "bridge: an unlisted seat is ignored" 'unknown seat, ignored: ghost@lab-team$'
-expect_not "bridge: the unlisted seat never opens" '^omarig open ghost'
+expect_not "bridge: the unlisted seat never opens" '^omarig .*open ghost'
 expect "bridge: a malformed request and one over 200 characters are ignored" '^2$' <(grep -c 'ignored malformed request' "$OUT")
-expect_not "bridge: nothing malformed reaches omarig open" '^omarig open .*(;|aaaa)'
+expect_not "bridge: nothing malformed reaches omarig open" '^omarig .*open .*(;|aaaa)'
 bh 'dev-lead@lab-team rw' 'dev-lead@lab-team rw'
-printf '%s\n' "$(grep -c '^omarig open' "$OUT")" >"$WORK/bridge-count"
+printf '%s\n' "$(grep -c '^omarig --vm omarig open' "$OUT")" >"$WORK/bridge-count"
 expect "bridge: the same request twice within 3 s opens once" '^1$' "$WORK/bridge-count"
 # 30 opens a minute: the 31st request is ignored (distinct seats, so the repeat check doesn't hit).
 REQS=(); for i in $(seq 30); do REQS+=("s$i@lab-team rw"); done
 bh "${REQS[@]}" 'dev-lead@lab-team rw'
 expect "bridge: the 31st request in a minute is ignored" 'rate limit, ignored: dev-lead@lab-team rw$'
-expect_not "bridge: and does not open" '^omarig open'
+expect_not "bridge: and does not open" '^omarig .*open'
 expect "bridge: the 30 before it were counted (all unlisted)" '^30$' <(grep -c 'unknown seat, ignored' "$OUT")
 
 echo

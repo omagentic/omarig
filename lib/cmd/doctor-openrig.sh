@@ -77,7 +77,7 @@ doctor::web_ui() {
         "nothing listens on host port ${UI_HOST_PORT} (is it blocked?" \
         "omarig setup)" ;;
       *) doctor::bad "host port ${UI_HOST_PORT} is taken by another process" \
-        "(${owner}); set UI_HOST_PORT in config.env" ;;
+        "(${owner}); set UI_HOST_PORT in ${CONFIG_FILE}" ;;
     esac
     if curl -fsS -o /dev/null --max-time 5 "http://127.0.0.1:${UI_HOST_PORT}"; then
       doctor::ok "web UI http://127.0.0.1:${UI_HOST_PORT}"

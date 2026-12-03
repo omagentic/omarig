@@ -10,9 +10,11 @@
 # Outputs:
 #   Its result to stdout.
 help::usage() {
-  printf '%s\n\n%s\n' \
+  printf '%s\n\n%s\n%s\n%s\n' \
     "omarig – OpenRig isolated in a Lima VM (${REPO_ROOT})" \
-    "Usage: omarig <command> [options]"
+    "Usage: omarig [--vm <name>] <command> [options]" \
+    "Without --vm, a command is for this checkout's default VM (VM_NAME in" \
+    "config.env); --vm <name> chooses another one (README \"A second VM\")."
   help::group "Setup" setup::help
   help::group "Keyboard menu" desktop::help menu::help
   help::group "VM" up::help down::help status::help shell::help \

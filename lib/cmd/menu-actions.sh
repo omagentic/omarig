@@ -47,12 +47,12 @@ menu::run() {
       (
         trap '' HUP
         # long-line: one quoted bash program
-        setsid -f omarchy-launch-tui --app-id=org.omarchy.omarig bash -c '"$@" || { echo; read -rsn1 -p "Press any key to close "; }' _ "${REPO_ROOT}/bin/omarig" "$@" </dev/null >/dev/null 2>&1
+        setsid -f omarchy-launch-tui --app-id=org.omarchy.omarig bash -c '"$@" || { echo; read -rsn1 -p "Press any key to close "; }' _ "${REPO_ROOT}/bin/omarig" --vm "${VM_NAME}" "$@" </dev/null >/dev/null 2>&1
       )
       MENU_QUIT=1
       return 0
     fi
-    exec "${REPO_ROOT}/bin/omarig" "$@"
+    exec "${REPO_ROOT}/bin/omarig" --vm "${VM_NAME}" "$@"
   fi
   while [[ -n "${rest}" ]] && [[ "${rc}" -eq 0 ]]; do
     case ${rest} in *" && "*)
@@ -89,9 +89,9 @@ menu::run_one() {
   set -- $1
   set +f
   if [[ -t 0 ]]; then
-    "${REPO_ROOT}/bin/omarig" "$@"
+    "${REPO_ROOT}/bin/omarig" --vm "${VM_NAME}" "$@"
   else
-    "${REPO_ROOT}/bin/omarig" "$@" </dev/null
+    "${REPO_ROOT}/bin/omarig" --vm "${VM_NAME}" "$@" </dev/null
   fi
 }
 

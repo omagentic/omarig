@@ -7,6 +7,9 @@
 # shellcheck disable=SC2034 # for the whole file: read by the files bin/omarig sources after this one
 
 readonly UI_PORT=7433 # OpenRig web UI inside the VM
+# The longest VM name (--vm, VM_NAME, a settings file): far above the names
+# people use, and lib/py/other_vms.py's display limit.
+readonly VM_NAME_MAX=64
 # Unprivileged VM user that runs the OpenRig daemon and all seats (no sudo).
 readonly AGENT_USER=agent
 # Provisioning files in the VM (root-owned, readable for the agent user).

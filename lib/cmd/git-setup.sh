@@ -77,7 +77,7 @@ git_setup::preflight() {
 git_setup::lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # Asks for the name and email on the agents' commits (yours by default, with
-# GitHub's noreply address) and sets them in config.env and the VM.
+# GitHub's noreply address) and sets them in the VM's settings file and the VM.
 # Outputs:
 #   Progress lines and text to stdout; the error it stops with to stderr.
 git_setup::identity() {
@@ -151,8 +151,8 @@ git_setup::identity_defaults() {
   fi
 }
 
-# Checks the name and email, saves them in config.env if they changed and sets
-# them in the VM's git config.
+# Checks the name and email, saves them in the VM's settings file (CONFIG_FILE)
+# if they changed and sets them in the VM's git config.
 # Globals:
 #   CONFIG_FILE (read)
 #   GIT_USER_EMAIL, GIT_USER_NAME (changed)
@@ -163,7 +163,8 @@ git_setup::identity_defaults() {
 #   Progress lines to stdout; the error it stops with to stderr.
 git_setup::save_identity() {
   local n=$1 e=$2
-  # config.env is sourced by bash: refuse what would end the quotes or expand.
+  # The settings file is sourced by bash: refuse what would end the quotes or
+  # expand.
   case "${n}${e}" in
     *[\"\\\$\`]*)
       die "Name and email can't contain \", \\, \$ or \`"
@@ -187,7 +188,7 @@ git_setup::save_identity() {
     | vm_ssh 'read -r n; read -r e; git config --global user.name "$n" && git config --global user.email "$e"'
 }
 
-# Sets KEY=VALUE in config.env: replaces the line or appends it.
+# Sets KEY=VALUE in the VM's settings file: replaces the line or appends it.
 # Globals:
 #   CONFIG_FILE (read)
 # Arguments:

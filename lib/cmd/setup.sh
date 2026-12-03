@@ -80,7 +80,7 @@ setup::host() {
   done
 }
 
-# Creates the VM or applies config.env to the existing one, starts it,
+# Creates the VM or applies its settings to the existing one, starts it,
 # provisions it and starts the bridge.
 # Globals:
 #   RENDERED_YAML, STATE_DIR, VM_CPUS, VM_DISK, VM_MEMORY, VM_NAME (read)
@@ -103,23 +103,48 @@ setup::vm() {
   bridge::start
 }
 
-# Prints the next steps after a finished setup.
+# Prints the next steps after a finished setup, with the command for this VM.
 # Outputs:
 #   Text to stdout.
 setup::report() {
+  local c w
+  c=$(omarig_cmd)
+  w=$((${#c} + 23))
+  printf '\nDone. Try it first, no git account needed:\n'
+  printf '  %-*s %s\n' "${w}" "${c} login" \
+    "sign in to Claude Code inside the VM" \
+    "${w}" "${c} rigs up --example" "start the example team" \
+    "${w}" "${c} open example-team" "its seats as tabs in herdr-app"
   cat <<EOF
 
-Done. Try it first, no git account needed:
-  omarig login                  sign in to Claude Code inside the VM
-  omarig rigs up --example      start the example team
-  omarig open example-team      its seats as tabs in herdr-app
-
 For your own team:
-  1. omarig git-setup github <org>/<repo>   gives the agents their own GitHub account
+  1. ${c} git-setup github <org>/<repo>   gives the agents their own GitHub account
      for your repos, step by step (other git hosts: docs/agent-identity.md)
-  2. omarig rigs pull && omarig rigs up
-  3. omarig doctor
+  2. ${c} rigs pull && ${c} rigs up
+  3. ${c} doctor
 EOF
+}
+
+# After self-update: names every other VM of this checkout (its entry in
+# ~/.config/omarig/vms holds this checkout's path) with the command that
+# applies the update to it. Sets up and restarts none of them.
+# Globals:
+#   DEFAULT_VM, OMARIG_CFG_DIR, REPO_ROOT, VM_NAME (read)
+# Outputs:
+#   Text to stdout.
+setup::other_vms() {
+  local f vm c
+  for f in "${OMARIG_CFG_DIR}/vms/"*; do
+    vm=${f##*/}
+    if [[ ! -f "${f}" ]] || [[ -L "${f}" ]] || ! valid_vm_name "${vm}" \
+      || [[ "${vm}" = "${VM_NAME}" ]] \
+      || [[ "$(head -n 1 "${f}")" != "${REPO_ROOT}" ]]; then
+      continue
+    fi
+    c="omarig --vm ${vm}"
+    [[ "${vm}" != "${DEFAULT_VM}" ]] || c=omarig
+    printf '  %-28s apply the update to VM %s\n' "${c} setup" "${vm}"
+  done
 }
 
 # check_image: before a VM is created, the pinned Ubuntu image is still on
@@ -163,13 +188,13 @@ setup::applied_state() {
   printf '%s|%s|[]|%s' "${VM_CPUS}" "${VM_MEMORY}" "$(port_forwards_json)"
 }
 
-# Brings an existing VM's Lima config in line with config.env.
+# Brings an existing VM's Lima config in line with its settings file.
 # Globals:
-#   STATE_DIR, VM_CPUS, VM_MEMORY, VM_NAME (read)
+#   CONFIG_FILE, STATE_DIR, VM_CPUS, VM_MEMORY, VM_NAME (read)
 # Outputs:
 #   Progress lines to stdout; the error it stops with to stderr.
 setup::apply_vm_config() {
-  # Bring an existing VM in line with config.env (cpus, memory, portForwards)
+  # Bring an existing VM in line with its settings (cpus, memory, portForwards)
   # and always reset mounts to [] (A1, docs/security.md#attack-patterns). The
   # last applied state is kept in .state/<vm>.applied.
   local applied="${STATE_DIR}/${VM_NAME}.applied" want expr
@@ -178,12 +203,13 @@ setup::apply_vm_config() {
     info "VM configuration unchanged"
     return
   fi
-  info "Bringing the VM configuration in line with config.env (cpus, memory," \
-    "mounts, portForwards)"
+  info "Bringing the VM configuration in line with ${CONFIG_FILE} (cpus," \
+    "memory, mounts, portForwards)"
   if [[ "$(vm_status)" = Running ]]; then
     # long-line: confirm's question is one argument
     confirm "This requires restarting VM ${VM_NAME}. Seats are stopped and restored on start. Restart now?" \
-      || die "Aborted. The change will be applied on the next 'omarig setup'."
+      || die "Aborted. The change will be applied on the next" \
+        "'$(omarig_cmd) setup'."
     limactl stop "${VM_NAME}"
   fi
   # long-line: one quoted value
@@ -197,15 +223,15 @@ setup::apply_vm_config() {
 # there and replaced on every setup, so agents can't plant code that setup runs
 # as root.
 # Globals:
-#   AGENT_USER, REPO_ROOT, STATE_DIR, VM_DIR (read)
+#   AGENT_USER, REPO_ROOT, STATE_DIR, VM_DIR, VM_NAME (read)
 # Outputs:
 #   Progress lines to stdout.
 setup::provision() {
   require_running
   info "Copying provisioning scripts into the VM"
-  # A fixed temp dir under .state: emptied on every run, so a failed run leaves
-  # nothing behind.
-  local tmp="${STATE_DIR}/provision.tmp"
+  # A fixed temp dir per VM under .state: emptied on every run, so a failed run
+  # leaves nothing behind, and two VMs' setups never share it.
+  local tmp="${STATE_DIR}/provision-${VM_NAME}.tmp"
   rm -rf "${tmp}" && mkdir -p "${tmp}"
   cp "${REPO_ROOT}"/vm/* "${tmp}/"
   # omarig's example team, for `omarig rigs up` without a team rigs repo of your
@@ -276,17 +302,22 @@ EOF
 }
 
 # Installs the host tools, creates or updates the VM and provisions it: the
-# options, the checks that can stop it, the host, the VM, the next steps.
+# options, the checks that can stop it, the host, the VM, the next steps, and
+# after self-update the other VMs that still need the update.
+# Globals:
+#   OMARIG_SELF_UPDATE (read, then unset; set by self_update::main)
 # Arguments:
 #   $@: all arguments
 # Outputs:
 #   Progress lines and text to stdout; warnings and the error it stops with to
 #     stderr.
 setup::main() {
-  local inst_args=""
+  local inst_args="" updated=${OMARIG_SELF_UPDATE:-0}
+  unset OMARIG_SELF_UPDATE
   setup::parse_args "$@"
   setup::check
   setup::host "${inst_args}"
   setup::vm
   setup::report
+  [[ "${updated}" != 1 ]] || setup::other_vms
 }

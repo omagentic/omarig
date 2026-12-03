@@ -5,6 +5,7 @@ handle it on the user's behalf.
 
 | Command | Class | What it does / touches |
 |---|---|---|
+| `omarig --vm <vm> <command>` | as `<command>` | runs any command for VM `<vm>` instead of the default VM, with that VM's settings file `~/.config/omarig/vm-config/<vm>.env`. Only right after `omarig`; an unknown or invalid name stops with one line before anything runs |
 | `omarig status` | read-only | VM state, daemon, `rig ps`; output has terminal control characters removed |
 | `omarig status --short` | read-only | one line of JSON: `{"vm":…,"state":"running\|stopped\|missing","rigs":<number or null>}` |
 | `omarig hotkey add\|remove`, `omarig bar-icon add\|remove`, `omarig desktop add\|remove` (both) | changes state (host desktop) | adds or removes the menu's hotkey or bar icon; detects the desktop, changes only what omarig added, and does nothing on an unsupported one. Only the default VM (`omarig`) has them: for another VM `add` refuses with one line, `remove` still works. Run it when the user asked for it |
@@ -25,7 +26,7 @@ handle it on the user's behalf.
 | `omarig up` | changes state | starts the VM; the daemon and rigs come back; starts the bridge |
 | `omarig down` | changes state | stops the VM, all seats stop (work in files stays) |
 | `omarig setup` | changes state, may prompt | installs host tools, creates/updates and provisions the VM; idempotent. Prompts (sudo, `~/.ssh/config`, VM restart for size/port changes) need the user's terminal |
-| `omarig self-update` | changes state, may prompt | `git pull --ff-only` in the omarig repo, then `omarig setup` (starts a stopped VM, refreshes this skill) |
+| `omarig self-update` | changes state, may prompt | `git pull --ff-only` in the omarig repo, then `omarig setup` for the chosen VM (starts a stopped VM, refreshes this skill); names the checkout's other VMs as `omarig --vm <vm> setup`, which the user runs for each |
 | `omarig rigs pull` | changes state | VM fetches the team rigs repo (`RIGS_REPO_URL@RIGS_REPO_REF`) into `~/rigs` |
 | `omarig rigs push [path]` | changes state | pushes a host clone (default `RIGS_LOCAL_PATH`, incl. uncommitted changes to tracked files) into the VM's `~/rigs` |
 | `omarig rigs up [--example]` | changes state | installs `tools:` from `rigs.yaml` (mise), clones project repos (with `team_home`: into `<team_home>/projects/<name>/repo`, plus the `project_dirs` folders per project, a folder per seat it starts in (`seats/<rig>/<pod>-<member>`, the member's `cwd: "@seat"`), and the team rules (`team-home/AGENTS.md`) as a startup file for every seat; a running rig keeps its directories and gets a note on moving it, see `docs/team-layout.md`), adds `/CLAUDE.md` to every repo's `.git/info/exclude`, starts new rigs, restores existing ones; creates a missing `shared_dirs` directory (owner only, mode 700; an existing one is left as it is); gives each Claude and Codex seat with directories a startup note (sent at a fresh start; for an existing rig the note file is rewritten, and a seat without a note is named; it gets the note only when the rig is created again); applies `shared_dirs` to every seat (new rigs at launch, existing ones through `rig seat set-permissions`, then a restart is needed). Without a team rigs repo it offers omarig's example team (`--example`: directly) |

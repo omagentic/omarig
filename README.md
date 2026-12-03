@@ -731,7 +731,7 @@ Copy `config.example.env` to `config.env`. `config.env` is listed in `.gitignore
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `VM_NAME` | `omarig` | Name of the VM; SSH alias `lima-<VM_NAME>`. A second VM needs its own checkout, its own name and its own `UI_HOST_PORT` (cheatsheet, "A second VM") |
+| `VM_NAME` | `omarig` | Name of the VM; SSH alias `lima-<VM_NAME>`. In `config.env` it names the default VM. Every other VM has its own settings file `~/.config/omarig/vm-config/<vm>.env` with the same settings, its own name and its own `UI_HOST_PORT`, and is chosen with `omarig --vm <vm>` (cheatsheet, "A second VM") |
 | `VM_CPUS` / `VM_MEMORY` / `VM_DISK` | `4` / `12GiB` / `60GiB` | Size. 12 GiB because each seat runs roughly one Claude Code process. `VM_DISK` applies only when the VM is created; the disk image grows on the host as the VM fills it, up to that size |
 | `RIGS_REPO_URL` / `RIGS_REPO_REF` | – / `main` | Team rigs repo, cloned with the agents' git access (the VM's SSH key, or the token after `git-setup`). The ref can be a branch, tag or commit |
 | `RIGS_LOCAL_PATH` | empty | Optional: your host clone of the team rigs repo, the default source for `omarig rigs push` |
@@ -1299,9 +1299,9 @@ conveniences, and the others are [planned](#next-steps).
   `rigs up` for a missing secret (only with a stubbed `rig`, `tests/vm-helper.sh`)
 - `omarig git-setup` (only tested with stubbed `gh` on host and VM: checks before acting, commit
   identity, invitation, token form, HTTPS setup, ruleset)
-- several VMs on one host (one checkout per VM): only the `setup` checks and tab names are tested,
-  with stubs; two real VMs side by side are untested (a throwaway second VM was set up, started
-  and deleted again on 2026-12-02, with the checks above)
+- several VMs on one host (one checkout, `--vm`): only tested with stubs; two real VMs side by
+  side are untested (a throwaway second VM from a second checkout was set up, started and deleted
+  again on 2026-12-02, with the checks above)
 - `omarig doctor`, `open` and the menu with a VM whose helper is older than omarig on the host, the
   automatic compaction of an idle seat above `SEAT_COMPACT_PERCENT`, and `omarig self-update`
 

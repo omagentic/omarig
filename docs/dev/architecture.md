@@ -50,7 +50,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `bridge` | `bridge.sh` | `lib/py/seat_known.py`, `omarig open` |
 | `doctor` | `doctor.sh`, `doctor-isolation.sh`, `doctor-net.sh`, `doctor-ssh.sh`, `doctor-openrig.sh`, `doctor-seats.sh` | `omarig-vm rig-status`, `secret-check`, `compact-check`, `firewall-allow`, `auth-check`, `forge-status` |
 | `ssh-config` | (`bin/omarig` prints it; its help entry is in `help.sh`) | |
-| `self-update` | `self-update.sh` | `git` on the host, then `setup` |
+| `self-update` | `self-update.sh` | `git` on the host, then `setup` for the chosen VM, which names the checkout's other VMs |
 | `self-destroy` | `self-destroy.sh` | |
 
 `tests/smoke.sh` checks that every command in `omarig --help` has a row here.
