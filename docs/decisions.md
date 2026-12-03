@@ -231,7 +231,7 @@ image size.
 - **Disk:** the VM disk is a sparse qcow2 file that only grows with use. A single project's
   `node_modules` or Maven repository quickly outgrows the whole difference between images.
 - **Memory:** Ubuntu idles at roughly 200–300 MB more RAM than Alpine. One Claude Code seat alone
-  uses 0.5–1 GB, and the VM has 12 GiB.
+  uses 0.5–1 GB, and the VM has 8 GiB.
 - **Boot time:** the VM runs permanently, so a few seconds of boot time are irrelevant.
 
 **Compatibility matters a lot, because autonomous teams install their own tooling.**

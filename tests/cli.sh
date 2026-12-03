@@ -595,8 +595,12 @@ expect "--vm work: its port in its own Lima file" '"hostPort": 17434' "$REPO/.st
 expect_not "--vm work: not the default VM's port" '"hostPort": 17433' "$REPO/.state/work.yaml"
 set_cfg VM_MEMORY 6GiB
 vx work 'echo "mem=$VM_MEMORY"'
-expect "--vm work: not layered, a setting the default VM changed doesn't reach it" '^mem=12GiB$'
-set_cfg VM_MEMORY 12GiB
+expect "--vm work: not layered, a setting the default VM changed doesn't reach it" '^mem=8GiB$'
+set_cfg VM_MEMORY 8GiB
+printf 'VM_NAME=bare\nUI_HOST_PORT=17499\n' >"$VMC/bare.env"
+vx bare 'echo "mem=$VM_MEMORY"'
+expect "without VM_MEMORY: the default is 8GiB" '^mem=8GiB$'
+rm -f "$VMC/bare.env"
 : >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
 o --vm work rig ps -o x --vm y
 expect "rig with --vm work: everything after the command passes on unchanged" 'argv: <ps> <-o> <x> <--vm> <y>'

@@ -516,7 +516,7 @@ config::choose() {
 config::defaults() {
   VM_NAME=${VM_NAME:-omarig}
   VM_CPUS=${VM_CPUS:-4}
-  VM_MEMORY=${VM_MEMORY:-12GiB}
+  VM_MEMORY=${VM_MEMORY:-8GiB}
   VM_DISK=${VM_DISK:-60GiB}
   RIGS_REPO_URL=${RIGS_REPO_URL:-}
   RIGS_REPO_REF=${RIGS_REPO_REF:-main}

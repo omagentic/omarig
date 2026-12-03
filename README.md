@@ -746,7 +746,7 @@ Copy `config.example.env` to `config.env`. `config.env` is listed in `.gitignore
 | Variable | Default | Meaning |
 |---|---|---|
 | `VM_NAME` | `omarig` | Name of the VM; SSH alias `lima-<VM_NAME>`. In `config.env` it names the default VM. Every other VM has its own settings file `~/.config/omarig/vm-config/<vm>.env` with the same settings, its own name and its own `UI_HOST_PORT`, and is chosen with `omarig --vm <vm>` (cheatsheet, "A second VM") |
-| `VM_CPUS` / `VM_MEMORY` / `VM_DISK` | `4` / `12GiB` / `60GiB` | Size. 12 GiB because each seat runs roughly one Claude Code process. `VM_DISK` applies only when the VM is created; the disk image grows on the host as the VM fills it, up to that size |
+| `VM_CPUS` / `VM_MEMORY` / `VM_DISK` | `4` / `8GiB` / `60GiB` | Size. Each seat runs roughly one Claude Code process; a VM with the kernel and 13 mostly idle seats used about 4 GiB, so 8 GiB leaves room for builds. Raise it for larger teams. `VM_DISK` applies only when the VM is created; the disk image grows on the host as the VM fills it, up to that size |
 | `RIGS_REPO_URL` / `RIGS_REPO_REF` | – / `main` | Team rigs repo, cloned with the agents' git access (the VM's SSH key, or the token after `git-setup`). The ref can be a branch, tag or commit |
 | `RIGS_LOCAL_PATH` | empty | Optional: your host clone of the team rigs repo, the default source for `omarig rigs push` |
 | `VM_EXTRA_PACKAGES` | empty | Extra apt packages for the VM. Agents run without sudo and can't install them themselves |
