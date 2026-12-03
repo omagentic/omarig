@@ -177,6 +177,32 @@ expect "a tab without an id: exit 3, nothing half printed" '^3$' "$WORK/rc"
 expect_empty "a tab without an id: nothing on stdout"
 r herdr_state.py </dev/null
 expect "wrong arguments: exit 2" '^2$' "$WORK/rc"
+r herdr_state.py --pane </dev/null
+expect "--pane without a terminal: exit 2 (no wait on stdin)" '^2$' "$WORK/rc"
+# --pane: the pane that ls lists for a terminal, in any space; nothing when none lists one
+lsp='{"spaces":[{"id":"s1","tabs":[{"id":"t1","terminals":[{"terminal":"x-a","pane":"p-a","status":"idle"}]}]},{"id":"s2","tabs":[{"id":"t2","terminals":[{"terminal":"x-b","pane":"p-b"},{"terminal":"x-c"}]}]}]}'
+printf '%s' "$lsp" | r herdr_state.py --pane x-b
+expect "--pane: the pane of a terminal in another space" '^p-b$'
+expect "--pane: exit 0" '^0$' "$WORK/rc"
+printf '%s' "$lsp" | r herdr_state.py --pane x-a
+expect "--pane: the first space's terminal" '^p-a$'
+printf '%s' "$lsp" | r herdr_state.py --pane x-c
+expect_empty "--pane: a terminal with no pane in ls prints nothing"
+expect "--pane: and exits 0" '^0$' "$WORK/rc"
+printf '%s' "$lsp" | r herdr_state.py --pane x-none
+expect_empty "--pane: an unknown terminal prints nothing"
+printf '%s' '{"spaces":[{"id":"s1","tabs":[{"id":"t1","terminals":[{"terminal":"x-d","pane":{"x":1}}]}]}]}' | r herdr_state.py --pane x-d
+expect_empty "--pane: a pane that is not a string prints nothing"
+expect "--pane: and exits 0" '^0$' "$WORK/rc"
+printf '%s' '{"spaces":[{"id":"s1","tabs":[{"id":"t1","terminals":[{"terminal":"x-e","pane":"p\"1\nq"}]}]}]}' | r herdr_state.py --pane x-e
+expect_empty "--pane: a pane with a quote and a newline prints nothing"
+expect "--pane: and exits 0 (2)" '^0$' "$WORK/rc"
+printf '%s' '{"spaces":[{"id":"s1","tabs":[{"id":"t1","terminals":[{"terminal":"x-f","pane":"p_1-2"}]}]}]}' | r herdr_state.py --pane x-f
+expect "--pane: a plain id with _ and - is printed" '^p_1-2$'
+printf '%s' '{"spaces":[{"id":' | r herdr_state.py --pane x-a
+expect "--pane: broken JSON: exit 3" '^3$' "$WORK/rc"
+expect_empty "--pane: broken JSON: nothing on stdout"
+expect_not "--pane: broken JSON: no traceback" 'Traceback' "$WORK/err"
 
 echo "cmux_ref.py (omarig open in cmux)"
 ORACLE_CMUX='

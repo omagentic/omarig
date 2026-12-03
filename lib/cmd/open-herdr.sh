@@ -134,7 +134,7 @@ open::reuse_or_replace() {
 # Outputs:
 #   The error it stops with to stderr.
 open::new_terminal() {
-  local argv out tab="" pane
+  local argv out tab="" pane term
   argv=$(open::attach_argv "$3" "${ro}")
   if [[ -z "${space}" ]]; then
     out=$(herdr-app "do" space.new "{\"name\":$(open::json_str \
@@ -151,12 +151,18 @@ open::new_terminal() {
   tab=$(printf '%s' "${out}" | tr -d '\n ' \
     | sed -n 's/.*"tab":"\([^"]*\)".*/\1/p')
   [[ -n "${tab}" ]] || die "herdr-app did not return a tab: ${out}"
-  pane=$(printf '%s' "${out}" | tr -d '\n ' \
-    | sed -n 's/.*"pane":"\([^"]*\)".*/\1/p')
+  term=$(printf '%s' "${out}" | tr -d '\n ' \
+    | sed -n 's/.*"terminal":"\([^"]*\)".*/\1/p')
   open::kv_state "${sf}" set "tab:$1" "${tab}"
   [[ -n "${focus_tab}" ]] || focus_tab=${tab}
-  if [[ -z "${pane}" && "${4:-}" = grid ]]; then
-    open::grid_fail "$1" "${out}"
+  pane=""
+  if [[ "${4:-}" = grid ]]; then
+    # The reply has the first pane's terminal, not its pane id, and pane.split
+    # takes a pane id: the pane is the one herdr-app's ls lists for it.
+    [[ -n "${term}" ]] || open::grid_fail "$1" terminal "${out}"
+    pane=$(open::terminal_pane "${term}")
+    [[ -n "${pane}" ]] || open::grid_fail "$1" \
+      "pane for terminal ${term} in ls" "${out}"
   fi
   # shellcheck disable=SC2034 # read in open::grid_tab (open-grid.sh)
   new_pane=${pane}
@@ -186,4 +192,22 @@ open::attach_argv() {
     "$(open::json_str "${SSH_CONF}")" "$(open::json_str "${SSH_ALIAS}")" \
     "$(open::json_str "$1")" "$(open::json_str "${cmd}")" \
     "${2:+,\"--read-only\"}"
+}
+
+# Prints the pane id that herdr-app's ls lists for a terminal; nothing when it
+# lists none (or ls fails: the caller stops with the reply).
+# Globals:
+#   REPO_ROOT (read)
+# Arguments:
+#   $1: the terminal id
+# Outputs:
+#   The pane id to stdout.
+# Returns:
+#   0 always: the caller reads an empty answer as no pane.
+open::terminal_pane() {
+  local ls_json
+  ls_json=$(herdr-app ls 2>/dev/null) || return 0
+  printf '%s' "${ls_json}" \
+    | python3 -I "${REPO_ROOT}/lib/py/herdr_state.py" --pane "$1" \
+      2>/dev/null || true
 }
