@@ -1328,6 +1328,12 @@ conveniences, and the others are [planned](#next-steps).
 - the facts it relies on, from OpenRig 0.7.13's source and a VM with running seats: the shell list, the form of `resumeCommand`, tmux's default server, and a running Claude seat's foreground command (Claude Code's version, e.g. `2.1.334`, or `claude`)
 - Not yet run for real: quitting Claude in a seat, `omarig resume` and `omarig doctor`'s note on Omarchy, and whether `rig reconcile-session` is needed after it
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-03: `forge-login gitlab` token hint (OMARIG-41):**
+- `forge-login gitlab` prints a five-line hint before the token prompt: where to create the token, the classic scopes, the fine-grained rights, the docs link; `forge-login github` prints none (`tests/cli.sh`)
+- a GitLab token that signs in but can't read the account ends with the message that names the scope or the resource; the GitHub text is unchanged (`tests/vm-helper.sh`)
+- `tests/cli.sh`: 1247 ok, 0 failed; `tests/vm-helper.sh`: 902 ok, 0 failed
+- Not yet run for real: `omarig --vm <vm> forge-login gitlab` on Omarchy (the hint is readable, sign-in works)
+
 **Untested on Linux:**
 - `omarig open <rig> --panes` as a grid (`OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB`, tabs `all-2` …) in a real herdr-app on Omarchy and on macOS, until the maintainer's run (OMARIG-37)
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument

@@ -1,6 +1,19 @@
 # shellcheck shell=bash
 # omarig forge-login.
 
+# Prints where to create a GitLab token and which rights it needs. The text is
+# fixed: the host doesn't check the rights before sign-in.
+# Outputs:
+#   The hint to stdout.
+forge_login::gitlab_hint() {
+  printf '%s\n' \
+    "Create the token: Edit profile > Access > Personal access tokens." \
+    "  Classic: scopes api and write_repository." \
+    "  Fine-grained, on the team's projects: User (Read), Project (Read)," \
+    "  Merge Request (Create, Read, Update), Code (Download, Push)." \
+    "Details: docs/agent-identity.md#gitlab"
+}
+
 # Prints forge-login's entries in omarig --help (help::usage puts them under
 # their group's heading).
 # Outputs:
@@ -39,6 +52,9 @@ forge_login::main() {
   warn "Use a token of the agents' own git account. With your personal" \
     "account's token the agents act as you, merging included" \
     "(docs/agent-identity.md)."
+  if [[ "${forge}" = gitlab ]]; then
+    forge_login::gitlab_hint
+  fi
   local token
   printf 'Token for %s (input hidden): ' "${host}"
   read -rs token

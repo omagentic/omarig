@@ -109,6 +109,15 @@ h forge-status
 expect "forge-status: valid line reported" '^gh github.com: machine-user$'
 expect_not "forge-status: broken lines don't crash it" 'Traceback'
 expect "forge-status: exits 0" '^exit=0$'
+# A sign-in that can't read the account names the right; GitHub keeps its text.
+stub glab "case \"\$1\" in api) exit 1;; esac; cat >/dev/null"
+stub gh "case \"\$1\" in api) exit 1;; esac; cat >/dev/null"
+printf 'gltest-0123456789abcdefghij\n' | h forge-login gitlab gitlab.com
+expect "gitlab: the missing right is named" 'signed in, but glab cannot read the account on gitlab\.com\. The token needs the scope api \(classic\) or the resource User with permission Read \(fine-grained\); see docs/agent-identity.md#gitlab'
+expect "gitlab: exits 1" '^exit=1$'
+printf 'ghp_0123456789abcdefghij\n' | h forge-login github github.com
+expect "github: the message is unchanged" 'signed in, but gh cannot read the account on github\.com\. Check the token.s permissions\.'
+stub gh "echo \"gh \$*\" >> '$CALLS'; echo machine-user"
 
 echo "Secrets"
 SEC="$WORK/home/.config/omarig/secrets"
