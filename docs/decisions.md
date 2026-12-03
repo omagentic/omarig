@@ -764,7 +764,7 @@ into users' shells and child processes; the maintainer chose `--vm` as the only 
 ## A new VM in one command: `omarig vm add`
 
 **Choice:** `omarig vm add <name>` writes the settings file that "A second VM" describes, with
-six settings, and runs `setup` for it.
+six settings, and runs `setup` for it; `vm list` and `vm remove` complete it.
 
 - **Defaults without questions:** the first free web UI port from 17433 (not another VM's
   forward, a listening process, another settings file or the default VM's port); the default
@@ -774,9 +774,11 @@ six settings, and runs `setup` for it.
   status. Options set each value; a second call with other values is refused, never merged.
 - **`setup` stays the one place that creates a VM:** `vm add` calls it as a child, so its checks
   and the restart prompt are the same as for a VM set up by hand.
-- **Python for the choices** (`lib/py/vm_defaults.py`): ports, sizes and the
+- **Python for the choices** (`lib/py/vm_defaults.py`, `vm_list.py`): ports, sizes and the
   checks of values that end up in a file bash reads are logic on host data (AGENTS.md "Bash for
   flow, Python for logic"); the files of other VMs are read by pattern, never run.
+- **`vm remove` reuses `self-destroy`** for the prompt and the deletion, then removes the settings
+  file and SSH config: one deletion path.
 
 **Alternatives considered:** *asking for each value*: setup should need no questions with a
 good default. *A memory default of 12 GiB*: a measured team VM used about 4 GiB, and several VMs

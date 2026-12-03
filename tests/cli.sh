@@ -729,7 +729,7 @@ rm -f "$VMS/work" "$VMS/foreign"
 echo "$WORK/other" >"$VMS/omarig"
 unset LIMA_VMS
 
-echo "vm add (OMARIG-40, A32)"
+echo "vm add, vm list, vm remove (OMARIG-40, A32)"
 # A second copy of the repo whose bin/omarig records the child call `--vm <name> setup` (and
 # OMARIG_VM_ADD) instead of running setup; SETUP_EXIT makes it fail. Everything else runs the
 # real bin/omarig (moved to bin/omarig-real, so REPO_ROOT is this copy).
@@ -915,6 +915,60 @@ for v in 1e4 -1 70000 00443 80; do
   nothing_created "--ui-port $v" lab5
 done
 expect_not "hostile values: ssh never ran" '.' "$GH_STATE/ssh_argv"
+# vm list: the VMs above plus a stopped one, a registry entry of another checkout, a foreign VM,
+# an orphaned entry and hostile names and paths.
+esc=$(printf '\033[31mred')
+echo "$WORK/a b" >"$VMS/spaced"; echo "$WORK/nowhere" >"$VMS/orphan"
+printf '%s\n' "$WORK/x;id" >"$VMS/semi"
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+LIMA_VMS="${LIMA_VMS}lab Stopped 8589934592 [{\"hostPort\":17436}]\nold Running 0 [{\"hostPort\":17470}]\nforeign Running 0 null\nspaced Running 0 null\nsemi Running 0 null\n${esc} Running 0 null\nx;id Running 0 null\n" va vm list
+expect "vm list: the header" '^NAME +STATE +PORT +SETTINGS$'
+expect "vm list: the default VM" '^omarig +running +17433 +config\.env$'
+expect "vm list: a VM with a settings file that runs" '^work +running +17434 +~/\.config/omarig/vm-config/work\.env$'
+expect "vm list: a stopped one" '^lab +stopped +17436 +~/\.config/omarig/vm-config/lab\.env$'
+expect "vm list: a missing one, with its file's port" '^x +missing +17450 +~/\.config/omarig/vm-config/x\.env$'
+expect "vm list: another checkout's VM" "^old +running +17470 +checkout $WORK/old-co$"
+expect "vm list: a path that isn't plain is not shown" '^spaced +running +- +checkout \(path not shown\)$'
+expect_not "vm list: no foreign VM" '^foreign'
+expect_not "vm list: no orphaned entry" '^orphan'
+expect_not "vm list: nothing hostile printed" "$(printf '\033')|x;id|a b"
+expect "vm list: exit 0" '^exit=0$'
+check "vm list: one limactl call" [ "$(wc -l <"$GH_STATE/limactl_argv")" = 1 ]
+expect_not "vm list: no ssh" '.' "$GH_STATE/ssh_argv"
+rm -f "$VMS/spaced" "$VMS/orphan" "$VMS/semi"
+va vm list
+expect "vm list: a stopped and missing lab when Lima has none" '^lab +missing +17436'
+o --vm work vm list
+expect "vm with --vm work: refused" 'omarig vm is for all VMs of this checkout: leave out --vm'
+# vm remove
+echo "$VREPO" >"$VMS/lab"
+mkdir -p "$WORK/home/.config/omarig/ssh" && : >"$WORK/home/.config/omarig/ssh/lab.conf"
+: >"$GH_STATE/limactl_argv"
+printf 'x\n' | LIMA_NONE='' va vm remove lab
+expect "vm remove, wrong name: aborted" 'Aborted'
+check "vm remove, wrong name: the file stays" [ -f "$VMC/lab.env" ]
+check "vm remove, wrong name: the entry stays" [ -f "$VMS/lab" ]
+expect_not "vm remove, wrong name: nothing deleted" '^delete' "$GH_STATE/limactl_argv"
+printf 'lab\n' | LIMA_NONE='' va vm remove lab
+expect "vm remove lab: exit 0" '^exit=0$'
+expect "vm remove lab: the VM deleted" '^delete --force lab$' "$GH_STATE/limactl_argv"
+check "vm remove lab: the settings file is gone" [ ! -e "$VMC/lab.env" ]
+check "vm remove lab: the entry is gone" [ ! -e "$VMS/lab" ]
+check "vm remove lab: the SSH config is gone (the maintainer's decision)" [ ! -e "$WORK/home/.config/omarig/ssh/lab.conf" ]
+expect "vm remove lab: one line says so" "VM lab removed\. Removed: ~/\.config/omarig/vms/lab, the settings file $VMC/lab\.env and the SSH config .*/ssh/lab\.conf\.$"
+expect_not "vm remove lab: not self-destroy's 'kept'" 'are kept for a later setup'
+va vm remove omarig
+expect "vm remove of the default VM: refused, naming self-destroy" "omarig is this checkout's default VM; use omarig self-destroy"
+va vm remove nope
+expect "vm remove of an unknown VM: refused" 'no VM nope in this checkout \(omarig vm list\)'
+va vm remove 'x;id'
+expect "vm remove of an invalid name: refused" 'a name uses A-Z'
+: >"$GH_STATE/limactl_argv"
+printf 'x\n' | va vm remove x
+expect "vm remove of a missing VM: the same prompt" 'Type the VM name to confirm \(x\)'
+expect "vm remove of a missing VM: one line names what went" "VM x removed\. Removed: the settings file $VMC/x\.env and the SSH config "
+expect_not "vm remove of a missing VM: no limactl delete" '^delete' "$GH_STATE/limactl_argv"
+check "vm remove of a missing VM: the file is gone" [ ! -e "$VMC/x.env" ]
 # setup::report is left out only under vm add's flag.
 vx '' 'setup::parse_args() { :; }; setup::check() { :; }; setup::host() { :; }; setup::vm() { :; }
   setup::report() { echo REPORT; }; OMARIG_VM_ADD=1 setup::main; echo "flag=${OMARIG_VM_ADD:-unset}"; setup::main'

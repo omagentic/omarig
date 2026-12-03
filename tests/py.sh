@@ -75,7 +75,7 @@ PYCHECK
 )
   expect "$n: its docstring names its attack-pattern row, or why it has none" 'A[0-9]+|No attack-pattern row' <(python3 -I -c 'import ast, sys; print(ast.get_docstring(ast.parse(open(sys.argv[1]).read())) or "")' "$f")
 done
-expect "six programs: one per moved snippet, other_vms.py (OMARIG-35) and vm_defaults.py (OMARIG-40)" '^6$' <(find "$PY" -name '*.py' | wc -l)
+expect "seven programs: one per moved snippet, other_vms.py (OMARIG-35), vm_defaults.py and vm_list.py (OMARIG-40)" '^7$' <(find "$PY" -name '*.py' | wc -l)
 
 echo "kv_state.py (omarig open's state files)"
 ORACLE_KV='
@@ -441,6 +441,36 @@ expect "missing facts: exit 2" '^2$' "$WORK/rc"
 r vm_defaults.py "cfg=$D" 'name=a b' default-vm=omarig default-port=17433 checkout=/srv/me host-mib=1 host-cpus=1 \
   port-first=1 port-tries=1 spare-mib=1 floor-mib=1 cap-mib=1 cap-cpus=1 </dev/null
 expect "a name that isn't plain: exit 2" '^2$' "$WORK/rc"
+
+echo "vm_list.py (omarig vm list, A32, A29)"
+E="$WORK/vmlist"
+mkdir -p "$E/vm-config" "$E/vms" "$WORK/co-l/bin"
+: >"$WORK/co-l/bin/omarig"
+printf 'UI_HOST_PORT=17434\n' >"$E/vm-config/work.env"
+printf 'UI_HOST_PORT="17436"\n' >"$E/vm-config/lab.env"
+printf 'UI_HOST_PORT=$(id)\n' >"$E/vm-config/odd.env"
+: >"$E/vm-config/x;id.env"
+echo "$WORK/co-l" >"$E/vms/old"; echo /srv/gone >"$E/vms/orphan"; echo /srv/me >"$E/vms/omarig"
+printf '/x y\n' >"$E/vms/spaced"
+printf 'omarig Running 1 [{"hostPort":17433}]\nwork Stopped 1 [{"ignore":true},{"hostPort":17434}]\nold Running 1 [{"hostPort":17470}]\nforeign Running 1 null\nspaced Running 1 [{"hostPort":99999}]\n\033[2J Running 1 null\n' | r vm_list.py "$E" omarig 17433 /srv/me
+expect "list: header" '^NAME +STATE +PORT +SETTINGS$'
+expect "list: the default VM" '^omarig +running +17433 +config\.env$'
+expect "list: a stopped file VM, its forward's port" '^work +stopped +17434 +~/\.config/omarig/vm-config/work\.env$'
+expect "list: a missing file VM, its file's port" '^lab +missing +17436 +~/\.config/omarig/vm-config/lab\.env$'
+expect "list: a file port that isn't plain is -" '^odd +missing +- '
+expect "list: another checkout" "^old +running +17470 +checkout $WORK/co-l\$"
+expect "list: a path that isn't plain" '^spaced +running +- +checkout \(path not shown\)$'
+expect_not "list: no foreign VM, no orphan" '^(foreign|orphan) '
+expect_not "list: nothing hostile" "$(printf '\033')|x;id|x y|\\\$\\(id\\)"
+expect "list: exactly seven lines" '^7$' <(wc -l <"$OUT")
+r vm_list.py "$WORK/none" omarig 17433 /srv/me </dev/null
+expect "list: nothing at all, the default VM missing" '^omarig +missing +17433 +config\.env$'
+expect "list: nothing at all: exit 0" '^0$' "$WORK/rc"
+printf '\377\376\nwork\nwork Running 1 {broken\n' | r vm_list.py "$E" omarig 17433 /srv/me
+expect "list: broken stdin, still the rows" '^work +running +- '
+expect_not "list: broken stdin: no traceback" 'Traceback' "$WORK/err"
+r vm_list.py "$E" omarig
+expect "list: wrong arguments: exit 2" '^2$' "$WORK/rc"
 
 echo
 echo "py: $PASS ok, $FAIL failed"

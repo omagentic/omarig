@@ -22,9 +22,11 @@ ls ~/.config/omarig/vms/ 2>/dev/null                  # every VM and (as file co
 **Several VMs:** one checkout runs them all. The default VM (`VM_NAME` in `config.env`) is
 `omarig <command>`; any other VM `<vm>` is `omarig --vm <vm> <command>` (`--vm` only right after
 `omarig`), with its settings in `~/.config/omarig/vm-config/<vm>.env` instead of `config.env`.
+`omarig vm list` shows every VM of the host (state, port, where its settings are; read-only).
 A new VM is `omarig vm add <vm> [--rigs-repo <url>]`: it writes that file with a free port and
-a size that fits, runs `setup` (interactive, the user runs it) and names the next steps.
-A VM whose entry in `~/.config/omarig/vms` names another checkout is that checkout's: run
+a size that fits, runs `setup` (interactive, the user runs it) and names the next steps;
+`omarig vm remove <vm>` deletes a VM and cleans it up completely (settings file and SSH config
+too). A VM whose entry in `~/.config/omarig/vms` names another checkout is that checkout's: run
 `<checkout>/bin/omarig`. When a request concerns "the VM" and more than one is listed, ask which
 one before reading or changing anything. The user sees
 all of them in `omarig menu` (section "Other VMs", key `V` opens another VM's menu).
