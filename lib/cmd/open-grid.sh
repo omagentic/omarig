@@ -85,19 +85,22 @@ open::grid_split() {
   pane=$(printf '%s' "${out}" | tr -d '\n ' \
     | sed -n 's/.*"pane":"\([^"]*\)".*/\1/p')
   if [[ -z "${pane}" ]]; then
-    open::grid_fail "$1" "${out}"
+    open::grid_fail "$1" pane "${out}"
   fi
   new_pane=${pane}
   info "opened $4${ro:+ (read-only)}"
 }
 
 # Closes a grid tab that herdr-app left half built, forgets its key, and stops
-# with one line that says what to check. The next call builds the tab again.
+# with one line that names the missing field and shows the reply. The next call
+# builds the tab again.
 # Globals:
 #   sf (read; open::herdr_open's local)
 # Arguments:
 #   $1: the tab's key in the state file
-#   $2: herdr-app's reply
+#   $2: what herdr-app lacks, as the message says it: terminal, pane, or
+#     pane for terminal <id> in ls
+#   $3: herdr-app's reply
 # Outputs:
 #   The error it stops with to stderr.
 open::grid_fail() {
@@ -109,8 +112,8 @@ open::grid_fail() {
       >/dev/null 2>&1 || true
   fi
   open::kv_state "${sf}" set "tab:$1" ""
-  reply=$(printf '%s' "$2" | tr -d '\n')
-  die "herdr-app's reply has no pane id, so the new tab was closed." \
-    "omarig needs a herdr-app that returns pane ids: update herdr-app," \
-    "then run omarig open again (or leave out --panes). Its reply: ${reply}"
+  reply=$(printf '%s' "$3" | tr -d '\n')
+  die "herdr-app has no $2, so the new tab was closed." \
+    "Run omarig open again (or leave out --panes); if it happens again," \
+    "the reply below is what to report. Its reply: ${reply}"
 }

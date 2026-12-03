@@ -158,32 +158,43 @@ def nid(p):
     st["n"] += 1; return "%s%d" % (p, st["n"])
 def npid():
     st["np"] = st.get("np", 0) + 1; return "p%d" % st["np"]
-NOPANE = os.environ.get("HERDR_NO_PANE", "")
-def rep(d, kind, pn):
-    if NOPANE != kind: d["pane"] = pn
+# HERDR_NO_FIELD=terminal|pane|lspane: the first replies lack terminal, a split reply
+# lacks pane, ls lists no pane for a terminal
+NOFIELD = os.environ.get("HERDR_NO_FIELD", "")
+def rep(d, field, value):
+    if NOFIELD != field: d[field] = value
     return d
 a = sys.argv[1:]
 if a[:1] == ["--version"]: print("herdr-app 0.0-test")
-elif a[:1] == ["ls"]: print(json.dumps({"spaces": st["spaces"]}))
+elif a[:1] == ["ls"]:
+    spaces = json.loads(json.dumps(st["spaces"]))
+    if NOFIELD == "lspane":
+        for sp in spaces:
+            for t in sp["tabs"]:
+                for x in t["terminals"]: x.pop("pane", None)
+    print(json.dumps({"spaces": spaces}))
 elif a[:1] == ["do"]:
     op, arg = a[1], json.loads(a[2])
     with open(os.environ["HERDR_LOG"], "a") as log: log.write(op + " " + a[2] + "\n")
     if op == "space.new":
         sp, tab, pn = nid("s"), nid("t"), npid()
-        st["spaces"].append({"id": sp, "name": arg["name"], "tabs": [{"id": tab, "name": arg["tab"], "terminals": [{"terminal": "x" + tab}], "panes": [pn]}]})
-        print(json.dumps(rep({"space": sp, "tab": tab}, "first", pn)))
+        st["spaces"].append({"id": sp, "name": arg["name"], "tabs": [{"id": tab, "name": arg["tab"], "terminals": [{"terminal": "x" + tab, "pane": pn}], "panes": [pn]}]})
+        print(json.dumps(rep({"space": sp, "tab": tab}, "terminal", "x" + tab)))
     elif op == "tab.new":
         tab, pn = nid("t"), npid()
         for sp in st["spaces"]:
-            if sp["id"] == arg["space"]: sp["tabs"].append({"id": tab, "name": arg["name"], "terminals": [{"terminal": "x" + tab}], "panes": [pn]})
-        print(json.dumps(rep({"tab": tab}, "first", pn)))
+            if sp["id"] == arg["space"]: sp["tabs"].append({"id": tab, "name": arg["name"], "terminals": [{"terminal": "x" + tab, "pane": pn}], "panes": [pn]})
+        print(json.dumps(rep({"tab": tab}, "terminal", "x" + tab)))
     elif op == "pane.split":
         pn = npid()
-        for sp in st["spaces"]:
-            for t in sp["tabs"]:
-                if arg["pane"] in t.get("panes", []):
-                    t["panes"].append(pn); t["terminals"].append({"terminal": "x" + pn})
-        print(json.dumps(rep({}, "split", pn)))
+        # pane.split takes a pane id, as herdr-app does (a terminal id is refused)
+        hit = [t for sp in st["spaces"] for t in sp["tabs"] if arg["pane"] in t.get("panes", [])]
+        if not hit:
+            print(json.dumps({"error": "no pane \"%s\"" % arg["pane"]}))
+            sys.exit(1)
+        for t in hit:
+            t["panes"].append(pn); t["terminals"].append({"terminal": "x" + pn, "pane": pn})
+        print(json.dumps(rep(rep({}, "pane", pn), "terminal", "x" + pn)))
     elif op == "space.rename":
         for sp in st["spaces"]:
             if sp["id"] == arg["id"]: sp["name"] = arg["name"]
@@ -602,9 +613,9 @@ expect "and rebuilt with its own seats" 'tab.new \{"name":"all-2"' "$HERDR_LOG"
 expect_not "and all is not closed or rebuilt" 'tab.close \{"id":"t2"|tab.new \{"name":"all"' "$HERDR_LOG"
 
 rm -f "$HERDR_STATE" "$WORK"/state/omarig/herdr-*.json; : >"$HERDR_LOG"
-HERDR_NO_PANE=first RIG_NODES=$(seat_nodes "${GRID4[@]}") o open grid-team --panes
-expect "no pane id in the tab's first reply: one line that says so" "herdr-app's reply has no pane id"
-expect "no pane id in the tab's first reply: exit 1" 'exit=1'
+HERDR_NO_FIELD=terminal RIG_NODES=$(seat_nodes "${GRID4[@]}") o open grid-team --panes
+expect "no terminal in the tab's first reply: one line that says so" "herdr-app has no terminal,"
+expect "no terminal in the tab's first reply: exit 1" 'exit=1'
 expect "and the new tab is closed" 'tab.close \{"id":"t2"' "$HERDR_LOG"
 : >"$HERDR_LOG"
 RIG_NODES=$(seat_nodes "${GRID4[@]}") o open grid-team --panes
@@ -612,10 +623,17 @@ expect_not "then it is not reported as already open" 'already open' "$OUT"
 expect "and built again, with its first tab all" 'tab.new \{"name":"all","space":"s1"' "$HERDR_LOG"
 expect "and its splits are made" 'pane.split' "$HERDR_LOG"
 rm -f "$HERDR_STATE" "$WORK"/state/omarig/herdr-*.json; : >"$HERDR_LOG"
-HERDR_NO_PANE=split RIG_NODES=$(seat_nodes "${GRID4[@]}") o open grid-team --panes
-expect "no pane id in a split's reply: one line that says so" "herdr-app's reply has no pane id"
-expect "no pane id in a split's reply: exit 1" 'exit=1'
+HERDR_NO_FIELD=pane RIG_NODES=$(seat_nodes "${GRID4[@]}") o open grid-team --panes
+expect "no pane in a split's reply: one line that says so" "herdr-app has no pane,"
+expect "no pane in a split's reply: exit 1" 'exit=1'
 expect "and the half-built tab is closed" 'tab.close \{"id":"t2"' "$HERDR_LOG"
+# ls lists no pane for the new terminal: the first split has no target
+rm -f "$HERDR_STATE" "$WORK"/state/omarig/herdr-*.json; : >"$HERDR_LOG"
+HERDR_NO_FIELD=lspane RIG_NODES=$(seat_nodes "${GRID4[@]}") o open grid-team --panes
+expect "no pane in ls for the first terminal: one line that says so" "herdr-app has no pane for terminal"
+expect "no pane in ls for the first terminal: exit 1" 'exit=1'
+expect "and the new tab is closed (ls)" 'tab.close \{"id":"t2"' "$HERDR_LOG"
+expect_not "and no split is sent (ls)" 'pane.split' "$HERDR_LOG"
 : >"$HERDR_LOG"
 RIG_NODES=$(seat_nodes "${GRID4[@]}") o open grid-team --panes
 expect_not "then it is not reported as already open (2)" 'already open' "$OUT"
