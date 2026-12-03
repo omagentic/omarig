@@ -59,8 +59,9 @@ guessing.
 ## Changing configuration
 
 1. If `config.env` is missing: `cp config.example.env config.env` in `$OMARIG_ROOT`.
-2. Edit only the variables asked for, in place, keeping comments. Values are validated by
-   `load_config` in `lib/common.sh`; check the allowed values there or in `config.example.env`.
+2. Change only the variables asked for, with `omarig config set <NAME> <value>` (it checks the
+   value and changes that one line; `omarig config list` shows the current values). The allowed
+   values are the checks in `lib/py/config_edit.py`, or `config.example.env`.
 3. Never write secrets into `config.env` (tokens go in through `omarig login --token`,
    `git-setup`, `forge-login`, `git-token`, and any other token with `secret set <NAME>`).
 4. Apply it, and show the command:

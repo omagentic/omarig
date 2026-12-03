@@ -172,8 +172,7 @@ its tab (`orch-lead`): it has `spec-req` write a specification, `dev-impl` imple
 
 1. **Create your team rigs repo** from [`templates/team-rigs`](templates/team-rigs): which agents
    your team has, their roles, and the project repos they work on
-   ([more](#team-rigs-repo)). Put its URL into `config.env` in the omarig folder
-   (`~/.local/share/omarig/config.env`) as `RIGS_REPO_URL`.
+   ([more](#team-rigs-repo)). Set its URL with `omarig config set RIGS_REPO_URL <url>`.
 2. **Give the agents their own git account**, rather than your personal one:
 
    ```bash
@@ -258,6 +257,7 @@ and what it does, including what runs underneath.
 ### 1. Set up and update omarig
 | Command | Purpose / description |
 |---|---|
+| `omarig config path\|get\|set\|list` | **Find, read or change a VM's settings**<br>`path` prints the settings file (`config.env`, or `~/.config/omarig/vm-config/<vm>.env` for another VM). `get <NAME>` prints a value as omarig uses it, `list` all of them, marked `# file` or `# default`. `set <NAME> <value>` checks the value first (the rule for that setting, as at load), changes only that line, and says what to do next: `setup`, `setup` with a VM restart, `rigs pull`, or nothing until the next command. A pin, `VM_NAME` or an unknown name is refused. Nothing is started; the file holds no secrets |
 | `omarig setup` | **Set up or re-provision**<br>Installs missing host tools (asks first where it needs sudo), creates the VM or brings an existing one in line with `config.env`, copies the provisioning scripts into the VM and runs them. Steps that are already done are skipped, so you can run it any time |
 | `omarig doctor` | **Check everything**<br>Runs every check: host tools, isolation (mounts, SSH agent, firewall, ports), daemon, Claude sign-in, the agents' git account, secrets, seat context (compaction, seats whose Claude was quit) and rigs. Prints one `ok` or `FAIL` line per check; each `FAIL` names the fix |
 | `omarig self-update` | **Update omarig**<br>`git pull --ff-only` in the omarig repo, then `omarig setup` (also refreshes the Claude Code skill; starts the VM if it's stopped) |
@@ -750,7 +750,8 @@ damage and keep teams productive. The full security model, including its known l
 
 ## Configuration
 
-Copy `config.example.env` to `config.env`. `config.env` is listed in `.gitignore`.
+Copy `config.example.env` to `config.env`. `config.env` is listed in `.gitignore`. Change a setting
+with `omarig config set <NAME> <value>`; `omarig config list` shows them all.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -926,8 +927,8 @@ Both commands abort if `~/rigs` has local changes. Then they run `hooks/post-pul
 
 1. **Create the repo** from `templates/team-rigs/` in your git host. Give the agents' machine
    account **read** access to it (it doesn't need to change it).
-2. Set `RIGS_REPO_URL` (and optionally `RIGS_REPO_REF`, e.g. a release tag) in `config.env`, then
-   run `omarig setup`.
+2. Set `RIGS_REPO_URL` (and optionally `RIGS_REPO_REF`, e.g. a release tag) with `omarig config
+   set`, then run `omarig setup`.
 3. **Change rigs on the host:** edit your local clone, then run
    `omarig rigs push && omarig rigs up`. Iterate until it works.
 4. **Share the change:** commit, push, open a pull request. After the merge, run `omarig rigs pull`.
@@ -1342,6 +1343,13 @@ conveniences, and the others are [planned](#next-steps).
 - a GitLab token that signs in but can't read the account ends with the message that names the scope or the resource; the GitHub text is unchanged (`tests/vm-helper.sh`)
 - `tests/cli.sh`: 1247 ok, 0 failed; `tests/vm-helper.sh`: 902 ok, 0 failed
 - Not yet run for real: `omarig --vm <vm> forge-login gitlab` on Omarchy (the hint is readable, sign-in works)
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-03: `omarig config path|get|set|list` (OMARIG-44):**
+- `path` gives the default VM's file and `--vm`'s; a wrong value in the file doesn't stop `path` or `set`; `get` prints the value omarig uses; `list` marks each setting `# file` or `# default`; a pin, `VM_NAME` and an unknown name are refused (`tests/cli.sh`)
+- `set` refuses a bad value with one line and changes no byte, also for hostile values (`x;id`, `$(id)`, a backtick, quotes, a newline, 5000 characters); the comments and other lines stay; an export or a substituted line refuses with its line number; the next step names `--vm` for another VM (`tests/cli.sh`, `tests/py.sh`)
+- `git-setup` writes the agents' name and email through the same writer (`tests/cli.sh`)
+- `tests/smoke.sh`: 186 ok, 0 failed; `tests/cli.sh`: 1301 ok, 0 failed; `tests/py.sh`: 330 ok, 0 failed; `tests/vm-helper.sh`: 902 ok, 0 failed
+- Not yet run for real: the `config` commands on Omarchy (`path`, `list`, `set VM_CPUS 6` with a diff, a refused `set`, `--vm work`, and `git-setup`'s identity step)
 
 **Untested on Linux:**
 - `omarig open <rig> --panes` as a grid (`OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB`, tabs `all-2` …) in a real herdr-app on Omarchy and on macOS, until the maintainer's run (OMARIG-37)

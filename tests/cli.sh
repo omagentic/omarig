@@ -950,7 +950,7 @@ expect "vm add lab: no rigs repo" '^RIGS_REPO_URL=""$' "$f"
 expect "vm add lab: the ref main" '^RIGS_REPO_REF="main"$' "$f"
 check "vm add lab: exactly the six keys" [ "$(grep -c '^[A-Z_]*=' "$f")" = 6 ]
 expect "vm add lab: setup for lab as a child, with OMARIG_VM_ADD" '^setup-call: --vm lab setup VM_ADD=1$' "$WORK/setup-calls"
-expect "vm add lab: without --rigs-repo the steps start with the setting" "no team rigs repo yet: set RIGS_REPO_URL in $VMC/lab\.env"
+expect "vm add lab: without --rigs-repo the steps start with the setting" "no team rigs repo yet: omarig --vm lab config set RIGS_REPO_URL <url>, then run the steps below"
 check "vm add lab: steps in order login, git-token or forge-login, rigs pull" [ "$(grep -E '^  [123]\. ' "$OUT" | sed 's/^  \(.\)\. omarig --vm lab \([a-z-]*\).*/\1\2/' | tr '\n' ' ')" = "1login 2git-token 3rigs " ]
 expect "vm add lab: step 2 names forge-login" '^  2\. omarig --vm lab git-token +or +omarig --vm lab forge-login github\|gitlab$'
 expect "vm add lab: the values it chose" 'UI_HOST_PORT=17436, VM_MEMORY=8GiB, VM_CPUS=4'
@@ -1429,7 +1429,7 @@ rm -f "$GH_STATE/log" "$GH_STATE/vm_login" "$GH_STATE/ruleset.json" "$GH_STATE/m
 g "agents-bot\n\n\n\n\n\n$T\n" my-org/my-repo
 sleep 0.5   # open_url starts the browser in the background
 expect "commit name: yours by default, in config.env" '^GIT_USER_NAME="Me Person"$' "$REPO/config.env"
-expect "commit email: GitHub's noreply address" '^GIT_USER_EMAIL=42\+me-user@users\.noreply\.github\.com$' "$REPO/config.env"
+expect "commit email: GitHub's noreply address" '^GIT_USER_EMAIL="42\+me-user@users\.noreply\.github\.com"$' "$REPO/config.env"
 expect "commit identity reaches the VM's git" 'email = 42\+me-user@users\.noreply\.github\.com' "$WORK/home/.gitconfig"
 expect "says which browser opens" 'open GitHub pages in your default browser.*'
 expect "says how to add the agents' account" 'profile picture \(top right\) → "Add account"'
@@ -1463,7 +1463,7 @@ GH_MEMBER=active GH_BASE=read GH_PERM="write" GH_RULES="deletion non_fast_forwar
 expect "VM's account is offered as the default" "account \[agents-bot\]"
 expect "the earlier name is the default" 'Name \[Me Person\]'
 expect "a name of your own: saved" '^GIT_USER_NAME="Team Agent"$' "$REPO/config.env"
-expect "an email of your own: saved" '^GIT_USER_EMAIL=77\+agents-bot@users\.noreply\.github\.com$' "$REPO/config.env"
+expect "an email of your own: saved" '^GIT_USER_EMAIL="77\+agents-bot@users\.noreply\.github\.com"$' "$REPO/config.env"
 expect "write access already there: no invitation" 'my-org/my-repo: agents-bot can write'
 expect "already a member: says so" 'my-org: agents-bot is a member'
 expect "base permission read: warns that the agents see every repo" 'members get read access to every repo of my-org'
@@ -1476,6 +1476,8 @@ expect "already protected: says so" 'main is protected'
 [ ! -f "$GH_STATE/ruleset.json" ] && expect_not "already protected: no new ruleset" . /dev/null
 g 'agents-bot\nAgent "x"\n\n' my-org/my-repo
 expect "a name with a quote: refused" "can't contain"
+g "agents-bot\nConan O\x27Brien\n\n" my-org/my-repo
+expect "a name with an apostrophe: refused by git-setup, before the writer" "can't contain \", ', "
 g 'agents-bot\n\nnot-an-email\n' my-org/my-repo
 expect "not an email: refused" 'not an email address: not-an-email'
 cp "$REPO/config.env" "$WORK/config.keep"
@@ -1628,6 +1630,133 @@ expect_not "gitlab: no hint line over 80 columns" . <(awk 'length > 80' "$WORK/h
 check "gitlab: the hint comes before the token prompt" [ "$(grep -n '^Details:' "$OUT" | cut -d: -f1)" -lt "$(grep -n '^Token for gitlab.com' "$OUT" | cut -d: -f1)" ]
 printf 'x\n' | o forge-login github
 expect_not "github: no hint" 'Create the token:'
+
+echo "config: path, get, list, set (OMARIG-44, A34)"
+cp "$REPO/config.example.env" "$REPO/config.env"
+rm -f "$GH_STATE/limactl_argv" "$GH_STATE/ssh_argv"
+o config path
+expect "config path: the default VM's file" "^$REPO/config\.env$"
+expect "config path: exit 0" '^exit=0$'
+o --vm cfgvm config path
+expect "config path --vm cfgvm: no settings file: says where to create it" 'no settings file for VM cfgvm: create .*vm-config/cfgvm\.env'
+mkdir -p "$VMC" && printf 'VM_NAME=cfgvm\nUI_HOST_PORT=17434\n' >"$VMC/cfgvm.env"
+o --vm cfgvm config path
+expect "config path --vm cfgvm: its own file" "^$VMC/cfgvm\.env$"
+set_cfg VM_CPUS abc
+o config path
+expect "config path: works with a wrong value in the file" "^$REPO/config\.env$"
+o config set VM_CPUS 6
+expect "config set: works with a wrong value in the file, and fixes it" '^VM_CPUS is now 6 in '"$REPO"'/config\.env\.$'
+expect "config set: the value is in the file as a quoted line" '^VM_CPUS="6"$' "$REPO/config.env"
+check "config: no limactl or ssh call" [ ! -s "$GH_STATE/limactl_argv" -a ! -s "$GH_STATE/ssh_argv" ]
+set_cfg VM_CPUS 3
+o config get VM_CPUS
+expect "config get: the value omarig uses" '^3$'
+o config get OPENRIG_VERSION
+expect "config get: a pin is an unknown setting" '^omarig: unknown setting; omarig config list shows them \(pins are in versions.env\)$'
+o config get NOPE
+expect "config get: an unknown name: one line" '^omarig: unknown setting; omarig config list shows them'
+o config get VM_NAME
+expect "config get: VM_NAME is readable" '^omarig$'
+o config list
+expect "config list: says the file holds no secrets" '^# No secrets: tokens use omarig secret set, forge-login or git-token\.$'
+expect "config list: the file's value, marked file" '^VM_CPUS="3"  # file$'
+expect "config list: a default, marked default" '^RIGS_LOCAL_PATH=""  # default$'
+check "config list: each of the 18 settings once" [ "$(grep -cE '^[A-Z_]+=".*"  # (file|default)$' "$OUT")" = 18 ]
+missing=""
+while read -r n; do
+  python3 -I "$REPO/lib/py/config_edit.py" names | grep -qx "$n" || missing="$missing $n"
+done <<<"$(sed -n '/^config::defaults() {/,/^}/p' "$REPO/lib/common.sh" | sed -n 's/^  \([A-Z_]*\)=.*/\1/p')"
+expect "config: every setting of config::defaults is known to config_edit.py" '^$' <(printf '%s\n' "${missing# }")
+o config bogus
+expect "config: an unknown subcommand: the usage line" '^omarig: Usage: omarig \[--vm <vm>\] config path'
+expect "config: exit 1" '^exit=1$'
+o config set VM_CPUS
+expect "config set: one argument is a usage line" '^omarig: Usage: omarig \[--vm <vm>\] config path'
+o config --help
+expect "config --help: the usage line" '^omarig: Usage: omarig \[--vm <vm>\] config path'
+
+cp "$REPO/config.env" "$WORK/config.keep"
+o config set VM_CPUS 4
+expect "config set: a changed value says so and the next step" '^Next: omarig setup \(it restarts the VM; it asks first\)$'
+cp "$REPO/config.env" "$WORK/config.keep"
+o config set VM_CPUS 4
+expect "config set: the same value says so" '^VM_CPUS is already 4 in .*; nothing changed\.$'
+check "config set: the same value changes no byte" cmp -s "$WORK/config.keep" "$REPO/config.env"
+cp "$REPO/config.env" "$WORK/config.keep"
+hostile_ok=1
+for v in 'x;id' '$(id)' '`id`' '"q"' "$(printf 'a\nb')" "$(head -c 5000 /dev/zero | tr '\0' a)"; do
+  o config set VM_CPUS "$v"
+  cmp -s "$WORK/config.keep" "$REPO/config.env" || hostile_ok=0
+  grep -q 'uid=' "$OUT" && hostile_ok=0
+done
+check "config set: hostile values for a number change nothing" [ "$hostile_ok" = 1 ]
+for n in VM_NAME OPENRIG_VERSION NOPE; do
+  o config set "$n" 1
+  expect "config set $n: refused, one line" 'omarig: (VM_NAME ties|unknown setting)'
+  check "config set $n: the file is unchanged" cmp -s "$WORK/config.keep" "$REPO/config.env"
+done
+o config set GIT_USER_NAME "Team Agent"
+cp "$REPO/config.env" "$WORK/config.keep"
+o config set GIT_USER_NAME "Conan O'Brien"
+expect "config set: an apostrophe in the name: refused, one line" "^omarig: GIT_USER_NAME must be 1 to 100 characters, without quotes, backslash, [$] or backticks\$"
+check "config set: an apostrophe in the name: the file is unchanged" cmp -s "$WORK/config.keep" "$REPO/config.env"
+o config set GIT_USER_NAME "x'; touch pwned; echo '"
+expect "config set: the injection string is refused, one line" "^omarig: GIT_USER_NAME must be 1 to 100 characters"
+check "config set: the injection string: the file is unchanged" cmp -s "$WORK/config.keep" "$REPO/config.env"
+o config set VM_CPUS 1000
+expect "config set: a value outside the rule names the setting and the rule" '^omarig: VM_CPUS must be a whole number from 1 to 999$'
+expect_not "config set: a refused value is not echoed" '1000'
+check "config set: a refused value changes nothing" cmp -s "$WORK/config.keep" "$REPO/config.env"
+
+cp "$REPO/config.env" "$WORK/config.keep"
+o config set VM_MEMORY 6GiB
+diff "$WORK/config.keep" "$REPO/config.env" >"$WORK/diff"
+check "config set: exactly one line of the file changes" [ "$(grep -c '^[<>]' "$WORK/diff")" = 2 ]
+check "config set: the comments and the other lines stay" [ "$(grep -c '^#' "$REPO/config.env")" = "$(grep -c '^#' "$WORK/config.keep")" ]
+sed -i.bak '/^VM_EXTRA_PACKAGES=/d' "$REPO/config.env"
+o config set VM_EXTRA_PACKAGES 'git jq'
+expect "config set: a missing line is appended" '^VM_EXTRA_PACKAGES="git jq"$' "$REPO/config.env"
+check "config set: the appended line is the last one" [ "$(tail -n 1 "$REPO/config.env")" = 'VM_EXTRA_PACKAGES="git jq"' ]
+printf 'export VM_CPUS=3\n' >>"$REPO/config.env"
+cp "$REPO/config.env" "$WORK/config.keep"
+o config set VM_CPUS 5
+expect "config set: an export line refuses with its line number" 'not a plain VM_CPUS=value line; edit it by hand'
+check "config set: the export refusal changes nothing" cmp -s "$WORK/config.keep" "$REPO/config.env"
+sed -i.bak '/^export VM_CPUS=/d' "$REPO/config.env"
+for pair in "VM_CPUS 5:restart" "VM_DISK 80GiB:new" "RIGS_REPO_URL git@example.com:team/rigs.git:rigs" "GIT_USER_NAME Team:setup" "RIGS_LOCAL_PATH /tmp/rigs:host"; do
+  read -r nm val <<<"${pair%:*}"
+  o config set "$nm" "$val"
+  case ${pair##*:} in
+    restart) expect "config set VM_CPUS: the restart step" '^Next: omarig setup \(it restarts the VM; it asks first\)$' ;;
+    new) expect "config set VM_DISK: only a new VM uses it" '^Only a VM created afterwards uses it; this VM keeps its disk\.$' ;;
+    rigs) expect "config set RIGS_REPO_URL: setup, then rigs pull" '^Next: omarig setup, then omarig rigs pull$' ;;
+    setup) expect "config set GIT_USER_NAME: setup" '^Next: omarig setup$' ;;
+    host) expect "config set RIGS_LOCAL_PATH: the next command" '^Takes effect with the next omarig command\.$' ;;
+  esac
+done
+cp "$REPO/config.env" "$WORK/config.keep"
+o --vm cfgvm config set RIGS_REPO_URL git@example.com:team/rigs.git
+expect "config set --vm cfgvm: the next step names --vm cfgvm" '^Next: omarig --vm cfgvm setup, then omarig --vm cfgvm rigs pull$'
+expect "config set --vm cfgvm: writes the VM's own file" '^RIGS_REPO_URL="git@example.com:team/rigs.git"$' "$VMC/cfgvm.env"
+check "config set --vm cfgvm: the default VM's file is unchanged" cmp -s "$WORK/config.keep" "$REPO/config.env"
+
+check "the old identity writer is gone from lib and tests" sh -c '! grep -rq "set_config_[v]alue" "$1/lib" "$1/tests"' _ "$REPO"
+set_cfg RIGS_REPO_URL ""
+o rigs up
+expect "rigs up without a repo: names config set" 'No team rigs repo is set up yet \(omarig config set RIGS_REPO_URL <url>\)\.'
+set_cfg RIGS_LOCAL_PATH ""
+o rigs push
+expect "rigs push without a path: names config set RIGS_LOCAL_PATH" 'or: omarig config set RIGS_LOCAL_PATH <path>\)'
+rm -f "$REPO/config.env"
+o setup
+expect "setup on a first run: names config set RIGS_REPO_URL" 'later: omarig config set RIGS_REPO_URL <url>'
+cp "$REPO/config.example.env" "$REPO/config.env"
+o --help
+expect "help: config is in the Setup group" '^  config path\|get\|set\|list$'
+rm -f "$VMC/cfgvm.env"
+o --vm cfgvm config set VM_CPUS 3
+expect "config set --vm with no settings file: names the file to create" 'no settings file for VM cfgvm'
 
 echo "secret"
 S=s3cret-Value_0123456789

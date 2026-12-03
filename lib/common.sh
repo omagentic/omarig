@@ -455,11 +455,10 @@ confirm() {
 # Globals:
 #   HOME, LIMA_HOME, REPO_ROOT, VM_NAME (read)
 #   LIMA_HOME_DIR, OMARIG_CFG_DIR, RENDERED_YAML, SSH_ALIAS, SSH_CONF, STATE_DIR
-#   (changed; config::read, ::defaults and ::validate set the rest)
+#   (changed; config::choose, ::read, ::defaults and ::validate set the rest)
 # Outputs:
 #   The error it stops with to stderr.
 load_config() {
-  OMARIG_CFG_DIR="${HOME}/.config/omarig"
   config::read
   config::defaults
   config::validate
@@ -503,12 +502,13 @@ config::read() {
 # settings reach another VM) and chooses the settings file: config.env for the
 # default VM, ~/.config/omarig/vm-config/<vm>.env for any other.
 # Globals:
-#   OMARIG_CFG_DIR, REPO_ROOT, SELECTED_VM (read)
-#   CONFIG_FILE, DEFAULT_VM, VM_NAME (changed)
+#   REPO_ROOT, SELECTED_VM (read)
+#   CONFIG_FILE, DEFAULT_VM, OMARIG_CFG_DIR, VM_NAME (changed)
 # Outputs:
 #   The error it stops with to stderr.
 config::choose() {
   local main="${REPO_ROOT}/config.env"
+  OMARIG_CFG_DIR="${HOME}/.config/omarig"
   DEFAULT_VM=omarig
   if [[ -f "${main}" ]]; then
     # A broken config.env stops here with bash's line and the file named, so
@@ -635,6 +635,51 @@ config::validate_text() {
   check_private_net_allow
   check_seat_compact_percent
   check_open_panes
+}
+
+# Checks one value with config::validate, on the defaults: the other settings
+# are the defaults too, so a wrong value elsewhere in the file can't block this
+# one. A34 (docs/security.md#attack-patterns): checked before it is written.
+# Globals:
+#   CONFIG_FILE, REPO_ROOT (read)
+# Arguments:
+#   $1: the setting's name (lib/py/config_edit.py checked it first)
+#   $2: the value
+# Outputs:
+#   The error it stops with to stderr.
+# Returns:
+#   1 if the value is refused.
+config::check_value() {
+  (
+    local n
+    # shellcheck source=../versions.env
+    . "${REPO_ROOT}/versions.env"
+    while read -r n; do unset "${n}"; done <<<"$(config::names)"
+    config::defaults
+    IFS= read -r "$1" <<<"$2"
+    config::validate
+  ) || return 1
+}
+
+# Writes one setting into the VM's settings file, after config_edit.py and
+# config::check_value accepted it (A34). The one writer of `config set` and of
+# git-setup's identity. Nothing is written when a check refuses.
+# Globals:
+#   CONFIG_FILE, REPO_ROOT (read)
+# Arguments:
+#   $1: the setting's name
+#   $2: the value, unquoted (the file gets NAME="value")
+# Outputs:
+#   `<added|changed|unchanged> <next-step word>` to stdout; the error it stops
+#   with to stderr.
+write_setting() {
+  local out
+  out=$(python3 -I "${REPO_ROOT}/lib/py/config_edit.py" check "$1" "$2") \
+    || die "${out#error: }"
+  config::check_value "$1" "$2" || exit 1
+  out=$(python3 -I "${REPO_ROOT}/lib/py/config_edit.py" write "${CONFIG_FILE}" \
+    "$1" "$2") || die "${out#error: }"
+  printf '%s\n' "${out}"
 }
 
 # A4 (docs/security.md#attack-patterns): checks PRIVATE_NET_ALLOW (IP addresses

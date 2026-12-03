@@ -31,8 +31,8 @@ setup::check() {
     cp "${REPO_ROOT}/config.example.env" "${REPO_ROOT}/config.env"
     info "Created ${REPO_ROOT}/config.env from the example. Its defaults" \
       "work for a first run;"
-    info "set RIGS_REPO_URL and the git identity of the agents' git account" \
-      "there later."
+    info "later: omarig config set RIGS_REPO_URL <url>; the git identity of" \
+      "the agents' git account comes with omarig git-setup."
   fi
   # Everything that can stop setup is checked before host/install.sh installs
   # anything.

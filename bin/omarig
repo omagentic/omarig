@@ -61,6 +61,10 @@ main() {
       setup::main "$@"
       exit 0
       ;;
+    config)
+      config::main "$@"
+      exit 0
+      ;;
     self-update) self_update::main "$@" ;;
     update | destroy) die "'omarig ${cmd}' is now 'omarig self-${cmd}'" ;;
   esac
