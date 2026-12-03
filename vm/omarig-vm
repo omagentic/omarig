@@ -21,8 +21,9 @@ in the VM as ~/.local/bin/omarig-vm.
   omarig-vm secret-list              Names of the stored secrets, never values
   omarig-vm secret-remove <NAME>     Delete a secret
   omarig-vm secret-check             Modes and the secrets rigs.yaml declares, for `omarig doctor`
-  omarig-vm compact-check            Compaction settings, Claude seats' context use and policies
-                                     that deny compaction, for `omarig doctor`
+  omarig-vm compact-check            Compaction settings, Claude seats' context use, policies
+                                     that deny compaction and seats whose Claude was quit, for
+                                     `omarig doctor`
   omarig-vm firewall-allow [-]       PRIVATE_NET_ALLOW from vm.env (or with -, from stdin),
                                      validated, as the firewall's exception sets (for
                                      provision-system.sh; - for `omarig doctor`)
@@ -1449,8 +1450,9 @@ def used_percent(usage):
 def cmd_compact_check():
     """Lines for `omarig doctor`: `setting enabled <true|false>`, `setting threshold <1-100>`,
     `seat <name> <0-100> <fresh|stale>` per Claude seat with a known context use (at most 200), and
-    `policy <name> <peer|openrig> <deny|helpers>` per seat whose policy restricts compaction, as far as
-    COMPACT_CHECK_SECONDS allow for all calls together. Fails when `rig ps --nodes` does or gets no
+    `policy <name> <peer|openrig> <deny|helpers>` per seat whose policy restricts compaction, and
+    `pane <name> gone` per running Claude seat whose pane shows a shell (A33; at most 200, one tmux
+    call), as far as COMPACT_CHECK_SECONDS allow for all calls together. Fails when `rig ps --nodes` does or gets no
     time. Every rig and the kernel (`-A`): the
     setting is VM-wide, and over SSH there is no seat whose rig `rig ps --nodes` could default to."""
     deadline = time.monotonic() + COMPACT_CHECK_SECONDS
@@ -1461,7 +1463,7 @@ def cmd_compact_check():
                  or "").strip()
     if re.fullmatch(r"[1-9][0-9]?|100", threshold):
         print(f"setting threshold {threshold}")
-    out = rig_out(["ps", "--nodes", "-A", "--json", "--fields", "logicalId,canonicalSessionName,runtime,contextUsage"],
+    out = rig_out(["ps", "--nodes", "-A", "--json", "--fields", "logicalId,canonicalSessionName,runtime,contextUsage,lifecycleState"],
                   deadline - time.monotonic())
     if out is None:
         die("rig ps --nodes -A failed or took too long")
@@ -1500,11 +1502,14 @@ def cmd_compact_check():
             word = COMPACT_POLICY_WORDS.get(rule.get("compaction")) if isinstance(rule, dict) else None
             if word:
                 print(f"policy {name} {actor} {word}")
+    for name in gone_seats(entries, deadline):
+        print(f"pane {name} gone")
 
 
-# ── Claude in a seat's pane: resume-seat ───────────────────────────────────
-# A33 (docs/security.md#attack-patterns): `omarig resume` types into a seat's pane. What decides is the pane's live foreground command, never text
-# from the screen. Only a fixed word leaves the VM. Typing happens only into the
+# ── Claude in a seat's pane: resume-seat and compact-check's pane lines ─────
+# A33 (docs/security.md#attack-patterns): `omarig resume` types into a seat's pane and `omarig doctor`
+# notes seats whose Claude was quit. What decides is the pane's live foreground command, never text
+# from the screen. Only a fixed word or `pane <seat> gone` leaves the VM. Typing happens only into the
 # single pane of a seat that equals an entry of `rig ps`, runs Claude Code and shows a known shell,
 # and only OpenRig's own resumeCommand in one fixed shape, to the pane id with `send-keys -l`.
 #
@@ -1681,6 +1686,23 @@ def wait_bound(seat):
         if time.monotonic() + RESUME_POLL > deadline:
             return False
         time.sleep(RESUME_POLL)
+
+
+def gone_seats(entries, deadline):
+    """The Claude seats of `rig ps` with a live session (LIVE_STATES) and a shell in their one pane, at most
+    COMPACT_SEATS_MAX; none when tmux fails or no time is left (compact-check's pane lines)."""
+    names = [e["canonicalSessionName"] for e in entries
+             if isinstance(e, dict) and e.get("runtime") == "claude-code"
+             and e.get("lifecycleState") in LIVE_STATES
+             and isinstance(e.get("canonicalSessionName"), str)
+             and len(e["canonicalSessionName"]) <= SEAT_NAME_MAX
+             and SEAT_RE.fullmatch(e["canonicalSessionName"])]
+    if not names:
+        return []
+    panes = seat_panes(deadline - time.monotonic())
+    if panes is None:
+        return []
+    return [n for n in names if seat_pane(panes, n)[0] == "gone"][:COMPACT_SEATS_MAX]
 
 
 # ── The host's queries about rigs and seats ────────────────────────────────

@@ -1008,7 +1008,7 @@ Codex's `codex_permissions.writable_roots`. Existing rigs get the change through
 **Choice:** `omarig resume <seat@rig>` asks the VM helper, which looks at the live foreground
 command of the seat's one tmux pane. Only when that is one of OpenRig's shells does it type
 OpenRig's own `resumeCommand` for the seat into the pane, then run `rig reconcile-session
-<seat> --no-launch`.
+<seat> --no-launch`. `omarig doctor` uses the same test to note seats whose Claude was quit.
 
 **Why**
 - After Ctrl-C, `/exit` or a crash, the seat's tmux session keeps a shell. OpenRig keeps the
@@ -1031,10 +1031,11 @@ OpenRig's own `resumeCommand` for the seat into the pane, then run `rig reconcil
   old) and `attention_required` has other causes too, such as a resume prompt. omarig reads the
   state only to refuse a seat without a live session (anything but `running` and
   `attention_required`); the pane decides.
+- A separate doctor query: a second call over SSH; `compact-check` already reads `rig ps`.
 
 **Trade-offs**
 - An unexpected foreground name (a new Claude Code naming its process differently, a split pane)
-  reads as unknown: the command does nothing and says so.
+  reads as unknown: the command does nothing and says so, and doctor has no note for it.
 - A program that calls itself like a shell would receive the command: it is the agent's own pane.
 
 ## Team home: a folder per project and per seat

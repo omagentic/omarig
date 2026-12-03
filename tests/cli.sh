@@ -1902,6 +1902,24 @@ expect "--vm work: to work's VM" 'lima-work' "$GH_STATE/ssh_argv"
 RESUME_ANSWER='unknown\n' RESUME_EXIT=1 o --vm work resume dev-lead@example-team
 expect "--vm work: the hint names work's command" '\(attach with omarig --vm work attach dev-lead@example-team and look\)$'
 
+echo "doctor: seats whose Claude was quit (OMARIG-36, A33)"
+COMPACT_CHECK='setting enabled true\nsetting threshold 40\npane dev-lead@example-team gone\npane reviewer-a@example-team gone\n' o doctor
+expect "a gone seat: a note with the fix" '^  note  dev-lead@example-team: Claude is not running here \(a shell is in the foreground\); omarig resume dev-lead@example-team$'
+expect "every gone seat: its note" 'note  reviewer-a@example-team: Claude is not running here'
+expect_not "a gone seat: never a failure" 'FAIL  .*(Claude is not running|seat context)'
+expect "the rest of the section as before" 'ok    automatic compaction on at 40 %$'
+COMPACT_CHECK='setting enabled true\nsetting threshold 40\npane dev-lead@example-team gone\n' o --vm work doctor
+expect "--vm work: the note names work's command" 'shell is in the foreground\); omarig --vm work resume dev-lead@example-team$'
+COMPACT_CHECK='setting enabled true\nsetting threshold 40\n' o doctor
+expect_not "no gone seat: no note" 'Claude is not running|omarig resume'
+hostile='setting enabled true\nsetting threshold 40\npane a;id@example-team gone\npane $(id)@example-team gone\n'
+hostile="${hostile}pane x@y running\npane x@y gone extra\npane x@y\npane esc\033]0;PWNED\007@example-team gone\n"
+hostile="${hostile}pane $(head -c 201 /dev/zero | tr '\0' a)@t gone\npane  x@y gone\npane x@y gone \n"
+COMPACT_CHECK="$hostile" o doctor
+expect_not "hostile pane lines: dropped" 'a;id|\$\(id\)|PWNED|aaaa|x@y|omarig resume'
+if LC_ALL=C grep -q "$(printf '\033')" "$OUT"; then FAIL=$((FAIL + 1)); echo "  FAIL  pane lines: no ESC byte in the output"
+else PASS=$((PASS + 1)); echo "  ok    pane lines: no ESC byte in the output"; fi
+
 echo "doctor: SSH sessions on the shared connection (OMARIG-16)"
 o doctor
 expect "sessions: limit and clients counted" 'ok    SSH: 3 of 100 sessions in use on the shared connection$'

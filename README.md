@@ -256,7 +256,7 @@ and what it does, including what runs underneath.
 | Command | Purpose / description |
 |---|---|
 | `omarig setup` | **Set up or re-provision**<br>Installs missing host tools (asks first where it needs sudo), creates the VM or brings an existing one in line with `config.env`, copies the provisioning scripts into the VM and runs them. Steps that are already done are skipped, so you can run it any time |
-| `omarig doctor` | **Check everything**<br>Runs every check: host tools, isolation (mounts, SSH agent, firewall, ports), daemon, Claude sign-in, the agents' git account, secrets, seat context (compaction) and rigs. Prints one `ok` or `FAIL` line per check; each `FAIL` names the fix |
+| `omarig doctor` | **Check everything**<br>Runs every check: host tools, isolation (mounts, SSH agent, firewall, ports), daemon, Claude sign-in, the agents' git account, secrets, seat context (compaction, seats whose Claude was quit) and rigs. Prints one `ok` or `FAIL` line per check; each `FAIL` names the fix |
 | `omarig self-update` | **Update omarig**<br>`git pull --ff-only` in the omarig repo, then `omarig setup` (also refreshes the Claude Code skill; starts the VM if it's stopped) |
 | `omarig self-destroy` | **Delete the VM**<br>Lists unpushed work in the VM, asks you to type the VM name, then deletes the VM with everything in it. On the host it also removes the VM's entry in `~/.config/omarig/vms`; its settings file (`config.env`, or `~/.config/omarig/vm-config/<vm>.env` for another VM), the SSH config, the hotkey and the bar icon stay, so a later `setup` creates the VM again. `omarig vm remove <vm>` also deletes a second VM's settings file and SSH config |
 
@@ -325,7 +325,7 @@ what the team needs, with the shortest practical expiry. A worked example:
 | `omarig open orch-lead@example-team` | **One seat**<br>Shows that seat's tab in the team's space, or opens it |
 | `omarig open … --read-only` | **Watch only**<br>Watch without typing (`rig terminal attach --read-only`); its own tabs with the suffix `(ro)` |
 | `omarig attach orch-lead@example-team [--read-only]` | **One seat in this terminal**<br>No herdr-app needed; leave without stopping the seat with `Ctrl-b`, then `d` |
-| `omarig resume orch-lead@example-team` | **Claude quit in a seat**<br>After Ctrl-C, `/exit` or a crash the seat's terminal shows a shell. This types OpenRig's own resume command there, so Claude continues the same conversation at the same address with the same queue, then binds the seat again (`rig reconcile-session --no-launch`). It does nothing when Claude still runs or when it can't tell what runs there, and says so in one line. Claude seats only |
+| `omarig resume orch-lead@example-team` | **Claude quit in a seat**<br>After Ctrl-C, `/exit` or a crash the seat's terminal shows a shell. This types OpenRig's own resume command there, so Claude continues the same conversation at the same address with the same queue, then binds the seat again (`rig reconcile-session --no-launch`). It does nothing when Claude still runs or when it can't tell what runs there, and says so in one line. Claude seats only; `omarig doctor` names the seats that need it |
 
 **See what's running**
 
@@ -980,7 +980,9 @@ keep your own, set `SEAT_COMPACT_PERCENT=0`. `omarig doctor` shows under "Seat c
 - whether the VM's setting matches `config.env`;
 - every Claude seat 20 or more points above the threshold. OpenRig compacts only an idle seat, so a
   seat in a long task can run past it; a note, not a failure;
-- seats whose terminal policy refuses compaction.
+- seats whose terminal policy refuses compaction;
+- Claude seats whose Claude was quit (a shell in the seat's terminal), each with the
+  `omarig resume <seat@rig>` that brings it back.
 
 Compacting right after a task is cheaper than waiting for the threshold: the seat is idle and its
 work is in its row. The example team's `CULTURE.md` therefore has the lead run `rig compact <seat>`
@@ -1324,7 +1326,7 @@ conveniences, and the others are [planned](#next-steps).
 - `omarig resume <seat@rig>`: the host sends only a checked seat name and prints its own line for each word the VM helper answers; an answer of another form, an unreachable VM and a missing helper each end in one line, and nothing from the VM is printed (`tests/cli.sh`)
 - `omarig-vm resume-seat`: types only into the single pane of a Claude seat with one of OpenRig's shells in the foreground, only OpenRig's `resumeCommand` in its known form, to the pane id: `C-u`, the command, `Enter`; then `rig reconcile-session --no-launch` and a wait for the binding. Claude running, another program, two panes, no session or no tmux server, a seat without a live session in OpenRig (neither `running` nor `attention_required`, the state of a seat whose Claude was quit), a hostile or missing `resumeCommand`, a Codex seat, tmux missing, failing or hanging: nothing typed; a failing `send-keys` stops before the next key (`tests/vm-helper.sh`)
 - the facts it relies on, from OpenRig 0.7.13's source and a VM with running seats: the shell list, the form of `resumeCommand`, tmux's default server, and a running Claude seat's foreground command (Claude Code's version, e.g. `2.1.334`, or `claude`)
-- Not yet run for real: quitting Claude in a seat and `omarig resume` on Omarchy, and whether `rig reconcile-session` is needed after it
+- Not yet run for real: quitting Claude in a seat, `omarig resume` and `omarig doctor`'s note on Omarchy, and whether `rig reconcile-session` is needed after it
 
 **Untested on Linux:**
 - `omarig open <rig> --panes` as a grid (`OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB`, tabs `all-2` …) in a real herdr-app on Omarchy and on macOS, until the maintainer's run (OMARIG-37)
@@ -1347,7 +1349,8 @@ conveniences, and the others are [planned](#next-steps).
   again on 2026-12-02, with the checks above)
 - `omarig doctor`, `open` and the menu with a VM whose helper is older than omarig on the host, the
   automatic compaction of an idle seat above `SEAT_COMPACT_PERCENT`, and `omarig self-update`
-- `omarig resume` in a real seat (only with stubbed `ssh`, `rig` and `tmux`)
+- `omarig resume` in a real seat (only with stubbed `ssh`, `rig` and `tmux`), and `omarig doctor`'s
+  note on a seat whose Claude was quit
 
 **Untested: macOS.** Checklist for the first run:
 - [ ] `host/install.sh` on Apple Silicon and Intel: Homebrew present, `brew install lima`, note about `~/.local/bin` in PATH

@@ -627,7 +627,7 @@ h compact-check
 expect "rig missing: fails, no traceback" '^exit=1$'
 expect_not "rig missing: no traceback, no setting" 'Traceback|^setting'
 
-echo "resume-seat (A33)"
+echo "resume-seat and compact-check's pane lines (A33)"
 # rig answers `ps --nodes` from $RS/ps.json; `reconcile-session` records itself and, unless
 # RECONCILE_FAIL, puts $RS/ps-after.json in place (with BIND_LATE=n only after n more `ps` calls).
 # tmux answers `list-panes` from $RS/panes, and after `send-keys … Enter` from $RS/panes-after
@@ -869,6 +869,30 @@ expect "not running afterwards: resumed-unbound" '^resumed-unbound$'
 expect "resumed-unbound: exit 1" '^exit=1$'
 expect "every answer is one word" '^0$' <(grep -cvE '^(resumed-bound|resumed-unbound|running|unknown|not-started|reconcile-failed|no-seat|not-claude|no-conversation|not-running|no-session|bad-command|no-daemon|exit=[0-9]+)$' "$OUT")
 
+# compact-check: `pane <seat> gone` for running Claude seats with a shell in their one pane.
+rs_ps "$RS/ps.json" "$(rs_node '"gone@team"' claude-code null attention_required mismatch)" \
+  "$(rs_node '"login@team"' claude-code null)" "$(rs_node '"exited@team"' claude-code null exited)" \
+  "$(rs_node '"busy@team"' claude-code null)" "$(rs_node '"vim@team"' claude-code null)" \
+  "$(rs_node '"two@team"' claude-code null)" "$(rs_node '"codex@team"' codex null)" \
+  "$(rs_node '"stopped@team"' claude-code null stopped)" "$(rs_node '"a;id@team"' claude-code null)"
+printf '%s\n' $'gone@team\t%1\tbash' $'login@team\t%2\t-zsh' $'exited@team\t%10\tbash' $'busy@team\t%3\t2.1.334' $'vim@team\t%4\tvim' \
+  $'two@team\t%5\tbash' $'two@team\t%6\tbash' $'codex@team\t%7\tbash' $'stopped@team\t%8\tbash' \
+  $'a;id@team\t%9\tbash' >"$RS/panes"
+h compact-check
+expect "a shell in the pane, attention_required (Claude quit): pane line" '^pane gone@team gone$'
+expect "a login shell, still running (not yet swept): pane line" '^pane login@team gone$'
+expect_not "Claude, another program, two panes, Codex, stopped, exited, a bad name: no line" 'pane (busy|vim|two|codex|stopped|exited|a;id)'
+expect "one tmux call" '^1$' <(grep -c '^tmux list-panes' "$CALLS")
+expect_not "compact-check types nothing" 'send-keys' "$CALLS"
+expect "only fixed-shape lines" '^0$' <(grep -cvE '^(seat [A-Za-z0-9._@-]+ [0-9]+ (fresh|stale)|pane [A-Za-z0-9._@-]+ gone|exit=[0-9]+)$' "$OUT")
+expect "lifecycleState asked for" 'rig ps --nodes -A --json --fields [a-zA-Z,]*lifecycleState' "$CALLS"
+TMUX_FAIL=1 h compact-check
+expect "tmux fails: no pane line, no failure" '^exit=0$'
+expect_not "tmux fails: no pane line" '^pane|Traceback'
+{ printf '{"entries":['; for i in $(seq 1 250); do [ "$i" = 1 ] || printf ','; rs_node "\"s$i@team\"" claude-code null; done; printf ']}\n'; } >"$RS/ps.json"
+for i in $(seq 1 250); do printf 's%s@team\t%%%s\tbash\n' "$i" "$i"; done >"$RS/panes"
+h compact-check
+expect "250 gone seats: 200 lines" '^200$' <(grep -c '^pane ' "$OUT")
 mv "$WORK/opt/omarig-vm.bak" "$WORK/opt/omarig-vm"
 rm -f "$WORK/bin/rig" "$WORK/bin/tmux"
 
