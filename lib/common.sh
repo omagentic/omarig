@@ -536,9 +536,9 @@ config::choose() {
 # Fills in the default of every setting config.env left empty or out.
 # Globals:
 #   GIT_USER_EMAIL, GIT_USER_NAME, OMARIG_MENU_KEY, OPEN_IN, PRIVATE_NET_ALLOW,
-#   RIGS_LOCAL_PATH, RIGS_REPO_REF, RIGS_REPO_URL, SEAT_COMPACT_PERCENT,
-#   UI_HOST_PORT, UI_PORT_FORWARD, VM_CPUS, VM_DISK, VM_EXTRA_PACKAGES,
-#   VM_MEMORY, VM_NAME (changed)
+#   OPEN_PANES_COLUMNS, OPEN_PANES_PER_TAB, RIGS_LOCAL_PATH, RIGS_REPO_REF,
+#   RIGS_REPO_URL, SEAT_COMPACT_PERCENT, UI_HOST_PORT, UI_PORT_FORWARD, VM_CPUS,
+#   VM_DISK, VM_EXTRA_PACKAGES, VM_MEMORY, VM_NAME (changed)
 config::defaults() {
   VM_NAME=${VM_NAME:-omarig}
   VM_CPUS=${VM_CPUS:-4}
@@ -557,6 +557,8 @@ config::defaults() {
   OMARIG_MENU_KEY=${OMARIG_MENU_KEY:-}
   PRIVATE_NET_ALLOW=${PRIVATE_NET_ALLOW:-}
   SEAT_COMPACT_PERCENT=${SEAT_COMPACT_PERCENT:-40}
+  OPEN_PANES_COLUMNS=${OPEN_PANES_COLUMNS:-2}
+  OPEN_PANES_PER_TAB=${OPEN_PANES_PER_TAB:-6}
 }
 
 # Stops with one message at the first value that isn't allowed: every pin set,
@@ -632,6 +634,7 @@ config::validate_text() {
   done
   check_private_net_allow
   check_seat_compact_percent
+  check_open_panes
 }
 
 # A4 (docs/security.md#attack-patterns): checks PRIVATE_NET_ALLOW (IP addresses
@@ -686,6 +689,21 @@ check_seat_compact_percent() {
   local LC_ALL=C re='^(0|[1-9][0-9]?|100)$'
   [[ ${SEAT_COMPACT_PERCENT} =~ ${re} ]] \
     || die "SEAT_COMPACT_PERCENT must be 0 or a whole number from 1 to 100"
+}
+
+# Stops unless OPEN_PANES_COLUMNS and OPEN_PANES_PER_TAB are whole numbers from
+# 1 to 999 without a leading zero: `open --panes` does arithmetic with them.
+# Globals:
+#   OPEN_PANES_COLUMNS, OPEN_PANES_PER_TAB (read)
+# Outputs:
+#   The error it stops with to stderr.
+check_open_panes() {
+  # LC_ALL=C: bash 3.2 matches [0-9] by the locale's collation otherwise.
+  local LC_ALL=C re='^[1-9][0-9]{0,2}$'
+  [[ ${OPEN_PANES_COLUMNS} =~ ${re} ]] \
+    || die "OPEN_PANES_COLUMNS must be a whole number from 1 to 999"
+  [[ ${OPEN_PANES_PER_TAB} =~ ${re} ]] \
+    || die "OPEN_PANES_PER_TAB must be a whole number from 1 to 999"
 }
 
 # Succeeds if $1 is an IPv4 or IPv6 address, optionally with a /prefix.

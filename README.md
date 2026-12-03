@@ -321,7 +321,7 @@ what the team needs, with the shortest practical expiry. A worked example:
 | Command | Purpose / description |
 |---|---|
 | `omarig open example-team` | **A whole team**<br>herdr space `example-team@omarig` with one tab per seat (`dev-impl`, see tab names below), each attached to its seat over SSH (`rig terminal attach <seat>`). herdr-app sees whether a seat works, waits for you or is done, so you get its usual notice when a seat in another tab finishes or asks you something. Running again reuses the space and its live tabs, and replaces tabs whose terminal has ended |
-| `omarig open example-team --panes` | **A team side by side**<br>All seats in one tab `all` (`herdr-app do pane.split`) |
+| `omarig open example-team --panes` | **A team in a grid**<br>Seats side by side in tabs `all`, `all-2`, … (`herdr-app do pane.split`; `OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB`) |
 | `omarig open orch-lead@example-team` | **One seat**<br>Shows that seat's tab in the team's space, or opens it |
 | `omarig open … --read-only` | **Watch only**<br>Watch without typing (`rig terminal attach --read-only`); its own tabs with the suffix `(ro)` |
 | `omarig attach orch-lead@example-team [--read-only]` | **One seat in this terminal**<br>No herdr-app needed; leave without stopping the seat with `Ctrl-b`, then `d` |
@@ -494,7 +494,7 @@ On a Mac you can use cmux on the host instead of herdr-app. Set `OPEN_IN=cmux` i
 | Per seat | tab `<seat>`, cut to 16 characters | surface (tab); its title comes from the terminal, not from omarig |
 | Seat status (working, waiting for you, done) | yes, with herdr-app's notices | no |
 | Running again | reuses live tabs, replaces ended ones | focuses the seat's surface if cmux still knows it, else opens a new one; a surface whose SSH session ended is not detected |
-| `--panes` | all seats side by side | not supported, opens tabs |
+| `--panes` | the seats in a grid of tabs (`all`, `all-2`, …) | not supported, opens tabs |
 | Installed by `host/install.sh` | yes, if missing | no, install it yourself from https://cmux.io |
 | Tested | yes (Linux) | **no**: only against a stand-in on Linux |
 
@@ -762,6 +762,8 @@ Copy `config.example.env` to `config.env`. `config.env` is listed in `.gitignore
 | `SEAT_COMPACT_PERCENT` | `40` | Claude seats compact themselves at this share of their context window: OpenRig's automatic compaction, for every rig in the VM, once a seat is idle. `omarig setup` replaces a value you set by hand with `rig config set`; `0` leaves OpenRig's setting alone, so set `0` to keep your own. Going back to `0` doesn't switch the compaction off again (`omarig shell rig config set policies.claude_compaction.enabled false` does). Codex seats compact by themselves. Apply with `omarig setup` |
 | `OMARIG_MENU_KEY` | empty | Omarchy only: the Hyprland hotkey for `omarig menu`, written as in a Hyprland binding, with `+` between all keys. Empty means `SUPER + ALT + O`. Only the default VM (`VM_NAME` in `config.env`) has a hotkey; its menu lists the other VMs, so a second VM's setting is not used |
 | `OPEN_IN` | `herdr` | Where `omarig open` and the web UI's open buttons open seats on the host: `herdr` (herdr-app), or `cmux` (macOS, not yet fully covered, see [cmux on macOS](#opening-seats-in-cmux-on-macos-open_incmux-not-yet-fully-covered)) |
+| `OPEN_PANES_COLUMNS` | `2` | Panes side by side for `omarig open <rig> --panes`. A higher value makes the panes smaller; below about 80 columns Claude's interface wraps and new seats can fail to start. The next `omarig open` uses it; an open `all` tab keeps its layout until you close it |
+| `OPEN_PANES_PER_TAB` | `6` | Panes per tab for `omarig open <rig> --panes`; more seats go into the tabs `all-2`, `all-3`, … |
 
 `omarig setup` applies changes to CPUs, memory or ports and asks before restarting the VM.
 
@@ -1318,6 +1320,7 @@ conveniences, and the others are [planned](#next-steps).
 - Not yet run for real: `vm add`, `vm list` and `vm remove` on Omarchy (with a real team), `setup` lowering an existing VM from 12 to 8 GiB
 
 **Untested on Linux:**
+- `omarig open <rig> --panes` as a grid (`OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB`, tabs `all-2` …) in a real herdr-app on Omarchy and on macOS, until the maintainer's run (OMARIG-37)
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
   quoting, seat validation, TTY detection): `attach`, `dashboard`, `editor`, `shell --admin`,
   `login --status`, `forge-login --status`, and the renamed `self-update` (`omarig rig ps`,
