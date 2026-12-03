@@ -1005,30 +1005,35 @@ Codex's `codex_permissions.writable_roots`. Existing rigs get the change through
 - A value set by hand in the VM is overwritten by the next `setup` unless `SEAT_COMPACT_PERCENT=0`.
   Going back to `0` doesn't switch the policy off again.
 
-## Restarting Claude in a seat: tmux's foreground command and OpenRig's own resume command
+## Restarting Claude in a seat: tmux's foreground command and OpenRig's launch
 
 **Choice:** `omarig resume <seat@rig>` asks the VM helper, which looks at the live foreground
-command of the seat's one tmux pane. Only when that is one of OpenRig's shells does it type
-OpenRig's own `resumeCommand` for the seat into the pane, then run `rig reconcile-session
-<seat> --no-launch`. `omarig doctor` uses the same test to note seats whose Claude was quit.
+command of the seat's one tmux pane. Only when that is one of OpenRig's shells does it run
+`rig seat stop` and `rig launch <rig> <logical id>` from the snapshot `rig launch --plan` picks.
+`omarig doctor` uses the same test to note seats whose Claude was quit.
 
 **Why**
 - After Ctrl-C, `/exit` or a crash, the seat's tmux session keeps a shell. OpenRig keeps the
   session as live: within one identity sweep (5 s) it marks the seat `attention_required`, its
   verdict `mismatch` (`computeVerdict` in `seat-identity-reconciler.js`, `deriveNodeLifecycleState`
-  in `node-inventory.js`, OpenRig 0.7.13), but nothing restarts Claude. `rig launch` leaves such
-  seats alone and `rig seat launch --fresh` loses the conversation; typing the resume command by
-  hand works but is easy to get wrong.
+  in `node-inventory.js`, OpenRig 0.7.13), but nothing restarts Claude. `rig launch` refuses such
+  a seat and names stop, then launch, itself; `rig seat launch --fresh` loses the conversation.
 - tmux answers what runs now, without reading screen text; OpenRig's verdict is an earlier
   observation. The shells are OpenRig's own list (`SHELL_FOREGROUND_BASENAMES`).
-- OpenRig's `resumeCommand` carries the conversation and the seat's flags; `reconcile-session`
-  is the command OpenRig's help names for a hand-resumed seat, and it never launches or types.
+- `rig launch` starts Claude as OpenRig starts any seat: the rig's permission mode, settings,
+  renderer prefix and config directory. `rig ps`'s `resumeCommand`, typed into the pane until
+  OMARIG-48, has only OpenRig's recovery posture (`acceptEdits`), so the seat asked for
+  permissions the rig grants. The snapshot is pinned from the plan, so a snapshot taken between
+  stop and launch can't start a blank conversation, except for an automatically selected
+  auto-periodic one: OpenRig carries the seat's conversation through it only unpinned.
 - Everything that decides runs in the VM, as `compact-check` does; the host sends one checked name
   and maps one word to its own sentence. `omarig resume`, not `omarig rig resume`: `omarig rig`
   passes everything to OpenRig and would hide a later `rig resume` of its own.
 
 **Alternatives considered**
-- `rig seat launch --fresh` or `rig launch`: a new conversation, or nothing for a running seat.
+- `rig seat launch --fresh`: a new conversation.
+- Typing `rig ps`'s `resumeCommand` (OMARIG-36): the wrong launch arguments, see above; building
+  the full command from `rig seat status` would copy OpenRig's internals.
 - `identityVerdict` or `lifecycleState` as the test: they are the last sweep's view (up to 5 s
   old) and `attention_required` has other causes too, such as a resume prompt. omarig reads the
   state only to refuse a seat without a live session (anything but `running` and
@@ -1038,7 +1043,7 @@ OpenRig's own `resumeCommand` for the seat into the pane, then run `rig reconcil
 **Trade-offs**
 - An unexpected foreground name (a new Claude Code naming its process differently, a split pane)
   reads as unknown: the command does nothing and says so, and doctor has no note for it.
-- A program that calls itself like a shell would receive the command: it is the agent's own pane.
+- Stopping the seat closes its tmux pane: the terminal in `omarig open` has to be opened again.
 
 ## Team home: a folder per project and per seat
 

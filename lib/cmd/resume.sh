@@ -1,25 +1,27 @@
 # shellcheck shell=bash
 # omarig resume: restarts Claude in a seat where it was quit. The VM helper
-# decides and types; the host sends one checked seat name and maps the one word
-# it answers to its own sentence (A33).
+# decides and runs rig seat stop and rig launch; the host sends one checked seat
+# name and maps the one word it answers to its own sentence (A33).
 
-# Prints the host's own sentence for the VM's word, never the VM's text. A
-# word it doesn't know ends with a fixed line.
+# Prints the host's own sentence for the VM's word. The VM's text appears only
+# as OpenRig's reason after stop-failed, through strip_ctl and cut at 200
+# characters. A word it doesn't know ends with a fixed line.
 # Arguments:
 #   $1: the seat
 #   $2: the VM's word (the first line of its answer)
+#   $3: the second line of its answer (OpenRig's reason after stop-failed)
 # Outputs:
 #   One line to stdout, or the error it stops with to stderr.
 # Returns:
 #   0 for resumed-bound and running; otherwise it stops with status 1.
 resume::say() {
-  local s=$1 o
+  local s=$1 o r=${1#*@} why
   o=$(omarig_cmd)
   case $2 in
     resumed-bound)
       printf '%s %s\n' \
-        "${s}: Claude is running again in the same conversation;" \
-        "OpenRig shows the seat as bound"
+        "${s}: Claude is running again in the same conversation; the seat's" \
+        "terminal was recreated, so run ${o} open ${r} to attach to it again"
       ;;
     running) printf '%s\n' "${s}: Claude is already running; nothing to do" ;;
     resumed-unbound)
@@ -31,15 +33,27 @@ resume::say() {
       die "${s}: cannot tell what runs in the seat's terminal; nothing" \
         "changed (attach with ${o} attach ${s} and look)"
       ;;
-    not-started)
-      die "${s}: the resume command was typed, but Claude did not start" \
-        "within the time; look with ${o} attach ${s}"
+    resumed-fresh)
+      die "${s}: Claude started again, but in a new conversation: OpenRig" \
+        "had no conversation to resume for the seat in its snapshot"
       ;;
-    reconcile-failed)
-      die "${s}: Claude runs again, but OpenRig could not bind it" \
-        "(rig reconcile-session failed); run ${o} doctor"
+    no-snapshot)
+      die "${s}: OpenRig has no snapshot to resume the seat from; nothing" \
+        "changed"
       ;;
-    no-seat) die "${s}: no such seat (${o} rig ps --nodes --rig ${s#*@})" ;;
+    stop-failed)
+      why=$(printf '%s\n' "$3" | strip_ctl)
+      why=${why:-no reason given}
+      die "${s}: OpenRig could not stop the seat to restart it; nothing was" \
+        "launched (${o} rig ps --nodes --rig ${r}). OpenRig said:" \
+        "${why:0:200}"
+      ;;
+    launch-failed)
+      die "${s}: the seat was stopped but did not start again; its" \
+        "conversation is kept: ${o} rig ps --nodes --rig ${r}, then ${o}" \
+        "rig launch ${r} <logical id>"
+      ;;
+    no-seat) die "${s}: no such seat (${o} rig ps --nodes --rig ${r})" ;;
     not-claude)
       die "${s}: only Claude seats can be resumed (this one runs another" \
         "harness)"
@@ -49,14 +63,10 @@ resume::say() {
       ;;
     not-running)
       die "${s}: OpenRig shows no live session for the seat; nothing changed" \
-        "(${o} rig ps --nodes --rig ${s#*@})"
+        "(${o} rig ps --nodes --rig ${r})"
       ;;
     no-session)
       die "${s}: the seat has no terminal session (stopped? ${o} rig up)"
-      ;;
-    bad-command)
-      die "${s}: OpenRig's resume command has an unexpected form; nothing" \
-        "was typed"
       ;;
     no-daemon)
       die "${s}: the OpenRig daemon did not answer; nothing changed" \
@@ -109,5 +119,7 @@ resume::main() {
       ;;
     127) die "${seat}: the VM has no omarig helper; run $(omarig_cmd) setup" ;;
   esac
-  resume::say "${seat}" "${VM_LINES%%$'\n'*}"
+  local rest=${VM_LINES#*$'\n'}
+  [[ "${rest}" != "${VM_LINES}" ]] || rest=''
+  resume::say "${seat}" "${VM_LINES%%$'\n'*}" "${rest%%$'\n'*}"
 }

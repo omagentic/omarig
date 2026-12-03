@@ -34,7 +34,7 @@ in the VM as ~/.local/bin/omarig-vm.
                                      rig terminal attach, plus the seat's status for
                                      herdr-app (OSC 7501): working, waiting, idle
   omarig-vm resume-seat <seat@rig>   Restart Claude where it was quit (a shell in the seat's
-                                     pane) with OpenRig's resume command; prints one word
+                                     pane) with rig seat stop and rig launch; prints one word
 
 The host's queries, each in a fixed shape (`--api N` first: the output version the host
 expects; another number exits 78):
@@ -1639,11 +1639,12 @@ def cmd_compact_check():
 
 
 # ── Claude in a seat's pane: resume-seat and compact-check's pane lines ─────
-# A33 (docs/security.md#attack-patterns): `omarig resume` types into a seat's pane and `omarig doctor`
+# A33 (docs/security.md#attack-patterns): `omarig resume` restarts Claude in a seat and `omarig doctor`
 # notes seats whose Claude was quit. What decides is the pane's live foreground command, never text
-# from the screen. Only a fixed word or `pane <seat> gone` leaves the VM. Typing happens only into the
-# single pane of a seat that equals an entry of `rig ps`, runs Claude Code and shows a known shell,
-# and only OpenRig's own resumeCommand in one fixed shape, to the pane id with `send-keys -l`.
+# from the screen. Only a fixed word or `pane <seat> gone` leaves the VM. Nothing is typed: only for a
+# seat that equals an entry of `rig ps`, runs Claude Code and shows a known shell in its single pane
+# does resume-seat run `rig seat stop` and `rig launch` (argument lists, ids checked by ID_RE), so
+# OpenRig starts Claude with the rig's own launch arguments.
 #
 # OpenRig 0.7.13 keeps the seats' tmux sessions on the daemon's server. The daemon runs outside tmux
 # (a systemd unit), so that is tmux's default socket (`tmuxServerArgs`, adapters/tmux-server.js).
@@ -1658,18 +1659,6 @@ PANE_ID_RE = re.compile(r"%[0-9]{1,9}")
 # tmux's stderr when no server runs: no socket (tmux 3.4: `error connecting to <socket> (No such file or
 # directory)`; a server removes its socket when its last session ends) or one that refuses the connection.
 NO_SERVER_RE = re.compile(rb"no server running on |error connecting to .* \(No such file or directory\)")
-# OpenRig's resumeCommand for a Claude seat, buildNativeResumeCommand in domain/native-resume-probe.js
-# (0.7.13): `claude <posture> --resume <token>`, then optionally `--name <session>` and the empty-MCP
-# trio, every value through shellQuote (single quotes). The posture is claudePostureFlag's
-# (adapters/yolo-mode.js): `--dangerously-skip-permissions` or `--permission-mode <mode>`, the mode
-# `^[A-Za-z][A-Za-z0-9]*$`.
-RESUME_RE = re.compile(
-    r"claude"
-    r"(?: --permission-mode [A-Za-z][A-Za-z0-9]{0,31}| --dangerously-skip-permissions)?"
-    r" --resume '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'"
-    r"(?: --name '(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*@[A-Za-z0-9][A-Za-z0-9._-]*)')?"
-    r"(?: '--strict-mcp-config' '--mcp-config' '\{\"mcpServers\":\{\}\}')?")
-RESUME_MAX = 512
 # The lifecycleStates of a seat with a live session: `running`, and `attention_required`, which a
 # seat whose Claude was quit gets within one identity sweep (5 s): a shell where Claude was expected
 # and no Claude process under the pane make the verdict `mismatch`, and a running session with that
@@ -1677,9 +1666,13 @@ RESUME_MAX = 512
 # domain/seat-identity-reconciler.js, identityVerdictDownranksRunning in domain/types.js,
 # deriveNodeLifecycleState in domain/node-inventory.js). The pane test decides; other states are refused.
 LIVE_STATES = ("running", "attention_required")
-# Seconds: one tmux call; the wait for Claude to leave the shell; the wait for OpenRig to bind it.
+# OpenRig's logical ids and snapshot ids (a ULID) as arguments to `rig`.
+ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
+# Seconds: one tmux call; `rig seat stop`; `rig launch`, which waits up to 120 s itself (timeoutMs in
+# dist/commands/launch.js, OpenRig 0.7.13); the wait for OpenRig to bind the seat.
 TMUX_SECONDS = 5
-RESUME_START_SECONDS = 20
+STOP_SECONDS = 60
+LAUNCH_SECONDS = 130
 RESUME_BIND_SECONDS = 10
 RESUME_POLL = 0.5
 RESUME_FIELDS = "logicalId,canonicalSessionName,runtime,lifecycleState,resumeCommand"
@@ -1739,17 +1732,19 @@ def seat_entry(seat, fields, timeout=30):
 
 
 def cmd_resume_seat(args):
-    """Restarts Claude in a seat where it was quit (`omarig resume`): prints one word, exit 0 for
-    resumed-bound and running, else 1 (A33)."""
+    """Restarts Claude in a seat where it was quit (`omarig resume`): prints one word, after
+    stop-failed a second line with OpenRig's reason, exit 0 for resumed-bound and running, else 1
+    (A33)."""
     if len(args) != 1 or len(args[0]) > SEAT_NAME_MAX or not SEAT_RE.fullmatch(args[0]):
         die("usage: omarig-vm resume-seat <seat@rig>", 2)
     word = resume_seat(args[0])
-    print(word)
+    print(word if isinstance(word, str) else f"stop-failed\n{word[1]}")
     sys.exit(0 if word in ("resumed-bound", "running") else 1)
 
 
 def resume_seat(seat):
-    """The steps of resume-seat; returns its word. Nothing is typed unless every check passed."""
+    """The steps of resume-seat; returns its word, or ("stop-failed", reason). Nothing is stopped
+    unless every check passed."""
     answered, entry = seat_entry(seat, RESUME_FIELDS)
     if not answered:
         return "no-daemon"
@@ -1765,44 +1760,74 @@ def resume_seat(seat):
     panes = seat_panes(TMUX_SECONDS)
     if panes is None:
         return "unknown"
-    state, pane = seat_pane(panes, seat)
+    state = seat_pane(panes, seat)[0]
     if state != "gone":
         return state
-    m = RESUME_RE.fullmatch(command) if len(command) <= RESUME_MAX else None
-    if m is None or m.group("name") not in (None, seat):
-        return "bad-command"
-    if not type_into(pane, command) or not wait_started(pane):
-        return "not-started"
-    if rig_out(["reconcile-session", seat, "--no-launch"]) is None:
-        return "reconcile-failed"
+    logical_id = entry.get("logicalId")
+    if not isinstance(logical_id, str) or not ID_RE.fullmatch(logical_id):
+        return "no-seat"
+    rig = seat.split("@", 1)[1]
+    snapshot = planned_snapshot(rig, logical_id)
+    if snapshot is None:
+        return "no-snapshot"
+    why = stop_seat(seat)
+    if why:
+        return "stop-failed", why
+    status = launch_status(rig, logical_id, snapshot)
+    if status != "resumed":
+        return "launch-failed" if status is None else "resumed-fresh"
     return "resumed-bound" if wait_bound(seat) else "resumed-unbound"
 
 
-def type_into(pane, command):
-    """Clears the pane's input line, types the command literally and presses Enter; False if tmux
-    failed. The target is the pane id, the arguments a list: no shell, no key names."""
-    for keys in (["C-u"], ["-l", "--", command], ["Enter"]):
-        try:
-            res = subprocess.run(["tmux", "send-keys", "-t", pane, *keys], capture_output=True,
-                                 timeout=TMUX_SECONDS)
-        except (OSError, subprocess.SubprocessError):
-            return False
-        if res.returncode != 0:
-            return False
-    return True
+def planned_snapshot(rig, logical_id):
+    """The snapshot `rig launch --plan` picks for the seat: its id ("" when the launch should pick it
+    itself), or None without one. OpenRig carries a seat's conversation through an automatically
+    selected auto-periodic snapshot only when no --snapshot-id pins it (resumePeriodicCarry,
+    restore-orchestrator.js:472 and its own advice at 570-575, OpenRig 0.7.13)."""
+    try:
+        sel = json.loads(rig_out(["launch", rig, logical_id, "--plan", "--json"]) or "")["snapshotSelection"]
+        snapshot = sel["snapshotId"]
+    except (ValueError, TypeError, KeyError):
+        return None
+    if not isinstance(snapshot, str) or not ID_RE.fullmatch(snapshot):
+        return None
+    return "" if sel.get("kind") == "auto-periodic" and sel.get("mode") == "automatic" else snapshot
 
 
-def wait_started(pane):
-    """True once the pane's foreground is no longer a shell, within RESUME_START_SECONDS."""
-    deadline = time.monotonic() + RESUME_START_SECONDS
-    while True:
-        rows = [r for rs in (seat_panes(deadline - time.monotonic()) or {}).values() for r in rs]
-        command = next((c for p, c in rows if p == pane), None)
-        if command is not None and pane_state(command) != "gone":
-            return True
-        if time.monotonic() + RESUME_POLL > deadline:
-            return False
-        time.sleep(RESUME_POLL)
+def stop_seat(seat):
+    """Stops the seat for its launch: "" once it is stopped, else OpenRig's reason as one line
+    (A33)."""
+    ok, res = rig_answer(["seat", "stop", seat, "--reason", "omarig resume", "--json"], STOP_SECONDS)
+    if ok:
+        return ""
+    why = res.get("message")
+    return oneline(why)[:200] if isinstance(why, str) and why.strip() else "no reason given"
+
+
+def rig_answer(args, timeout):
+    """(exited 0, its JSON object or {}) for `rig <args>`; (False, {}) when it couldn't start or
+    took longer than `timeout` s."""
+    try:
+        res = subprocess.run(["rig", *args], capture_output=True, text=True, timeout=timeout)
+        answer = json.loads(res.stdout)
+    except (OSError, subprocess.SubprocessError):
+        return False, {}
+    except ValueError:
+        answer = {}
+    return res.returncode == 0, answer if isinstance(answer, dict) else {}
+
+
+def launch_status(rig, logical_id, snapshot):
+    """The seat's status after `rig launch` (`resumed` when it continues its conversation), or None
+    when the launch failed."""
+    pin = ["--snapshot-id", snapshot] if snapshot else []
+    try:
+        res = json.loads(rig_out(["launch", rig, logical_id, *pin, "--json"], LAUNCH_SECONDS) or "")
+        node = next(n for n in res["launched"] if n.get("logicalId") == logical_id)
+    except (ValueError, TypeError, KeyError, AttributeError, StopIteration):
+        return None
+    status = node.get("status")
+    return status if res.get("ok") is True and isinstance(status, str) else None
 
 
 def wait_bound(seat):
