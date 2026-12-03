@@ -171,8 +171,8 @@ git_setup::save_identity() {
   # The settings file is sourced by bash: refuse what would end the quotes or
   # expand.
   case "${n}${e}" in
-    *[\"\\\$\`]*)
-      die "Name and email can't contain \", \\, \$ or \`"
+    *[\"\'\\\$\`]*)
+      die "Name and email can't contain \", ', \\, \$ or \`"
       ;;
   esac
   [[ "${e}" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] \
@@ -181,8 +181,8 @@ git_setup::save_identity() {
     && [[ "${GIT_USER_EMAIL}" = "${e}" ]]; then
     info "  already set: ${n} <${e}>"
   else
-    git_setup::set_config_value GIT_USER_NAME "\"${n}\""
-    git_setup::set_config_value GIT_USER_EMAIL "${e}"
+    write_setting GIT_USER_NAME "${n}" >/dev/null
+    write_setting GIT_USER_EMAIL "${e}" >/dev/null
     GIT_USER_NAME=${n} GIT_USER_EMAIL=${e}
     info "  saved in ${CONFIG_FILE}: ${n} <${e}>"
   fi
@@ -190,26 +190,6 @@ git_setup::save_identity() {
   # long-line: printf's format string is one argument
   printf '%s\n%s\n' "${GIT_USER_NAME}" "${GIT_USER_EMAIL}" \
     | vm_ssh 'read -r n; read -r e; git config --global user.name "$n" && git config --global user.email "$e"'
-}
-
-# Sets KEY=VALUE in the VM's settings file: replaces the line or appends it.
-# Globals:
-#   CONFIG_FILE (read)
-# Arguments:
-#   $1: the key
-#   $2: the value
-git_setup::set_config_value() {
-  local key=$1 value=$2 tmp
-  tmp=$(mktemp)
-  if grep -q "^${key}=" "${CONFIG_FILE}"; then
-    awk -v k="${key}" -v v="${value}" \
-      'index($0, k "=") == 1 { print k "=" v; next } { print }' \
-      "${CONFIG_FILE}" >"${tmp}"
-  else
-    cat "${CONFIG_FILE}" >"${tmp}"
-    printf '%s=%s\n' "${key}" "${value}" >>"${tmp}"
-  fi
-  cat "${tmp}" >"${CONFIG_FILE}" && rm -f "${tmp}"
 }
 
 # Prints git-setup's entry in omarig --help (help::usage puts it under its

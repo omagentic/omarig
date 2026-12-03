@@ -30,6 +30,7 @@ handle it on the user's behalf.
 | `omarig up` | changes state | starts the VM; the daemon and rigs come back; starts the bridge |
 | `omarig down` | changes state | stops the VM, all seats stop (work in files stays) |
 | `omarig setup` | changes state, may prompt | installs host tools, creates/updates and provisions the VM; idempotent. Prompts (sudo, `~/.ssh/config`, VM restart for size/port changes) need the user's terminal |
+| `omarig config path\|get\|set\|list` | changes the settings file only with `set`; no `ssh`, no `limactl`, nothing started | `path` prints the file; `get <NAME>` and `list` (values marked `# file` or `# default`) read it; `set <NAME> <value>` checks the value first (the rule of that setting, and the file's line must be a plain `NAME=` line, A34), rewrites only that line and prints the next step (`setup`, `setup` with a restart, `rigs pull`, a new VM only, or nothing until the next command). Refuses a pin, `VM_NAME` and an unknown name. Use it instead of editing the file by hand |
 | `omarig self-update` | changes state, may prompt | `git pull --ff-only` in the omarig repo, then `omarig setup` for the chosen VM (starts a stopped VM, refreshes this skill); names the checkout's other VMs as `omarig --vm <vm> setup`, which the user runs for each |
 | `omarig rigs pull` | changes state | VM fetches the team rigs repo (`RIGS_REPO_URL@RIGS_REPO_REF`) into `~/rigs` |
 | `omarig rigs push [path]` | changes state | pushes a host clone (default `RIGS_LOCAL_PATH`, incl. uncommitted changes to tracked files) into the VM's `~/rigs` |

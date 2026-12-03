@@ -11,8 +11,8 @@
 rigs::push() {
   local src=${1:-${RIGS_LOCAL_PATH}}
   [[ -n "${src}" ]] \
-    || die "Usage: omarig rigs push <path>  (or set RIGS_LOCAL_PATH in" \
-      "${CONFIG_FILE})"
+    || die "Usage: omarig rigs push <path>  (or: $(omarig_cmd) config set" \
+      "RIGS_LOCAL_PATH <path>)"
   git -C "${src}" rev-parse --git-dir >/dev/null 2>&1 \
     || die "${src} is not a git repo"
   src=$(cd "${src}" && pwd -P)
@@ -52,7 +52,8 @@ rigs::up() {
     [[ -z "${RIGS_REPO_URL}" ]] \
       || die "Your team rigs repo isn't in the VM yet. Fetch it first: omarig" \
         "rigs pull"
-    info "No team rigs repo is set up yet (RIGS_REPO_URL in ${CONFIG_FILE})."
+    info "No team rigs repo is set up yet ($(omarig_cmd) config set" \
+      "RIGS_REPO_URL <url>)."
     # long-line: confirm's question is one argument
     confirm "Start omarig's example team instead (a lead, specification, implementation and review, in an empty project inside the VM)?" y \
       || die "Deploy your own team as described in the README (Quick start, step 3), or start the example team with: omarig rigs up --example"

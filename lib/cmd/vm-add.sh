@@ -33,7 +33,7 @@ vm::add() {
   OMARIG_VM_ADD=1 "${REPO_ROOT}/bin/omarig" --vm "${VA_NAME}" setup \
     || die "setup failed; fix it, then run omarig vm add ${VA_NAME} again" \
       "(same values) or omarig --vm ${VA_NAME} setup"
-  vm::add_steps "${file}"
+  vm::add_steps
 }
 
 # Reads vm add's arguments: the name and the options, as key=value for
@@ -145,16 +145,15 @@ vm::add_write() {
 # Prints the next steps for the new VM, each as omarig --vm <name> ….
 # Globals:
 #   VA_NAME, VA_URL (read)
-# Arguments:
-#   $1: the settings file
 # Outputs:
 #   Its result to stdout.
 vm::add_steps() {
   local c="omarig --vm ${VA_NAME}"
   printf '\nVM %s is set up. Next steps:\n' "${VA_NAME}"
-  [[ -n "${VA_URL}" ]] \
-    || printf '  no team rigs repo yet: set RIGS_REPO_URL in %s, %s\n' "$1" \
-      "then run the steps below"
+  if [[ -z "${VA_URL}" ]]; then
+    printf '  no team rigs repo yet: %s config set RIGS_REPO_URL <url>, %s\n' \
+      "${c}" "then run the steps below"
+  fi
   printf '  1. %s\n' "${c} login"
   printf '  2. %s\n' "${c} git-token   or   ${c} forge-login github|gitlab"
   printf '  3. %s\n' "${c} rigs pull"

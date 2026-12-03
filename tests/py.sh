@@ -75,7 +75,7 @@ PYCHECK
 )
   expect "$n: its docstring names its attack-pattern row, or why it has none" 'A[0-9]+|No attack-pattern row' <(python3 -I -c 'import ast, sys; print(ast.get_docstring(ast.parse(open(sys.argv[1]).read())) or "")' "$f")
 done
-expect "seven programs: one per moved snippet, other_vms.py (OMARIG-35), vm_defaults.py and vm_list.py (OMARIG-40)" '^7$' <(find "$PY" -name '*.py' | wc -l)
+expect "eight programs: one per moved snippet, other_vms.py (OMARIG-35), vm_defaults.py and vm_list.py (OMARIG-40), config_edit.py (OMARIG-44)" '^8$' <(find "$PY" -name '*.py' | wc -l)
 
 echo "kv_state.py (omarig open's state files)"
 ORACLE_KV='
@@ -471,6 +471,100 @@ expect "list: broken stdin, still the rows" '^work +running +- '
 expect_not "list: broken stdin: no traceback" 'Traceback' "$WORK/err"
 r vm_list.py "$E" omarig
 expect "list: wrong arguments: exit 2" '^2$' "$WORK/rc"
+
+echo "config_edit.py (omarig config, A34)"
+C="$WORK/cfg"; mkdir -p "$C"
+printf 'VM_NAME=work\n# VM_CPUS=2\nVM_CPUS=4 # four\nUI_HOST_PORT=17434' >"$C/work.env"
+r config_edit.py names
+expect "names: the first is VM_NAME, the last OPEN_PANES_PER_TAB" '^VM_NAME$'
+expect "names: eighteen names" '^18$' <(wc -l <"$OUT")
+r config_edit.py check VM_CPUS 6
+expect "check: a value: the next-step word" '^restart$'
+r config_edit.py check VM_DISK 80GiB
+expect "check: VM_DISK is for a new VM" '^new$'
+r config_edit.py check OPEN_PANES_COLUMNS 3
+expect "check: the host's setting" '^host$'
+expect "check: exit 0" '^0$' "$WORK/rc"
+for pair in "VM_CPUS|0" "VM_CPUS|1000" "VM_CPUS|x;id" 'VM_CPUS|$(id)' "VM_MEMORY|8" "VM_MEMORY|8TiB" "UI_HOST_PORT|80" "UI_HOST_PORT|65536" "UI_PORT_FORWARD|yes" "OPEN_IN|vim" "SEAT_COMPACT_PERCENT|101" "SEAT_COMPACT_PERCENT|01" "OMARIG_MENU_KEY|SUPER;id" "RIGS_REPO_URL|-x" "RIGS_REPO_URL|host:path" "RIGS_REPO_REF|a b" "RIGS_LOCAL_PATH|rel" "GIT_USER_NAME|a\"b" 'GIT_USER_NAME|a$b' "GIT_USER_NAME|" "GIT_USER_EMAIL|a@b@c.d" "GIT_USER_EMAIL|nodot@host" "GIT_USER_EMAIL|a b@c.d" "VM_EXTRA_PACKAGES|Git" "PRIVATE_NET_ALLOW|10.0.0.1;id" "OPEN_PANES_PER_TAB|0" "VM_NAME|other" "OPENRIG_VERSION|1.0" "NOPE|1" "vm_cpus|4"; do
+  r config_edit.py check "${pair%%|*}" "${pair#*|}"
+  expect "check refuses ${pair%%|*} with one line, never the value" '^error: '
+  expect_not "check: the refused value is not echoed" 'x;id|\$\(id\)|a"b|a\$b|a@b@c\.d|10\.0\.0\.1;id|SUPER;id|1\.0'
+  expect "check exit 1" '^1$' "$WORK/rc"
+done
+expect_not "check: no traceback for a bad value" 'Traceback'
+r config_edit.py check GIT_USER_NAME "Conan O'Brien"
+expect "check: an apostrophe in the name: refused (vm.env is sourced as root)" "^error: GIT_USER_NAME must be 1 to 100 characters, without quotes"
+r config_edit.py check GIT_USER_NAME "x'; touch pwned; echo '"
+expect "check: the injection string in GIT_USER_NAME is refused" '^error: GIT_USER_NAME must be'
+printf 'GIT_USER_NAME="Team"\n' >"$C/apos.env"
+r config_edit.py write "$C/apos.env" GIT_USER_NAME "O'Brien"
+expect "write: an apostrophe in GIT_USER_NAME is refused" '^error: GIT_USER_NAME must be'
+expect "write: the refused name leaves the file as it was" '^GIT_USER_NAME="Team"$' "$C/apos.env"
+r config_edit.py check GIT_USER_EMAIL me@example.com
+expect "check: an email of one @ and a dot is fine" '^setup$'
+r config_edit.py check RIGS_REPO_URL git@example.com:team/rigs.git
+expect "check: a git URL is fine" '^rigs$'
+r config_edit.py check VM_EXTRA_PACKAGES "git jq"
+expect "check: apt names, single spaces" '^setup$'
+r config_edit.py check VM_CPUS
+expect "check: wrong arguments: exit 2" '^2$' "$WORK/rc"
+
+cp "$C/work.env" "$C/keep"
+r config_edit.py write "$C/work.env" VM_CPUS 6
+expect "write: the last plain line changes, quoted, the comment after it goes" '^changed restart$'
+expect "write: the other lines stay byte for byte" '^VM_NAME=work$' "$C/work.env"
+expect "write: a comment line stays" '^# VM_CPUS=2$' "$C/work.env"
+expect "write: the changed line" '^VM_CPUS="6"$' "$C/work.env"
+expect "write: no final newline stays off" '^UI_HOST_PORT=17434$' "$C/work.env"
+r config_edit.py write "$C/work.env" VM_CPUS 6
+expect "write: the same value is unchanged" '^unchanged restart$'
+r config_edit.py write "$C/work.env" VM_DISK 80GiB
+expect "write: a missing line is appended, the file had no final newline" '^added new$'
+expect "write: appended on its own line" '^VM_DISK="80GiB"$' "$C/work.env"
+printf 'VM_CPUS=3   \n' >"$C/trail.env"
+r config_edit.py write "$C/trail.env" VM_CPUS 6
+expect "write: trailing blanks on a plain line are plain" '^changed restart$'
+printf 'VM_CPUS=1\nVM_CPUS=2\n' >"$C/two.env"
+r config_edit.py write "$C/two.env" VM_CPUS 9
+expect "write: two active lines: the last changes" '^VM_CPUS=1$' "$C/two.env"
+expect "write: the last one is the new value" '^VM_CPUS="9"$' "$C/two.env"
+printf '  VM_CPUS=3\n' >"$C/ind.env"
+r config_edit.py write "$C/ind.env" VM_CPUS 5
+expect "write: an indented line refuses with its line number" '^error: line 1 of the settings file is not a plain VM_CPUS=value line'
+printf 'GIT_USER_NAME="a VM_CPUS=3"\n' >"$C/quoted.env"
+r config_edit.py write "$C/quoted.env" VM_CPUS 5
+expect "write: NAME= inside another value's quotes is not another form: added" '^added restart$'
+printf 'export VM_CPUS=3\n' >"$C/exp.env"
+r config_edit.py write "$C/exp.env" VM_CPUS 5
+expect "write: export refuses with its line number" 'line 1 of the settings file is not a plain VM_CPUS=value line'
+expect "write: the export file is unchanged" '^export VM_CPUS=3$' "$C/exp.env"
+printf 'VM_CPUS=$(id)\n' >"$C/sub.env"
+r config_edit.py write "$C/sub.env" VM_CPUS 5
+expect "write: a substitution in the value refuses" 'not a plain VM_CPUS=value line'
+printf 'VM_CPUS=3\n' >"$C/real.env"; ln -s "$C/real.env" "$C/link.env"
+r config_edit.py write "$C/link.env" VM_CPUS 7
+expect "write: a symlink stays a link" '^link$' <(if [ -L "$C/link.env" ]; then echo link; fi)
+expect "write: the target is rewritten" '^VM_CPUS="7"$' "$C/real.env"
+head -c 70000 /dev/zero | tr '\0' a >"$C/big.env"
+r config_edit.py write "$C/big.env" VM_CPUS 5
+expect "write: a file over 64 KiB is refused, not read" 'larger than 64 KiB'
+r config_edit.py write "$C" VM_CPUS 5
+expect "write: a directory instead of a file: refused, no traceback" '^error: cannot read '
+expect_not "write: no traceback" 'Traceback' "$WORK/err"
+r config_edit.py write "$C/none.env" VM_CPUS 5
+expect "write: a missing file: refused" '^error: cannot read '
+r config_edit.py write "$C/work.env" VM_CPUS '5
+X'
+expect "write: a newline in the value is refused" '^error: VM_CPUS must be'
+expect_not "write: the file has no injected line" '^X$' "$C/work.env"
+r config_edit.py write "$C/work.env" OPENRIG_VERSION 1
+expect "write: a pin is unknown" '^error: unknown setting'
+mkdir -p "$C/ro"; printf 'VM_CPUS=3\n' >"$C/ro/s.env"; chmod 500 "$C/ro"
+if [ "$(id -u)" != 0 ]; then
+  r config_edit.py write "$C/ro/s.env" VM_CPUS 5
+  expect "write: an unwritable folder: cannot write" '^error: cannot write '
+fi
+chmod 700 "$C/ro"
 
 echo
 echo "py: $PASS ok, $FAIL failed"
