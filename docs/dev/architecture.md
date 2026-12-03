@@ -46,7 +46,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `git-token` | `git-token.sh` | |
 | `secret` | `secret.sh` | `omarig-vm secret-set`, `secret-list`, `secret-remove` |
 | `rigs` | `rigs.sh` | `omarig-vm rigs-pull`, `rigs-up` |
-| `open` | `open.sh`, `open-herdr.sh`, `open-cmux.sh` | `omarig-vm seat-names`, `omarig-vm attach` (in each tab); `lib/py/kv_state.py`, `herdr_state.py`, `cmux_ref.py` |
+| `open` | `open.sh`, `open-herdr.sh`, `open-grid.sh`, `open-cmux.sh` | `omarig-vm seat-names`, `omarig-vm attach` (in each tab); `lib/py/kv_state.py`, `herdr_state.py`, `cmux_ref.py` |
 | `bridge` | `bridge.sh` | `lib/py/seat_known.py`, `omarig open` |
 | `doctor` | `doctor.sh`, `doctor-isolation.sh`, `doctor-net.sh`, `doctor-ssh.sh`, `doctor-openrig.sh`, `doctor-seats.sh` | `omarig-vm rig-status`, `secret-check`, `compact-check`, `firewall-allow`, `auth-check`, `forge-status` |
 | `ssh-config` | (`bin/omarig` prints it; its help entry is in `help.sh`) | |

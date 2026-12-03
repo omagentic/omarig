@@ -88,6 +88,9 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
   the only difference between the passing and the failing run. Close the narrow tab, or open the
   rig without `--panes`. A tmux option in the VM (`window-size manual`) was tried once and the
   result was inconclusive.
+  Since OMARIG-37, `--panes` builds a grid instead: `OPEN_PANES_COLUMNS` panes side by side (2 by
+  default, so no pane is narrower than half the tab) and at most `OPEN_PANES_PER_TAB` per tab (more
+  seats go into `all-2`, ...). An `all` tab built before that keeps its old layout until it is closed.
 - **`rig up` gives up after 120 s, while the rig may still be starting.** The OpenRig CLI's
   `LONG_RUNNING_UP_TIMEOUT_MS` is a fixed 120_000 (`dist/commands/up.js` and `start.js`, 0.7.13;
   no flag or environment variable found). Seats start one after the other, so four seats that each

@@ -1,13 +1,13 @@
 # shellcheck shell=bash
-# omarig open in herdr-app: one space per rig, a tab (or pane) per seat, and the
-# state file that finds them again.
+# omarig open in herdr-app: one space per rig, a tab per seat (grid tabs for
+# --panes: open-grid.sh), and the state file that finds them again.
 
-# Opens the seats in herdr-app: one space per rig, one tab per seat (or one tab
-# with a pane per seat), reused on every call.
+# Opens the seats in herdr-app: one space per rig, one tab per seat (or grid
+# tabs for --panes), reused on every call.
 # Arguments:
 #   $1: the rig
 #   $2: 1 for read-only, else empty
-#   $3: 1 for one tab with a pane per seat, else 0
+#   $3: 1 for --panes (grid tabs), else 0
 #   $@: the seats (after shift 3)
 # Outputs:
 #   Progress lines to stdout; the error it stops with to stderr.
@@ -19,7 +19,7 @@ open::herdr_open() {
   # the ids in herdr-<vm>.json; names are labels only: the space names the team,
   # a tab only its seat, the VM name only for a non-default VM_NAME (space_name,
   # short_name).
-  local sf space_label state space focus_tab=""
+  local sf space_label state space focus_tab="" new_pane=""
   sf=$(open::herdr_state_file)
   space_label=$(space_name "${rig}")
   space=$(open::kv_state "${sf}" get "space:${rig}")
@@ -60,29 +60,17 @@ open::herdr_state() {
     | python3 -I "${REPO_ROOT}/lib/py/herdr_state.py" "$1"
 }
 
-# Opens a tab per seat, or one tab with a pane per seat (--panes), reusing live
-# ones, then shows the rig's space and the first tab.
+# Opens a tab per seat, or the seats of --panes in grid tabs, reusing live ones,
+# then shows the rig's space and the first tab.
 # Globals:
 #   focus_tab, panes, rig, ro, seats, space, space_label (read;
 #   open::herdr_open's locals)
 # Outputs:
 #   Progress lines to stdout.
 open::herdr_tabs() {
-  local seat key label first=1
+  local seat key label
   if [[ "${panes}" = 1 ]]; then
-    key="all@${rig}${ro:+:ro}"
-    label="all$(name_suffix "${ro}")"
-    if ! open::reuse_or_replace "${key}"; then
-      for seat in ${seats}; do
-        if [[ "${first}" = 1 ]]; then
-          open::new_terminal "${key}" "${label}" "${seat}"
-          herdr-app "do" tab.select \
-            "{\"id\":$(open::json_str "${focus_tab}")}" >/dev/null
-        else open::new_terminal "${key}" "${label}" "${seat}" split; fi
-        first=0
-        info "opened ${seat}${ro:+ (read-only)}"
-      done
-    fi
+    open::grid_tabs
   else
     for seat in ${seats}; do
       key="${seat}${ro:+:ro}"
@@ -133,25 +121,22 @@ open::reuse_or_replace() {
   return 1
 }
 
-# Creates the space, a tab or a pane for one seat, and remembers its tab.
+# Creates the space or a tab for one seat, remembers its tab, and leaves the
+# tab's first pane in new_pane for the grid.
 # Globals:
 #   rig, ro, sf, space_label (read; open::herdr_open's locals)
-#   focus_tab, space (changed; open::herdr_open's locals)
+#   focus_tab, new_pane, space (changed; open::herdr_open's locals)
 # Arguments:
 #   $1: the tab's key in the state file
 #   $2: the tab's label
 #   $3: the seat
-#   $4: split for a pane in the current tab (optional)
+#   $4: grid, when the tab's first pane must have an id (optional)
 # Outputs:
 #   The error it stops with to stderr.
 open::new_terminal() {
-  local argv out tab=""
+  local argv out tab="" pane
   argv=$(open::attach_argv "$3" "${ro}")
-  if [[ "${4:-}" = split ]]; then
-    herdr-app "do" pane.split "{\"direction\":\"right\",\"argv\":${argv}}" \
-      >/dev/null
-    return
-  elif [[ -z "${space}" ]]; then
+  if [[ -z "${space}" ]]; then
     out=$(herdr-app "do" space.new "{\"name\":$(open::json_str \
       "${space_label}"),\"tab\":$(open::json_str "$2"),\"argv\":${argv}}")
     space=$(printf '%s' "${out}" | tr -d '\n ' \
@@ -166,8 +151,15 @@ open::new_terminal() {
   tab=$(printf '%s' "${out}" | tr -d '\n ' \
     | sed -n 's/.*"tab":"\([^"]*\)".*/\1/p')
   [[ -n "${tab}" ]] || die "herdr-app did not return a tab: ${out}"
+  pane=$(printf '%s' "${out}" | tr -d '\n ' \
+    | sed -n 's/.*"pane":"\([^"]*\)".*/\1/p')
   open::kv_state "${sf}" set "tab:$1" "${tab}"
   [[ -n "${focus_tab}" ]] || focus_tab=${tab}
+  if [[ -z "${pane}" && "${4:-}" = grid ]]; then
+    open::grid_fail "$1" "${out}"
+  fi
+  # shellcheck disable=SC2034 # read in open::grid_tab (open-grid.sh)
+  new_pane=${pane}
 }
 
 # argv (JSON array) that attaches to a seat over SSH. -F keeps it working

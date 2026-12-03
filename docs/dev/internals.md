@@ -149,7 +149,7 @@ web UI ─▶ daemon ─▶ cmux CLI ─────▶ vm/omarig-cmux ───
   `idle` to OSC 7501 `working`, `blocked`, `idle`, with `app=<runtime>`. `EscapeTracker` holds a
   new sequence back while the output stands inside an escape sequence or a UTF-8 character. At
   the end it sends `state=clear`. Without a terminal on both ends it just runs the attach.
-  Tabs whose attach ended (dead, or back at herdr-app's host shell, see gotchas) are closed and recreated. `OPEN_IN=cmux` path: `open::cmux_open`, same cmux commands as above but on the host.
+  Tabs whose attach ended (dead, or back at herdr-app's host shell, see gotchas) are closed and recreated. `--panes` tabs are grids: `open::grid_tabs` (`lib/cmd/open-grid.sh`) cuts the seats into tabs of `OPEN_PANES_PER_TAB`, and each tab is built rows first, with `pane.split` on the pane ids herdr-app returns (every split 50:50). `OPEN_IN=cmux` path: `open::cmux_open`, same cmux commands as above but on the host.
 
 ## Web UI labels (`omarig-vm ui-labels`)
 

@@ -147,6 +147,12 @@ try: st = json.load(open(path))
 except (OSError, ValueError): st = {"spaces": [], "n": 0}
 def nid(p):
     st["n"] += 1; return "%s%d" % (p, st["n"])
+def npid():
+    st["np"] = st.get("np", 0) + 1; return "p%d" % st["np"]
+NOPANE = os.environ.get("HERDR_NO_PANE", "")
+def rep(d, kind, pn):
+    if NOPANE != kind: d["pane"] = pn
+    return d
 a = sys.argv[1:]
 if a[:1] == ["--version"]: print("herdr-app 0.0-test")
 elif a[:1] == ["ls"]: print(json.dumps({"spaces": st["spaces"]}))
@@ -154,14 +160,21 @@ elif a[:1] == ["do"]:
     op, arg = a[1], json.loads(a[2])
     with open(os.environ["HERDR_LOG"], "a") as log: log.write(op + " " + a[2] + "\n")
     if op == "space.new":
-        sp, tab = nid("s"), nid("t")
-        st["spaces"].append({"id": sp, "name": arg["name"], "tabs": [{"id": tab, "name": arg["tab"], "terminals": [{"terminal": "x" + tab}]}]})
-        print(json.dumps({"space": sp, "tab": tab}))
+        sp, tab, pn = nid("s"), nid("t"), npid()
+        st["spaces"].append({"id": sp, "name": arg["name"], "tabs": [{"id": tab, "name": arg["tab"], "terminals": [{"terminal": "x" + tab}], "panes": [pn]}]})
+        print(json.dumps(rep({"space": sp, "tab": tab}, "first", pn)))
     elif op == "tab.new":
-        tab = nid("t")
+        tab, pn = nid("t"), npid()
         for sp in st["spaces"]:
-            if sp["id"] == arg["space"]: sp["tabs"].append({"id": tab, "name": arg["name"], "terminals": [{"terminal": "x" + tab}]})
-        print(json.dumps({"tab": tab}))
+            if sp["id"] == arg["space"]: sp["tabs"].append({"id": tab, "name": arg["name"], "terminals": [{"terminal": "x" + tab}], "panes": [pn]})
+        print(json.dumps(rep({"tab": tab}, "first", pn)))
+    elif op == "pane.split":
+        pn = npid()
+        for sp in st["spaces"]:
+            for t in sp["tabs"]:
+                if arg["pane"] in t.get("panes", []):
+                    t["panes"].append(pn); t["terminals"].append({"terminal": "x" + pn})
+        print(json.dumps(rep({}, "split", pn)))
     elif op == "space.rename":
         for sp in st["spaces"]:
             if sp["id"] == arg["id"]: sp["name"] = arg["name"]
@@ -500,6 +513,154 @@ o open '@lab-team'
 expect "open: seat without a member refused" 'invalid rig or seat name'
 o attach $'dev-lead@lab-team\nevil'
 expect "attach: a seat name with a newline refused" 'Usage: omarig attach'
+
+echo "open --panes grid (OMARIG-37)"
+# grid_calls: the pane.split calls of $HERDR_LOG, one line each: direction, the
+# pane split, the seat.
+grid_calls() {
+  python3 -c 'import json, sys
+for line in open(sys.argv[1]):
+    op, _, body = line.rstrip("\n").partition(" ")
+    if op == "pane.split":
+        a = json.loads(body)
+        print(a["direction"], a["pane"], [x for x in a["argv"] if "@" in x][0])
+' "$HERDR_LOG"
+}
+# expect_calls <name> <expected grid_calls output>: passes on an exact match.
+expect_calls() {
+  local got
+  got=$(grid_calls)
+  if [ "$got" = "$2" ]; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"
+  else FAIL=$((FAIL + 1)); printf '  FAIL  %s (got: %s)\n' "$1" "$(printf '%s' "$got" | tr '\n' ';')"; fi
+}
+# grid <seats…>: omarig open grid-team --panes from a fresh herdr-app (its ids
+# start at p1 and t1) and an empty log.
+grid() {
+  rm -f "$HERDR_STATE"; : >"$HERDR_LOG"
+  RIG_NODES=$(seat_nodes "$@") o open grid-team --panes
+}
+GRID4=(dev-a@grid-team dev-b@grid-team dev-c@grid-team dev-d@grid-team)
+GRID9=(dev-a@grid-team dev-b@grid-team dev-c@grid-team dev-d@grid-team dev-e@grid-team dev-f@grid-team dev-g@grid-team dev-h@grid-team dev-i@grid-team)
+GRID4_CALLS=$'down p1 dev-c@grid-team\nright p1 dev-b@grid-team\nright p2 dev-d@grid-team'
+
+grid "${GRID4[@]}"
+expect "default, 4 seats: one tab all" '"tab":"all"' "$HERDR_LOG"
+expect_not "default, 4 seats: no second tab" 'tab.new' "$HERDR_LOG"
+expect_calls "default, 4 seats: rows first, then columns (2 x 2)" "$GRID4_CALLS"
+bad=$(grep '^pane.split ' "$HERDR_LOG" | grep -vE '^pane\.split \{"direction":"(down|right)","pane":"p[0-9]+","argv":' || true)
+if [ -z "$bad" ]; then PASS=$((PASS + 1)); printf '  ok    %s\n' "every split is direction, pane and argv: no size"
+else FAIL=$((FAIL + 1)); printf '  FAIL  %s (%s)\n' "every split is direction, pane and argv: no size" "$bad"; fi
+grid "${GRID4[@]}"
+set_cfg OPEN_PANES_COLUMNS 1
+grid "${GRID4[@]}"
+expect_calls "columns 1: every seat split down, no right" $'down p1 dev-b@grid-team\ndown p2 dev-c@grid-team\ndown p3 dev-d@grid-team'
+set_cfg OPEN_PANES_COLUMNS 3
+grid "${GRID4[@]}"
+expect_calls "columns 3: row 1 has three panes, row 2 one" $'down p1 dev-d@grid-team\nright p1 dev-b@grid-team\nright p3 dev-c@grid-team'
+set_cfg OPEN_PANES_COLUMNS 5
+grid dev-a@grid-team dev-b@grid-team
+expect_calls "columns 5 with 2 seats: one row, one right" 'right p1 dev-b@grid-team'
+set_cfg OPEN_PANES_COLUMNS 2
+set_cfg OPEN_PANES_COLUMNS '""'
+grid "${GRID4[@]}"
+expect_calls "empty value: the default (2 columns)" "$GRID4_CALLS"
+set_cfg OPEN_PANES_COLUMNS 2
+
+grid "${GRID9[@]}"
+expect "9 seats: tab all" '"tab":"all"' "$HERDR_LOG"
+expect "9 seats: the second tab is all-2 in the same space" 'tab.new \{"name":"all-2","space":"s1"' "$HERDR_LOG"
+expect_calls "9 seats: all has 6 panes (2 x 3), all-2 has 3" $'down p1 dev-c@grid-team\ndown p2 dev-e@grid-team\nright p1 dev-b@grid-team\nright p2 dev-d@grid-team\nright p3 dev-f@grid-team\ndown p7 dev-i@grid-team\nright p7 dev-h@grid-team'
+: >"$HERDR_LOG"
+RIG_NODES=$(seat_nodes "${GRID9[@]}") o open grid-team --panes
+expect "repeat: all is reused" 'already open: all@grid-team'
+expect "repeat: all-2 is reused" 'already open: all-2@grid-team'
+expect_not "repeat: no space, tab or pane is created" 'space.new|tab.new|pane.split' "$HERDR_LOG"
+: >"$HERDR_LOG"
+HERDR_DEAD=t3 RIG_NODES=$(seat_nodes "${GRID9[@]}") o open grid-team --panes
+expect "one dead tab (all-2): it is closed" 'tab.close \{"id":"t3"' "$HERDR_LOG"
+expect "and rebuilt with its own seats" 'tab.new \{"name":"all-2"' "$HERDR_LOG"
+expect_not "and all is not closed or rebuilt" 'tab.close \{"id":"t2"|tab.new \{"name":"all"' "$HERDR_LOG"
+
+rm -f "$HERDR_STATE" "$WORK"/state/omarig/herdr-*.json; : >"$HERDR_LOG"
+HERDR_NO_PANE=first RIG_NODES=$(seat_nodes "${GRID4[@]}") o open grid-team --panes
+expect "no pane id in the tab's first reply: one line that says so" "herdr-app's reply has no pane id"
+expect "no pane id in the tab's first reply: exit 1" 'exit=1'
+expect "and the new tab is closed" 'tab.close \{"id":"t2"' "$HERDR_LOG"
+: >"$HERDR_LOG"
+RIG_NODES=$(seat_nodes "${GRID4[@]}") o open grid-team --panes
+expect_not "then it is not reported as already open" 'already open' "$OUT"
+expect "and built again, with its first tab all" 'tab.new \{"name":"all","space":"s1"' "$HERDR_LOG"
+expect "and its splits are made" 'pane.split' "$HERDR_LOG"
+rm -f "$HERDR_STATE" "$WORK"/state/omarig/herdr-*.json; : >"$HERDR_LOG"
+HERDR_NO_PANE=split RIG_NODES=$(seat_nodes "${GRID4[@]}") o open grid-team --panes
+expect "no pane id in a split's reply: one line that says so" "herdr-app's reply has no pane id"
+expect "no pane id in a split's reply: exit 1" 'exit=1'
+expect "and the half-built tab is closed" 'tab.close \{"id":"t2"' "$HERDR_LOG"
+: >"$HERDR_LOG"
+RIG_NODES=$(seat_nodes "${GRID4[@]}") o open grid-team --panes
+expect_not "then it is not reported as already open (2)" 'already open' "$OUT"
+expect "and built again (2)" 'tab.new \{"name":"all","space":"s1"' "$HERDR_LOG"
+
+rm -f "$HERDR_STATE"; : >"$HERDR_LOG"
+RIG_NODES=$(seat_nodes "${GRID4[@]}") o open grid-team --panes
+: >"$HERDR_LOG"
+RIG_NODES=$(seat_nodes "${GRID4[@]}") o open grid-team --panes --read-only
+expect "read-only next to read-write: its own tab all (ro)" 'tab.new \{"name":"all \(ro\)"' "$HERDR_LOG"
+expect_not "read-only next to read-write: the read-write tab is not reused" 'already open: all@grid-team$' "$OUT"
+expect "read-only: every split passes --read-only" 'pane.split .*"--read-only"\]' "$HERDR_LOG"
+# its own rig: the stub restarts its ids on each fresh state, so the keys of
+# earlier cases must not be reused here
+G9N=("${GRID9[@]/grid-team/grid-nine}")
+rm -f "$HERDR_STATE"; : >"$HERDR_LOG"
+RIG_NODES=$(seat_nodes "${G9N[@]}") o open grid-nine --panes
+: >"$HERDR_LOG"
+RIG_NODES=$(seat_nodes "${G9N[@]}") o open grid-nine --panes --read-only
+expect "read-only next to a live read-write all-2: not reused" 'tab.new \{"name":"all-2 \(ro\)"' "$HERDR_LOG"
+expect_not "read-only next to a live read-write all-2: nothing reported as open" 'already open' "$OUT"
+
+for v in abc 0 -1 04 1.5 1000 '2;id' '2 3'; do
+  set_cfg OPEN_PANES_COLUMNS "\"$v\""
+  grid "${GRID4[@]}"
+  expect "OPEN_PANES_COLUMNS=$v: one line that names the setting" 'OPEN_PANES_COLUMNS must be a whole number from 1 to 999'
+  expect "OPEN_PANES_COLUMNS=$v: exit 1" 'exit=1'
+  expect_not "OPEN_PANES_COLUMNS=$v: herdr-app is not called" '.' "$HERDR_LOG"
+  set_cfg OPEN_PANES_COLUMNS 2
+done
+for v in abc 0 -1 04 1.5 1000 '2;id' '2 3'; do
+  set_cfg OPEN_PANES_PER_TAB "\"$v\""
+  grid "${GRID4[@]}"
+  expect "OPEN_PANES_PER_TAB=$v: one line that names the setting" 'OPEN_PANES_PER_TAB must be a whole number from 1 to 999'
+  expect "OPEN_PANES_PER_TAB=$v: exit 1" 'exit=1'
+  expect_not "OPEN_PANES_PER_TAB=$v: herdr-app is not called" '.' "$HERDR_LOG"
+  set_cfg OPEN_PANES_PER_TAB 6
+done
+set_cfg OPEN_PANES_PER_TAB 0
+o status
+expect "OPEN_PANES_PER_TAB=0: status stops with the same line" 'OPEN_PANES_PER_TAB must be a whole number from 1 to 999'
+set_cfg OPEN_PANES_PER_TAB 6
+set_cfg OPEN_PANES_PER_TAB 4
+grid "${GRID9[@]}"
+expect "OPEN_PANES_PER_TAB=4: tabs all (4) and all-2 (4) and all-3 (1)" 'tab.new \{"name":"all-3"' "$HERDR_LOG"
+expect "OPEN_PANES_PER_TAB=4: all-2 starts with the fifth seat" 'tab.new \{"name":"all-2".*dev-e@grid-team' "$HERDR_LOG"
+expect_calls "OPEN_PANES_PER_TAB=4: each tab's splits use its own seats" $'down p1 dev-c@grid-team\nright p1 dev-b@grid-team\nright p2 dev-d@grid-team\ndown p5 dev-g@grid-team\nright p5 dev-f@grid-team\nright p6 dev-h@grid-team'
+set_cfg OPEN_PANES_PER_TAB 6
+set_cfg OPEN_PANES_COLUMNS 0
+o status
+expect "OPEN_PANES_COLUMNS=0: status stops with the same line" 'OPEN_PANES_COLUMNS must be a whole number from 1 to 999'
+set_cfg OPEN_PANES_COLUMNS 2
+if ! grep -rqs 'OPEN_PANES' "$REPO/lib/cmd/setup.sh" "$REPO/vm" "$REPO/lima" "$REPO/host"; then PASS=$((PASS + 1)); printf '  ok    %s\n' "neither setting is named by setup or the VM files (vm.env)"
+else FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "neither setting is named by setup or the VM files (vm.env)"; fi
+set_cfg OPEN_PANES_PER_TAB 6
+set_cfg OPEN_PANES_PER_TAB '""'
+grid "${GRID9[@]}"
+expect "OPEN_PANES_PER_TAB empty: the default (6), so all-2 holds 3" 'tab.new \{"name":"all-2"' "$HERDR_LOG"
+expect_not "OPEN_PANES_PER_TAB empty: no all-3" 'all-3' "$HERDR_LOG"
+set_cfg OPEN_PANES_PER_TAB 6
+
+rm -f "$HERDR_STATE"; : >"$HERDR_LOG"
+o open dev-a@grid-team
+expect "open <seat@rig> without --panes: its own tab" '"tab":"dev-a"' "$HERDR_LOG"
+expect_not "open <seat@rig> without --panes: no pane split" 'pane.split' "$HERDR_LOG"
 
 echo "menu"
 : >"$GH_STATE/ssh_argv"
