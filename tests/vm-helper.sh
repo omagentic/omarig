@@ -119,6 +119,31 @@ printf 'ghp_0123456789abcdefghij\n' | h forge-login github github.com
 expect "github: the message is unchanged" 'signed in, but gh cannot read the account on github\.com\. Check the token.s permissions\.'
 stub gh "echo \"gh \$*\" >> '$CALLS'; echo machine-user"
 
+echo "project-access (git-setup gitlab)"
+# pa <glab's answer> <args…>: project-access with glab printing that answer (GLAB_FAIL: exit 1).
+pa() { stub glab "echo \"glab \$*\" >> '$CALLS'; [ -z \"\${GLAB_FAIL:-}\" ] || exit 1; printf '%s' '$1'"; h project-access "${@:2}"; }
+pa '{"permissions":{"project_access":{"access_level":30},"group_access":null}}' gitlab.com grp/sub/proj
+expect "project level only: printed" '^30$'
+expect "the path goes to the API with %2F" 'glab api --hostname gitlab.com projects/grp%2Fsub%2Fproj' "$CALLS"
+pa '{"permissions":{"project_access":null,"group_access":{"access_level":40}}}' gitlab.com grp/proj
+expect "group level only: printed" '^40$'
+pa '{"permissions":{"project_access":{"access_level":20},"group_access":{"access_level":50}}}' gitlab.com grp/proj
+expect "both: the larger" '^50$'
+pa '{"permissions":{"project_access":null,"group_access":null}}' gitlab.com grp/proj
+expect "both null: 0" '^0$'
+pa 'not json' gitlab.com grp/proj
+expect "malformed JSON: exit 1" '^exit=1$'
+expect_not "malformed JSON: no traceback" 'Traceback'
+GLAB_FAIL=1 pa '' gitlab.com grp/proj
+expect "glab failing: exit 1, nothing printed" '^exit=1$'
+expect_not "glab failing: no level" '^[0-9]'
+for bad in 'gitlab.com grp' 'gitlab.com grp/x;id' 'gitlab.com /grp/x' 'git;lab grp/proj'; do
+  # shellcheck disable=SC2086 # split on purpose: host and path
+  pa '{}' $bad
+  expect "refused: $bad" 'usage: omarig-vm project-access'
+  expect_not "refused before glab: $bad" glab "$CALLS"
+done
+
 echo "Secrets"
 SEC="$WORK/home/.config/omarig/secrets"
 V1='v4lue-0123456789!#$%&()*+,./:;<=>?@[\]^_`{|}~'

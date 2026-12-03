@@ -821,6 +821,8 @@ rewritten to HTTPS, so `rigs.yaml` works unchanged.
 - The agents' commits carry your name and GitHub's noreply address: they show up under your
   profile, your real address stays private, and the pull requests still come from the agents'
   account, so you can review and approve them.
+- `git-setup gitlab` needs no `glab` on the host: its steps are clicks in GitLab, so it names
+  them and checks the result from the VM.
 
 **Alternatives considered**
 - *Your own account with a narrow token:* nothing on GitHub separates you from the agents then;

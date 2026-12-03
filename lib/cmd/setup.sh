@@ -116,8 +116,10 @@ setup::report() {
   cat <<EOF
 
 For your own team:
-  1. ${c} git-setup github <org>/<repo>   gives the agents their own GitHub account
-     for your repos, step by step (other git hosts: docs/agent-identity.md)
+  1. The agents' own git account for your repos. Either way works:
+     guided:     ${c} git-setup github|gitlab <org>/<repo>
+     own token:  ${c} forge-login github|gitlab   (you create the token yourself)
+     (other git hosts: docs/agent-identity.md)
   2. ${c} rigs pull && ${c} rigs up
   3. ${c} doctor
 EOF

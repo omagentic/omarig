@@ -14,6 +14,9 @@ in the VM as ~/.local/bin/omarig-vm.
   omarig-vm forge-login <github|gitlab> <host>
                                      Sign gh/glab in with a token from stdin
   omarig-vm forge-status             Show which account gh/glab use per host
+  omarig-vm project-access <host> <group>/<project>
+                                     The agents' role level on a GitLab project, one integer
+                                     (for `omarig git-setup gitlab`)
   omarig-vm ui-labels <herdr|cmux> [logo.svg]
                                      Label the web UI's cmux buttons after OPEN_IN
   omarig-vm secret-set <NAME>        Value from stdin to ~/.config/omarig/secrets/<NAME>
@@ -1324,6 +1327,33 @@ def cmd_forge_status():
             print(f"{tool} {host}: {user}" if user else f"{tool} {host}: NOT signed in (token expired?)")
 
 
+PROJECT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)+")
+
+
+def cmd_project_access(args):
+    """Prints glab's role level on a GitLab project: the larger of the project's and the
+    group's access_level (30 = Developer), 0 when both are missing; exit 1 when glab or
+    its JSON fails."""
+    if len(args) != 2 or not HOST_RE.match(args[0]) or not PROJECT_RE.fullmatch(args[1]):
+        die("usage: omarig-vm project-access <host> <group>/<project>")
+    host, path = args
+    cmd = ["glab", "api", "--hostname", host, "projects/" + path.replace("/", "%2F")]
+    try:
+        res = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
+        perms = json.loads(res.stdout).get("permissions") if res.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+        perms = None
+    if not isinstance(perms, dict):
+        sys.exit(1)
+    levels = [0]
+    for key in ("project_access", "group_access"):
+        entry = perms.get(key)
+        level = entry.get("access_level") if isinstance(entry, dict) else None
+        if isinstance(level, int) and not isinstance(level, bool):
+            levels.append(level)
+    print(max(levels))
+
+
 # ── Secrets ─────────────────────────────────────────────────────────────────
 def secret_name(args, usage):
     """The one argument, checked against the name pattern (A24)."""
@@ -2149,6 +2179,7 @@ def main():
         "auth-check": cmd_auth_check,
         "forge-login": cmd_forge_login,
         "forge-status": cmd_forge_status,
+        "project-access": cmd_project_access,
         "ui-labels": cmd_ui_labels,
         "secret-set": cmd_secret_set,
         "secret-get": cmd_secret_get,
@@ -2186,7 +2217,7 @@ def main():
         print(__doc__)
         sys.exit(2)
     name, args = argv[0], argv[1:]
-    if name in ("rigs-pull", "rigs-up", "rigs-root", "forge-login", "ui-labels",
+    if name in ("rigs-pull", "rigs-up", "rigs-root", "forge-login", "project-access", "ui-labels",
                 "secret-set", "secret-get", "secret-remove", "firewall-allow", "attach",
                 "resume-seat"):
         cmds[name](args)
