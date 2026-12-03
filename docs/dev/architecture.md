@@ -30,7 +30,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 |---|---|---|
 | `setup` | `setup.sh` | `host/install.sh`, `host/desktop.sh`, `bridge::start`; copies `vm/` into the VM and runs `vm/provision-*.sh` |
 | `hotkey`, `bar-icon`, `desktop` | `desktop.sh` | `host/desktop.sh` |
-| `menu` | `menu.sh`, `menu-view.sh`, `menu-pick.sh`, `menu-actions.sh` | `omarig-vm rig-list`, `seat-names` (pickers only); `vm_state` (limactl, no ssh) for the first page; runs the other commands through `bin/omarig` |
+| `menu` | `menu.sh`, `menu-view.sh`, `menu-pick.sh`, `menu-actions.sh`, `menu-vms.sh` | `omarig-vm rig-list`, `seat-names` (pickers only); one `limactl list` (no ssh) and `lib/py/other_vms.py` for the first page; runs the other commands through `bin/omarig`, another VM's menu through its checkout's `bin/omarig` |
 | `up` | `up.sh` | `bridge::start` |
 | `down` | `down.sh` | |
 | `status` | `status.sh` | `omarig-vm rig-count` (`--short`), `rig status` and `rig ps` in the VM |

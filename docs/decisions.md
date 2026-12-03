@@ -49,6 +49,7 @@ in the [README](../README.md#the-idea).
 - [Install and update: a one-line installer and git pull](#install-and-update-a-one-line-installer-and-git-pull)
 - [Versions: pin the infrastructure, keep the harness current](#versions-pin-the-infrastructure-keep-the-harness-current)
 - [Keyboard menu: bash and one key press](#keyboard-menu-bash-and-one-key-press)
+- [Several VMs: one hotkey and one bar icon](#several-vms-one-hotkey-and-one-bar-icon)
 - [Git hosts: plain git first, conveniences per host](#git-hosts-plain-git-first-conveniences-per-host)
 - [The agents' GitHub access: one token, git over HTTPS, set up from the host](#the-agents-github-access-one-token-git-over-https-set-up-from-the-host)
 - [Secrets for the agents: files read on demand, not environment variables](#secrets-for-the-agents-files-read-on-demand-not-environment-variables)
@@ -718,6 +719,16 @@ contract) that change between releases, so they are optional, validated after ev
 (`hyprctl configerrors`, `omarchy plugin validate`) and easy to remove ([SETUP.md](../SETUP.md#omarchy-hotkey-and-bar-icon)).
 On bash 3.2 (macOS) a lone Esc takes one second to register, because `read -t` accepts whole
 seconds only.
+
+## Several VMs: one hotkey and one bar icon
+
+**Choice:** only the default VM (`omarig`) gets the hotkey and the bar icon; its menu lists the other
+VMs and opens their menus (key `V`).
+
+**Why:** a hotkey per VM doesn't scale: one more key to remember per VM, and a second VM's setup
+wrote over the first one's bar icon. One menu that knows all VMs needs one key.
+
+**Alternative considered:** *a hotkey and a bar icon per VM*, as before: rejected for the reasons above.
 
 ## Git hosts: plain git first, conveniences per host
 

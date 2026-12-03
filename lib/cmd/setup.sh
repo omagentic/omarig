@@ -47,11 +47,13 @@ setup::check() {
 # Installs the host tools, writes the Lima template and the SSH config, links
 # the omarig command and offers the desktop extras.
 # Globals:
-#   HOME, REPO_ROOT (read)
+#   HOME, REPO_ROOT, VM_NAME (read)
 # Arguments:
 #   $1: --yes or empty, passed to host/install.sh and host/desktop.sh
 # Outputs:
 #   Progress lines to stdout; warnings to stderr.
+# Returns:
+#   0 on success, else the status of the step that failed.
 setup::host() {
   local inst_args=$1
   # shellcheck disable=SC2086 # unquoted on purpose: $inst_args is empty or --yes
@@ -61,7 +63,13 @@ setup::host() {
   write_ssh_conf
   link_vm_command
   # Optional desktop extras (hotkey, bar icon): they ask first, skip a desktop
-  # they don't support, and never stop setup.
+  # they don't support, and never stop setup. One of each for all VMs: the
+  # default VM's menu lists the others.
+  if [[ "${VM_NAME}" != omarig ]]; then
+    desktop_default_only
+    return 0
+  fi
+  export_desktop_env
   local extra
   for extra in hotkey bar-icon; do
     # shellcheck disable=SC2086 # unquoted on purpose: $inst_args is empty or --yes

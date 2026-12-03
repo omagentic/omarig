@@ -32,17 +32,24 @@ printf '#!/bin/sh\necho "INSTALLER RAN"\nexit 1\n' >"$REPO/host/install.sh"
 # Writes a fake command into the test PATH.
 stub() { rm -f "$WORK/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" >"$WORK/bin/$1"; chmod +x "$WORK/bin/$1"; }
 
-# limactl: one running VM "omarig"; LIMA_OTHER="<name> <hostPort>" adds a second VM.
+# limactl: one running VM "omarig"; LIMA_OTHER="<name> <hostPort>" adds a second VM. Every call's
+# argv goes to $GH_STATE/limactl_argv. The list of all VMs (the menu's `{{.Name}} {{.Status}}`)
+# adds $LIMA_VMS (lines, printf %b) after omarig, which LIMA_NONE leaves out.
 # `limactl shell … nft list table` prints $NFT_TABLE (a file), by default a loaded omarig table.
 # `limactl shell … sshd -T` prints $SSHD_T (default: maxsessions 100); SSHD_T_FAIL makes it fail.
 stub limactl 'case "$1" in
   --version) echo "limactl version 2.3.0" ;;
-  list) [ -z "${LIMA_NONE:-}" ] || exit 0
+  list) printf "%s\n" "$*" >>"$GH_STATE/limactl_argv"
+    case "$*" in *"{{.Name}} {{.Status}}"*)
+      [ -n "${LIMA_NONE:-}" ] || echo "omarig ${LIMA_STATUS:-Running}"
+      printf "%b" "${LIMA_VMS:-}"; exit 0 ;; esac
+    [ -z "${LIMA_NONE:-}" ] || exit 0
     case "$*" in
       *PortForwards*) echo "omarig [{\"guestPort\":7433,\"hostPort\":17433}]"
                       [ -z "${LIMA_OTHER:-}" ] || echo "${LIMA_OTHER% *} [{\"guestPort\":7433,\"hostPort\":${LIMA_OTHER#* }}]" ;;
       *) echo "${LIMA_STATUS:-Running}" ;;
     esac ;;
+  delete) printf "%s\n" "$*" >>"$GH_STATE/limactl_argv" ;;
   shell) case "$*" in
       *"nft list table"*) cat "${NFT_TABLE:-'"$WORK"'/nft-table}" ;;
       *"sshd -T"*) [ -z "${SSHD_T_FAIL:-}" ] || exit 1; printf "%b" "${SSHD_T-port 22\nmaxsessions 100\nmaxstartups 10:30:100\n}" ;;
@@ -549,6 +556,81 @@ expect_not "no VM: team commands are hidden" 'Open a team'
 LIMA_STATUS=Stopped m 'q'
 expect "VM stopped: says how to start it" 'press v, then u to start it'
 
+echo "menu: the other VMs (OMARIG-35, A29)"
+VMS="$WORK/home/.config/omarig/vms"
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+LIMA_VMS='foreign Running\n' m 'q'
+expect_not "no other omarig VM: no section, no key V" 'Other VMs|Menu of another VM'
+expect "no other omarig VM: one limactl call" '^1$' <(wc -l <"$GH_STATE/limactl_argv")
+# Two other checkouts whose bin/omarig records how it was called; omarig-b has its command link.
+for v in b c; do
+  mkdir -p "$WORK/vm-$v/bin"
+  printf '#!/bin/sh\necho "vm-%s: $*" >>"$GH_STATE/other-argv"\n' "$v" >"$WORK/vm-$v/bin/omarig"
+  chmod +x "$WORK/vm-$v/bin/omarig"
+  echo "$WORK/vm-$v" >"$VMS/omarig-$v"
+done
+echo "$WORK/vm-b" >"$VMS/orphan"
+mkdir -p "$WORK/home/.local/bin" && ln -sfn "$WORK/vm-b/bin/omarig" "$WORK/home/.local/bin/omarig-omarig-b"
+export LIMA_VMS='omarig-b Running\nomarig-c Stopped\nforeign Running\n'
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+m 'q'
+expect "other VMs: a section" '^ Other VMs$'
+expect "other VMs: a running one with its command" '^ +omarig-b +running +omarig-omarig-b <command>$'
+expect "other VMs: no link, the checkout's bin/omarig" "^ +omarig-c +stopped +$WORK/vm-c/bin/omarig <command>$"
+expect "other VMs: key V" '^   V  Menu of another VM'
+expect_not "other VMs: a Lima VM without an entry isn't listed" 'foreign'
+expect_not "other VMs: an entry without a Lima VM isn't listed" 'orphan'
+expect "other VMs: still the main page" 'omarig · VM omarig · running$'
+expect_not "other VMs: no ssh call before the first page" '.' "$GH_STATE/ssh_argv"
+expect "other VMs: exactly one limactl call before the first page" '^1$' <(wc -l <"$GH_STATE/limactl_argv")
+expect "other VMs: that call lists every VM" '^list --format \{\{\.Name\}\} \{\{\.Status\}\}$' "$GH_STATE/limactl_argv"
+m '?q'
+expect "help page: key V with its command" 'V  Menu of another VM … +omarig-<vm> menu'
+: >"$GH_STATE/other-argv"
+m 'V1'
+expect "V, 1: opens omarig-b's menu" '^vm-b: menu$' "$GH_STATE/other-argv"
+m 'V2' --popup
+expect "V, 2 with --popup: opens omarig-c's menu as a popup" '^vm-c: menu --popup$' "$GH_STATE/other-argv"
+LIMA_NONE=1 m 'q'
+expect "this VM missing: the other VMs still show" '^ +omarig-b +running'
+expect "this VM missing: key V too" '^   V  Menu of another VM'
+LIMA_VMS='omarig-b Running\nomarig-c Stopped\nomarig-d Running\nomarig-e Running\nomarig-f Running\nomarig-g Running\n'
+for v in d e f g; do echo "$WORK/vm-b" >"$VMS/omarig-$v"; done
+m 'q'
+expect "six other VMs: five lines, then how many more" '^ +… and 1 more \(key V\)$'
+expect_not "six other VMs: the sixth isn't on the page" 'omarig-g'
+rm -f "$VMS"/omarig-[defg]
+# Hostile entries (A29): names and paths with an escape sequence, a newline and shell syntax,
+# next to valid ones that must still show. Nothing of them is printed raw.
+esc=$(printf '\033[31mred')
+for n in "$esc" "$(printf 'nl\nx')" 'x;id' '$(id)' '-dash' 'omarig-p' 'omarig-q' 'omarig-r'; do
+  : >"$VMS/$n"
+done
+echo "/tmp/a dir" >"$VMS/omarig-p"
+printf '/tmp/a\n/x;id\n' >"$VMS/omarig-q"     # only the first line counts: a plain path
+printf '\033[2J/tmp' >"$VMS/omarig-r"
+long=$(printf 'a%.0s' $(seq 5000))
+LIMA_VMS="omarig-b Running\n${esc} Running\nnl\nx Running\nx;id Running\n\$(id) Running\n-dash Running\nomarig-p Running\nomarig-q Stopped\nomarig-r Running\n${long} Running\n" m 'q'
+expect_not "hostile: no escape sequence printed" "$(printf '\033')"
+expect_not "hostile: no shell syntax printed" 'x;id|\$\(id\)|-dash'
+expect_not "hostile: no 5000-byte name" 'aaaaaaaaaaaaaaaaaaaa'
+expect "hostile: the valid VM next to them still shows" '^ +omarig-b +running'
+expect "hostile: a path with a space hides the path, not the VM" '^ +omarig-p +running +omarig-omarig-p <command>$'
+expect "hostile: only an entry's first line is its path" '^ +omarig-q +stopped +/tmp/a/bin/omarig <command>$'
+expect "hostile: a path with an escape sequence is left out" '^ +omarig-r +running +omarig-omarig-r <command>$'
+: >"$GH_STATE/other-argv"
+LIMA_VMS='omarig-b Running\nomarig-p Running\n' m 'V2'
+expect "V on a VM without a valid path: says what to use" 'No command known for VM omarig-p; use omarig-omarig-p menu'
+expect_not "V on a VM without a valid path: opens nothing" '.' "$GH_STATE/other-argv"
+mkdir -p "$WORK/vm-x/bin" && printf '#!/bin/sh\necho "vm-x: $*" >>"$GH_STATE/other-argv"\n' >"$WORK/vm-x/bin/omarig"
+echo "$WORK/vm-x" >"$VMS/omarig-x"
+LIMA_VMS='omarig-b Running\nomarig-x Running\n' m 'V2'
+expect "V on a checkout whose bin/omarig isn't executable: says what to use" 'No command known for VM omarig-x; use omarig-omarig-x menu'
+expect_not "V on a checkout whose bin/omarig isn't executable: runs nothing" '.' "$GH_STATE/other-argv"
+rm -f "$VMS/omarig-x"
+for n in "$esc" "$(printf 'nl\nx')" 'x;id' '$(id)' '-dash' 'omarig-p' 'omarig-q' 'omarig-r' orphan; do rm -f "$VMS/$n"; done
+unset LIMA_VMS
+
 stub omarchy-launch-tui 'printf "launch-tui:" >>"$LAUNCH_LOG"; printf " <%s>" "$@" >>"$LAUNCH_LOG"; echo >>"$LAUNCH_LOG"'
 m 'a11' --popup
 sleep 1   # the launcher is started in the background
@@ -571,6 +653,114 @@ o desktop remove
 expect "desktop remove without a supported desktop: says so, once" 'no supported desktop found'
 o desktop
 expect "desktop: usage without an action" 'Usage: omarig desktop add\|remove'
+
+echo "setup and the desktop extras (OMARIG-35, A30)"
+# setup::host alone, with the host steps before the extras stubbed: host/desktop.sh records how
+# it was called and which VM_NAME and OMARIG_MENU_KEY it got.
+mkdir -p "$WORK/fake/host"
+printf '#!/bin/sh\nexit 0\n' >"$WORK/fake/host/install.sh"
+printf '#!/bin/sh\necho "$* VM_NAME=${VM_NAME:-unset} KEY=${OMARIG_MENU_KEY:-unset}" >>"%s/desktop-calls"\n' "$WORK" >"$WORK/fake/host/desktop.sh"
+chmod +x "$WORK/fake/host/install.sh" "$WORK/fake/host/desktop.sh"
+# sh_host: setup::host from the test copy's config.env, without VM_NAME or OMARIG_MENU_KEY in the
+# environment; output in $OUT, desktop.sh's calls in $WORK/desktop-calls.
+sh_host() {
+  : >"$WORK/desktop-calls"
+  (cd "$REPO" && env -u VM_NAME -u OMARIG_MENU_KEY HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" \
+    REPO_ROOT="$REPO" bash -c 'set -euo pipefail
+    . lib/common.sh; . lib/constants.sh; for m in lib/cmd/*.sh; do . "$m"; done
+    load_config
+    render_lima_yaml() { :; }; write_ssh_conf() { :; }; link_vm_command() { :; }
+    REPO_ROOT=$1; setup::host ""' _ "$WORK/fake") >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- setup::host"; cat "$OUT" "$WORK/desktop-calls"; }
+  return 0
+}
+set_cfg OMARIG_MENU_KEY '"SUPER + ALT + M"'
+sh_host
+expect "default VM: setup offers the hotkey with VM_NAME and the key from config.env" '^hotkey offer VM_NAME=omarig KEY=SUPER \+ ALT \+ M$' "$WORK/desktop-calls"
+expect "default VM: and the bar icon with the same environment" '^bar-icon offer VM_NAME=omarig KEY=SUPER \+ ALT \+ M$' "$WORK/desktop-calls"
+expect_not "default VM: no refusal" 'belong to the default VM'
+set_cfg VM_NAME omarig-b
+sh_host
+expect_not "second VM: setup calls host/desktop.sh for neither" '.' "$WORK/desktop-calls"
+expect "second VM: setup says it once" '^1$' <(grep -c 'Hotkey and bar icon belong to the default VM (omarig); this VM (omarig-b) is listed in its menu\.' "$OUT")
+expect "second VM: setup goes on" 'exit=0'
+if [ "$(uname -s)" = Linux ]; then
+  # An Omarchy-like home, so host/desktop.sh gets past its desktop check.
+  stub omarchy 'exit 0'
+  mkdir -p "$WORK/home/.config/hypr" && printf -- '-- my bindings\n' >"$WORK/home/.config/hypr/bindings.lua"
+  o hotkey add
+  expect "second VM: hotkey add says it belongs to the default VM" 'belong to the default VM \(omarig\); this VM \(omarig-b\)'
+  expect "second VM: hotkey add exits 1" '^exit=1$'
+  o desktop add
+  expect "second VM: desktop add stops at the first target, one message" '^1$' <(grep -c 'belong to the default VM' "$OUT")
+  expect "second VM: desktop add exits 1" '^exit=1$'
+  expect_not "second VM: bindings.lua untouched" 'omarig' "$WORK/home/.config/hypr/bindings.lua"
+  rm -f "$WORK/bin/omarchy" && rm -r "$WORK/home/.config/hypr"
+else echo "  skip  hotkey add for a second VM (host/desktop.sh needs Linux for Omarchy)"; fi
+set_cfg VM_NAME omarig
+set_cfg OMARIG_MENU_KEY ''
+
+echo "self-destroy cleans up (OMARIG-35, A30)"
+VMS="$WORK/home/.config/omarig/vms"
+LB="$WORK/home/.local/bin"
+mkdir -p "$VMS" "$LB" "$WORK/home/.config/omarig/ssh"
+# sd_prepare <vm>: VM_NAME=<vm> with its entry, this checkout's command link and its SSH config
+sd_prepare() {
+  set_cfg VM_NAME "$1"
+  echo "$REPO" >"$VMS/$1"
+  : >"$WORK/home/.config/omarig/ssh/$1.conf"
+  [ "$1" = omarig ] || ln -sfn "$REPO/bin/omarig" "$LB/omarig-$1"
+  : >"$GH_STATE/limactl_argv"
+}
+sd_prepare omarig-b
+printf 'nope\n' | o self-destroy
+expect "wrong name: aborted" 'Aborted'
+expect_not "wrong name: the VM isn't deleted" 'delete' "$GH_STATE/limactl_argv"
+# check_kept <case>: the entry and the link of omarig-b are still there
+check_kept() {
+  expect "$1: the entry stays" '.' <(ls "$VMS/omarig-b")
+  expect "$1: the link stays" '.' <(ls "$LB/omarig-omarig-b")
+}
+check_kept "wrong name"
+o self-destroy </dev/null
+expect "no answer: aborted" 'Aborted'
+check_kept "no answer"
+printf 'omarig-b\n' | o self-destroy
+expect "right name: the VM is deleted" '^delete --force omarig-b$' "$GH_STATE/limactl_argv"
+expect "right name: the entry is gone" '^gone$' <([ -e "$VMS/omarig-b" ] || echo gone)
+expect "right name: the link is gone" '^gone$' <([ -e "$LB/omarig-omarig-b" ] || [ -L "$LB/omarig-omarig-b" ] || echo gone)
+expect "right name: says what it removed" 'Removed: ~/\.config/omarig/vms/omarig-b, ~/\.local/bin/omarig-omarig-b\.'
+expect "right name: config.env and the SSH config are kept" 'config\.env and the SSH config .*/ssh/omarig-b\.conf are kept'
+expect "right name: config.env is still there" '^ok$' <([ -f "$REPO/config.env" ] && echo ok)
+expect "right name: the SSH config is still there" '^ok$' <([ -f "$WORK/home/.config/omarig/ssh/omarig-b.conf" ] && echo ok)
+expect "right name: the default VM's entry stays" '^ok$' <([ -f "$VMS/omarig" ] && echo ok)
+# A second setup with the same name starts clean: claim_vm_name and link_vm_command as setup calls them.
+(cd "$REPO" && HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" REPO_ROOT="$REPO" bash -c 'set -euo pipefail
+  . lib/common.sh; . lib/constants.sh; load_config; claim_vm_name; link_vm_command') >"$OUT" 2>&1
+expect "setup again: the entry is back" "^$REPO\$" "$VMS/omarig-b"
+expect "setup again: the link is back, without a question" "omarig-omarig-b → $REPO/bin/omarig"
+sd_prepare omarig-b
+ln -sfn "$WORK/vm-b/bin/omarig" "$LB/omarig-omarig-b"
+printf 'omarig-b\n' | o self-destroy
+expect "a link to another checkout: kept and named" "$LB/omarig-omarig-b kept: it is not a link to this checkout's bin/omarig"
+expect "a link to another checkout: it still points there" "^$WORK/vm-b/bin/omarig\$" <(readlink "$LB/omarig-omarig-b")
+expect "a link to another checkout: the entry goes anyway" '^gone$' <([ -e "$VMS/omarig-b" ] || echo gone)
+sd_prepare omarig-b
+rm -f "$LB/omarig-omarig-b" && echo '#!/bin/sh' >"$LB/omarig-omarig-b"
+printf 'omarig-b\n' | o self-destroy
+expect "a regular file: kept and named" "$LB/omarig-omarig-b kept"
+expect "a regular file: still there" '^ok$' <([ -f "$LB/omarig-omarig-b" ] && echo ok)
+rm -f "$LB/omarig-omarig-b"
+sd_prepare omarig
+echo '#!/bin/sh' >"$LB/omarig"
+printf 'omarig\n' | o self-destroy
+expect "default VM: its entry goes" '^gone$' <([ -e "$VMS/omarig" ] || echo gone)
+expect "default VM: ~/.local/bin/omarig stays" '^ok$' <([ -f "$LB/omarig" ] && echo ok)
+expect_not "default VM: no link to report" 'kept: it is not a link'
+rm -f "$LB/omarig" "$WORK/home/.config/omarig/ssh/omarig.conf" "$WORK/home/.config/omarig/ssh/omarig-b.conf"
+set_cfg VM_NAME omarig
+echo "$WORK/other" >"$VMS/omarig"
 
 echo "git-setup"
 # g <input lines> <args…>: git-setup with these lines typed, yes to every question.

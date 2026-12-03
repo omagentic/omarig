@@ -21,7 +21,8 @@ ls ~/.config/omarig/vms/ 2>/dev/null                  # every VM and (as file co
 
 **Several VMs:** each VM has its own checkout and `config.env`. The VM named `omarig` uses the
 `omarig` command, any other VM `<vm>` the command `omarig-<vm>`. When a request concerns "the VM"
-and more than one is listed, ask which one before reading or changing anything.
+and more than one is listed, ask which one before reading or changing anything. The user sees
+all of them in `omarig menu` (section "Other VMs", key `V` opens another VM's menu).
 
 Sources of truth, read them instead of answering from memory:
 
@@ -64,7 +65,7 @@ guessing.
 | `PRIVATE_NET_ALLOW` (IP addresses or CIDR networks, no host names) | `omarig setup` (no VM restart: re-provisions and reloads the firewall); `omarig doctor` lists the loaded exceptions |
 | `SEAT_COMPACT_PERCENT` (`0` or 1 to 100) | `omarig setup` (no restart; applies to Claude seats on their next context sample, Codex seats compact by themselves; `0` leaves OpenRig's values as they are and doesn't switch an earlier setting off) |
 | `RIGS_REPO_URL`, `RIGS_REPO_REF` | `omarig setup`, then `omarig rigs pull` |
-| `OMARIG_MENU_KEY` | `omarig setup` (on Omarchy it asks before adding the hotkey; interactive, the user runs it); to take the hotkey or bar icon out: `omarig hotkey remove`, `omarig bar-icon remove` |
+| `OMARIG_MENU_KEY` | `omarig setup` (on Omarchy it asks before adding the hotkey; interactive, the user runs it); to take the hotkey or bar icon out: `omarig hotkey remove`, `omarig bar-icon remove`. Only the default VM (`omarig`) has a hotkey and a bar icon; another VM's setting is not used |
 | `RIGS_LOCAL_PATH` | nothing; used by the next `omarig rigs push` |
 | `team_home:` or `project_dirs:` in the team's `rigs.yaml` | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; running rigs keep their directories (see "A team home") |
 | `secrets:` in the team's `rigs.yaml` (names only) | the user stores each value: `! omarig secret set <NAME>`; `omarig rigs up` and `doctor` name the missing ones |

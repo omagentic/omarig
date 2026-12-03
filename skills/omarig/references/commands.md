@@ -7,8 +7,8 @@ handle it on the user's behalf.
 |---|---|---|
 | `omarig status` | read-only | VM state, daemon, `rig ps`; output has terminal control characters removed |
 | `omarig status --short` | read-only | one line of JSON: `{"vm":…,"state":"running\|stopped\|missing","rigs":<number or null>}` |
-| `omarig hotkey add\|remove`, `omarig bar-icon add\|remove`, `omarig desktop add\|remove` (both) | changes state (host desktop) | adds or removes the menu's hotkey or bar icon; detects the desktop, changes only what omarig added, and does nothing on an unsupported one. Run it when the user asked for it |
-| `omarig menu [--page <key>] [--popup]` | interactive | full-screen keyboard menu for the user: one key per command, pickers for teams and agents. Never run it yourself; tell the user to type `omarig menu` (on Omarchy `Super+Alt+O`) |
+| `omarig hotkey add\|remove`, `omarig bar-icon add\|remove`, `omarig desktop add\|remove` (both) | changes state (host desktop) | adds or removes the menu's hotkey or bar icon; detects the desktop, changes only what omarig added, and does nothing on an unsupported one. Only the default VM (`omarig`) has them: for another VM `add` refuses with one line, `remove` still works. Run it when the user asked for it |
+| `omarig menu [--page <key>] [--popup]` | interactive | full-screen keyboard menu for the user: one key per command, pickers for teams and agents; with several VMs it lists the others and `V` opens another VM's menu. Never run it yourself; tell the user to type `omarig menu` (on Omarchy `Super+Alt+O`) |
 | `omarig doctor` | read-only | every host, isolation (incl. the firewall for the host loopback and private networks, and its exceptions from `PRIVATE_NET_ALLOW`), daemon, sign-in, machine-account and rigs check, the SSH sessions in use against the VM's limit, and seat context: the VM's compaction setting against `SEAT_COMPACT_PERCENT`, Claude seats 20 or more points above the threshold and seats whose policy refuses compaction (notes only); `FAIL` lines name the fix; output has terminal control characters removed |
 | `omarig bridge status` | read-only | whether the web UI → host tab bridge runs, log path |
 | `omarig ssh-config` | read-only | path of the SSH config for `lima-<vm>` |
@@ -39,7 +39,7 @@ handle it on the user's behalf.
 | `omarig git-token <host>` | interactive | asks for user and token (hidden input) and stores them in the VM's git credential store |
 | `omarig secret set <NAME>` | interactive | asks the user for a token's value (hidden input) and stores it in the VM as `~/.config/omarig/secrets/<NAME>` (0600); seats read it with `omarig-vm secret-get <NAME>`. Never pipe a value in yourself: the value must not pass through your context |
 | `omarig secret remove <NAME>` | changes state | deletes that secret from the VM; remind the user to revoke the token at its source |
-| `omarig self-destroy` | interactive, destructive | deletes the VM and everything in it after typing its name. Never suggest it as a fix without saying what is lost (`~/work` unpushed commits, `~/.openrig`, sign-ins) |
+| `omarig self-destroy` | interactive, destructive | deletes the VM and everything in it after typing its name, and its entry in `~/.config/omarig/vms` and command link on the host. Never suggest it as a fix without saying what is lost (`~/work` unpushed commits, `~/.openrig`, sign-ins) |
 
 Use `omarig rig …` for OpenRig's own CLI rather than `ssh lima-<vm> rig …`, so the user sees one
 entry command. `omarig update` and `omarig destroy` were renamed to `self-update` and

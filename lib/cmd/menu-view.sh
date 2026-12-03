@@ -73,9 +73,11 @@ menu::draw_entries() {
     if [[ "${M_PAGE[${i}]}" = "${page}" ]] && menu::visible "${i}"; then
       if [[ "${M_MODE[${i}]}" = section ]]; then
         printf '\n %s\n' "${M_LABEL[${i}]}"
+        [[ "${M_LABEL[${i}]}" != "Other VMs" ]] || menu::draw_vms
       else
         cmd=""
-        if [[ "${wide}" = 1 ]] && [[ "${M_MODE[${i}]}" != page ]]; then
+        if [[ "${wide}" = 1 ]] && [[ "${M_MODE[${i}]}" != page ]] \
+          && [[ "${M_MODE[${i}]}" != vms ]]; then
           cmd="omarig ${M_ARGS[${i}]// && /"${chain}"}"
         fi
         printf '   %s  %-38s %s%s%s\n' "${M_KEY[${i}]}" "${M_LABEL[${i}]}" \
@@ -103,16 +105,21 @@ menu::has_key() {
   return 1
 }
 
-# Succeeds if entry <index> is shown: with no VM only the "omarig itself" page
-# is.
+# Succeeds if entry <index> is shown: the other VMs only if there are any; with
+# no VM only those and the "omarig itself" page.
 # Globals:
-#   MENU_STATE, M_KEY, M_LABEL, M_MODE (read)
+#   MENU_STATE, M_KEY, M_LABEL, M_MODE, OV_NAME (read)
 # Arguments:
 #   $1: index
 # Returns:
-#   0 if entry <index> is shown: with no VM only the "omarig itself" page is, 1
-#     otherwise.
+#   0 if entry <index> is shown, 1 otherwise.
 menu::visible() {
+  case "${M_MODE[$1]}:${M_LABEL[$1]}" in
+    vms:* | "section:Other VMs")
+      [[ "${#OV_NAME[@]}" -gt 0 ]]
+      return
+      ;;
+  esac
   [[ "${MENU_STATE}" = missing ]] || return 0
   case "${M_MODE[$1]}:${M_KEY[$1]}:${M_LABEL[$1]}" in
     page:m:* | section::More)
@@ -159,7 +166,7 @@ menu::key() {
 # Outputs:
 #   Its result to stdout.
 menu::help_page() {
-  local i=0 page="" chain=' && omarig '
+  local i=0 page="" cmd chain=' && omarig '
   [[ -t 1 ]] && printf '\033[H\033[2J'
   printf \
     '\n %sAll keys%s (on the main page, then on the page named in "More")\n' \
@@ -171,8 +178,10 @@ menu::help_page() {
         page=${M_PAGE[${i}]}
         printf '\n %s\n' "$(menu::page_title "${page}")"
       fi
-      printf '   %s  %-38s %somarig %s%s\n' "${M_KEY[${i}]}" \
-        "${M_LABEL[${i}]}" "${C_D}" "${M_ARGS[${i}]// && /"${chain}"}" "${C_0}"
+      cmd="omarig ${M_ARGS[${i}]// && /"${chain}"}"
+      [[ "${M_MODE[${i}]}" != vms ]] || cmd="omarig-<vm> menu"
+      printf '   %s  %-38s %s%s%s\n' "${M_KEY[${i}]}" "${M_LABEL[${i}]}" \
+        "${C_D}" "${cmd}" "${C_0}"
     fi
     i=$((i + 1))
   done

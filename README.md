@@ -258,7 +258,7 @@ and what it does, including what runs underneath.
 | `omarig setup` | **Set up or re-provision**<br>Installs missing host tools (asks first where it needs sudo), creates the VM or brings an existing one in line with `config.env`, copies the provisioning scripts into the VM and runs them. Steps that are already done are skipped, so you can run it any time |
 | `omarig doctor` | **Check everything**<br>Runs every check: host tools, isolation (mounts, SSH agent, firewall, ports), daemon, Claude sign-in, the agents' git account, secrets, seat context (compaction) and rigs. Prints one `ok` or `FAIL` line per check; each `FAIL` names the fix |
 | `omarig self-update` | **Update omarig**<br>`git pull --ff-only` in the omarig repo, then `omarig setup` (also refreshes the Claude Code skill; starts the VM if it's stopped) |
-| `omarig self-destroy` | **Delete the VM**<br>Lists unpushed work in the VM, asks you to type the VM name, then deletes the VM with everything in it |
+| `omarig self-destroy` | **Delete the VM**<br>Lists unpushed work in the VM, asks you to type the VM name, then deletes the VM with everything in it. On the host it also removes the VM's entry in `~/.config/omarig/vms` and its command `omarig-<vm>` (only if that points to this checkout; otherwise it says so); `config.env`, the SSH config, the hotkey and the bar icon stay |
 
 ### 2. Sign in
 Sign in before you start a team: OpenRig, and with it every team, starts only after the first
@@ -314,7 +314,7 @@ what the team needs, with the shortest practical expiry. A worked example:
 
 | Command | Purpose / description |
 |---|---|
-| `omarig menu [--page <key>] [--popup]` | **Keyboard menu**<br>One key per command, without typing names: `o` then `1` opens your first team, `s` shows the status, `t`, `g`, `v`, `m` and `l` open pages for teams, sign-in, the VM, omarig itself, and logs. Commands that need a team or an agent show a numbered list (`]` and `[` turn the page, Backspace goes back); `?` lists all keys with their commands, `q` quits. `--page v` opens a page directly; `--popup` makes commands that need a terminal (`attach`, `shell`, `login`, …) open in a new terminal window (Omarchy). On Omarchy: `Super+Alt+O` in a floating window |
+| `omarig menu [--page <key>] [--popup]` | **Keyboard menu**<br>One key per command, without typing names: `o` then `1` opens your first team, `s` shows the status, `t`, `g`, `v`, `m` and `l` open pages for teams, sign-in, the VM, omarig itself, and logs. Commands that need a team or an agent show a numbered list (`]` and `[` turn the page, Backspace goes back); `?` lists all keys with their commands, `q` quits. With more than one VM on the host, the section "Other VMs" lists the others with their state and the command for them (`omarig-<vm> <command>`), and `V` opens another VM's menu; the page still asks only `limactl`, never a VM. `--page v` opens a page directly; `--popup` makes commands that need a terminal (`attach`, `shell`, `login`, …) open in a new terminal window (Omarchy). On Omarchy: `Super+Alt+O` in a floating window |
 
 **Open a team in herdr-app**
 
@@ -331,8 +331,8 @@ what the team needs, with the shortest practical expiry. A worked example:
 | Command | Purpose / description |
 |---|---|
 | `omarig status` | **VM, daemon and rigs at a glance**<br>Shows the VM's state, then the output of `rig status` and `rig ps` from the VM. Terminal control characters from the VM are removed from the output; error messages go to stdout as well |
-| `omarig hotkey add\|remove` | **Hotkey for the menu**<br>Adds or removes the key that opens the menu (`OMARIG_MENU_KEY`, default `Super+Alt+O`) on the desktop you run on; today Omarchy, elsewhere it says so and changes nothing. `remove` takes out only what omarig added and keeps `setup` from offering it again |
-| `omarig bar-icon add\|remove` | **Bar icon**<br>The same for the bar icon that shows the VM state and running rigs; a click opens the menu |
+| `omarig hotkey add\|remove` | **Hotkey for the menu**<br>Adds or removes the key that opens the menu (`OMARIG_MENU_KEY`, default `Super+Alt+O`) on the desktop you run on; today Omarchy, elsewhere it says so and changes nothing. `remove` takes out only what omarig added and keeps `setup` from offering it again. If the hotkey runs another checkout's omarig (the checkout was moved or cloned again), `setup` and `add` point it at this one and keep your key. One hotkey for all VMs: only the default VM (`omarig`) has one; for another VM, `add` says so and `remove` still takes out what an older setup added |
+| `omarig bar-icon add\|remove` | **Bar icon**<br>The same for the bar icon that shows the VM state and running rigs; a click opens the menu. Like the hotkey, only the default VM has one |
 | `omarig desktop add\|remove` | **Both in one go**<br>Hotkey and bar icon together, and nothing else |
 | `omarig status --short` | **One line of JSON**<br>`{"vm":"omarig","state":"running","rigs":2}` (`state` is `running`, `stopped` or `missing`; `rigs` is a number or `null`). Fast, never hangs: the bar icon on Omarchy reads it every 30 s |
 | `omarig rig ps` | **All rigs**<br>`omarig rig <args>` runs OpenRig's `rig` in the VM; arguments are passed on unchanged |
@@ -362,8 +362,8 @@ what the team needs, with the shortest practical expiry. A worked example:
 a tab names only its seat, because the space already says the team. About 16 characters fit in a
 tab when many are open, so longer seat names keep their first 11 and last 4 characters
 (`architecture-reviewer` → `architectur…ewer`, `architecture-lead` → `architectur…lead`). A VM with
-a non-default `VM_NAME` is appended in brackets, to the space too: `dev-impl (omarig-b)`,
-`example-team@omarig (omarig-b)`; read-only tabs add `ro`: `… (ro)` or `… (ro, omarig-b)`. Tabs
+a non-default `VM_NAME` is appended in brackets, to the space too: `dev-impl (b)`,
+`example-team@omarig (b)`; read-only tabs add `ro`: `… (ro)` or `… (ro, b)`. Tabs
 opened by an earlier omarig version don't report the seat's status: the next `omarig open`
 replaces them (the seats keep running) and renames a space still called `omarig:<rig>`. omarig
 finds its spaces and tabs by herdr's ids (`~/.local/state/omarig/herdr-<vm>.json`), not by name,
@@ -450,9 +450,10 @@ Each omarig checkout runs one VM. For a second one, use a second checkout with i
 | Command | Purpose / description |
 |---|---|
 | `OMARIG_DIR=~/.local/share/omarig-b bash install.sh` | **Second checkout**<br>Or a `git clone` anywhere; creates its own `config.env` |
-| `VM_NAME=omarig-b`, `UI_HOST_PORT=17434` in its `config.env` | **Configure it**<br>`setup` stops early if the name belongs to another checkout or the port is taken, and names a free port |
-| `~/.local/share/omarig-b/bin/omarig setup` | **Create it**<br>Also creates the command `omarig-b` in `~/.local/bin` (`omarig` stays the first VM's) |
-| `omarig-b status`, `omarig-b open example-team`, … | **Use it**<br>Every command, for that VM. Its herdr spaces and tabs carry ` (omarig-b)` |
+| `VM_NAME=b`, `UI_HOST_PORT=17434` in its `config.env` | **Configure it**<br>`setup` stops early if the name belongs to another checkout or the port is taken, and names a free port |
+| `~/.local/share/omarig-b/bin/omarig setup` | **Create it**<br>Also creates the command `omarig-<VM_NAME>` in `~/.local/bin`, here `omarig-b` (`omarig` stays the first VM's). The hotkey and the bar icon stay the default VM's: setup says so in one line and changes neither |
+| `omarig-b status`, `omarig-b open example-team`, … | **Use it**<br>Every command, for that VM. Its herdr spaces and tabs carry ` (b)` |
+| `omarig menu`, section "Other VMs" | **See all VMs**<br>Each VM's menu lists the others with their state and command; `V` opens another VM's menu. A VM shows there once `setup` has run for it with this version (it writes `~/.config/omarig/vms/<vm>`) |
 
 ### 7. Logs and debugging
 | Command | Purpose / description |
@@ -699,7 +700,8 @@ damage and keep teams productive. The full security model, including its known l
 
 ### Disposability: when in doubt, rebuild
 - `omarig self-destroy && omarig setup` gives you a clean environment. Before deleting,
-  `self-destroy` lists unpushed work.
+  `self-destroy` lists unpushed work. Nothing on the host pretends the deleted VM still exists:
+  the other VMs' menus no longer list it, and a new `setup` with the same name starts clean.
 - **Why it matters:** an agent can also bend an environment without breaking it, for example with
   globally installed packages or changed configuration. Rebuilding is then cheaper than cleaning up.
 
@@ -740,7 +742,7 @@ Copy `config.example.env` to `config.env`. `config.env` is listed in `.gitignore
 | `UI_HOST_PORT` | `17433` | Host port for the web UI. Not 7433, so it doesn't clash with an OpenRig daemon running on the host |
 | `PRIVATE_NET_ALLOW` | empty | Private addresses the agents may reach anyway, e.g. an internal git server or mirror: IPv4 or IPv6 addresses or CIDR networks, separated by spaces or commas (`192.0.2.10 198.51.100.0/24 2001:db8::/32`). Everything else in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10` and `fec0::/10` stays blocked. Each exception is open to every agent; the host's loopback stays blocked even if an exception covers it. No host names. Apply with `omarig setup` |
 | `SEAT_COMPACT_PERCENT` | `40` | Claude seats compact themselves at this share of their context window: OpenRig's automatic compaction, for every rig in the VM, once a seat is idle. `omarig setup` replaces a value you set by hand with `rig config set`; `0` leaves OpenRig's setting alone, so set `0` to keep your own. Going back to `0` doesn't switch the compaction off again (`omarig shell rig config set policies.claude_compaction.enabled false` does). Codex seats compact by themselves. Apply with `omarig setup` |
-| `OMARIG_MENU_KEY` | empty | Omarchy only: the Hyprland hotkey for `omarig menu`, written as in a Hyprland binding, with `+` between all keys. Empty means `SUPER + ALT + O` for the default VM; a second VM gets a hotkey only if you set one in its `config.env` |
+| `OMARIG_MENU_KEY` | empty | Omarchy only: the Hyprland hotkey for `omarig menu`, written as in a Hyprland binding, with `+` between all keys. Empty means `SUPER + ALT + O`. Only the default VM (`omarig`) has a hotkey; its menu lists the other VMs, so a second VM's setting is not used |
 | `OPEN_IN` | `herdr` | Where `omarig open` and the web UI's open buttons open seats on the host: `herdr` (herdr-app), or `cmux` (macOS, not yet fully covered, see [cmux on macOS](#opening-seats-in-cmux-on-macos-open_incmux-not-yet-fully-covered)) |
 
 `omarig setup` applies changes to CPUs, memory or ports and asks before restarting the VM.
@@ -1273,6 +1275,15 @@ conveniences, and the others are [planned](#next-steps).
 - `tests/smoke.sh --herdr --restart`: first run 182 ok, 1 failed (`bridge opened dev-review@example-team`: no log line within the test's 5 s after the web UI's "Open in cmux"; not explained, the bridge was alive and handled the next request); second run, same code: 183 ok, 0 failed. Without flags, with the example team running: 169 ok, 0 failed
 - a problem found: narrow tmux clients, for example `omarig open <rig> --panes` with four seats, stop new seats from starting ([gotchas](docs/dev/gotchas.md#openrig))
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-02: other VMs in the menu (OMARIG-35):**
+- `omarig menu` lists the host's other omarig VMs (in `~/.config/omarig/vms` and in `limactl list`) with their state and command, and `V` opens another VM's menu; foreign Lima VMs, orphaned entries and hostile names or paths are not shown; still no ssh and one `limactl` call before the first page (`tests/cli.sh`, `tests/py.sh`)
+- Not yet run for real: two VMs on Omarchy, the menu and `V` between them; the menu on macOS
+- the hotkey and the bar icon belong to the default VM: a second VM's `setup` offers neither and says so in one line, `hotkey`/`bar-icon`/`desktop add` refuse it with the same line, `remove` still works for an older setup's entries; `bindings.lua` and `omarig.bar` keep their hashes (`tests/desktop.sh`, `tests/cli.sh`)
+- `setup` passes `VM_NAME` and `OMARIG_MENU_KEY` to `host/desktop.sh` like `omarig desktop add`, so a key in `config.env` is used; a hotkey that runs another checkout is pointed at this one (backup, restored if Hyprland objects, the key kept), a current one is left alone (`tests/desktop.sh`)
+- Not yet run for real: `setup` of a second VM, a moved checkout and a custom key on Omarchy
+- `self-destroy` removes the VM's entry in `~/.config/omarig/vms` and, for a VM other than `omarig`, its command link if it points to this checkout; a link elsewhere or a file is kept and named; a wrong name or no answer removes nothing; `config.env` and the SSH config stay; a new `setup` writes both again (`tests/cli.sh`)
+- Not yet run for real: `self-destroy` of a second VM on Omarchy and on macOS
+
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
   quoting, seat validation, TTY detection): `attach`, `dashboard`, `editor`, `shell --admin`,
@@ -1319,11 +1330,6 @@ conveniences, and the others are [planned](#next-steps).
 Features omarig works on next, in order. Ideas and requests are welcome as
 [issues](https://github.com/omagentic/omarig/issues); how to help is in
 [CONTRIBUTING.md](CONTRIBUTING.md).
-
-**Now**
-- **Several VMs on one host:** each VM gets its own command (`omarig-<vm>`), its herdr spaces and
-  tabs are labelled with the VM name, and `setup` refuses a VM name or web UI port that is already
-  taken ([A second VM](#a-second-vm)).
 
 **Next**
 1. **A faster, smaller first setup:** the first `omarig setup` downloads about 700 MB today, most

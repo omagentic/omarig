@@ -94,3 +94,16 @@ menu::run_one() {
     "${REPO_ROOT}/bin/omarig" "$@" </dev/null
   fi
 }
+
+# Replaces the menu with another VM's menu (key V): its checkout's bin/omarig,
+# run as one argument, never split into words like a table command (A29).
+# Globals:
+#   MENU_POPUP (read)
+# Arguments:
+#   $1: the other checkout's bin/omarig, checked by lib/py/other_vms.py
+menu::run_vm() {
+  menu::restore_terminal
+  [[ -t 1 ]] && printf '\033[H\033[2J'
+  [[ "${MENU_POPUP}" != 1 ]] || exec "$1" menu --popup
+  exec "$1" menu
+}

@@ -111,6 +111,9 @@ CI script. Only Arch (x86_64) is tested.
 - `~/.config/omarig/vms/<vm>`: which checkout the VM belongs to.
 - `~/.local/bin/omarig-<vm>`: only for a VM with a non-default `VM_NAME`.
 
+`omarig self-destroy` removes the last two along with the VM (the link only if it points to this
+checkout); the rest stays for a later `setup`.
+
 `bin/omarig` works without the include line, because it uses
 `ssh -F ~/.config/omarig/ssh/<vm>.conf` internally. Only the short form `ssh lima-omarig` stops
 working. That affects the cheatsheet, herdr-app tabs, VS Code and Zed.
@@ -161,12 +164,14 @@ Arch Linux has no official `lima` package, only the AUR packages `lima` and `lim
 `omarig setup` looks at the desktop it runs on. On Omarchy (the `omarchy` command and
 `~/.config/hypr/bindings.lua` exist) it offers two extras that open `omarig menu`; on any other
 system it skips them without a word. Each asks first (default yes), a "no" is remembered, and a
-second `setup` changes nothing that is already in place.
+second `setup` changes nothing that is already in place. There is one hotkey and one bar icon for
+all VMs: they belong to the default VM (`omarig`), whose menu lists the others. A second VM's
+`setup` offers neither and says so in one line.
 
 | What | Where | Add or remove it on request |
 |---|---|---|
-| Hotkey `Super+Alt+O` (`OMARIG_MENU_KEY`) | a block marked `-- >>> omarig menu (<vm>)` at the end of `~/.config/hypr/bindings.lua`; the file is copied to `bindings.lua.omarig-backup-<time>` first, Hyprland is reloaded, and the copy is restored if `hyprctl configerrors` reports anything. A key that Omarchy already uses is left alone, with a message. | `omarig hotkey add` / `omarig hotkey remove` |
-| Bar icon: VM state and running rigs, a click opens the menu, a right click its VM page | `~/.config/omarchy/plugins/omarig.bar` (`omarig.bar-<vm>` for another VM), a copy of `host/omarchy/omarig-bar` with a marker file; updated by `setup` unless you changed it, and placed in the bar's right section only once | `omarig bar-icon add` / `omarig bar-icon remove` |
+| Hotkey `Super+Alt+O` (`OMARIG_MENU_KEY`) | a block marked `-- >>> omarig menu (omarig)` at the end of `~/.config/hypr/bindings.lua`; the file is copied to `bindings.lua.omarig-backup-<time>` first, Hyprland is reloaded, and the copy is restored if `hyprctl configerrors` reports anything. A key that Omarchy already uses is left alone, with a message. If the block runs another checkout's omarig (moved or cloned again), `setup` and `hotkey add` replace only that command, with the same backup and check, and keep the key, also one you changed by hand. | `omarig hotkey add` / `omarig hotkey remove` |
+| Bar icon: VM state and running rigs, a click opens the menu, a right click its VM page | `~/.config/omarchy/plugins/omarig.bar` (older setups also made `omarig.bar-<vm>` for another VM; `omarig-<vm> bar-icon remove` takes it out), a copy of `host/omarchy/omarig-bar` with a marker file; updated by `setup` unless you changed it, and placed in the bar's right section only once | `omarig bar-icon add` / `omarig bar-icon remove` |
 
 `omarig desktop add` and `omarig desktop remove` do both in one go, and nothing else. All of them detect the desktop first, for adding and for removing, and stop with a message on
 one they don't support. `remove` takes out only what omarig added (a copy you changed is kept

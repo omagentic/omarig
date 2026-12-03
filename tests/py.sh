@@ -75,7 +75,7 @@ PYCHECK
 )
   expect "$n: its docstring names its attack-pattern row, or why it has none" 'A[0-9]+|No attack-pattern row' <(python3 -I -c 'import ast, sys; print(ast.get_docstring(ast.parse(open(sys.argv[1]).read())) or "")' "$f")
 done
-expect "four programs, one per moved snippet" '^4$' <(find "$PY" -name '*.py' | wc -l)
+expect "five programs: one per moved snippet, and other_vms.py (OMARIG-35)" '^5$' <(find "$PY" -name '*.py' | wc -l)
 
 echo "kv_state.py (omarig open's state files)"
 ORACLE_KV='
@@ -251,6 +251,70 @@ r seat_known.py s1199@r <"$WORK/many.json"
 expect "1200 seats: the last one is found" '^0$' "$WORK/rc"
 r seat_known.py
 expect "wrong arguments: exit 2" '^2$' "$WORK/rc"
+
+echo "other_vms.py (omarig menu, A29)"
+C="$WORK/cfg"
+mkdir -p "$C/vms" "$WORK/co-b/bin"
+echo "$WORK/co-b" >"$C/vms/omarig-b"
+echo "/srv/co-c" >"$C/vms/omarig-c"
+echo "/srv/me" >"$C/vms/omarig"
+echo "/srv/orphan" >"$C/vms/orphan"
+printf 'omarig Running\nomarig-b Running\nomarig-c Stopped\nforeign Running\n' | r other_vms.py "$C" omarig
+expect "normal: a running VM with its checkout" "^omarig-b	running	$WORK/co-b\$"
+expect "normal: a stopped one" '^omarig-c	stopped	/srv/co-c$'
+expect "normal: exactly those two lines" '^2$' <(wc -l <"$OUT")
+expect_not "normal: this VM, a foreign VM and an orphan aren't listed" '^(omarig|foreign|orphan)	'
+expect "normal: exit 0" '^0$' "$WORK/rc"
+printf 'omarig-b Running\nomarig Stopped\n' | r other_vms.py "$C" omarig-b
+expect "from the second VM: the default VM is listed" '^omarig	stopped	/srv/me$'
+expect_not "from the second VM: not itself" '^omarig-b	'
+printf 'omarig-b Running\nomarig-b Stopped\n' | r other_vms.py "$C" omarig
+expect "a name twice in limactl's list: the first line wins" '^omarig-b	running	'
+r other_vms.py "$C" omarig </dev/null
+expect_empty "empty limactl output: nothing listed"
+expect "empty limactl output: exit 0" '^0$' "$WORK/rc"
+printf 'omarig-b Running\n' | r other_vms.py "$WORK/none" omarig
+expect_empty "no config directory: nothing listed"
+expect "no config directory: exit 0" '^0$' "$WORK/rc"
+printf 'garbage\n\n  \nomarig-b\nomarig-b Running extra\n\377\376 Running\n' | r other_vms.py "$C" omarig
+expect_empty "broken limactl lines: nothing listed"
+expect "broken limactl lines: exit 0" '^0$' "$WORK/rc"
+expect_not "broken input: no traceback" 'Traceback' "$WORK/err"
+r other_vms.py "$C"
+expect "wrong arguments: exit 2" '^2$' "$WORK/rc"
+expect_empty "wrong arguments: nothing on stdout"
+# Hostile names and paths: each one skipped (a name) or left out (a path), never printed.
+H="$WORK/hostile"
+mkdir -p "$H/vms"
+esc=$(printf '\033]0;title\007')
+names=("$esc" "$(printf 'nl\nx')" 'x;id' '$(id)' '`id`' '-dash' '.dot' 'a b')
+lima=""
+for n in "${names[@]}"; do : >"$H/vms/$n"; lima="$lima$n Running"$'\n'; done
+for v in p q r s t u; do lima="${lima}omarig-$v Running"$'\n'; done
+printf '/ok/a dir\n' >"$H/vms/omarig-p"
+printf '/ok\033[2J\n' >"$H/vms/omarig-q"
+printf '/ok/$(id)\n' >"$H/vms/omarig-r"
+printf '/%s\n' "$(printf 'x%.0s' $(seq 5000))" >"$H/vms/omarig-s"
+echo /ok/linked >"$WORK/plain-entry"
+ln -s "$WORK/plain-entry" "$H/vms/omarig-t"     # a symlink to a plain entry: still not read
+mkfifo "$H/vms/omarig-u"                        # a FIFO: never blocks, its path isn't read
+long=$(printf 'a%.0s' $(seq 5000))
+printf '%s%s Running\n' "$lima" "$long" | r other_vms.py "$H" omarig
+expect_not "hostile: no control character printed" "$(printf '[\001-\010\013-\037\177]')"
+expect_not "hostile: no shell syntax printed" '[;$`() ]'
+expect_not "hostile: no name starting with - or ." '^[-.]'
+expect_not "hostile: no 5000-byte name" 'aaaaaaaaaaaaaaaaaaaa'
+expect "hostile: names that are plain are still listed, without their bad path" '^6$' <(grep -cE '^omarig-[p-u]	running	$' "$OUT")
+expect "hostile: nothing else" '^6$' <(wc -l <"$OUT")
+expect_not "hostile: a symlinked entry's path isn't read" '/ok/linked'
+# The name limit (A29): 64 bytes are listed, 65 are skipped.
+L="$WORK/long"
+mkdir -p "$L/vms"
+n64=$(printf 'a%.0s' $(seq 64)); n65=$(printf 'b%.0s' $(seq 65))
+: >"$L/vms/$n64"; : >"$L/vms/$n65"
+printf '%s Running\n%s Running\n' "$n64" "$n65" | r other_vms.py "$L" omarig
+expect "a 64-byte name is listed" "^$n64	running	\$"
+expect_not "a 65-byte name is skipped" "$n65"
 
 echo
 echo "py: $PASS ok, $FAIL failed"

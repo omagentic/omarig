@@ -137,12 +137,86 @@ OMARIG_MENU_KEY='SUPER; evil' offer --yes
 expect "invalid key is refused" 'only letters, digits, spaces and \+'
 expect_not "invalid key: nothing added" 'evil' "$BINDINGS"
 fresh
-VM_NAME=omarig-b offer --yes
-expect "second VM without its own key: no binding" 'set OMARIG_MENU_KEY in config.env'
-expect_not "second VM without its own key: file untouched" 'omarig menu' "$BINDINGS"
+OMARIG_MENU_KEY="SUPER + ALT + M" offer --yes
+expect "the default VM's own key from config.env" 'o\.bind\("SUPER \+ ALT \+ M", "omarig menu \(omarig\)"' "$BINDINGS"
+
+echo "the hotkey follows the checkout (OMARIG-35, A30)"
+# stale <path>: the default VM's block runs another checkout's omarig, as after a move or a new clone
+stale() { sed -i.sed "s|TUI\.float [^ ]* menu --popup|TUI.float $1 menu --popup|" "$BINDINGS" && rm -f "$BINDINGS.sed"; }
+# backups: how many copies of bindings.lua omarig made
+backups() { find "$HOME_DIR/.config/hypr" -name 'bindings.lua.omarig-backup-*' | wc -l; }
 fresh
-VM_NAME=omarig-b OMARIG_MENU_KEY="SUPER + ALT + B" offer --yes
-expect "second VM with its own key: own command" 'o\.bind\("SUPER \+ ALT \+ B", "omarig menu \(omarig-b\)", ".*/checkout/bin/omarig menu --popup"\)' "$BINDINGS"
+offer --yes
+stale /old/omarig/bin/omarig
+offer --yes
+expect "stale path: replaced, and says so" "Omarchy hotkey now runs $WORK/checkout/bin/omarig"
+expect "stale path: the block runs this checkout" "TUI\.float $WORK/checkout/bin/omarig menu --popup" "$BINDINGS"
+expect_not "stale path: the old one is gone" '/old/omarig' "$BINDINGS"
+expect "stale path: a backup of the file before the change" '/old/omarig/bin/omarig menu --popup' "$(find "$HOME_DIR/.config/hypr" -name 'bindings.lua.omarig-backup-*' | LC_ALL=C sort | tail -n1)"
+expect "stale path: Hyprland reloaded" 'hyprctl reload' "$CALLS"
+expect "stale path: the rest of the file is kept" 'my bindings' "$BINDINGS"
+: >"$CALLS"
+before=$(sha256sum "$BINDINGS")
+n=$(backups)
+offer --yes
+offer --yes
+expect "current path, twice: in place" 'hotkey for omarig.s menu is in place'
+check "current path, twice: file unchanged" [ "$(sha256sum "$BINDINGS")" = "$before" ]
+check "current path, twice: no backup" [ "$(backups)" = "$n" ]
+expect_not "current path, twice: no reload" 'hyprctl reload' "$CALLS"
+sed -i.sed 's|o\.bind("SUPER + ALT + O"|o.bind("SUPER + CTRL + Q"|' "$BINDINGS" && rm -f "$BINDINGS.sed"
+stale /old/omarig/bin/omarig
+offer --yes
+expect "a key changed by hand stays" 'o\.bind\("SUPER \+ CTRL \+ Q", "omarig menu \(omarig\)", "omarchy-launch-or-focus-tui --app-id=TUI\.float '"$WORK"'/checkout/bin/omarig menu --popup"\)' "$BINDINGS"
+run hotkey add
+expect "hotkey add on a stale or current block: no second block" '^1$' <(grep -c '^-- >>> omarig menu (omarig)' "$BINDINGS")
+stale /old/omarig/bin/omarig
+HYPR_ERRORS="bindings.lua:3: syntax error" offer --yes
+expect "Hyprland rejects the new path: file restored" 'back as it was'
+expect "Hyprland rejects the new path: the old block is back" '/old/omarig/bin/omarig menu --popup' "$BINDINGS"
+fresh
+mkdir -p "$HOME_DIR/.config/omarig" && touch "$HOME_DIR/.config/omarig/menu-key-declined"
+offer --yes
+expect_not "declined: offer creates no block" 'omarig menu' "$BINDINGS"
+
+echo "a second VM (OMARIG-35, A30)"
+# tree <dir>: one hash over a folder's files, as the real run in the PR compares them
+tree() { (cd "$1" && find . -type f -exec sha256sum {} + | LC_ALL=C sort -k2 | sha256sum); }
+fresh
+offer --yes
+P="$HOME_DIR/.config/omarchy/plugins/omarig.bar"
+hb=$(sha256sum <"$BINDINGS"); hp=$(tree "$P"); n=$(backups)
+VM_NAME=omarig-b offer --yes
+expect "second VM, offer: says hotkey and bar icon belong to the default VM" 'Hotkey and bar icon belong to the default VM \(omarig\); this VM \(omarig-b\) is listed in its menu\.'
+expect "second VM, offer: exit 0" 'exit=0$'
+check "second VM's offer: bindings.lua unchanged (hash)" [ "$(sha256sum <"$BINDINGS")" = "$hb" ]
+check "second VM's offer: omarig.bar unchanged (hash)" [ "$(tree "$P")" = "$hp" ]
+check "second VM's offer: no backup" [ "$(backups)" = "$n" ]
+check "second VM's offer: no omarig.bar-omarig-b" [ ! -e "$HOME_DIR/.config/omarchy/plugins/omarig.bar-omarig-b" ]
+VM_NAME=omarig-b OMARIG_MENU_KEY="SUPER + ALT + B" run hotkey add
+expect "second VM, hotkey add: the same message" 'belong to the default VM \(omarig\); this VM \(omarig-b\)'
+expect "second VM, hotkey add: exit 1" 'exit=1$'
+VM_NAME=omarig-b run bar-icon add
+expect "second VM, bar-icon add: the same message, exit 1" 'exit=1$'
+check "second VM, add: still nothing changed" [ "$(sha256sum <"$BINDINGS")" = "$hb" ] && [ "$(tree "$P")" = "$hp" ]
+# Entries an older setup made for the second VM can still be removed.
+cat >>"$BINDINGS" <<LUA
+
+-- >>> omarig menu (omarig-b): added by omarig setup; delete this block to remove the hotkey
+o.bind("SUPER + ALT + B", "omarig menu (omarig-b)", "omarchy-launch-or-focus-tui --app-id=TUI.float /old/b/bin/omarig menu --popup")
+-- <<< omarig menu (omarig-b)
+LUA
+cp -R "$P" "$HOME_DIR/.config/omarchy/plugins/omarig.bar-omarig-b"
+VM_NAME=omarig-b run hotkey remove
+expect "second VM, hotkey remove: an old block is taken out" 'Hotkey for omarig.s menu removed'
+expect_not "second VM, hotkey remove: no omarig-b block left" 'omarig-b' "$BINDINGS"
+expect "second VM, hotkey remove: the default VM's block stays" '^-- >>> omarig menu \(omarig\)' "$BINDINGS"
+VM_NAME=omarig-b run bar-icon remove
+expect "second VM, bar-icon remove: an old icon is taken out" 'omarig bar icon removed'
+check "second VM, bar-icon remove: its folder is gone" [ ! -e "$HOME_DIR/.config/omarchy/plugins/omarig.bar-omarig-b" ]
+check "second VM, bar-icon remove: omarig.bar stays" [ "$(tree "$P")" = "$hp" ]
+check "second VM, remove: the default VM's hotkey isn't marked declined" [ ! -e "$HOME_DIR/.config/omarig/menu-key-declined" ]
+check "second VM, remove: the default VM's bar icon isn't marked declined" [ ! -e "$HOME_DIR/.config/omarig/bar-declined" ]
 
 echo "bar icon"
 fresh
@@ -174,9 +248,14 @@ fresh
 mkdir -p "$HOME_DIR/.config/omarchy/plugins/omarig.bar"
 offer --yes
 expect "a folder that isn't omarig's is left alone" 'is not omarig.s; left unchanged'
+# A moved checkout: the icon's path changes, so an untouched copy is replaced (no code of its own).
 fresh
-VM_NAME=omarig-b offer --yes
-expect "second VM: own plugin id" '"id": "omarig\.bar-omarig-b"' "$HOME_DIR/.config/omarchy/plugins/omarig.bar-omarig-b/manifest.json"
+offer --yes
+mv "$WORK/checkout" "$WORK/moved"
+HOME="$HOME_DIR" CALLS="$CALLS" PATH="$WORK/bin:$WORK/sys" bash "$WORK/moved/host/desktop.sh" bar-icon offer >"$OUT" 2>&1
+mv "$WORK/moved" "$WORK/checkout"
+expect "moved checkout: an untouched icon is updated" 'omarig bar icon updated'
+expect "moved checkout: the icon calls the new path" "\"$WORK/moved/bin/omarig\"" "$P/BarWidget.qml"
 echo "remove and add on request"
 fresh
 offer --yes

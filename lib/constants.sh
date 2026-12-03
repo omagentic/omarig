@@ -40,6 +40,8 @@ readonly DOCTOR_SEAT_NAME_MAX=200
 
 # The key that goes back one page in the menu (Backspace or a lone Esc).
 readonly KEY_BACK=back
+# Other VMs the menu's main page lists; the rest are behind key V.
+readonly MENU_VMS_SHOWN=5
 # Name pattern of the menu's pickers.
 readonly MENU_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]*$'
 
