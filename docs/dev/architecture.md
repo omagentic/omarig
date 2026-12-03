@@ -42,7 +42,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `logs` | `logs.sh` | |
 | `ui` | `ui.sh` | |
 | `login` | `login.sh` | `omarig-vm login-token`, `bridge::start` |
-| `git-setup` | `git-setup.sh`, `git-setup-account.sh`, `git-setup-access.sh` | `gh` on the host, `omarig-vm forge-login` |
+| `git-setup` | `git-setup.sh`, `git-setup-account.sh`, `git-setup-access.sh`, `git-setup-gitlab.sh` | `gh` on the host (GitHub), `forge-login.sh` (GitLab), `omarig-vm forge-login`, `forge-status`, `project-access` |
 | `forge-login` | `forge-login.sh` | `omarig-vm forge-login`, `forge-status` |
 | `git-token` | `git-token.sh` | |
 | `secret` | `secret.sh` | `omarig-vm secret-set`, `secret-list`, `secret-remove` |

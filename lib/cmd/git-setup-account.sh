@@ -73,7 +73,9 @@ git_setup::default_browser() {
 # Returns:
 #   0 if the argument looks like a GitHub login, 1 otherwise.
 git_setup::valid_login() {
-  printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'
+  # The whole string: grep would match line by line (A23).
+  local re='^[A-Za-z0-9][A-Za-z0-9-]{0,38}$'
+  [[ "$1" =~ ${re} ]]
 }
 
 # Step 3 of git-setup: makes the agents' account a member of the organization

@@ -174,10 +174,11 @@ its tab (`orch-lead`): it has `spec-req` write a specification, `dev-impl` imple
    your team has, their roles, and the project repos they work on
    ([more](#team-rigs-repo)). Put its URL into `config.env` in the omarig folder
    (`~/.local/share/omarig/config.env`) as `RIGS_REPO_URL`.
-2. **Give the agents their own GitHub account**, rather than your personal one:
+2. **Give the agents their own git account**, rather than your personal one:
 
    ```bash
    omarig git-setup github <org>/<repo>   # one or more repos of one organization
+   omarig git-setup gitlab <group>/<project>   # GitLab: --host <host> for your own instance
    ```
 
    It walks you through it and does the rest with `gh` on your computer (signed in as you):
@@ -187,7 +188,9 @@ its tab (`orch-lead`): it has `spec-req` write a specification, `dev-impl` imple
    the agents can open pull requests but not merge them. The repos must belong to an
    organization (a free one is enough). A private repo can only be protected on a paid plan;
    `git-setup` tells you when that's the case. Your own account works too, after a warning: the
-   agents could then merge. GitLab and other hosts, and what each step means:
+   agents could then merge. On GitLab it guides you through the same with click paths and
+   links, nothing needed on your computer. With a token you create yourself: `omarig
+   forge-login github|gitlab`. Other hosts, and what each step means:
    [agent identity](docs/agent-identity.md).
 3. **Start it:**
 
@@ -280,7 +283,8 @@ it to; you don't need it with a token.
 | Command | Purpose / description |
 |---|---|
 | `omarig git-setup github <org>/<repo> [<org>/<repo>…]` | **Set up the agents' GitHub account**<br>Uses `gh` on your computer, signed in as you, and asks before each step: the agents' account (your own works after a warning: they could then merge), the name and email on their commits (Enter takes yours with GitHub's noreply address), an invitation to the organization and write access to the repos, a prefilled token form (opened in your browser; you paste the token, input hidden, and approve it as the organization's owner), `gh` and git in the VM signed in with it, a push check from the VM, and a protected default branch. Without admin rights it does the rest and says what an admin has to do. Run it again to renew the token or add a repo |
-| `omarig forge-login github [host]` | **Sign in gh**<br>Asks you to paste a token of the agents' account (input hidden), sends it over SSH stdin into the VM and runs `gh auth login --with-token` there. Then shows which account `gh` is signed in as |
+| `omarig git-setup gitlab [--host <host>] <group>/<project> […]` | **Set up the agents' GitLab account**<br>Guided, with nothing on your computer: asks before each step, opens each project to invite the agents' account as *Developer*, prints the VM's SSH key for the agents' account, signs `glab` in the VM in like `forge-login gitlab` (or keeps a sign-in), checks from the VM that the agents can read and push, and names the branch rules to set. `--host` for a self-managed GitLab |
+| `omarig forge-login github [host]` | **Sign in gh with your own token**<br>Asks you to paste a token of the agents' account (input hidden), sends it over SSH stdin into the VM and runs `gh auth login --with-token` there. Then shows which account `gh` is signed in as |
 | `omarig forge-login gitlab [host]` | **Sign in glab**<br>The same with `glab auth login --stdin` |
 | `omarig forge-login --status` | **Which account?**<br>Shows for each host which account `gh` or `glab` in the VM is signed in as, or that the token has expired |
 | `omarig git-token <host>` | **Other git hosts over HTTPS**<br>Asks for a user name and a token (input hidden), sends both over SSH stdin into the VM and saves them with git's credential store in `~/.git-credentials` (0600) |
@@ -681,7 +685,7 @@ damage and keep teams productive. The full security model, including its known l
   machine account with access to selected repos only, never to your personal account. Their
   commits may carry your name; pushing and pull requests are the machine account's. Protect
   `main` with branch protection, so it stays in human hands (`omarig git-setup` sets it up on
-  GitHub). See the [agent identity guide](docs/agent-identity.md).
+  GitHub and names the steps on GitLab). See the [agent identity guide](docs/agent-identity.md).
 - **No way back to the host's localhost or your networks.** A firewall rule in the VM refuses
   connections to the host's loopback (`host.lima.internal`, over IPv4 and IPv6) and to private and link-local
   addresses: your router, a NAS, VPN peers, the cloud metadata service. `omarig doctor` tests both
@@ -1069,7 +1073,7 @@ conveniences, and the others are [planned](#next-steps).
 | Git host | Clone and push from the VM | Pull/merge requests from the VM | Set up the agents' access |
 |---|---|---|---|
 | **GitHub** | yes | yes (`gh`) | `omarig git-setup github` (guided) or `forge-login github`; [guide](docs/agent-identity.md#github) |
-| **GitLab** | yes | yes (`glab`) | by hand: `forge-login gitlab`, SSH key or `git-token`; [guide](docs/agent-identity.md#gitlab) |
+| **GitLab** | yes | yes (`glab`) | `omarig git-setup gitlab` (guided) or `forge-login gitlab`; [guide](docs/agent-identity.md#gitlab) |
 | **Bitbucket, Gitea, Forgejo and others** | yes, with the VM's SSH key or `git-token <host>` | no CLI set up; agents would have to call the host's API | by hand: the VM's SSH key or `omarig git-token <host>` |
 
 ### Details
@@ -1328,6 +1332,11 @@ conveniences, and the others are [planned](#next-steps).
 - the facts it relies on, from OpenRig 0.7.13's source and a VM with running seats: the shell list, the form of `resumeCommand`, tmux's default server, and a running Claude seat's foreground command (Claude Code's version, e.g. `2.1.334`, or `claude`)
 - Not yet run for real: quitting Claude in a seat, `omarig resume` and `omarig doctor`'s note on Omarchy, and whether `rig reconcile-session` is needed after it
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-03: `git-setup gitlab` (OMARIG-43):**
+- `git-setup gitlab`: a bad host or path (shell syntax, a space, a line break, one segment, a port) ends in one usage line before any `ssh`; the five steps in order for gitlab.com and `--host` with a subgroup's project; OMARIG-41's hint once, the token only on stdin; a sign-in kept on `n`; the check's three outcomes; a hostile key, role level or login never printed raw; `setup`'s report, doctor's note, `--help` and the abort line for Bitbucket, Gitea and Forgejo name both ways (`tests/cli.sh`)
+- `omarig-vm project-access`: the larger of project and group level, 0 when both are missing, exit 1 on bad JSON or a failing `glab`, a bad host or path refused before `glab` (`tests/vm-helper.sh`)
+- Not yet run for real: `omarig git-setup gitlab` with a GitLab account on Omarchy, `omarig setup` twice, `doctor` and `tests/smoke.sh --herdr --restart` for the new VM subcommand
+
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-03: `forge-login gitlab` token hint (OMARIG-41):**
 - `forge-login gitlab` prints a five-line hint before the token prompt: where to create the token, the classic scopes, the fine-grained rights, the docs link; `forge-login github` prints none (`tests/cli.sh`)
 - a GitLab token that signs in but can't read the account ends with the message that names the scope or the resource; the GitHub text is unchanged (`tests/vm-helper.sh`)
@@ -1415,9 +1424,9 @@ Features omarig works on next, in order. Ideas and requests are welcome as
     `omarig doctor`, and a warning before creating a VM when the host lacks space for `VM_DISK`.
 12. **A warning at sign-in:** `omarig login` says that every agent can use the sign-in and
     recommends a Claude account meant for the agents.
-13. **All git hosts set up the same way:** `omarig git-setup gitlab|bitbucket|gitea|forgejo …`
-    guides through the agents' access like it does for GitHub, and the VM gets the host's CLI
-    for pull/merge requests where one exists (e.g. `glab` for GitLab, `tea` for Gitea).
+13. **All git hosts set up the same way:** `omarig git-setup bitbucket|gitea|forgejo …`
+    guides through the agents' access like it does for GitHub and GitLab, and the VM gets the
+    host's CLI for pull requests where one exists (e.g. `tea` for Gitea).
 14. **Nothing running for a switched-off web UI:** with `UI_PORT_FORWARD=off`, the VM also stops
     the Herdr server and its watcher, which only serve the web UI's open buttons (about 47 MB
     RAM), and `omarig doctor` checks them according to the setting.

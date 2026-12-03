@@ -32,7 +32,7 @@ step by step for GitHub and GitLab.
 5. **Short-lived, narrow tokens.**
    - Fine-grained tokens limited to selected repos and the permissions below.
    - Always set an expiry date. 90 days is a good default.
-   - Renew the token before it expires: `omarig git-setup github <org>/<repo>` again (GitHub) or
+   - Renew the token before it expires: `omarig git-setup github|gitlab …` again or
      `omarig forge-login`.
 6. **Protect the default branch.** This is the real boundary, not the token:
    - the machine account may push branches and open pull/merge requests
@@ -58,8 +58,8 @@ step by step for GitHub and GitLab.
 
 | Credential | Lives in | What the agents can do with it | Set up with |
 |---|---|---|---|
-| Machine account token (fine-grained) | VM only (gh/glab config, mode 0600) | In the repos selected in the token, within its permissions and until it expires: clone, fetch and push over HTTPS, open and comment on pull/merge requests, read and write issues. Merging into the default branch only where no branch rule stops it. Nothing in other repos, no settings, no workflows | `omarig git-setup github`, `omarig forge-login github\|gitlab` |
-| The VM's SSH key (`~/.ssh/id_ed25519` in the VM) | VM only | Only git: clone, fetch and push, in **every** repo of the account you add it to, with no expiry. No pull requests, no API. Not needed when the token above is set up, because git uses the token; add it only for git servers that offer nothing but SSH, and then as a deploy key for one repo, not to an account | the machine account's SSH keys, or a repo's deploy keys |
+| Machine account token (fine-grained) | VM only (gh/glab config, mode 0600) | In the repos selected in the token, within its permissions and until it expires: clone, fetch and push over HTTPS (GitHub, after `git-setup github`; on GitLab the token is for `glab` only), open and comment on pull/merge requests, read and write issues. Merging into the default branch only where no branch rule stops it. Nothing in other repos, no settings, no workflows | `omarig git-setup github\|gitlab`, `omarig forge-login github\|gitlab` |
+| The VM's SSH key (`~/.ssh/id_ed25519` in the VM) | VM only | Only git: clone, fetch and push, in **every** repo of the account you add it to, with no expiry. No pull requests, no API. On GitHub, after `git-setup github`, not needed when the token above is set up, because git uses the token. On GitLab git uses this key for SSH URLs ([GitLab](#gitlab)). For other git servers that offer nothing but SSH, add it as a deploy key for one repo, not to an account | the machine account's SSH keys, or a repo's deploy keys |
 | Machine account password, 2FA | your password manager | nothing: they never enter the VM | – |
 | Your personal account | your laptop only | nothing: you review and merge the agents' pull requests with it | – |
 | Your own account's token (only if you choose it in `git-setup`) | VM only | everything you can do in the selected repos, including merging, and branch rules don't stop it, because your bypass is theirs too | `omarig git-setup github`, after a warning |
@@ -195,11 +195,34 @@ GitLab has built-in machine identities. Which one is available depends on your i
 Check the [GitLab token overview](https://docs.gitlab.com/security/tokens/) for the current state of
 your instance.
 
+### The quick way: `omarig git-setup gitlab`
+
+```bash
+omarig git-setup gitlab <group>/<project> [<group>/<project>…]
+omarig git-setup gitlab --host gitlab.example.com <group>/<sub>/<project>   # self-managed
+```
+
+It needs nothing on your computer: it names each click path, opens the page and waits for Enter,
+for steps 1 and 2 below, signs the VM in with the token as `forge-login` does (steps 3 and 4),
+then checks from the VM that the agents can read and push to each project, and names the branch
+rules of step 5. Run it again to renew the token: it asks before
+replacing a sign-in. The steps below explain what it does, and how to do it by hand.
+
+What git in the VM needs depends on the URLs in `rigs.yaml` and `RIGS_REPO_URL`:
+
+| URL | What git in the VM needs |
+|---|---|
+| SSH (`git@<host>:…`) | the VM's SSH key on the agents' account (step 2) |
+| HTTPS | `omarig git-token <host>` |
+
+The token from `forge-login` covers `glab` (merge requests) only.
+
 ### Setup
 
 1. **Create the identity** using the best option from the table, with the *Developer* role on the
    team's projects only.
-2. **SSH key:** add the VM's public key to the account (*Preferences → SSH keys*). Bot users of
+2. **SSH key:** add the VM's public key to the account (*Edit profile → Access → SSH keys → Add
+   new key*). Bot users of
    access tokens can't hold SSH keys. In that case, set `RIGS_REPO_URL` and the project URLs in
    `rigs.yaml` to HTTPS, and store the token for git with `omarig git-token <host>`.
 3. **Token:** create it under *Edit profile → Access → Personal access tokens*, with an expiry
@@ -229,7 +252,7 @@ your instance.
    omarig forge-login gitlab                       # gitlab.com
    omarig forge-login gitlab gitlab.example.com    # self-managed
    ```
-5. **Protect the default branch** (*Settings → Repository → Protected branches*):
+5. **Protect the default branch** (*Settings → Repository → Branch rules*):
    - allowed to merge: *Maintainers*
    - allowed to push: *No one*
    - code owner approval required
@@ -255,6 +278,6 @@ can read it, so it should not be your personal Claude account if you can avoid i
 | Task | Command |
 |---|---|
 | Which account the VM uses | `omarig doctor` (section *Machine account*) or `omarig shell omarig-vm forge-status` |
-| Renew the token | GitHub: `omarig git-setup github <org>/<repo>` and say yes to replacing the token; otherwise create a new token and run `omarig forge-login …`; then revoke the old token |
+| Renew the token | `omarig git-setup github\|gitlab …` and say yes to replacing the token; otherwise create a new token and run `omarig forge-login …`; then revoke the old token |
 | Try it out | `omarig shell gh pr list --repo <org>/<repo>` or `glab mr list --repo <group>/<project>` |
 | Revoke access | remove the SSH key and revoke the token at the machine account; for a full reset rebuild the VM |

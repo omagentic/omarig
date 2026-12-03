@@ -118,7 +118,8 @@ doctor::check_git_account() {
       esac
     done <<<"${who}"
   else doctor::hint \
-    "no forge login yet (GitHub: omarig git-setup github <org>/<repo>;" \
-    "other hosts: docs/agent-identity.md)"; fi
+    "no forge login yet (guided: omarig git-setup github|gitlab" \
+    "<org>/<repo>; own token: omarig forge-login github|gitlab; other hosts:" \
+    "docs/agent-identity.md)"; fi
   return 0
 }

@@ -22,8 +22,8 @@ forge_login::help() {
   local text
   IFS= read -r -d '' text <<'EOF' || true
   forge-login github|gitlab [host]
-                     Sign in gh/glab inside the VM with a token of the agents' git account
-                     (host defaults to github.com / gitlab.com)
+                     Own token: sign in gh/glab inside the VM with a token of the agents'
+                     git account (host defaults to github.com / gitlab.com)
   forge-login --status
                      Show which account gh/glab use per host
 EOF

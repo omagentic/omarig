@@ -2,8 +2,8 @@
 # omarig git-setup: its arguments, the checks before the first step, the steps
 # in order, the name on the agents' commits, and check and protect.
 
-# Checks git-setup's arguments: the forge (github only so far) and one or more
-# <owner>/<repo>, all of one owner.
+# Checks git-setup github's arguments: one or more <owner>/<repo>, all of one
+# owner. Other forges stop here with the ways that exist for them.
 # Arguments:
 #   $1: the forge (optional)
 #   $@: the repos (after shift)
@@ -13,11 +13,14 @@ git_setup::parse() {
   local forge=${1:-} repo
   case ${forge} in
     github) shift ;;
-    gitlab | bitbucket | gitea | forgejo)
-      die "git-setup supports only github so far. For ${forge}, set the" \
-        "agents' access up by hand: docs/agent-identity.md"
+    bitbucket | gitea | forgejo)
+      die "git-setup guides GitHub and GitLab only: omarig git-setup" \
+        "github|gitlab <org>/<repo>. With your own token: omarig forge-login" \
+        "github|gitlab. For ${forge}, set the agents' access up by hand:" \
+        "docs/agent-identity.md"
       ;;
-    *) die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]" ;;
+    *) die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]" \
+      "| gitlab [--host <host>] <group>/<project> […]" ;;
   esac
   [[ $# -gt 0 ]] \
     || die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]"
@@ -126,7 +129,9 @@ git_setup::check_and_protect() {
 # Returns:
 #   0 if the argument looks like <owner>/<repo> on GitHub, 1 otherwise.
 git_setup::valid_repo() {
-  printf '%s' "$1" | grep -qE '^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$'
+  # The whole string: grep would match line by line (A23).
+  local re='^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$'
+  [[ "$1" =~ ${re} ]]
 }
 
 # Sets git_setup::identity's defaults: your GitHub name and noreply address,
@@ -137,10 +142,10 @@ git_setup::valid_repo() {
 # Outputs:
 #   The error it stops with to stderr.
 git_setup::identity_defaults() {
-  local id login name
+  local id login name re='^[0-9]+$'
   read -r id login name \
     <<<"$(gh api user --jq '"\(.id) \(.login) \(.name // "")"')"
-  printf '%s' "${id}" | grep -qE '^[0-9]+$' || die "gh returned no account id"
+  [[ "${id}" =~ ${re} ]] || die "gh returned no account id"
   def_name=${name:-${login}}
   def_email="${id}+${login}@users.noreply.github.com"
   # A choice from an earlier run stays the default; config.example.env's
@@ -170,8 +175,7 @@ git_setup::save_identity() {
       die "Name and email can't contain \", \\, \$ or \`"
       ;;
   esac
-  printf '%s' "${e}" \
-    | grep -qE '^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$' \
+  [[ "${e}" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[^@[:space:]]+$ ]] \
     || die "not an email address: ${e}"
   if [[ "${GIT_USER_NAME}" = "${n}" ]] \
     && [[ "${GIT_USER_EMAIL}" = "${e}" ]]; then
@@ -216,17 +220,20 @@ git_setup::help() {
   local text
   IFS= read -r -d '' text <<'EOF' || true
   git-setup github <owner>/<repo> [<owner>/<repo>…]
-                     Set up the agents' account step by step, using gh on this computer:
-                     your name on their commits, write access, a prefilled token form,
-                     git over HTTPS in the VM, a protected default branch. Other git
-                     hosts: docs/agent-identity.md
+                     Guided: set up the agents' account step by step, using gh on this
+                     computer: your name on their commits, write access, a prefilled
+                     token form, git over HTTPS in the VM, a protected default branch
+  git-setup gitlab [--host <host>] <group>/<project> [<group>/<project>…]
+                     Guided, nothing needed on this computer: the role Developer, the
+                     VM's SSH key, the token (as forge-login), a check, branch rules.
+                     Other git hosts: docs/agent-identity.md
 EOF
   printf '%s' "${text}"
 }
 
 # Sets up the agents' account on a git host for repos: the name on their
 # commits, write access, the token, git over HTTPS and a protected default
-# branch. Today GitHub, with gh on this computer.
+# branch. GitHub with gh on this computer; GitLab in git-setup-gitlab.sh.
 # Globals:
 #   GIT_USER_NAME (read)
 # Arguments:
@@ -236,6 +243,11 @@ EOF
 #   Progress lines and text to stdout; warnings and the error it stops with to
 #     stderr.
 git_setup::main() {
+  if [[ "${1:-}" = gitlab ]]; then
+    shift
+    git_setup::gitlab "$@"
+    return
+  fi
   git_setup::parse "$@"
   shift
   local me bot own=0
