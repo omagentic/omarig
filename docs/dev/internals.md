@@ -63,7 +63,7 @@ systemd user units of `agent`: `openrig-daemon` (enabled, started by `omarig log
 | `~/.local/state/omarig/cmux-<vm>.json` | workspace/surface handles with `OPEN_IN=cmux` |
 | `~/.local/state/omarig/herdr-<vm>.json` | herdr-app space and tab ids of `omarig open` |
 | `~/.config/omarig/vms/<vm>` | the checkout a VM belongs to (`claim_vm_name`); another checkout with the same VM stops in `setup` while it exists; the menu lists the other VMs from it (`lib/py/other_vms.py`); `self-update` names this checkout's other VMs from it; `self-destroy` removes it (`self_destroy::forget`) |
-| `~/.config/omarig/vm-config/<vm>.env` | the settings of a VM other than the checkout's default one, chosen with `omarig --vm <vm>` (`config::choose`); read instead of `config.env` |
+| `~/.config/omarig/vm-config/<vm>.env` | the settings of a VM other than the checkout's default one, chosen with `omarig --vm <vm>` (`config::choose`); read instead of `config.env`; written by `omarig vm add` (six settings, `vm_defaults.py`) |
 
 Environment variables omarig reads besides `config.env`: `XDG_STATE_HOME` (base of
 `~/.local/state/omarig`), `LIMA_HOME` (Lima's instance directory, default `~/.lima`), `OMARIG_YES`

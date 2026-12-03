@@ -326,18 +326,20 @@ EOF
 # after self-update the other VMs that still need the update.
 # Globals:
 #   OMARIG_SELF_UPDATE (read, then unset; set by self_update::main)
+#   OMARIG_VM_ADD (read, then unset; set by vm::add, which prints the steps)
 # Arguments:
 #   $@: all arguments
 # Outputs:
 #   Progress lines and text to stdout; warnings and the error it stops with to
 #     stderr.
 setup::main() {
-  local inst_args="" updated=${OMARIG_SELF_UPDATE:-0}
-  unset OMARIG_SELF_UPDATE
+  local inst_args="" updated=${OMARIG_SELF_UPDATE:-0} added=${OMARIG_VM_ADD:-0}
+  unset OMARIG_SELF_UPDATE OMARIG_VM_ADD
   setup::parse_args "$@"
   setup::check
   setup::host "${inst_args}"
   setup::vm
-  setup::report
+  # omarig vm add prints its own next steps.
+  [[ "${added}" = 1 ]] || setup::report
   [[ "${updated}" != 1 ]] || setup::other_vms
 }

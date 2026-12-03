@@ -75,7 +75,7 @@ PYCHECK
 )
   expect "$n: its docstring names its attack-pattern row, or why it has none" 'A[0-9]+|No attack-pattern row' <(python3 -I -c 'import ast, sys; print(ast.get_docstring(ast.parse(open(sys.argv[1]).read())) or "")' "$f")
 done
-expect "five programs: one per moved snippet, and other_vms.py (OMARIG-35)" '^5$' <(find "$PY" -name '*.py' | wc -l)
+expect "six programs: one per moved snippet, other_vms.py (OMARIG-35) and vm_defaults.py (OMARIG-40)" '^6$' <(find "$PY" -name '*.py' | wc -l)
 
 echo "kv_state.py (omarig open's state files)"
 ORACLE_KV='
@@ -315,6 +315,132 @@ n64=$(printf 'a%.0s' $(seq 64)); n65=$(printf 'b%.0s' $(seq 65))
 printf '%s Running\n%s Running\n' "$n64" "$n65" | r other_vms.py "$L" omarig
 expect "a 64-byte name is listed" "^$n64	running	\$"
 expect_not "a 65-byte name is skipped" "$n65"
+
+echo "vm_defaults.py (omarig vm add, A32)"
+D="$WORK/vmcfg"
+mkdir -p "$D/vm-config" "$D/vms" "$WORK/co-old/bin"
+: >"$WORK/co-old/bin/omarig"
+echo /srv/me >"$D/vms/omarig"; echo /srv/me >"$D/vms/work"
+printf 'VM_NAME=work\nUI_HOST_PORT="17434"\n' >"$D/vm-config/work.env"
+LIMA_D='omarig Running 8589934592 [{"guestPort":7433,"hostPort":17433}]\nwork Running 4294967296 [{"hostPort":17434}]\nlisten 17435\n'
+# vd <name> <host MiB> <options…>: vm_defaults.py with this host (8 CPUs) and checkout /srv/me;
+# stdin $LIMA_IN, by default $LIMA_D: omarig (8 GiB) and work (4 GiB) run, 17435 is listened on.
+vd() {
+  local name=$1 mib=$2; shift 2
+  printf '%b' "${LIMA_IN-$LIMA_D}" | r vm_defaults.py "cfg=$D" "name=$name" default-vm=omarig default-port=17433 \
+    checkout=/srv/me "host-mib=$mib" host-cpus=8 port-first=17433 port-tries=100 spare-mib=2048 \
+    floor-mib=4096 cap-mib=8192 cap-cpus=4 "$@"
+}
+vd lab 32768
+expect "normal: the first free port" '^port 17436$'
+expect "normal: the default size" '^memory 8GiB$'
+expect "normal: the default CPUs" '^cpus 4$'
+expect "normal: no URL" '^url -$'
+expect "normal: ref main" '^ref main$'
+expect "normal: a new VM" '^exists 0$'
+expect "normal: exactly six lines" '^6$' <(wc -l <"$OUT")
+# Memory at the boundaries: 32 GiB host, 2 kept, 12 used: 18 GiB fit.
+vd lab 32768 memory=18GiB
+expect "memory: exactly the maximum fits" '^memory 18GiB$'
+vd lab 32768 memory=18433MiB
+expect "memory: one MiB over is refused, naming the largest" '^error: VM_MEMORY=18433MiB does not fit: the largest size that fits is 18GiB'
+expect "memory: refused with exit 1" '^1$' "$WORK/rc"
+vd lab 18432
+expect "memory: exactly the floor free gives the floor" '^memory 4GiB$'
+vd lab 18431
+expect "memory: below the floor is refused" '^error: not enough free RAM for another VM'
+vd lab 21000
+expect "memory: the default is rounded down to whole GiB" '^memory 6GiB$'
+vd lab 0
+expect "memory: an unknown host size gives the default" '^memory 8GiB$'
+vd lab 32768 memory=6144M
+expect "memory: M is read and written as GiB" '^memory 6GiB$'
+vd lab 32768 memory=1500MiB
+expect "memory: not whole GiB stays MiB" '^memory 1500MiB$'
+LIMA_IN='omarig Stopped 8589934592 null\nwork Running 4294967296 null\nforeign-x Running 99999999999 null\n' vd lab 16384
+expect "memory: only running VMs in the registry count" '^memory 8GiB$'
+# Ports
+vd lab 32768 ui-port=17437
+expect "port: a free given port" '^port 17437$'
+for p in 1023 65536 00443 1e4 -1 '17437 ' "$(printf '17437\nx')"; do
+  vd lab 32768 "ui-port=$p"
+  expect "port '$p': refused" '^error: --ui-port: a port from 1024 to 65535'
+done
+vd lab 32768 ui-port=1024
+expect "port: 1024 is the lowest" '^port 1024$'
+vd lab 32768 ui-port=65535
+expect "port: 65535 is the highest" '^port 65535$'
+vd lab 32768 ui-port=17433
+expect "port: the default VM's forward is taken" '^error: UI_HOST_PORT 17433 is used by VM omarig; use --ui-port 17436$'
+vd lab 32768 port-tries=0 2>/dev/null
+expect "a fact twice: wrong arguments" '^2$' "$WORK/rc"
+LIMA_IN='' vd lab 32768
+expect "no Lima VMs: the settings files still count (17433 default, 17434 work)" '^port 17435$'
+# CPUs and URLs
+vd lab 32768 cpus=8
+expect "cpus: the host's count" '^cpus 8$'
+vd lab 32768 cpus=9
+expect "cpus: one more is refused" '^error: VM_CPUS=9, but this host has 8 CPUs; use --cpus 8 or less$'
+for c in 0 -1 1000 2.5 ''; do vd lab 32768 "cpus=$c"; expect "cpus '$c': refused" '^error: --cpus'; done
+for u in git@example.com:team/rigs.git https://example.com/team/rigs.git ssh://git@example.com:2222/team/rigs.git; do
+  vd lab 32768 "rigs-repo=$u"
+  expect "url $u: taken" "^url $u\$"
+done
+long=$(printf 'a%.0s' $(seq 5000))
+for u in 'x;id' '$(id)' '`id`' "$(printf 'git@example.com:a\nb')" "git@example.com:$long" '-oProxyCommand=x' 'example' 'file' 'a b@c:d'; do
+  vd lab 32768 "rigs-repo=$u"
+  expect "url hostile: refused" '^error: --rigs-repo: '
+  expect_not "url hostile: not echoed" ';id|\$\(id\)|`|aaaaaaaaaa|ProxyCommand|a b'
+done
+# Names: foreign Lima VM, another checkout, a checkout that is gone.
+LIMA_IN="${LIMA_D}lab Running 0 null\n" vd lab 32768
+expect "name: a foreign Lima VM is refused" '^error: a Lima VM named lab exists'
+echo "$WORK/co-old" >"$D/vms/old"
+vd old 32768
+expect "name: another existing checkout's VM is refused" "^error: VM old belongs to the omarig checkout $WORK/co-old: "
+printf '/x;id\n' >"$D/vms/old"
+vd old 32768
+expect "name: a checkout path that isn't plain isn't shown" '^error: VM old belongs to another omarig checkout \(path not shown\)'
+echo /srv/gone >"$D/vms/old"
+vd old 32768
+expect "name: a checkout that is gone gives the name up" '^exists 0$'
+rm -f "$D/vms/old"
+# An existing settings file: values read by pattern, never run.
+printf 'VM_NAME=lab\nUI_HOST_PORT=17440\nUI_HOST_PORT="17441" # later wins\nVM_MEMORY=6GiB\nUI_HOST_PORT=$(id)\nRIGS_REPO_URL='"'"'git@example.com:a/b.git'"'"'\n' >"$D/vm-config/lab.env"
+vd lab 32768
+expect "file: exists" '^exists 1$'
+expect "file: the last plain UI_HOST_PORT line wins, quotes and a comment allowed" '^port 17441$'
+expect "file: its memory" '^memory 6GiB$'
+expect "file: an absent VM_CPUS is the default" '^cpus 4$'
+expect "file: single quotes" '^url git@example\.com:a/b\.git$'
+vd lab 32768 ui-port=17441 memory=6144MiB cpus=4
+expect "file: the same values given" '^exists 1$'
+vd lab 32768 ui-port=17442
+expect "file: another value is refused, naming the file" "^error: VM lab exists with UI_HOST_PORT=17441; edit $D/vm-config/lab\\.env, or run omarig vm remove lab first\$"
+vd lab 32768 ui-port=x
+expect "file: a given value is still checked first" '^error: --ui-port'
+printf 'UI_HOST_PORT=$(id)\n' >"$D/vm-config/lab.env"
+vd lab 32768
+expect "file: a line UI_HOST_PORT=\$(id) is ignored, the default stands" '^port 17433$'
+rm -f "$D/vm-config/lab.env"
+# Broken input
+printf 'garbage\n\377\376 Running x y\nwork Running notanumber {\nlisten 99999\nlisten abc\n' | r vm_defaults.py "cfg=$D" name=lab \
+  default-vm=omarig default-port=17433 checkout=/srv/me host-mib=32768 host-cpus=8 port-first=17433 \
+  port-tries=100 spare-mib=2048 floor-mib=4096 cap-mib=8192 cap-cpus=4
+expect "broken stdin: still an answer" '^exists 0$'
+expect_not "broken stdin: no traceback" 'Traceback' "$WORK/err"
+# Non-ASCII digits: str.isdigit() takes them, int() doesn't.
+LIMA_IN='a Running ² []\nb Running ١٢ null\n' vd lab 32768
+expect "a memory field of non-ASCII digits: ignored, still an answer" '^exists 0$'
+expect_not "a memory field of non-ASCII digits: no traceback" 'Traceback' "$WORK/err"
+vd lab ²
+expect "a fact of non-ASCII digits: wrong arguments (exit 2)" '^2$' "$WORK/rc"
+expect_not "a fact of non-ASCII digits: no traceback" 'Traceback' "$WORK/err"
+r vm_defaults.py "cfg=$D" name=lab </dev/null
+expect "missing facts: exit 2" '^2$' "$WORK/rc"
+r vm_defaults.py "cfg=$D" 'name=a b' default-vm=omarig default-port=17433 checkout=/srv/me host-mib=1 host-cpus=1 \
+  port-first=1 port-tries=1 spare-mib=1 floor-mib=1 cap-mib=1 cap-cpus=1 </dev/null
+expect "a name that isn't plain: exit 2" '^2$' "$WORK/rc"
 
 echo
 echo "py: $PASS ok, $FAIL failed"

@@ -22,6 +22,8 @@ ls ~/.config/omarig/vms/ 2>/dev/null                  # every VM and (as file co
 **Several VMs:** one checkout runs them all. The default VM (`VM_NAME` in `config.env`) is
 `omarig <command>`; any other VM `<vm>` is `omarig --vm <vm> <command>` (`--vm` only right after
 `omarig`), with its settings in `~/.config/omarig/vm-config/<vm>.env` instead of `config.env`.
+A new VM is `omarig vm add <vm> [--rigs-repo <url>]`: it writes that file with a free port and
+a size that fits, runs `setup` (interactive, the user runs it) and names the next steps.
 A VM whose entry in `~/.config/omarig/vms` names another checkout is that checkout's: run
 `<checkout>/bin/omarig`. When a request concerns "the VM" and more than one is listed, ask which
 one before reading or changing anything. The user sees
@@ -72,7 +74,7 @@ guessing.
 | `RIGS_LOCAL_PATH` | nothing; used by the next `omarig rigs push` |
 | `team_home:` or `project_dirs:` in the team's `rigs.yaml` | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; running rigs keep their directories (see "A team home") |
 | `secrets:` in the team's `rigs.yaml` (names only) | the user stores each value: `! omarig secret set <NAME>`; `omarig rigs up` and `doctor` name the missing ones |
-| `VM_DISK`, `VM_NAME` | only for a new VM; explain and don't apply silently. A second VM means a settings file `~/.config/omarig/vm-config/<vm>.env` (a full copy of `config.example.env` with its own `VM_NAME` and `UI_HOST_PORT`), then `omarig --vm <vm> setup` (README, "A second VM") |
+| `VM_DISK`, `VM_NAME` | only for a new VM; explain and don't apply silently. A second VM: `omarig vm add <vm>` (the user runs it; it calls `setup`), or by hand a settings file `~/.config/omarig/vm-config/<vm>.env` (a full copy of `config.example.env` with its own `VM_NAME` and `UI_HOST_PORT`), then `omarig --vm <vm> setup` (README, "A second VM") |
 
 Settings that would weaken isolation (mounts, more port forwards, agent forwarding) don't exist on
 purpose. Explain why from `docs/security.md` instead of working around it.

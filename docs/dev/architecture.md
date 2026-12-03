@@ -52,6 +52,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `ssh-config` | (`bin/omarig` prints it; its help entry is in `help.sh`) | |
 | `self-update` | `self-update.sh` | `git` on the host, then `setup` for the chosen VM, which names the checkout's other VMs |
 | `self-destroy` | `self-destroy.sh` | |
+| `vm` | `vm.sh`, `vm-add.sh` | `lib/py/vm_defaults.py`, one `limactl list`; `vm add` runs `bin/omarig --vm <name> setup` as a child |
 
 `tests/smoke.sh` checks that every command in `omarig --help` has a row here.
 

@@ -51,6 +51,7 @@ in the [README](../README.md#the-idea).
 - [Keyboard menu: bash and one key press](#keyboard-menu-bash-and-one-key-press)
 - [Several VMs: one hotkey and one bar icon](#several-vms-one-hotkey-and-one-bar-icon)
 - [One checkout, several VMs: `--vm`](#one-checkout-several-vms---vm)
+- [A new VM in one command: `omarig vm add`](#a-new-vm-in-one-command-omarig-vm-add)
 - [Git hosts: plain git first, conveniences per host](#git-hosts-plain-git-first-conveniences-per-host)
 - [The agents' GitHub access: one token, git over HTTPS, set up from the host](#the-agents-github-access-one-token-git-over-https-set-up-from-the-host)
 - [Secrets for the agents: files read on demand, not environment variables](#secrets-for-the-agents-files-read-on-demand-not-environment-variables)
@@ -759,6 +760,28 @@ of older versions goes away, and `setup` removes the links it made.
 update per VM. *`vms/<vm>/config.env`*: `vms/<vm>` stays a file. *Settings layered on
 `config.env`*: rejected for the reason above. *An environment variable `OMARIG_VM`*: it would leak
 into users' shells and child processes; the maintainer chose `--vm` as the only form.
+
+## A new VM in one command: `omarig vm add`
+
+**Choice:** `omarig vm add <name>` writes the settings file that "A second VM" describes, with
+six settings, and runs `setup` for it.
+
+- **Defaults without questions:** the first free web UI port from 17433 (not another VM's
+  forward, a listening process, another settings file or the default VM's port); the default
+  `VM_MEMORY` (8 GiB), at most host RAM minus 2 GiB minus the running omarig VMs, so a new VM
+  never overbooks the host; 4 CPUs or the host's count. Below 4 GiB free it stops instead of
+  choosing: 4 GiB is the smallest VM omarig ran a team in, a throwaway second VM in the test
+  status. Options set each value; a second call with other values is refused, never merged.
+- **`setup` stays the one place that creates a VM:** `vm add` calls it as a child, so its checks
+  and the restart prompt are the same as for a VM set up by hand.
+- **Python for the choices** (`lib/py/vm_defaults.py`): ports, sizes and the
+  checks of values that end up in a file bash reads are logic on host data (AGENTS.md "Bash for
+  flow, Python for logic"); the files of other VMs are read by pattern, never run.
+
+**Alternatives considered:** *asking for each value*: setup should need no questions with a
+good default. *A memory default of 12 GiB*: a measured team VM used about 4 GiB, and several VMs
+add up (the default is 8 GiB). *A `--no-setup` option*: the maintainer chose to start the VM
+right away.
 
 ## Git hosts: plain git first, conveniences per host
 

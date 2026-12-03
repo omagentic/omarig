@@ -317,6 +317,12 @@ expect_not() {
   if grep -qE -- "$2" "${3:-$OUT}"; then FAIL=$((FAIL + 1)); printf '  FAIL  %s (unexpected /%s/)\n' "$1" "$2"
   else PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; fi
 }
+# Passes if the command after the name succeeds.
+check() {
+  local n=$1; shift
+  if "$@"; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$n"
+  else FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$n"; fi
+}
 # Sets one value in the test copy's config.env.
 set_cfg() { sed -i.bak "s|^$1=.*|$1=$2|" "$REPO/config.env"; }
 
@@ -722,6 +728,204 @@ expect "a plain setup names no other VM" '^1$' <(wc -l <"$OUT")
 rm -f "$VMS/work" "$VMS/foreign"
 echo "$WORK/other" >"$VMS/omarig"
 unset LIMA_VMS
+
+echo "vm add (OMARIG-40, A32)"
+# A second copy of the repo whose bin/omarig records the child call `--vm <name> setup` (and
+# OMARIG_VM_ADD) instead of running setup; SETUP_EXIT makes it fail. Everything else runs the
+# real bin/omarig (moved to bin/omarig-real, so REPO_ROOT is this copy).
+VREPO="$WORK/vrepo"
+cp -R "$REPO" "$VREPO"
+mv "$VREPO/bin/omarig" "$VREPO/bin/omarig-real"
+printf '#!/usr/bin/env bash\nif [ "${1:-}" = --vm ] && [ "${3:-}" = setup ]; then\n  echo "setup-call: $* VM_ADD=${OMARIG_VM_ADD:-unset}" >>"%s/setup-calls"; exit "${SETUP_EXIT:-0}"\nfi\nexec bash "$(dirname "$0")/omarig-real" "$@"\n' "$WORK" >"$VREPO/bin/omarig"
+chmod +x "$VREPO/bin/omarig"
+: >"$WORK/setup-calls"
+# va <args>: bin/omarig of that copy, like o.
+va() {
+  HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" XDG_CONFIG_HOME="$WORK/home/.config" \
+    GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" PATH="$WORK/bin:/usr/bin:/bin" \
+    bash "$VREPO/bin/omarig" "$@" >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- vrepo omarig $*"; cat "$OUT"; }
+  return 0
+}
+# nothing_created <case> <name>: one line with exit 1, no settings file, no setup, no limactl create.
+nothing_created() {
+  expect "$1: exit 1" '^exit=1$'
+  check "$1: no settings file" [ ! -e "$VMC/$2.env" ]
+  check "$1: no setup" [ "$(wc -l <"$WORK/setup-calls")" = "$SETUPS" ]
+  expect_not "$1: no limactl create" '^(create|start)' "$GH_STATE/limactl_argv"
+  check "$1: one line" [ "$(grep -vc '^exit=' "$OUT")" = 1 ]
+}
+# The host: 8 CPUs and 32 GiB through getconf; ss lists the listening ports in $SS4.
+stub getconf 'case "$1" in _NPROCESSORS_ONLN) echo "${HOST_CPUS:-8}" ;; _PHYS_PAGES) echo $(( ${HOST_MIB:-32768} * 256 )) ;; PAGESIZE) echo 4096 ;; *) exec /usr/bin/getconf "$@" ;; esac'
+stub ss 'case "$*" in *-6*) printf "%b" "${SS6-LISTEN 0 128 [::]:22 [::]:*\n}" ;; -ltnH) printf "%b" "${SS4-}" ;; esac'
+export SS4='LISTEN 0 4096 127.0.0.1:17435 0.0.0.0:*\nLISTEN 0 128 [::]:22 [::]:*\n'
+# Lima: omarig (8 GiB) and work (4 GiB) run, both in the registry.
+export LIMA_NONE=1
+export LIMA_VMS='omarig Running 8589934592 [{"guestPort":7433,"hostPort":17433}]\nwork Running 4294967296 [{"guestPort":7433,"hostPort":17434},{"ignore":true}]\n'
+keep_omarig=$(cat "$VMS/omarig" 2>/dev/null || true); keep_work=$(cat "$VMS/work" 2>/dev/null || true)
+echo "$VREPO" >"$VMS/omarig"; echo "$REPO" >"$VMS/work"
+mkdir -p "$WORK/old-co/bin" && : >"$WORK/old-co/bin/omarig"
+check "check: the host is the stubbed one" [ "$(PATH="$WORK/bin:$PATH" getconf PAGESIZE)" = 4096 ]
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+va vm add lab
+expect "vm add lab: exit 0" '^exit=0$'
+f="$VMC/lab.env"
+check "vm add lab: settings file written" [ -f "$f" ]
+expect "vm add lab: VM_NAME" '^VM_NAME="lab"$' "$f"
+expect "vm add lab: the first free port (17433, 17434 VMs, 17435 a process)" '^UI_HOST_PORT="17436"$' "$f"
+expect "vm add lab: the default size, it fits (32 - 2 - 12 GiB)" '^VM_MEMORY="8GiB"$' "$f"
+expect "vm add lab: the default CPUs" '^VM_CPUS="4"$' "$f"
+expect "vm add lab: no rigs repo" '^RIGS_REPO_URL=""$' "$f"
+expect "vm add lab: the ref main" '^RIGS_REPO_REF="main"$' "$f"
+check "vm add lab: exactly the six keys" [ "$(grep -c '^[A-Z_]*=' "$f")" = 6 ]
+expect "vm add lab: setup for lab as a child, with OMARIG_VM_ADD" '^setup-call: --vm lab setup VM_ADD=1$' "$WORK/setup-calls"
+expect "vm add lab: without --rigs-repo the steps start with the setting" "no team rigs repo yet: set RIGS_REPO_URL in $VMC/lab\.env"
+check "vm add lab: steps in order login, git-token or forge-login, rigs pull" [ "$(grep -E '^  [123]\. ' "$OUT" | sed 's/^  \(.\)\. omarig --vm lab \([a-z-]*\).*/\1\2/' | tr '\n' ' ')" = "1login 2git-token 3rigs " ]
+expect "vm add lab: step 2 names forge-login" '^  2\. omarig --vm lab git-token +or +omarig --vm lab forge-login github\|gitlab$'
+expect "vm add lab: the values it chose" 'UI_HOST_PORT=17436, VM_MEMORY=8GiB, VM_CPUS=4'
+check "vm add lab: one limactl call" [ "$(wc -l <"$GH_STATE/limactl_argv")" = 1 ]
+expect_not "vm add lab: no ssh" '.' "$GH_STATE/ssh_argv"
+h1=$(cksum <"$f")
+va vm add lab
+expect "vm add lab again: exit 0" '^exit=0$'
+check "vm add lab again: the file is unchanged" [ "$(cksum <"$f")" = "$h1" ]
+expect "vm add lab again: says it keeps the settings" "VM lab exists; its settings $VMC/lab\.env stay as they are"
+check "vm add lab again: setup runs again" [ "$(grep -c -- '--vm lab setup' "$WORK/setup-calls")" = 2 ]
+va vm add lab --ui-port 17436 --memory 8192MiB --cpus 4
+expect "vm add lab, the same values given: exit 0" '^exit=0$'
+check "vm add lab, the same values given: unchanged" [ "$(cksum <"$f")" = "$h1" ]
+SETUPS=$(wc -l <"$WORK/setup-calls")
+va vm add lab --ui-port 17499
+expect "vm add lab, another port: refused with the file and vm remove" "VM lab exists with UI_HOST_PORT=17436; edit $VMC/lab\.env, or run omarig vm remove lab first"
+check "vm add lab, another port: unchanged" [ "$(cksum <"$f")" = "$h1" ]
+check "vm add lab, another port: no setup" [ "$(wc -l <"$WORK/setup-calls")" = "$SETUPS" ]
+va vm add lab2 --rigs-repo git@example.com:team/rigs.git --ui-port 17440 --memory 6GiB --cpus 2
+expect "vm add with options: exit 0" '^exit=0$'
+expect "vm add with options: the port" '^UI_HOST_PORT="17440"$' "$VMC/lab2.env"
+expect "vm add with options: the size" '^VM_MEMORY="6GiB"$' "$VMC/lab2.env"
+expect "vm add with options: the CPUs" '^VM_CPUS="2"$' "$VMC/lab2.env"
+expect "vm add with options: the rigs repo" '^RIGS_REPO_URL="git@example\.com:team/rigs\.git"$' "$VMC/lab2.env"
+expect_not "vm add with options: no note on the rigs repo" 'no team rigs repo'
+va vm add lab3 --memory 1536MiB --ui-port 17441
+expect "vm add: a size that isn't whole GiB stays MiB" '^VM_MEMORY="1536MiB"$' "$VMC/lab3.env"
+rm -f "$VMC/lab2.env" "$VMC/lab3.env"
+SETUPS=$(wc -l <"$WORK/setup-calls")
+SETUP_EXIT=1 va vm add lab4
+expect "vm add, setup fails: one line with both ways on" 'setup failed; fix it, then run omarig vm add lab4 again \(same values\) or omarig --vm lab4 setup'
+check "vm add, setup fails: the file stays" [ -f "$VMC/lab4.env" ]
+rm -f "$VMC/lab4.env"
+SETUPS=$(wc -l <"$WORK/setup-calls")
+: >"$GH_STATE/limactl_argv"
+va vm add omarig
+expect "vm add of the default VM: refused" "omarig is this checkout's default VM; it has no settings file\. Use omarig <command>"
+nothing_created "vm add of the default VM" omarig
+LIMA_VMS="${LIMA_VMS}foreign Running 0 null\n" va vm add foreign
+expect "vm add of a foreign Lima VM's name: refused" 'a Lima VM named foreign exists and is not a VM of this checkout: pick another name'
+nothing_created "foreign Lima VM" foreign
+echo "$WORK/old-co" >"$VMS/old"
+va vm add old
+expect "vm add of another checkout's VM: refused, naming it" "VM old belongs to the omarig checkout $WORK/old-co: pick another name, or move that VM"
+nothing_created "another checkout's VM" old
+echo "$WORK/nowhere" >"$VMS/gone"
+va vm add gone --ui-port 17442
+expect "vm add of a VM whose checkout is gone: allowed" '^exit=0$'
+rm -f "$VMC/gone.env" "$VMS/gone"
+SETUPS=$(wc -l <"$WORK/setup-calls")
+va vm add lab5 --ui-port 17434
+expect "port of another VM's forward: refused with a free port" 'UI_HOST_PORT 17434 is used by VM work; use --ui-port 17437$'
+nothing_created "port of a forward" lab5
+va vm add lab5 --ui-port 17435
+expect "port a process listens on: refused with a free port" 'UI_HOST_PORT 17435 is used by a process on the host; use --ui-port 17437$'
+nothing_created "port of a process" lab5
+printf 'UI_HOST_PORT=17450 # by hand\n' >"$VMC/x.env"
+va vm add lab5 --ui-port 17450
+expect "port in another settings file: refused" 'UI_HOST_PORT 17450 is used by the settings of VM x; use --ui-port 17437$'
+nothing_created "port in a file" lab5
+cp "$VREPO/config.env" "$WORK/vconfig.keep"
+printf 'UI_HOST_PORT=17460\n' >>"$VREPO/config.env"
+va vm add lab5 --ui-port 17460
+expect "port of the default VM's setting: refused" 'UI_HOST_PORT 17460 is used by the settings of VM omarig; use --ui-port 17437$'
+nothing_created "port of the default VM" lab5
+cp "$WORK/vconfig.keep" "$VREPO/config.env"
+va vm add lab5 --memory 30GiB
+expect "too much memory: the largest size that fits" 'VM_MEMORY=30GiB does not fit: the largest size that fits is 18GiB \(host 32 GiB, 2 GiB kept for the host, 12 GiB used by running VMs\)'
+nothing_created "too much memory" lab5
+HOST_MIB=16384 va vm add lab5
+expect "no free memory: stop a VM or lower one" 'not enough free RAM for another VM \(2 GiB free\): stop a VM or lower another'"'"'s VM_MEMORY'
+nothing_created "no free memory" lab5
+HOST_MIB=18432 va vm add lab5 --ui-port 17443
+expect "exactly the floor free (4 GiB): chosen" '^VM_MEMORY="4GiB"$' "$VMC/lab5.env"
+rm -f "$VMC/lab5.env"
+SETUPS=$(wc -l <"$WORK/setup-calls")
+HOST_MIB=18431 va vm add lab5
+expect "one MiB below the floor: refused" 'not enough free RAM'
+nothing_created "below the floor" lab5
+va vm add lab5 --cpus 9
+expect "too many CPUs: names the host's" 'VM_CPUS=9, but this host has 8 CPUs; use --cpus 8 or less'
+nothing_created "too many CPUs" lab5
+for bad in 'a b' '..' '-x' 'x;id' ''; do
+  va vm add "$bad"
+  expect "invalid name '$bad': refused" 'a name uses A-Z|Usage: omarig vm add'
+  check "invalid name '$bad': exit 1" grep -q '^exit=1$' "$OUT"
+done
+extra=""; for e in "$VMC"/* "$VMC"/.[!.]*; do case ${e##*/} in work.env | work.env.bak | lab.env | x.env | '*' | '.[!.]*') ;; *) extra="$extra $e" ;; esac; done
+check "invalid names: no other file in vm-config" [ -z "$extra" ]
+va vm add lab5 --rigs-repo 'not a url'
+expect "an invalid URL: refused with an example" '--rigs-repo: .*example git@example\.com:team/rigs\.git'
+nothing_created "invalid URL" lab5
+va vm add lab5 --rigs-repo 'just-a-word'
+expect "a word that isn't a git URL: refused" '--rigs-repo: not a git URL'
+nothing_created "not a git URL" lab5
+va vm add lab5 --memory 12GB
+expect "an invalid size: refused" '--memory: a size like 8GiB or 6144MiB'
+nothing_created "invalid size" lab5
+va vm add lab5 --cpus 0
+expect "zero CPUs: refused" '--cpus: a number'
+nothing_created "zero CPUs" lab5
+va vm add lab5 --cpus
+expect "an option without its value: the usage" 'Usage: omarig vm add <name>'
+va vm add lab5 --cpus 2 --cpus 3
+expect "an option twice: the usage" 'Usage: omarig vm add <name> .*each option once'
+nothing_created "an option twice" lab5
+va vm add lab5 --bogus 1
+expect "an unknown option: the usage" 'Usage: omarig vm add <name>'
+# A crash of the Python (exit 1 without an error: line) ends with a fixed line, never an empty one.
+cp "$VREPO/lib/py/vm_defaults.py" "$WORK/vm_defaults.keep"
+printf 'raise SystemExit(1)\n' >"$VREPO/lib/py/vm_defaults.py"
+va vm add lab5
+expect "vm_defaults.py crashes: a fixed line" '^omarig: omarig vm add: lib/py/vm_defaults\.py failed \(exit 1\)$'
+expect_not "vm_defaults.py crashes: no empty message" '^omarig: *$'
+nothing_created "vm_defaults.py crashes" lab5
+cp "$WORK/vm_defaults.keep" "$VREPO/lib/py/vm_defaults.py"
+long=$(head -c 5000 /dev/zero | tr '\0' a)
+for v in 'x;id' '$(id)' "$(printf 'git@example.com:a/b.git\nid')" "git@example.com:$long"; do
+  va vm add lab5 --rigs-repo "$v"
+  nothing_created "hostile --rigs-repo" lab5
+  expect_not "hostile --rigs-repo: not echoed" ';id|\$\(id\)|aaaaaaaaaa|^id$'
+done
+for v in '12GiB;id' '$(id)GiB'; do
+  va vm add lab5 --memory "$v"
+  nothing_created "hostile --memory $v" lab5
+  expect_not "hostile --memory: not echoed" ';id|\$\(id\)'
+done
+for v in 1e4 -1 70000 00443 80; do
+  va vm add lab5 --ui-port "$v"
+  expect "--ui-port $v: refused" '--ui-port: a port from 1024 to 65535'
+  nothing_created "--ui-port $v" lab5
+done
+expect_not "hostile values: ssh never ran" '.' "$GH_STATE/ssh_argv"
+# setup::report is left out only under vm add's flag.
+vx '' 'setup::parse_args() { :; }; setup::check() { :; }; setup::host() { :; }; setup::vm() { :; }
+  setup::report() { echo REPORT; }; OMARIG_VM_ADD=1 setup::main; echo "flag=${OMARIG_VM_ADD:-unset}"; setup::main'
+check "setup under OMARIG_VM_ADD: no report, the flag unset, the next setup reports" [ "$(grep -c '^REPORT$' "$OUT")" = 1 ]
+expect "setup under OMARIG_VM_ADD: the flag is unset" '^flag=unset$'
+rm -f "$VMS/old" "$WORK/bin/getconf"
+if [ -n "$keep_omarig" ]; then echo "$keep_omarig" >"$VMS/omarig"; else rm -f "$VMS/omarig"; fi
+if [ -n "$keep_work" ]; then echo "$keep_work" >"$VMS/work"; else rm -f "$VMS/work"; fi
+stub ss 'case "$*" in *-6*) printf "%b" "${SS6-LISTEN 0 128 [::]:22 [::]:*\n}" ;; esac'
+unset LIMA_NONE SS4
+export LIMA_VMS='work Running\n'
 
 echo "menu: the other VMs (OMARIG-35, A29)"
 VMS="$WORK/home/.config/omarig/vms"

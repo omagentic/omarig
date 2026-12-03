@@ -18,7 +18,7 @@ help::usage() {
   help::group "Setup" setup::help
   help::group "Keyboard menu" desktop::help menu::help
   help::group "VM" up::help down::help status::help shell::help \
-    editor::help
+    editor::help vm::help
   help::group "OpenRig (inside the VM)" rig::help attach::help logs::help \
     ui::help
   help::group "Signing in to Claude Code (inside the VM)" login::help

@@ -168,22 +168,48 @@ mib_of() {
   esac
 }
 
+# host_cpus: the host's CPUs, 0 if unknown.
+# Outputs:
+#   Its result to stdout.
+host_cpus() {
+  local n
+  if [[ "$(host_os)" = macos ]]; then
+    n=$(sysctl -n hw.ncpu 2>/dev/null || true)
+  else n=$(getconf _NPROCESSORS_ONLN 2>/dev/null || true); fi
+  case ${n} in '' | *[!0-9]*) echo 0 ;; *) echo "${n}" ;; esac
+}
+
+# host_mem_mib: the host's RAM in MiB, 0 if unknown. On Linux getconf's
+# pages times the page size, which is /proc/meminfo's MemTotal.
+# Outputs:
+#   Its result to stdout.
+host_mem_mib() {
+  local bytes pages size
+  if [[ "$(host_os)" = macos ]]; then
+    bytes=$(sysctl -n hw.memsize 2>/dev/null || true)
+  else
+    pages=$(getconf _PHYS_PAGES 2>/dev/null || true)
+    size=$(getconf PAGESIZE 2>/dev/null || true)
+    bytes=""
+    case ${pages}/${size} in
+      /* | */ | *[!0-9/]*) ;;
+      *) bytes=$((pages * size)) ;;
+    esac
+  fi
+  case ${bytes} in '' | *[!0-9]*) echo 0 ;; *) echo $((bytes / 1048576)) ;; esac
+}
+
 # check_vm_size: VM_CPUS and VM_MEMORY fit this host. Catches it before Lima
 # starts QEMU/vz, which would otherwise fail mid-boot with its own errors.
 # Globals:
-#   CONFIG_FILE, VM_CPUS, VM_MEMORY (read)
+#   CONFIG_FILE, HOST_RAM_SPARE_MIB, VM_CPUS, VM_MEMORY (read)
 # Outputs:
 #   The error it stops with to stderr.
 check_vm_size() {
-  local cpus mem_mib want_mib spare=2048
-  if [[ "$(host_os)" = macos ]]; then
-    cpus=$(sysctl -n hw.ncpu 2>/dev/null || echo "")
-    mem_mib=$(($(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1024 / 1024))
-  else
-    cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo "")
-    # long-line: one quoted awk program
-    mem_mib=$(($(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0) / 1024))
-  fi
+  local cpus mem_mib want_mib spare=${HOST_RAM_SPARE_MIB}
+  cpus=$(host_cpus)
+  mem_mib=$(host_mem_mib)
+  [[ "${cpus}" != 0 ]] || cpus=""
   if [[ -n "${cpus}" ]] && [[ "${VM_CPUS}" -gt "${cpus}" ]]; then
     die "VM_CPUS=${VM_CPUS}, but this host has ${cpus} CPUs. Set VM_CPUS to" \
       "${cpus} or less in ${CONFIG_FILE}, then run $(omarig_cmd) setup again."
@@ -1047,6 +1073,18 @@ host_port_owner() {
     ss -ltnpH "sport = :$1" 2>/dev/null \
       | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -n 1
   fi
+}
+
+# host_listen_ports: the TCP ports the host listens on, one per line, digits
+# only (omarig vm add's free port). The macOS branch is tested only by stubs.
+# Outputs:
+#   Its result to stdout.
+host_listen_ports() {
+  if [[ "$(host_os)" = macos ]]; then
+    lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 {print $9}'
+  else
+    ss -ltnH 2>/dev/null | awk '{print $4}'
+  fi | sed -nE 's/.*:([0-9]{1,5})$/\1/p' | sort -un || true
 }
 
 # A TCP port the host listens on at its IPv6 loopback (::1, or :: for all

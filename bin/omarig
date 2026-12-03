@@ -104,6 +104,7 @@ main() {
     bridge) bridge::main "$@" ;;
     doctor) filtered doctor::main ;;
     self-destroy) self_destroy::main ;;
+    vm) vm::main "$@" ;;
     ssh-config) echo "${SSH_CONF}" ;;
     *)
       help::usage >&2
