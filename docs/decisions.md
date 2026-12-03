@@ -723,8 +723,10 @@ seconds only.
 
 ## Several VMs: one hotkey and one bar icon
 
-**Choice:** only the default VM (`omarig`) gets the hotkey and the bar icon; its menu lists the other
-VMs and opens their menus (key `V`).
+**Choice:** only the default VM gets the hotkey and the bar icon; its menu lists the other
+VMs and opens their menus (key `V`). The default VM is the one in `config.env`, whatever its name
+(see [One checkout, several VMs](#one-checkout-several-vms---vm)); a checkout whose only VM isn't
+called `omarig` gets them too.
 
 **Why:** a hotkey per VM doesn't scale: one more key to remember per VM, and a second VM's setup
 wrote over the first one's bar icon. One menu that knows all VMs needs one key.

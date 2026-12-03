@@ -291,6 +291,22 @@ expect "remove an edited copy with --yes: removed" 'omarig bar icon removed'
 mkdir -p "$P"
 run bar-icon remove
 expect "remove a folder that isn't omarig's: left alone" 'is not omarig.s; left unchanged'
+
+echo "the default VM, whatever its name (OMARIG-39)"
+fresh
+VM_NAME=solo OMARIG_DEFAULT_VM=solo offer --yes
+expect_not "a single VM solo: no note" 'belong to the default VM'
+expect "a single VM solo: gets the hotkey" '^-- >>> omarig menu \(solo\)' "$BINDINGS"
+check "a single VM solo: gets the bar icon as omarig.bar" [ -d "$HOME_DIR/.config/omarchy/plugins/omarig.bar" ]
+check "a single VM solo: no omarig.bar-solo" [ ! -e "$HOME_DIR/.config/omarchy/plugins/omarig.bar-solo" ]
+hb=$(sha256sum <"$BINDINGS")
+VM_NAME=omarig OMARIG_DEFAULT_VM=solo offer --yes
+expect "next to a default VM solo, VM omarig is the second one" 'belong to the default VM \(solo\); this VM \(omarig\)'
+check "next to a default VM solo: bindings.lua unchanged" [ "$(sha256sum <"$BINDINGS")" = "$hb" ]
+VM_NAME=solo OMARIG_DEFAULT_VM=solo run hotkey remove
+VM_NAME=solo OMARIG_DEFAULT_VM=solo run hotkey add
+expect "a single VM solo: hotkey add works" 'opens omarig.s menu'
+
 check "foreign folder still there" [ -d "$P" ]
 
 echo "desktop without support"
@@ -303,6 +319,9 @@ expect "remove on an unsupported desktop: says so" 'no supported desktop found'
 run hotkey offer
 expect "offer on an unsupported desktop: silent success" 'exit=0'
 expect_not "offer on an unsupported desktop: says nothing" 'hotkey|bar'
+VM_NAME=work run hotkey offer
+expect "a second VM's offer without a supported desktop: exit 0" 'exit=0'
+expect_not "a second VM's offer without a supported desktop: no note" 'belong to the default VM'
 run hotkey frobnicate
 expect "unknown action: usage" 'usage: host/desktop.sh hotkey'
 

@@ -324,21 +324,24 @@ check_ui_port() {
 }
 
 # export_desktop_env: what host/desktop.sh reads from omarig, exported the same
-# way for setup and for omarig hotkey|bar-icon|desktop.
+# way for setup and for omarig hotkey|bar-icon|desktop: this VM, its key and
+# the checkout's default VM, which alone has the hotkey and the bar icon.
 # Globals:
-#   OMARIG_MENU_KEY, VM_NAME (read, exported)
+#   DEFAULT_VM (read)
+#   OMARIG_DEFAULT_VM, OMARIG_MENU_KEY, VM_NAME (exported)
 export_desktop_env() {
-  export VM_NAME OMARIG_MENU_KEY
+  OMARIG_DEFAULT_VM=${DEFAULT_VM}
+  export VM_NAME OMARIG_MENU_KEY OMARIG_DEFAULT_VM
 }
 
 # desktop_default_only: says in one line that the hotkey and the bar icon
 # belong to the default VM, for setup and host/desktop.sh.
 # Globals:
-#   VM_NAME (read)
+#   DEFAULT_VM, VM_NAME (read)
 # Outputs:
 #   Progress lines to stdout.
 desktop_default_only() {
-  info "Hotkey and bar icon belong to the default VM (omarig); this VM" \
+  info "Hotkey and bar icon belong to the default VM (${DEFAULT_VM}); this VM" \
     "(${VM_NAME}) is listed in its menu."
 }
 

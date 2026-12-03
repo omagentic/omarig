@@ -47,7 +47,7 @@ setup::check() {
 # Installs the host tools, writes the Lima template and the SSH config, removes
 # old command links and offers the desktop extras.
 # Globals:
-#   HOME, REPO_ROOT, VM_NAME (read)
+#   DEFAULT_VM, HOME, REPO_ROOT, VM_NAME (read)
 # Arguments:
 #   $1: --yes or empty, passed to host/install.sh and host/desktop.sh
 # Outputs:
@@ -63,15 +63,13 @@ setup::host() {
   write_ssh_conf
   setup::drop_old_links
   # Optional desktop extras (hotkey, bar icon): they ask first, skip a desktop
-  # they don't support, and never stop setup. One of each for all VMs: the
-  # default VM's menu lists the others.
-  if [[ "${VM_NAME}" != omarig ]]; then
-    desktop_default_only
-    return 0
-  fi
+  # they don't support, and never stop setup. One of each for all VMs, the
+  # default VM's: its menu lists the others. For another VM, the hotkey's
+  # offer only says so, and only on a desktop it supports.
   export_desktop_env
-  local extra
-  for extra in hotkey bar-icon; do
+  local extra extras="hotkey bar-icon"
+  [[ "${VM_NAME}" = "${DEFAULT_VM}" ]] || extras=hotkey
+  for extra in ${extras}; do
     # shellcheck disable=SC2086 # unquoted on purpose: $inst_args is empty or --yes
     "${REPO_ROOT}/host/desktop.sh" ${extra} offer ${inst_args} \
       || warn \

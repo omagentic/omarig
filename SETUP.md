@@ -168,8 +168,9 @@ Arch Linux has no official `lima` package, only the AUR packages `lima` and `lim
 `~/.config/hypr/bindings.lua` exist) it offers two extras that open `omarig menu`; on any other
 system it skips them without a word. Each asks first (default yes), a "no" is remembered, and a
 second `setup` changes nothing that is already in place. There is one hotkey and one bar icon for
-all VMs: they belong to the default VM (`omarig`), whose menu lists the others. A second VM's
-`setup` offers neither and says so in one line.
+all VMs: they belong to the default VM (`VM_NAME` in `config.env`, whatever its name), whose
+menu lists the others. A second VM's `setup` (`omarig --vm <vm> setup`) offers neither and, on
+Omarchy, says so in one line.
 
 | What | Where | Add or remove it on request |
 |---|---|---|

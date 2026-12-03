@@ -13,9 +13,10 @@
 #             doesn't offer it again
 #     --yes   answer prompts with yes
 #
-# Reads VM_NAME and OMARIG_MENU_KEY from the environment (omarig passes them
-# on). Only the default VM (omarig) gets a hotkey and a bar icon; for another
-# VM, offer and add say so, remove still works.
+# Reads VM_NAME, OMARIG_MENU_KEY and OMARIG_DEFAULT_VM from the environment
+# (omarig passes them on). Only the checkout's default VM, whatever its name,
+# gets a hotkey and a bar icon; for another VM, offer and add say so, remove
+# still works.
 # shellcheck disable=SC2088 # for the whole file: ~ in messages is meant literally
 set -euo pipefail
 
@@ -25,6 +26,7 @@ readonly REPO_ROOT
 . "${REPO_ROOT}/lib/common.sh"
 
 readonly VM_NAME=${VM_NAME:-omarig}
+readonly DEFAULT_VM=${OMARIG_DEFAULT_VM:-omarig}
 readonly MENU_KEY=${OMARIG_MENU_KEY:-}
 readonly BINDINGS="${HOME}/.config/hypr/bindings.lua"
 readonly PLUGINS_DIR="${HOME}/.config/omarchy/plugins"
@@ -104,7 +106,8 @@ omarchy_hotkey() {
 
 # Offers, adds or removes the bar plugin (mode: offer, add, remove).
 # Globals:
-#   BAR_DECLINED, BAR_MARKER, PLUGINS_DIR, REPO_ROOT, VM_NAME (read)
+#   BAR_DECLINED, BAR_MARKER, DEFAULT_VM, PLUGINS_DIR, REPO_ROOT, VM_NAME
+#   (read)
 # Arguments:
 #   $1: the mode
 # Outputs:
@@ -113,7 +116,7 @@ omarchy_hotkey() {
 #   0 on success, 1 otherwise.
 omarchy_bar() {
   local mode=$1 id=omarig.bar tmp dst rendered recorded
-  [[ "${VM_NAME}" = omarig ]] || id=omarig.bar-${VM_NAME}
+  [[ "${VM_NAME}" = "${DEFAULT_VM}" ]] || id=omarig.bar-${VM_NAME}
   dst="${PLUGINS_DIR}/${id}"
   if [[ "${mode}" = remove ]]; then
     remove_plugin "${id}" "${dst}"
@@ -376,13 +379,13 @@ enable_plugin() {
 # only for the default VM, whose extras the flag files are (they are shared by
 # all VMs, and a second VM has no extras to offer).
 # Globals:
-#   VM_NAME (read)
+#   DEFAULT_VM, VM_NAME (read)
 # Arguments:
 #   $1: the flag file
 # Returns:
 #   0 on success, else the status of the step that failed.
 remember_declined() {
-  [[ "${VM_NAME}" = omarig ]] || return 0
+  [[ "${VM_NAME}" = "${DEFAULT_VM}" ]] || return 0
   mkdir -p "$(dirname "$1")" && touch "$1"
 }
 
@@ -482,7 +485,7 @@ main() {
   fi
   # One hotkey and one bar icon for all VMs (A30); remove stays allowed, for
   # the entries older setups made for a second VM.
-  if [[ "${VM_NAME}" != omarig ]] && [[ "${mode}" != remove ]]; then
+  if [[ "${VM_NAME}" != "${DEFAULT_VM}" ]] && [[ "${mode}" != remove ]]; then
     desktop_default_only
     [[ "${mode}" = offer ]] && exit 0
     exit 1

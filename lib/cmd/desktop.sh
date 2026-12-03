@@ -12,8 +12,8 @@ desktop::help() {
                      desktop it runs on and changes only what omarig added
   bar-icon add|remove
                      Add or remove the bar icon (VM state, opens the menu), same rules
-  desktop add|remove Both of them in one go (and nothing else). Only the default VM (omarig)
-                     has them; its menu lists the other VMs
+  desktop add|remove Both of them in one go (and nothing else). Only the default VM (VM_NAME
+                     in config.env) has them; its menu lists the other VMs
 EOF
   printf '%s' "${text}"
 }
