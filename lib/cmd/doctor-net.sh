@@ -59,8 +59,8 @@ doctor::fw_exceptions() {
       | doctor::ip_canon)" = "$(printf '%s\n' "${sets}" \
         | doctor::ip_canon)" ]] \
       || doctor::bad \
-        "firewall exceptions differ from PRIVATE_NET_ALLOW in config.env" \
-        "(${PRIVATE_NET_ALLOW:-none}) (omarig setup)"
+        "firewall exceptions differ from PRIVATE_NET_ALLOW in" \
+        "${CONFIG_FILE} (${PRIVATE_NET_ALLOW:-none}) ($(omarig_cmd) setup)"
   fi
 }
 

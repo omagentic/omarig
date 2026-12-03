@@ -177,15 +177,15 @@ open::new_terminal() {
 # turned on (mouse, bracketed paste, alternate screen), or every click lands in
 # that shell as text.
 # Globals:
-#   SSH_ALIAS, SSH_CONF, VM_NAME (read)
+#   SSH_ALIAS, SSH_CONF (read)
 # Arguments:
 #   $1: the seat (<pod>-<member>@<rig>)
 #   $2: 1 to attach read-only, empty otherwise
 # Outputs:
 #   Its result to stdout.
 open::attach_argv() {
-  local cmd=omarig script
-  [[ "${VM_NAME}" = omarig ]] || cmd="omarig-${VM_NAME}"
+  local cmd script
+  cmd=$(omarig_cmd)
   # $5 (--read-only) is passed only when set: herdr-app drops empty arguments.
   # shellcheck disable=SC2016 # $ in single quotes is expanded by the sh -c on the host's terminal, not here
   # long-line: printf's format string is one argument

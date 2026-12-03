@@ -9,15 +9,18 @@ self_update::help() {
   local text
   IFS= read -r -d '' text <<'EOF' || true
   self-update [--yes]
-                     Update omarig (git pull --ff-only in its repo), then run setup:
-                     host tools, VM provisioning and the Claude Code skill.
+                     Update omarig (git pull --ff-only in its repo), then run setup
+                     for this VM: host tools, VM provisioning and the Claude Code
+                     skill. Names the checkout's other VMs, to set up one by one.
 EOF
   printf '%s' "${text}"
 }
 
-# Pulls the latest omarig and runs setup with the new code.
+# Pulls the latest omarig once and runs setup with the new code for the selected
+# VM; that setup then names the checkout's other VMs (OMARIG_SELF_UPDATE, an
+# internal flag, not a setting).
 # Globals:
-#   REPO_ROOT (read)
+#   REPO_ROOT, SELECTED_VM (read)
 # Arguments:
 #   $@: all arguments
 # Outputs:
@@ -42,5 +45,6 @@ self_update::main() {
       "${before}..${after}" | wc -l | tr -d ' ') new commit(s)"
   fi
   # The new code runs setup (this process still has the old script loaded).
-  exec "${REPO_ROOT}/bin/omarig" setup "$@"
+  OMARIG_SELF_UPDATE=1 exec "${REPO_ROOT}/bin/omarig" \
+    ${SELECTED_VM:+--vm "${SELECTED_VM}"} setup "$@"
 }

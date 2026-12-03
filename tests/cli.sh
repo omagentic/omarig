@@ -317,6 +317,12 @@ expect_not() {
   if grep -qE -- "$2" "${3:-$OUT}"; then FAIL=$((FAIL + 1)); printf '  FAIL  %s (unexpected /%s/)\n' "$1" "$2"
   else PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; fi
 }
+# Passes if the command after the name succeeds.
+check() {
+  local n=$1; shift
+  if "$@"; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$n"
+  else FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$n"; fi
+}
 # Sets one value in the test copy's config.env.
 set_cfg() { sed -i.bak "s|^$1=.*|$1=$2|" "$REPO/config.env"; }
 
@@ -374,7 +380,7 @@ echo "$WORK/other" >"$WORK/home/.config/omarig/vms/omarig"
 o setup
 expect "VM name of another checkout: stops" 'VM omarig belongs to the omarig checkout'
 rm -rf "$WORK/other"
-set_cfg VM_NAME omarig-b
+set_cfg VM_NAME work
 LIMA_OTHER="omarig-c 17433" o setup
 expect "UI port of another VM: stops and names a free port" 'UI_HOST_PORT=17433 is already used by VM omarig\. Set UI_HOST_PORT=17434'
 set_cfg VM_NAME omarig
@@ -556,27 +562,447 @@ expect_not "no VM: team commands are hidden" 'Open a team'
 LIMA_STATUS=Stopped m 'q'
 expect "VM stopped: says how to start it" 'press v, then u to start it'
 
+echo "--vm: several VMs from one checkout (OMARIG-39, A31)"
+# work: a second VM of this checkout, with its own settings file.
+VMS="$WORK/home/.config/omarig/vms"
+VMC="$WORK/home/.config/omarig/vm-config"
+mkdir -p "$VMS" "$VMC"
+sed -e 's/^VM_NAME=.*/VM_NAME=work/' -e 's/^UI_HOST_PORT=.*/UI_HOST_PORT=17434/' \
+  "$REPO/config.example.env" >"$VMC/work.env"
+# vx <vm> <code>: sources the library and the modules, selects <vm> as bin/omarig's --vm does
+# (empty: the default VM), runs load_config, then the code. Output in $OUT.
+vx() {
+  (cd "$REPO" && env -u VM_NAME HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" PATH="$WORK/bin:/usr/bin:/bin" \
+    REPO_ROOT="$REPO" bash -c 'set -euo pipefail
+    . lib/common.sh; . lib/constants.sh; for m in lib/cmd/*.sh; do . "$m"; done
+    SELECTED_VM=$1; load_config
+    eval "$2"' _ "$1" "$2") </dev/null >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- vx $1: $2"; cat "$OUT"; }
+  return 0
+}
+# no_vm_call <case>: neither ssh nor limactl was called since the logs were emptied.
+no_vm_call() {
+  expect_not "$1: no ssh" '.' "$GH_STATE/ssh_argv"
+  expect_not "$1: no limactl" '.' "$GH_STATE/limactl_argv"
+}
+export LIMA_VMS='work Running\n'
+vx '' 'echo "file=$CONFIG_FILE vm=$VM_NAME default=$DEFAULT_VM port=$UI_HOST_PORT"'
+expect "without --vm: config.env and the default VM" "^file=$REPO/config\.env vm=omarig default=omarig port=17433$"
+vx omarig 'echo "file=$CONFIG_FILE vm=$VM_NAME"'
+expect "--vm with the default VM's name: config.env too" "^file=$REPO/config\.env vm=omarig$"
+printf 'VM_NAME=omarig\nUI_HOST_PORT=19999\n' >"$VMC/omarig.env"
+vx omarig 'echo "port=$UI_HOST_PORT"'
+expect "a settings file named after the default VM is ignored" '^port=17433$'
+rm -f "$VMC/omarig.env"
+vx work 'echo "file=$CONFIG_FILE vm=$VM_NAME default=$DEFAULT_VM"; render_lima_yaml'
+expect "--vm work: its own settings file" "^file=$VMC/work\.env vm=work default=omarig$"
+expect "--vm work: its port in its own Lima file" '"hostPort": 17434' "$REPO/.state/work.yaml"
+expect_not "--vm work: not the default VM's port" '"hostPort": 17433' "$REPO/.state/work.yaml"
+set_cfg VM_MEMORY 6GiB
+vx work 'echo "mem=$VM_MEMORY"'
+expect "--vm work: not layered, a setting the default VM changed doesn't reach it" '^mem=8GiB$'
+set_cfg VM_MEMORY 8GiB
+printf 'VM_NAME=bare\nUI_HOST_PORT=17499\n' >"$VMC/bare.env"
+vx bare 'echo "mem=$VM_MEMORY"'
+expect "without VM_MEMORY: the default is 8GiB" '^mem=8GiB$'
+rm -f "$VMC/bare.env"
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+o --vm work rig ps -o x --vm y
+expect "rig with --vm work: everything after the command passes on unchanged" 'argv: <ps> <-o> <x> <--vm> <y>'
+expect "rig with --vm work: to work's VM" 'lima-work' "$GH_STATE/ssh_argv"
+o status --vm x
+expect_not "--vm after the command is not omarig's" 'no settings file|omarig --vm <name>'
+expect "--vm after the command: status's own argument (its usage)" 'Usage: omarig status \[--short\]'
+for n in '' 'a b' '-x' '../x' 'x;id' '$(id)' "$(printf 'a%.0s' $(seq 5000))"; do
+  : >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+  o --vm "$n" status
+  expect "invalid --vm '${n:0:12}': one line with the form" '^omarig: omarig --vm <name> <command>; a name uses A-Z, a-z, 0-9 and - \(not first\)'
+  expect "invalid --vm '${n:0:12}': exit 1" '^exit=1$'
+  expect "invalid --vm '${n:0:12}': one line" '^2$' <(wc -l <"$OUT")
+  no_vm_call "invalid --vm '${n:0:12}'"
+done
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+o --vm
+expect "--vm without a name: the form" 'omarig --vm <name> <command>'
+no_vm_call "--vm without a name"
+# Hostile settings file names next to the valid one: never printed, never listed.
+esc=$(printf '\033[31mred')
+for f in 'x;id' "$esc" '-x' 'a b'; do : >"$VMC/$f.env"; done
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+o --vm nope status
+expect "unknown VM: the file to create and the VMs there are" "no settings file for VM nope: create $VMC/nope\.env \(copy config\.example\.env.*\)\. VMs of this checkout: omarig, work$"
+expect "unknown VM: exit 1" '^exit=1$'
+expect_not "unknown VM: no hostile file name printed" "$(printf '\033')|x;id|-x|a b"
+no_vm_call "unknown VM"
+for f in 'x;id' "$esc" '-x' 'a b'; do rm -f "$VMC/$f.env"; done
+printf 'VM_NAME=other\n' >"$VMC/bad.env"
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+o --vm bad status
+expect "a settings file with another VM_NAME: refused" "$VMC/bad\.env: VM_NAME is other; it must be bad or absent"
+no_vm_call "another VM_NAME"
+cp "$REPO/config.env" "$WORK/config.env.keep"
+printf 'VM_NAME=work\nUI_HOST_PORT=$(\n' >"$REPO/config.env"
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+o --vm work ssh-config
+expect "a broken config.env: --vm names config.env" "$REPO/config\.env could not be read: fix the line named above"
+expect_not "a broken config.env: no settings file blamed" 'no settings file'
+no_vm_call "a broken config.env"
+cp "$WORK/config.env.keep" "$REPO/config.env"
+printf 'UI_HOST_PORT=17435\n' >"$VMC/bad.env"
+vx bad 'echo "vm=$VM_NAME"'
+expect "a settings file without VM_NAME: the selected name" '^vm=bad$'
+rm -f "$VMC/bad.env"
+set_cfg UI_HOST_PORT abc
+vx work 'echo ok'
+expect "another VM doesn't read config.env's values" '^ok$'
+set_cfg UI_HOST_PORT 17433
+sed -i.bak 's/^UI_HOST_PORT=.*/UI_HOST_PORT=abc/' "$VMC/work.env"
+o --vm work status
+expect "a bad value in the VM's file: one line" 'UI_HOST_PORT must be a number'
+sed -i.bak 's/^UI_HOST_PORT=.*/UI_HOST_PORT=17434/' "$VMC/work.env"
+vx work 'VM_CPUS=999; check_vm_size'
+expect "a message names the VM's file and command" "in $VMC/work\.env, then run omarig --vm work setup again"
+
+# Two VMs: each its own provisioning folder under .state, gone afterwards.
+: >"$WORK/prov-ls"
+for v in '' work; do
+  vx "$v" 'require_running() { :; }; vm_ssh() { :; }
+    vm_admin() { cat >/dev/null; ls "$STATE_DIR" >>"'"$WORK"'/prov-ls"; }
+    setup::provision >/dev/null'
+done
+expect "two VMs: the default VM's provisioning folder" '^provision-omarig\.tmp$' "$WORK/prov-ls"
+expect "two VMs: work's provisioning folder" '^provision-work\.tmp$' "$WORK/prov-ls"
+expect_not "two VMs: no shared folder" '^provision\.tmp$' "$WORK/prov-ls"
+expect_not "two VMs: both removed afterwards" 'provision' <(ls "$REPO/.state")
+vx '' 'render_lima_yaml'
+expect "two VMs: a Lima file each" '^omarig\.yaml$' <(ls "$REPO/.state")
+expect "two VMs: a Lima file each" '^work\.yaml$' <(ls "$REPO/.state")
+
+# Re-calls of bin/omarig keep the VM (AK 2).
+# A stand-in checkout whose bin/omarig prints how it was called; lib/py is the real one.
+mkdir -p "$WORK/vfake/bin" "$WORK/vfake/lib"
+printf '#!/bin/sh\necho "omarig $*"\n' >"$WORK/vfake/bin/omarig" && chmod +x "$WORK/vfake/bin/omarig"
+ln -sfn "$REPO/lib/py" "$WORK/vfake/lib/py"
+vx work 'REPO_ROOT='"$WORK/vfake"'; last="" last_at=0 window_start=0 count=0
+  vm_ssh() { printf "%s\n" "{\"entries\":[{\"canonicalSessionName\":\"dev-lead@lab-team\"}]}"; }
+  bridge::handle "dev-lead@lab-team rw"'
+expect "bridge of work: opens the seat in work" '^omarig --vm work open dev-lead@lab-team$'
+vx work 'nohup() { shift; echo "nohup $*" >"'"$WORK"'/nohup-log"; }; bridge::pid() { return 1; }
+  have_python3() { :; }; open_in_cmd() { echo sh; }; bridge::start'
+expect "bridge of work: started as omarig --vm work bridge run" "^nohup --vm work bridge run$" "$WORK/nohup-log"
+vx work 'open::attach_argv dev-lead@example-team ""'
+expect "work's tab: Open it again names omarig --vm work" '"omarig --vm work"'
+vx '' 'open::attach_argv dev-lead@example-team ""'
+expect "the default VM's tab: plain omarig" '"omarig"\]'
+stub omarchy-launch-tui 'printf "launch-tui:" >>"$LAUNCH_LOG"; printf " <%s>" "$@" >>"$LAUNCH_LOG"; echo >>"$LAUNCH_LOG"'
+: >"$LAUNCH_LOG"
+printf 'a11' | o --vm work menu --popup
+sleep 1
+expect "work's menu: its commands run with --vm work" 'launch-tui:.*<--vm> <work> <attach>' "$LAUNCH_LOG"
+rm -f "$WORK/bin/omarchy-launch-tui"
+printf '1q' | o --vm work menu
+expect "work's menu: its own page" 'omarig · VM work · running$'
+
+# self-update with two VMs (AK 6): one pull, setup for the selected VM, the others named.
+mkdir -p "$WORK/sufake/bin"
+printf '#!/bin/sh\necho "omarig $* SELF_UPDATE=${OMARIG_SELF_UPDATE:-unset}"\n' >"$WORK/sufake/bin/omarig"
+chmod +x "$WORK/sufake/bin/omarig"
+vx work 'REPO_ROOT='"$WORK/sufake"'
+  git() { echo "git $*" >>"'"$WORK"'/git-log"; [ "$3" != describe ] || echo abc; [ "$3" != rev-parse ] || echo abc; }
+  self_update::main --yes'
+expect "self-update: one pull" '^1$' <(grep -c ' pull ' "$WORK/git-log")
+expect "self-update: setup for the selected VM, with the flag" '^omarig --vm work setup --yes SELF_UPDATE=1$'
+vx '' 'REPO_ROOT='"$WORK/sufake"'; git() { [ "$3" != describe ] || echo abc; [ "$3" != rev-parse ] || echo abc; }
+  self_update::main'
+expect "self-update without --vm: setup for the default VM" '^omarig setup SELF_UPDATE=1$'
+echo "$REPO" >"$VMS/omarig"; echo "$REPO" >"$VMS/work"; echo "$WORK/elsewhere" >"$VMS/foreign"
+STUBS='setup::parse_args() { :; }; setup::check() { :; }; setup::host() { :; }; setup::vm() { :; }; setup::report() { :; }'
+vx '' "$STUBS; OMARIG_SELF_UPDATE=1 setup::main"
+expect "after self-update: the other VM of this checkout, with its command" '^  omarig --vm work setup +apply the update to VM work$'
+expect_not "after self-update: not the VM just set up, nor another checkout's" 'VM omarig$|foreign'
+vx work "$STUBS; OMARIG_SELF_UPDATE=1 setup::main"
+expect "after self-update of work: the default VM as plain omarig" '^  omarig setup +apply the update to VM omarig$'
+vx '' "$STUBS; setup::main"
+expect "a plain setup names no other VM" '^1$' <(wc -l <"$OUT")
+rm -f "$VMS/work" "$VMS/foreign"
+echo "$WORK/other" >"$VMS/omarig"
+unset LIMA_VMS
+
+echo "vm add, vm list, vm remove (OMARIG-40, A32)"
+# A second copy of the repo whose bin/omarig records the child call `--vm <name> setup` (and
+# OMARIG_VM_ADD) instead of running setup; SETUP_EXIT makes it fail. Everything else runs the
+# real bin/omarig (moved to bin/omarig-real, so REPO_ROOT is this copy).
+VREPO="$WORK/vrepo"
+cp -R "$REPO" "$VREPO"
+mv "$VREPO/bin/omarig" "$VREPO/bin/omarig-real"
+printf '#!/usr/bin/env bash\nif [ "${1:-}" = --vm ] && [ "${3:-}" = setup ]; then\n  echo "setup-call: $* VM_ADD=${OMARIG_VM_ADD:-unset}" >>"%s/setup-calls"; exit "${SETUP_EXIT:-0}"\nfi\nexec bash "$(dirname "$0")/omarig-real" "$@"\n' "$WORK" >"$VREPO/bin/omarig"
+chmod +x "$VREPO/bin/omarig"
+: >"$WORK/setup-calls"
+# va <args>: bin/omarig of that copy, like o.
+va() {
+  HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" XDG_CONFIG_HOME="$WORK/home/.config" \
+    GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" PATH="$WORK/bin:/usr/bin:/bin" \
+    bash "$VREPO/bin/omarig" "$@" >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- vrepo omarig $*"; cat "$OUT"; }
+  return 0
+}
+# nothing_created <case> <name>: one line with exit 1, no settings file, no setup, no limactl create.
+nothing_created() {
+  expect "$1: exit 1" '^exit=1$'
+  check "$1: no settings file" [ ! -e "$VMC/$2.env" ]
+  check "$1: no setup" [ "$(wc -l <"$WORK/setup-calls")" = "$SETUPS" ]
+  expect_not "$1: no limactl create" '^(create|start)' "$GH_STATE/limactl_argv"
+  check "$1: one line" [ "$(grep -vc '^exit=' "$OUT")" = 1 ]
+}
+# The host: 8 CPUs and 32 GiB through getconf; ss lists the listening ports in $SS4.
+stub getconf 'case "$1" in _NPROCESSORS_ONLN) echo "${HOST_CPUS:-8}" ;; _PHYS_PAGES) echo $(( ${HOST_MIB:-32768} * 256 )) ;; PAGESIZE) echo 4096 ;; *) exec /usr/bin/getconf "$@" ;; esac'
+stub ss 'case "$*" in *-6*) printf "%b" "${SS6-LISTEN 0 128 [::]:22 [::]:*\n}" ;; -ltnH) printf "%b" "${SS4-}" ;; esac'
+export SS4='LISTEN 0 4096 127.0.0.1:17435 0.0.0.0:*\nLISTEN 0 128 [::]:22 [::]:*\n'
+# Lima: omarig (8 GiB) and work (4 GiB) run, both in the registry.
+export LIMA_NONE=1
+export LIMA_VMS='omarig Running 8589934592 [{"guestPort":7433,"hostPort":17433}]\nwork Running 4294967296 [{"guestPort":7433,"hostPort":17434},{"ignore":true}]\n'
+keep_omarig=$(cat "$VMS/omarig" 2>/dev/null || true); keep_work=$(cat "$VMS/work" 2>/dev/null || true)
+echo "$VREPO" >"$VMS/omarig"; echo "$REPO" >"$VMS/work"
+mkdir -p "$WORK/old-co/bin" && : >"$WORK/old-co/bin/omarig"
+check "check: the host is the stubbed one" [ "$(PATH="$WORK/bin:$PATH" getconf PAGESIZE)" = 4096 ]
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+va vm add lab
+expect "vm add lab: exit 0" '^exit=0$'
+f="$VMC/lab.env"
+check "vm add lab: settings file written" [ -f "$f" ]
+expect "vm add lab: VM_NAME" '^VM_NAME="lab"$' "$f"
+expect "vm add lab: the first free port (17433, 17434 VMs, 17435 a process)" '^UI_HOST_PORT="17436"$' "$f"
+expect "vm add lab: the default size, it fits (32 - 2 - 12 GiB)" '^VM_MEMORY="8GiB"$' "$f"
+expect "vm add lab: the default CPUs" '^VM_CPUS="4"$' "$f"
+expect "vm add lab: no rigs repo" '^RIGS_REPO_URL=""$' "$f"
+expect "vm add lab: the ref main" '^RIGS_REPO_REF="main"$' "$f"
+check "vm add lab: exactly the six keys" [ "$(grep -c '^[A-Z_]*=' "$f")" = 6 ]
+expect "vm add lab: setup for lab as a child, with OMARIG_VM_ADD" '^setup-call: --vm lab setup VM_ADD=1$' "$WORK/setup-calls"
+expect "vm add lab: without --rigs-repo the steps start with the setting" "no team rigs repo yet: set RIGS_REPO_URL in $VMC/lab\.env"
+check "vm add lab: steps in order login, git-token or forge-login, rigs pull" [ "$(grep -E '^  [123]\. ' "$OUT" | sed 's/^  \(.\)\. omarig --vm lab \([a-z-]*\).*/\1\2/' | tr '\n' ' ')" = "1login 2git-token 3rigs " ]
+expect "vm add lab: step 2 names forge-login" '^  2\. omarig --vm lab git-token +or +omarig --vm lab forge-login github\|gitlab$'
+expect "vm add lab: the values it chose" 'UI_HOST_PORT=17436, VM_MEMORY=8GiB, VM_CPUS=4'
+check "vm add lab: one limactl call" [ "$(wc -l <"$GH_STATE/limactl_argv")" = 1 ]
+expect_not "vm add lab: no ssh" '.' "$GH_STATE/ssh_argv"
+h1=$(cksum <"$f")
+va vm add lab
+expect "vm add lab again: exit 0" '^exit=0$'
+check "vm add lab again: the file is unchanged" [ "$(cksum <"$f")" = "$h1" ]
+expect "vm add lab again: says it keeps the settings" "VM lab exists; its settings $VMC/lab\.env stay as they are"
+check "vm add lab again: setup runs again" [ "$(grep -c -- '--vm lab setup' "$WORK/setup-calls")" = 2 ]
+va vm add lab --ui-port 17436 --memory 8192MiB --cpus 4
+expect "vm add lab, the same values given: exit 0" '^exit=0$'
+check "vm add lab, the same values given: unchanged" [ "$(cksum <"$f")" = "$h1" ]
+SETUPS=$(wc -l <"$WORK/setup-calls")
+va vm add lab --ui-port 17499
+expect "vm add lab, another port: refused with the file and vm remove" "VM lab exists with UI_HOST_PORT=17436; edit $VMC/lab\.env, or run omarig vm remove lab first"
+check "vm add lab, another port: unchanged" [ "$(cksum <"$f")" = "$h1" ]
+check "vm add lab, another port: no setup" [ "$(wc -l <"$WORK/setup-calls")" = "$SETUPS" ]
+va vm add lab2 --rigs-repo git@example.com:team/rigs.git --ui-port 17440 --memory 6GiB --cpus 2
+expect "vm add with options: exit 0" '^exit=0$'
+expect "vm add with options: the port" '^UI_HOST_PORT="17440"$' "$VMC/lab2.env"
+expect "vm add with options: the size" '^VM_MEMORY="6GiB"$' "$VMC/lab2.env"
+expect "vm add with options: the CPUs" '^VM_CPUS="2"$' "$VMC/lab2.env"
+expect "vm add with options: the rigs repo" '^RIGS_REPO_URL="git@example\.com:team/rigs\.git"$' "$VMC/lab2.env"
+expect_not "vm add with options: no note on the rigs repo" 'no team rigs repo'
+va vm add lab3 --memory 1536MiB --ui-port 17441
+expect "vm add: a size that isn't whole GiB stays MiB" '^VM_MEMORY="1536MiB"$' "$VMC/lab3.env"
+rm -f "$VMC/lab2.env" "$VMC/lab3.env"
+SETUPS=$(wc -l <"$WORK/setup-calls")
+SETUP_EXIT=1 va vm add lab4
+expect "vm add, setup fails: one line with both ways on" 'setup failed; fix it, then run omarig vm add lab4 again \(same values\) or omarig --vm lab4 setup'
+check "vm add, setup fails: the file stays" [ -f "$VMC/lab4.env" ]
+rm -f "$VMC/lab4.env"
+SETUPS=$(wc -l <"$WORK/setup-calls")
+: >"$GH_STATE/limactl_argv"
+va vm add omarig
+expect "vm add of the default VM: refused" "omarig is this checkout's default VM; it has no settings file\. Use omarig <command>"
+nothing_created "vm add of the default VM" omarig
+LIMA_VMS="${LIMA_VMS}foreign Running 0 null\n" va vm add foreign
+expect "vm add of a foreign Lima VM's name: refused" 'a Lima VM named foreign exists and is not a VM of this checkout: pick another name'
+nothing_created "foreign Lima VM" foreign
+echo "$WORK/old-co" >"$VMS/old"
+va vm add old
+expect "vm add of another checkout's VM: refused, naming it" "VM old belongs to the omarig checkout $WORK/old-co: pick another name, or move that VM"
+nothing_created "another checkout's VM" old
+echo "$WORK/nowhere" >"$VMS/gone"
+va vm add gone --ui-port 17442
+expect "vm add of a VM whose checkout is gone: allowed" '^exit=0$'
+rm -f "$VMC/gone.env" "$VMS/gone"
+SETUPS=$(wc -l <"$WORK/setup-calls")
+va vm add lab5 --ui-port 17434
+expect "port of another VM's forward: refused with a free port" 'UI_HOST_PORT 17434 is used by VM work; use --ui-port 17437$'
+nothing_created "port of a forward" lab5
+va vm add lab5 --ui-port 17435
+expect "port a process listens on: refused with a free port" 'UI_HOST_PORT 17435 is used by a process on the host; use --ui-port 17437$'
+nothing_created "port of a process" lab5
+printf 'UI_HOST_PORT=17450 # by hand\n' >"$VMC/x.env"
+va vm add lab5 --ui-port 17450
+expect "port in another settings file: refused" 'UI_HOST_PORT 17450 is used by the settings of VM x; use --ui-port 17437$'
+nothing_created "port in a file" lab5
+cp "$VREPO/config.env" "$WORK/vconfig.keep"
+printf 'UI_HOST_PORT=17460\n' >>"$VREPO/config.env"
+va vm add lab5 --ui-port 17460
+expect "port of the default VM's setting: refused" 'UI_HOST_PORT 17460 is used by the settings of VM omarig; use --ui-port 17437$'
+nothing_created "port of the default VM" lab5
+cp "$WORK/vconfig.keep" "$VREPO/config.env"
+va vm add lab5 --memory 30GiB
+expect "too much memory: the largest size that fits" 'VM_MEMORY=30GiB does not fit: the largest size that fits is 18GiB \(host 32 GiB, 2 GiB kept for the host, 12 GiB used by running VMs\)'
+nothing_created "too much memory" lab5
+HOST_MIB=16384 va vm add lab5
+expect "no free memory: stop a VM or lower one" 'not enough free RAM for another VM \(2 GiB free\): stop a VM or lower another'"'"'s VM_MEMORY'
+nothing_created "no free memory" lab5
+HOST_MIB=18432 va vm add lab5 --ui-port 17443
+expect "exactly the floor free (4 GiB): chosen" '^VM_MEMORY="4GiB"$' "$VMC/lab5.env"
+rm -f "$VMC/lab5.env"
+SETUPS=$(wc -l <"$WORK/setup-calls")
+HOST_MIB=18431 va vm add lab5
+expect "one MiB below the floor: refused" 'not enough free RAM'
+nothing_created "below the floor" lab5
+va vm add lab5 --cpus 9
+expect "too many CPUs: names the host's" 'VM_CPUS=9, but this host has 8 CPUs; use --cpus 8 or less'
+nothing_created "too many CPUs" lab5
+for bad in 'a b' '..' '-x' 'x;id' ''; do
+  va vm add "$bad"
+  expect "invalid name '$bad': refused" 'a name uses A-Z|Usage: omarig vm add'
+  check "invalid name '$bad': exit 1" grep -q '^exit=1$' "$OUT"
+done
+extra=""; for e in "$VMC"/* "$VMC"/.[!.]*; do case ${e##*/} in work.env | work.env.bak | lab.env | x.env | '*' | '.[!.]*') ;; *) extra="$extra $e" ;; esac; done
+check "invalid names: no other file in vm-config" [ -z "$extra" ]
+va vm add lab5 --rigs-repo 'not a url'
+expect "an invalid URL: refused with an example" '--rigs-repo: .*example git@example\.com:team/rigs\.git'
+nothing_created "invalid URL" lab5
+va vm add lab5 --rigs-repo 'just-a-word'
+expect "a word that isn't a git URL: refused" '--rigs-repo: not a git URL'
+nothing_created "not a git URL" lab5
+va vm add lab5 --memory 12GB
+expect "an invalid size: refused" '--memory: a size like 8GiB or 6144MiB'
+nothing_created "invalid size" lab5
+va vm add lab5 --cpus 0
+expect "zero CPUs: refused" '--cpus: a number'
+nothing_created "zero CPUs" lab5
+va vm add lab5 --cpus
+expect "an option without its value: the usage" 'Usage: omarig vm add <name>'
+va vm add lab5 --cpus 2 --cpus 3
+expect "an option twice: the usage" 'Usage: omarig vm add <name> .*each option once'
+nothing_created "an option twice" lab5
+va vm add lab5 --bogus 1
+expect "an unknown option: the usage" 'Usage: omarig vm add <name>'
+# A crash of the Python (exit 1 without an error: line) ends with a fixed line, never an empty one.
+cp "$VREPO/lib/py/vm_defaults.py" "$WORK/vm_defaults.keep"
+printf 'raise SystemExit(1)\n' >"$VREPO/lib/py/vm_defaults.py"
+va vm add lab5
+expect "vm_defaults.py crashes: a fixed line" '^omarig: omarig vm add: lib/py/vm_defaults\.py failed \(exit 1\)$'
+expect_not "vm_defaults.py crashes: no empty message" '^omarig: *$'
+nothing_created "vm_defaults.py crashes" lab5
+cp "$WORK/vm_defaults.keep" "$VREPO/lib/py/vm_defaults.py"
+long=$(head -c 5000 /dev/zero | tr '\0' a)
+for v in 'x;id' '$(id)' "$(printf 'git@example.com:a/b.git\nid')" "git@example.com:$long"; do
+  va vm add lab5 --rigs-repo "$v"
+  nothing_created "hostile --rigs-repo" lab5
+  expect_not "hostile --rigs-repo: not echoed" ';id|\$\(id\)|aaaaaaaaaa|^id$'
+done
+for v in '12GiB;id' '$(id)GiB'; do
+  va vm add lab5 --memory "$v"
+  nothing_created "hostile --memory $v" lab5
+  expect_not "hostile --memory: not echoed" ';id|\$\(id\)'
+done
+for v in 1e4 -1 70000 00443 80; do
+  va vm add lab5 --ui-port "$v"
+  expect "--ui-port $v: refused" '--ui-port: a port from 1024 to 65535'
+  nothing_created "--ui-port $v" lab5
+done
+expect_not "hostile values: ssh never ran" '.' "$GH_STATE/ssh_argv"
+# vm list: the VMs above plus a stopped one, a registry entry of another checkout, a foreign VM,
+# an orphaned entry and hostile names and paths.
+esc=$(printf '\033[31mred')
+echo "$WORK/a b" >"$VMS/spaced"; echo "$WORK/nowhere" >"$VMS/orphan"
+printf '%s\n' "$WORK/x;id" >"$VMS/semi"
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+LIMA_VMS="${LIMA_VMS}lab Stopped 8589934592 [{\"hostPort\":17436}]\nold Running 0 [{\"hostPort\":17470}]\nforeign Running 0 null\nspaced Running 0 null\nsemi Running 0 null\n${esc} Running 0 null\nx;id Running 0 null\n" va vm list
+expect "vm list: the header" '^NAME +STATE +PORT +SETTINGS$'
+expect "vm list: the default VM" '^omarig +running +17433 +config\.env$'
+expect "vm list: a VM with a settings file that runs" '^work +running +17434 +~/\.config/omarig/vm-config/work\.env$'
+expect "vm list: a stopped one" '^lab +stopped +17436 +~/\.config/omarig/vm-config/lab\.env$'
+expect "vm list: a missing one, with its file's port" '^x +missing +17450 +~/\.config/omarig/vm-config/x\.env$'
+expect "vm list: another checkout's VM" "^old +running +17470 +checkout $WORK/old-co$"
+expect "vm list: a path that isn't plain is not shown" '^spaced +running +- +checkout \(path not shown\)$'
+expect_not "vm list: no foreign VM" '^foreign'
+expect_not "vm list: no orphaned entry" '^orphan'
+expect_not "vm list: nothing hostile printed" "$(printf '\033')|x;id|a b"
+expect "vm list: exit 0" '^exit=0$'
+check "vm list: one limactl call" [ "$(wc -l <"$GH_STATE/limactl_argv")" = 1 ]
+expect_not "vm list: no ssh" '.' "$GH_STATE/ssh_argv"
+rm -f "$VMS/spaced" "$VMS/orphan" "$VMS/semi"
+va vm list
+expect "vm list: a stopped and missing lab when Lima has none" '^lab +missing +17436'
+o --vm work vm list
+expect "vm with --vm work: refused" 'omarig vm is for all VMs of this checkout: leave out --vm'
+# vm remove
+echo "$VREPO" >"$VMS/lab"
+mkdir -p "$WORK/home/.config/omarig/ssh" && : >"$WORK/home/.config/omarig/ssh/lab.conf"
+: >"$GH_STATE/limactl_argv"
+printf 'x\n' | LIMA_NONE='' va vm remove lab
+expect "vm remove, wrong name: aborted" 'Aborted'
+check "vm remove, wrong name: the file stays" [ -f "$VMC/lab.env" ]
+check "vm remove, wrong name: the entry stays" [ -f "$VMS/lab" ]
+expect_not "vm remove, wrong name: nothing deleted" '^delete' "$GH_STATE/limactl_argv"
+printf 'lab\n' | LIMA_NONE='' va vm remove lab
+expect "vm remove lab: exit 0" '^exit=0$'
+expect "vm remove lab: the VM deleted" '^delete --force lab$' "$GH_STATE/limactl_argv"
+check "vm remove lab: the settings file is gone" [ ! -e "$VMC/lab.env" ]
+check "vm remove lab: the entry is gone" [ ! -e "$VMS/lab" ]
+check "vm remove lab: the SSH config is gone (the maintainer's decision)" [ ! -e "$WORK/home/.config/omarig/ssh/lab.conf" ]
+expect "vm remove lab: one line says so" "VM lab removed\. Removed: ~/\.config/omarig/vms/lab, the settings file $VMC/lab\.env and the SSH config .*/ssh/lab\.conf\.$"
+expect_not "vm remove lab: not self-destroy's 'kept'" 'are kept for a later setup'
+va vm remove omarig
+expect "vm remove of the default VM: refused, naming self-destroy" "omarig is this checkout's default VM; use omarig self-destroy"
+va vm remove nope
+expect "vm remove of an unknown VM: refused" 'no VM nope in this checkout \(omarig vm list\)'
+va vm remove 'x;id'
+expect "vm remove of an invalid name: refused" 'a name uses A-Z'
+: >"$GH_STATE/limactl_argv"
+printf 'x\n' | va vm remove x
+expect "vm remove of a missing VM: the same prompt" 'Type the VM name to confirm \(x\)'
+expect "vm remove of a missing VM: one line names what went" "VM x removed\. Removed: the settings file $VMC/x\.env and the SSH config "
+expect_not "vm remove of a missing VM: no limactl delete" '^delete' "$GH_STATE/limactl_argv"
+check "vm remove of a missing VM: the file is gone" [ ! -e "$VMC/x.env" ]
+# setup::report is left out only under vm add's flag.
+vx '' 'setup::parse_args() { :; }; setup::check() { :; }; setup::host() { :; }; setup::vm() { :; }
+  setup::report() { echo REPORT; }; OMARIG_VM_ADD=1 setup::main; echo "flag=${OMARIG_VM_ADD:-unset}"; setup::main'
+check "setup under OMARIG_VM_ADD: no report, the flag unset, the next setup reports" [ "$(grep -c '^REPORT$' "$OUT")" = 1 ]
+expect "setup under OMARIG_VM_ADD: the flag is unset" '^flag=unset$'
+rm -f "$VMS/old" "$WORK/bin/getconf"
+if [ -n "$keep_omarig" ]; then echo "$keep_omarig" >"$VMS/omarig"; else rm -f "$VMS/omarig"; fi
+if [ -n "$keep_work" ]; then echo "$keep_work" >"$VMS/work"; else rm -f "$VMS/work"; fi
+stub ss 'case "$*" in *-6*) printf "%b" "${SS6-LISTEN 0 128 [::]:22 [::]:*\n}" ;; esac'
+unset LIMA_NONE SS4
+export LIMA_VMS='work Running\n'
+
 echo "menu: the other VMs (OMARIG-35, A29)"
 VMS="$WORK/home/.config/omarig/vms"
 : >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
 LIMA_VMS='foreign Running\n' m 'q'
 expect_not "no other omarig VM: no section, no key V" 'Other VMs|Menu of another VM'
 expect "no other omarig VM: one limactl call" '^1$' <(wc -l <"$GH_STATE/limactl_argv")
-# Two other checkouts whose bin/omarig records how it was called; omarig-b has its command link.
+# work is a second VM of this checkout (its settings file is from the --vm section, its entry
+# points here); omarig-c belongs to an old second checkout whose bin/omarig records its calls.
+echo "$REPO" >"$VMS/work"
 for v in b c; do
   mkdir -p "$WORK/vm-$v/bin"
   printf '#!/bin/sh\necho "vm-%s: $*" >>"$GH_STATE/other-argv"\n' "$v" >"$WORK/vm-$v/bin/omarig"
   chmod +x "$WORK/vm-$v/bin/omarig"
-  echo "$WORK/vm-$v" >"$VMS/omarig-$v"
 done
+echo "$WORK/vm-c" >"$VMS/omarig-c"
 echo "$WORK/vm-b" >"$VMS/orphan"
-mkdir -p "$WORK/home/.local/bin" && ln -sfn "$WORK/vm-b/bin/omarig" "$WORK/home/.local/bin/omarig-omarig-b"
-export LIMA_VMS='omarig-b Running\nomarig-c Stopped\nforeign Running\n'
+export LIMA_VMS='work Running\nomarig-c Stopped\nforeign Running\n'
 : >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
 m 'q'
 expect "other VMs: a section" '^ Other VMs$'
-expect "other VMs: a running one with its command" '^ +omarig-b +running +omarig-omarig-b <command>$'
-expect "other VMs: no link, the checkout's bin/omarig" "^ +omarig-c +stopped +$WORK/vm-c/bin/omarig <command>$"
+expect "other VMs: a VM of this checkout with omarig --vm" '^ +work +running +omarig --vm work <command>$'
+expect "other VMs: an old second checkout's VM with its bin/omarig" "^ +omarig-c +stopped +$WORK/vm-c/bin/omarig <command>$"
 expect "other VMs: key V" '^   V  Menu of another VM'
 expect_not "other VMs: a Lima VM without an entry isn't listed" 'foreign'
 expect_not "other VMs: an entry without a Lima VM isn't listed" 'orphan'
@@ -585,20 +1011,21 @@ expect_not "other VMs: no ssh call before the first page" '.' "$GH_STATE/ssh_arg
 expect "other VMs: exactly one limactl call before the first page" '^1$' <(wc -l <"$GH_STATE/limactl_argv")
 expect "other VMs: that call lists every VM" '^list --format \{\{\.Name\}\} \{\{\.Status\}\}$' "$GH_STATE/limactl_argv"
 m '?q'
-expect "help page: key V with its command" 'V  Menu of another VM … +omarig-<vm> menu'
+expect "help page: key V with its command" 'V  Menu of another VM … +omarig --vm <vm> menu'
 : >"$GH_STATE/other-argv"
-m 'V1'
-expect "V, 1: opens omarig-b's menu" '^vm-b: menu$' "$GH_STATE/other-argv"
-m 'V2' --popup
-expect "V, 2 with --popup: opens omarig-c's menu as a popup" '^vm-c: menu --popup$' "$GH_STATE/other-argv"
+m 'V2'
+expect "V, 2: opens work's menu from this checkout" 'omarig · VM work · running$'
+expect "V, 2: work's menu lists the default VM as plain omarig" '^ +omarig +running +omarig <command>$'
+m 'V1' --popup
+expect "V, 1 with --popup: opens omarig-c's menu as a popup" '^vm-c: menu --popup$' "$GH_STATE/other-argv"
 LIMA_NONE=1 m 'q'
-expect "this VM missing: the other VMs still show" '^ +omarig-b +running'
+expect "this VM missing: the other VMs still show" '^ +work +running'
 expect "this VM missing: key V too" '^   V  Menu of another VM'
-LIMA_VMS='omarig-b Running\nomarig-c Stopped\nomarig-d Running\nomarig-e Running\nomarig-f Running\nomarig-g Running\n'
+LIMA_VMS='work Running\nomarig-c Stopped\nomarig-d Running\nomarig-e Running\nomarig-f Running\nomarig-g Running\n'
 for v in d e f g; do echo "$WORK/vm-b" >"$VMS/omarig-$v"; done
 m 'q'
 expect "six other VMs: five lines, then how many more" '^ +… and 1 more \(key V\)$'
-expect_not "six other VMs: the sixth isn't on the page" 'omarig-g'
+expect_not "six other VMs: the sixth (by name) isn't on the page" '^ +work +running'
 rm -f "$VMS"/omarig-[defg]
 # Hostile entries (A29): names and paths with an escape sequence, a newline and shell syntax,
 # next to valid ones that must still show. Nothing of them is printed raw.
@@ -607,34 +1034,34 @@ for n in "$esc" "$(printf 'nl\nx')" 'x;id' '$(id)' '-dash' 'omarig-p' 'omarig-q'
   : >"$VMS/$n"
 done
 echo "/tmp/a dir" >"$VMS/omarig-p"
-printf '/tmp/a\n/x;id\n' >"$VMS/omarig-q"     # only the first line counts: a plain path
+printf '%s\n/x;id\n' "$WORK/vm-b" >"$VMS/omarig-q"     # only the first line counts: a plain path
 printf '\033[2J/tmp' >"$VMS/omarig-r"
 long=$(printf 'a%.0s' $(seq 5000))
-LIMA_VMS="omarig-b Running\n${esc} Running\nnl\nx Running\nx;id Running\n\$(id) Running\n-dash Running\nomarig-p Running\nomarig-q Stopped\nomarig-r Running\n${long} Running\n" m 'q'
+LIMA_VMS="work Running\n${esc} Running\nnl\nx Running\nx;id Running\n\$(id) Running\n-dash Running\nomarig-p Running\nomarig-q Stopped\nomarig-r Running\n${long} Running\n" m 'q'
 expect_not "hostile: no escape sequence printed" "$(printf '\033')"
 expect_not "hostile: no shell syntax printed" 'x;id|\$\(id\)|-dash'
 expect_not "hostile: no 5000-byte name" 'aaaaaaaaaaaaaaaaaaaa'
-expect "hostile: the valid VM next to them still shows" '^ +omarig-b +running'
-expect "hostile: a path with a space hides the path, not the VM" '^ +omarig-p +running +omarig-omarig-p <command>$'
-expect "hostile: only an entry's first line is its path" '^ +omarig-q +stopped +/tmp/a/bin/omarig <command>$'
-expect "hostile: a path with an escape sequence is left out" '^ +omarig-r +running +omarig-omarig-r <command>$'
+expect "hostile: the valid VM next to them still shows" '^ +work +running'
+expect "hostile: a path with a space hides the path, not the VM" '^ +omarig-p +running +omarig --vm omarig-p <command>$'
+expect "hostile: only an entry's first line is its path" "^ +omarig-q +stopped +$WORK/vm-b/bin/omarig <command>$"
+expect "hostile: a path with an escape sequence is left out" '^ +omarig-r +running +omarig --vm omarig-r <command>$'
 : >"$GH_STATE/other-argv"
-LIMA_VMS='omarig-b Running\nomarig-p Running\n' m 'V2'
-expect "V on a VM without a valid path: says what to use" 'No command known for VM omarig-p; use omarig-omarig-p menu'
-expect_not "V on a VM without a valid path: opens nothing" '.' "$GH_STATE/other-argv"
+LIMA_VMS='work Running\nomarig-p Running\n' m 'V1'
+expect "V on a VM without a valid path: this checkout's omarig --vm, which names the fix" 'no settings file for VM omarig-p'
+expect_not "V on a VM without a valid path: no other checkout runs" '.' "$GH_STATE/other-argv"
 mkdir -p "$WORK/vm-x/bin" && printf '#!/bin/sh\necho "vm-x: $*" >>"$GH_STATE/other-argv"\n' >"$WORK/vm-x/bin/omarig"
 echo "$WORK/vm-x" >"$VMS/omarig-x"
-LIMA_VMS='omarig-b Running\nomarig-x Running\n' m 'V2'
-expect "V on a checkout whose bin/omarig isn't executable: says what to use" 'No command known for VM omarig-x; use omarig-omarig-x menu'
+LIMA_VMS='work Running\nomarig-x Running\n' m 'V1'
+expect "V on a checkout whose bin/omarig isn't executable: says what to use" 'No command known for VM omarig-x; use omarig --vm omarig-x menu'
 expect_not "V on a checkout whose bin/omarig isn't executable: runs nothing" '.' "$GH_STATE/other-argv"
 rm -f "$VMS/omarig-x"
-for n in "$esc" "$(printf 'nl\nx')" 'x;id' '$(id)' '-dash' 'omarig-p' 'omarig-q' 'omarig-r' orphan; do rm -f "$VMS/$n"; done
+for n in "$esc" "$(printf 'nl\nx')" 'x;id' '$(id)' '-dash' 'omarig-p' 'omarig-q' 'omarig-r' orphan omarig-c; do rm -f "$VMS/$n"; done
 unset LIMA_VMS
 
 stub omarchy-launch-tui 'printf "launch-tui:" >>"$LAUNCH_LOG"; printf " <%s>" "$@" >>"$LAUNCH_LOG"; echo >>"$LAUNCH_LOG"'
 m 'a11' --popup
 sleep 1   # the launcher is started in the background
-expect "popup: attach opens in a new terminal" 'launch-tui:.*<attach> <dev-lead@example-team>' "$LAUNCH_LOG"
+expect "popup: attach opens in a new terminal, for this VM" 'launch-tui:.*<--vm> <omarig> <attach> <dev-lead@example-team>' "$LAUNCH_LOG"
 expect_not "popup: not run in the menu's own window" 'argv: <terminal> <attach>'
 rm -f "$WORK/bin/omarchy-launch-tui"
 m 'a11'
@@ -659,108 +1086,132 @@ echo "setup and the desktop extras (OMARIG-35, A30)"
 # it was called and which VM_NAME and OMARIG_MENU_KEY it got.
 mkdir -p "$WORK/fake/host"
 printf '#!/bin/sh\nexit 0\n' >"$WORK/fake/host/install.sh"
-printf '#!/bin/sh\necho "$* VM_NAME=${VM_NAME:-unset} KEY=${OMARIG_MENU_KEY:-unset}" >>"%s/desktop-calls"\n' "$WORK" >"$WORK/fake/host/desktop.sh"
+printf '#!/bin/sh\necho "$* VM_NAME=${VM_NAME:-unset} KEY=${OMARIG_MENU_KEY:-unset} DEFAULT=${OMARIG_DEFAULT_VM:-unset}" >>"%s/desktop-calls"\n' "$WORK" >"$WORK/fake/host/desktop.sh"
 chmod +x "$WORK/fake/host/install.sh" "$WORK/fake/host/desktop.sh"
-# sh_host: setup::host from the test copy's config.env, without VM_NAME or OMARIG_MENU_KEY in the
-# environment; output in $OUT, desktop.sh's calls in $WORK/desktop-calls.
+# sh_host [vm]: setup::host for the default VM or for --vm <vm>, without VM_NAME or
+# OMARIG_MENU_KEY in the environment; output in $OUT, desktop.sh's calls in $WORK/desktop-calls.
 sh_host() {
   : >"$WORK/desktop-calls"
   (cd "$REPO" && env -u VM_NAME -u OMARIG_MENU_KEY HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" \
     REPO_ROOT="$REPO" bash -c 'set -euo pipefail
     . lib/common.sh; . lib/constants.sh; for m in lib/cmd/*.sh; do . "$m"; done
-    load_config
-    render_lima_yaml() { :; }; write_ssh_conf() { :; }; link_vm_command() { :; }
-    REPO_ROOT=$1; setup::host ""' _ "$WORK/fake") >"$OUT" 2>&1
+    SELECTED_VM=$2; load_config
+    render_lima_yaml() { :; }; write_ssh_conf() { :; }
+    REPO_ROOT=$1; setup::host ""' _ "$WORK/fake" "${1:-}") >"$OUT" 2>&1
   echo "exit=$?" >>"$OUT"
   [ "$VERBOSE" = 1 ] && { echo "--- setup::host"; cat "$OUT" "$WORK/desktop-calls"; }
   return 0
 }
 set_cfg OMARIG_MENU_KEY '"SUPER + ALT + M"'
 sh_host
-expect "default VM: setup offers the hotkey with VM_NAME and the key from config.env" '^hotkey offer VM_NAME=omarig KEY=SUPER \+ ALT \+ M$' "$WORK/desktop-calls"
-expect "default VM: and the bar icon with the same environment" '^bar-icon offer VM_NAME=omarig KEY=SUPER \+ ALT \+ M$' "$WORK/desktop-calls"
+expect "default VM: setup offers the hotkey with VM_NAME and the key from config.env" '^hotkey offer VM_NAME=omarig KEY=SUPER \+ ALT \+ M DEFAULT=omarig$' "$WORK/desktop-calls"
+expect "default VM: and the bar icon with the same environment" '^bar-icon offer VM_NAME=omarig KEY=SUPER \+ ALT \+ M DEFAULT=omarig$' "$WORK/desktop-calls"
 expect_not "default VM: no refusal" 'belong to the default VM'
-set_cfg VM_NAME omarig-b
-sh_host
-expect_not "second VM: setup calls host/desktop.sh for neither" '.' "$WORK/desktop-calls"
-expect "second VM: setup says it once" '^1$' <(grep -c 'Hotkey and bar icon belong to the default VM (omarig); this VM (omarig-b) is listed in its menu\.' "$OUT")
+sh_host work
+expect "second VM: setup asks host/desktop.sh once, for the hotkey, with the default VM" '^hotkey offer VM_NAME=work KEY=unset DEFAULT=omarig$' "$WORK/desktop-calls"
+expect "second VM: no bar-icon offer, so a desktop's note comes once" '^1$' <(wc -l <"$WORK/desktop-calls")
+expect_not "second VM: setup itself prints no note (host/desktop.sh does, where it finds a desktop)" 'belong to the default VM'
 expect "second VM: setup goes on" 'exit=0'
+set_cfg VM_NAME solo
+sh_host
+expect "a single VM not called omarig: setup offers the hotkey (OMARIG-39)" '^hotkey offer VM_NAME=solo .*DEFAULT=solo$' "$WORK/desktop-calls"
+expect "a single VM not called omarig: and the bar icon" '^bar-icon offer VM_NAME=solo .*DEFAULT=solo$' "$WORK/desktop-calls"
+set_cfg VM_NAME omarig
 if [ "$(uname -s)" = Linux ]; then
   # An Omarchy-like home, so host/desktop.sh gets past its desktop check.
   stub omarchy 'exit 0'
   mkdir -p "$WORK/home/.config/hypr" && printf -- '-- my bindings\n' >"$WORK/home/.config/hypr/bindings.lua"
-  o hotkey add
-  expect "second VM: hotkey add says it belongs to the default VM" 'belong to the default VM \(omarig\); this VM \(omarig-b\)'
+  o --vm work hotkey add
+  expect "second VM: hotkey add says it belongs to the default VM" 'belong to the default VM \(omarig\); this VM \(work\)'
   expect "second VM: hotkey add exits 1" '^exit=1$'
-  o desktop add
+  o --vm work desktop add
   expect "second VM: desktop add stops at the first target, one message" '^1$' <(grep -c 'belong to the default VM' "$OUT")
   expect "second VM: desktop add exits 1" '^exit=1$'
   expect_not "second VM: bindings.lua untouched" 'omarig' "$WORK/home/.config/hypr/bindings.lua"
   rm -f "$WORK/bin/omarchy" && rm -r "$WORK/home/.config/hypr"
 else echo "  skip  hotkey add for a second VM (host/desktop.sh needs Linux for Omarchy)"; fi
-set_cfg VM_NAME omarig
 set_cfg OMARIG_MENU_KEY ''
 
-echo "self-destroy cleans up (OMARIG-35, A30)"
+echo "self-destroy cleans up (OMARIG-35, OMARIG-39, A30)"
 VMS="$WORK/home/.config/omarig/vms"
 LB="$WORK/home/.local/bin"
 mkdir -p "$VMS" "$LB" "$WORK/home/.config/omarig/ssh"
-# sd_prepare <vm>: VM_NAME=<vm> with its entry, this checkout's command link and its SSH config
+# sd_prepare <vm>: the VM's entry and SSH config; config.env's VM_NAME for the default VM omarig
 sd_prepare() {
-  set_cfg VM_NAME "$1"
+  [ "$1" != omarig ] || set_cfg VM_NAME omarig
   echo "$REPO" >"$VMS/$1"
   : >"$WORK/home/.config/omarig/ssh/$1.conf"
-  [ "$1" = omarig ] || ln -sfn "$REPO/bin/omarig" "$LB/omarig-$1"
   : >"$GH_STATE/limactl_argv"
 }
-sd_prepare omarig-b
-printf 'nope\n' | o self-destroy
+sd_prepare work
+printf 'nope\n' | o --vm work self-destroy
 expect "wrong name: aborted" 'Aborted'
 expect_not "wrong name: the VM isn't deleted" 'delete' "$GH_STATE/limactl_argv"
-# check_kept <case>: the entry and the link of omarig-b are still there
-check_kept() {
-  expect "$1: the entry stays" '.' <(ls "$VMS/omarig-b")
-  expect "$1: the link stays" '.' <(ls "$LB/omarig-omarig-b")
-}
+# check_kept <case>: the entry of work is still there
+check_kept() { expect "$1: the entry stays" '.' <(ls "$VMS/work"); }
 check_kept "wrong name"
-o self-destroy </dev/null
+o --vm work self-destroy </dev/null
 expect "no answer: aborted" 'Aborted'
 check_kept "no answer"
-printf 'omarig-b\n' | o self-destroy
-expect "right name: the VM is deleted" '^delete --force omarig-b$' "$GH_STATE/limactl_argv"
-expect "right name: the entry is gone" '^gone$' <([ -e "$VMS/omarig-b" ] || echo gone)
-expect "right name: the link is gone" '^gone$' <([ -e "$LB/omarig-omarig-b" ] || [ -L "$LB/omarig-omarig-b" ] || echo gone)
-expect "right name: says what it removed" 'Removed: ~/\.config/omarig/vms/omarig-b, ~/\.local/bin/omarig-omarig-b\.'
-expect "right name: config.env and the SSH config are kept" 'config\.env and the SSH config .*/ssh/omarig-b\.conf are kept'
-expect "right name: config.env is still there" '^ok$' <([ -f "$REPO/config.env" ] && echo ok)
-expect "right name: the SSH config is still there" '^ok$' <([ -f "$WORK/home/.config/omarig/ssh/omarig-b.conf" ] && echo ok)
+# A command link of an older setup is setup's to remove, not self-destroy's.
+ln -sfn "$REPO/bin/omarig" "$LB/omarig-work"
+printf 'work\n' | o --vm work self-destroy
+expect "right name: the VM is deleted" '^delete --force work$' "$GH_STATE/limactl_argv"
+expect "right name: the entry is gone" '^gone$' <([ -e "$VMS/work" ] || echo gone)
+expect "right name: says what it removed" 'Removed: ~/\.config/omarig/vms/work\. '
+expect "right name: the settings file and the SSH config are named as kept" 'settings file .*/vm-config/work\.env and the SSH config .*/ssh/work\.conf are kept'
+expect "right name: the settings file is still there" '^ok$' <([ -f "$VMC/work.env" ] && echo ok)
+expect "right name: the SSH config is still there" '^ok$' <([ -f "$WORK/home/.config/omarig/ssh/work.conf" ] && echo ok)
 expect "right name: the default VM's entry stays" '^ok$' <([ -f "$VMS/omarig" ] && echo ok)
-# A second setup with the same name starts clean: claim_vm_name and link_vm_command as setup calls them.
+expect "right name: no link code, an old link is left to setup" '^ok$' <([ -L "$LB/omarig-work" ] && echo ok)
+rm -f "$LB/omarig-work"
+# A second setup with the same name starts clean: claim_vm_name as setup calls it.
 (cd "$REPO" && HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" REPO_ROOT="$REPO" bash -c 'set -euo pipefail
-  . lib/common.sh; . lib/constants.sh; load_config; claim_vm_name; link_vm_command') >"$OUT" 2>&1
-expect "setup again: the entry is back" "^$REPO\$" "$VMS/omarig-b"
-expect "setup again: the link is back, without a question" "omarig-omarig-b → $REPO/bin/omarig"
-sd_prepare omarig-b
-ln -sfn "$WORK/vm-b/bin/omarig" "$LB/omarig-omarig-b"
-printf 'omarig-b\n' | o self-destroy
-expect "a link to another checkout: kept and named" "$LB/omarig-omarig-b kept: it is not a link to this checkout's bin/omarig"
-expect "a link to another checkout: it still points there" "^$WORK/vm-b/bin/omarig\$" <(readlink "$LB/omarig-omarig-b")
-expect "a link to another checkout: the entry goes anyway" '^gone$' <([ -e "$VMS/omarig-b" ] || echo gone)
-sd_prepare omarig-b
-rm -f "$LB/omarig-omarig-b" && echo '#!/bin/sh' >"$LB/omarig-omarig-b"
-printf 'omarig-b\n' | o self-destroy
-expect "a regular file: kept and named" "$LB/omarig-omarig-b kept"
-expect "a regular file: still there" '^ok$' <([ -f "$LB/omarig-omarig-b" ] && echo ok)
-rm -f "$LB/omarig-omarig-b"
+  . lib/common.sh; . lib/constants.sh; SELECTED_VM=work; load_config; claim_vm_name') >"$OUT" 2>&1
+expect "setup again: the entry is back" "^$REPO\$" "$VMS/work"
 sd_prepare omarig
 echo '#!/bin/sh' >"$LB/omarig"
 printf 'omarig\n' | o self-destroy
 expect "default VM: its entry goes" '^gone$' <([ -e "$VMS/omarig" ] || echo gone)
+expect "default VM: config.env is named as kept" 'settings file [^ ]*/config\.env and the SSH config'
 expect "default VM: ~/.local/bin/omarig stays" '^ok$' <([ -f "$LB/omarig" ] && echo ok)
-expect_not "default VM: no link to report" 'kept: it is not a link'
-rm -f "$LB/omarig" "$WORK/home/.config/omarig/ssh/omarig.conf" "$WORK/home/.config/omarig/ssh/omarig-b.conf"
-set_cfg VM_NAME omarig
+rm -f "$LB/omarig" "$WORK/home/.config/omarig/ssh/omarig.conf" "$WORK/home/.config/omarig/ssh/work.conf" "$VMS/work"
 echo "$WORK/other" >"$VMS/omarig"
+
+echo "old command links and old second checkouts (OMARIG-39, A30)"
+export LIMA_VMS='work Running\n'
+# Migration (AK 4): setup removes this checkout's old command links, one line each, and only those.
+for l in work old; do ln -sfn "$REPO/bin/omarig" "$LB/omarig-$l"; done
+ln -sfn "$WORK/vm-b/bin/omarig" "$LB/omarig-elsewhere"
+echo '#!/bin/sh' >"$LB/omarig-file"
+ln -sfn "$REPO/bin/omarig" "$LB/omarig-x;id"
+vx '' 'setup::drop_old_links'
+expect "migration: own link removed with the line" '^==> ~/\.local/bin/omarig-work removed: use omarig --vm work instead$'
+expect "migration: the default VM's name gets the same line" '^==> ~/\.local/bin/omarig-old removed: use omarig --vm old instead$'
+expect "migration: both are gone" '^gone$' <([ -e "$LB/omarig-work" ] || [ -e "$LB/omarig-old" ] || echo gone)
+expect "migration: a link to another checkout stays" "^$WORK/vm-b/bin/omarig\$" <(readlink "$LB/omarig-elsewhere")
+expect "migration: a regular file stays" '^ok$' <([ -f "$LB/omarig-file" ] && [ ! -L "$LB/omarig-file" ] && echo ok)
+expect "migration: a link with a name omarig never made stays, unmentioned" '^ok$' <([ -L "$LB/omarig-x;id" ] && echo ok)
+expect_not "migration: nothing else mentioned" 'elsewhere|file|x;id'
+vx '' 'setup::drop_old_links'
+expect "migration: a second run prints nothing" '^exit=0$'
+expect "migration: a second run prints nothing" '^1$' <(wc -l <"$OUT")
+rm -f "$LB/omarig-elsewhere" "$LB/omarig-file" "$LB/omarig-x;id"
+expect_not "migration: nothing links a command any more" '.' <(grep -rn 'link_vm_command' "$REPO/lib" "$REPO/bin" || true)
+
+# Moving an old second checkout (AK 5): refused while it exists, taken over after it is gone.
+mkdir -p "$WORK/oldco/bin" && echo '#!/bin/sh' >"$WORK/oldco/bin/omarig"
+echo "$WORK/oldco" >"$VMS/legacy"
+sed -e 's/^VM_NAME=.*/VM_NAME=legacy/' "$REPO/config.example.env" >"$VMC/legacy.env"
+vx legacy 'claim_vm_name'
+expect "old checkout: refused while it exists" "VM legacy belongs to the omarig checkout $WORK/oldco\. To move it here: remove that checkout, then run omarig --vm legacy setup$"
+expect "old checkout: its entry is unchanged" "^$WORK/oldco\$" "$VMS/legacy"
+rm -r "$WORK/oldco"
+vx legacy 'claim_vm_name'
+expect "old checkout gone: taken over" "^$REPO\$" "$VMS/legacy"
+rm -f "$VMS/legacy" "$VMC/legacy.env"
+echo "$WORK/other" >"$VMS/omarig"
+unset LIMA_VMS
 
 echo "git-setup"
 # g <input lines> <args…>: git-setup with these lines typed, yes to every question.
@@ -1015,17 +1466,17 @@ nft_table '/type ipv4_addr/a\
 /type ipv6_addr/a\
 		elements = { 2001:db8::/32 }'
 NFT_TABLE="$WORK/nft-variant" o doctor
-expect "doctor: loaded exceptions without PRIVATE_NET_ALLOW is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in config\.env \(none\) \(omarig setup\)$'
+expect "doctor: loaded exceptions without PRIVATE_NET_ALLOW is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in [^ ]*/config\.env \(none\) \(omarig setup\)$'
 set_cfg PRIVATE_NET_ALLOW '"10.1.2.3, 192.0.2.0/24 2001:db8::/32"'
 NFT_TABLE="$WORK/nft-variant" o doctor
 expect "doctor: exceptions listed" 'ok    firewall exceptions: 10\.1\.2\.3 192\.0\.2\.0/24 2001:db8::/32$'
 expect_not "doctor: matching exceptions are no failure" 'differ from PRIVATE_NET_ALLOW'
 o doctor
-expect "doctor: PRIVATE_NET_ALLOW set but nothing loaded is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in config\.env \(10\.1\.2\.3 192\.0\.2\.0/24 2001:db8::/32\) \(omarig setup\)$'
+expect "doctor: PRIVATE_NET_ALLOW set but nothing loaded is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in [^ ]*/config\.env \(10\.1\.2\.3 192\.0\.2\.0/24 2001:db8::/32\) \(omarig setup\)$'
 # Same number of entries, other content: config.env changed and setup not run, or a changed file.
 set_cfg PRIVATE_NET_ALLOW '"10.1.2.4 192.0.2.0/24 2001:db8::/32"'
 NFT_TABLE="$WORK/nft-variant" o doctor
-expect "doctor: other exceptions loaded than configured is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in config\.env \(10\.1\.2\.4 '
+expect "doctor: other exceptions loaded than configured is a failure" 'FAIL  firewall exceptions differ from PRIVATE_NET_ALLOW in [^ ]*/config\.env \(10\.1\.2\.4 '
 # Entries the VM merges, and the same networks written another way, are no difference.
 set_cfg PRIVATE_NET_ALLOW '"10.1.2.3/32 192.0.2.0/25 192.0.2.128/25 2001:0db8:0::/32"'
 NFT_TABLE="$WORK/nft-variant" o doctor
@@ -1167,9 +1618,9 @@ expect_not "threshold + 19: no note" 'reviewer-a@example-team is at'
 expect_not "a stale sample: no note" 'reviewer-b@example-team is at'
 expect_not "a seat noted: no ok line for the seats" 'no Claude seat 20'
 COMPACT_CHECK='setting enabled false\nsetting threshold 80\n' o doctor
-expect "off in the VM: a note with the fix" 'note  automatic compaction is off in the VM \(SEAT_COMPACT_PERCENT=40 in config\.env: run omarig setup\)$'
+expect "off in the VM: a note with the fix" 'note  automatic compaction is off in the VM \(SEAT_COMPACT_PERCENT=40 in [^ ]*/config\.env: run omarig setup\)$'
 COMPACT_CHECK='setting enabled true\nsetting threshold 80\nseat dev-lead@example-team 99 fresh\n' o doctor
-expect "another threshold in the VM: a note with the fix" 'note  automatic compaction is on at 80 % in the VM \(SEAT_COMPACT_PERCENT=40 in config\.env: run omarig setup\)$'
+expect "another threshold in the VM: a note with the fix" 'note  automatic compaction is on at 80 % in the VM \(SEAT_COMPACT_PERCENT=40 in [^ ]*/config\.env: run omarig setup\)$'
 expect_not "the VM's threshold counts: 99 is under 80 + 20" 'is at 99'
 set_cfg SEAT_COMPACT_PERCENT 0
 COMPACT_CHECK='setting enabled false\nsetting threshold 80\n' o doctor
@@ -1452,7 +1903,7 @@ expect "an unreadable module: exit 1" '^exit=1$'
 expect_not "an unreadable module: no shell error first" 'Permission denied|No such file|command not found|line [0-9]+:'
 chmod 644 "$REPO/lib/cmd/ui.sh"
 o --help
-expect "lib/cmd back: help again" '^Usage: omarig <command>'
+expect "lib/cmd back: help again" '^Usage: omarig \[--vm <name>\] <command>'
 
 echo "help in the modules (OMARIG-21)"
 # Every command module (one with a <ns>::main) has its <ns>::help, and each module's entry is in
@@ -1696,20 +2147,20 @@ bh() {
   dc "set -- $(printf '%q ' "$@"); $calls" FAKE="$WORK/bfake"
 }
 bh 'dev-lead@lab-team rw' 'ghost@lab-team rw' 'dev-lead@lab-team; id rw' "$(printf 'a%.0s' $(seq 190))@lab-team ro" 'dev-lead@lab-team ro'
-expect "bridge: a listed seat opens" '^omarig open dev-lead@lab-team$'
-expect "bridge: read-only opens with --read-only" '^omarig open dev-lead@lab-team --read-only$'
+expect "bridge: a listed seat opens, for the bridge's VM" '^omarig --vm omarig open dev-lead@lab-team$'
+expect "bridge: read-only opens with --read-only" '^omarig --vm omarig open dev-lead@lab-team --read-only$'
 expect "bridge: an unlisted seat is ignored" 'unknown seat, ignored: ghost@lab-team$'
-expect_not "bridge: the unlisted seat never opens" '^omarig open ghost'
+expect_not "bridge: the unlisted seat never opens" '^omarig .*open ghost'
 expect "bridge: a malformed request and one over 200 characters are ignored" '^2$' <(grep -c 'ignored malformed request' "$OUT")
-expect_not "bridge: nothing malformed reaches omarig open" '^omarig open .*(;|aaaa)'
+expect_not "bridge: nothing malformed reaches omarig open" '^omarig .*open .*(;|aaaa)'
 bh 'dev-lead@lab-team rw' 'dev-lead@lab-team rw'
-printf '%s\n' "$(grep -c '^omarig open' "$OUT")" >"$WORK/bridge-count"
+printf '%s\n' "$(grep -c '^omarig --vm omarig open' "$OUT")" >"$WORK/bridge-count"
 expect "bridge: the same request twice within 3 s opens once" '^1$' "$WORK/bridge-count"
 # 30 opens a minute: the 31st request is ignored (distinct seats, so the repeat check doesn't hit).
 REQS=(); for i in $(seq 30); do REQS+=("s$i@lab-team rw"); done
 bh "${REQS[@]}" 'dev-lead@lab-team rw'
 expect "bridge: the 31st request in a minute is ignored" 'rate limit, ignored: dev-lead@lab-team rw$'
-expect_not "bridge: and does not open" '^omarig open'
+expect_not "bridge: and does not open" '^omarig .*open'
 expect "bridge: the 30 before it were counted (all unlisted)" '^30$' <(grep -c 'unknown seat, ignored' "$OUT")
 
 echo

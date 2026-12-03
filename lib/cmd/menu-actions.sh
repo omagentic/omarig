@@ -47,12 +47,12 @@ menu::run() {
       (
         trap '' HUP
         # long-line: one quoted bash program
-        setsid -f omarchy-launch-tui --app-id=org.omarchy.omarig bash -c '"$@" || { echo; read -rsn1 -p "Press any key to close "; }' _ "${REPO_ROOT}/bin/omarig" "$@" </dev/null >/dev/null 2>&1
+        setsid -f omarchy-launch-tui --app-id=org.omarchy.omarig bash -c '"$@" || { echo; read -rsn1 -p "Press any key to close "; }' _ "${REPO_ROOT}/bin/omarig" --vm "${VM_NAME}" "$@" </dev/null >/dev/null 2>&1
       )
       MENU_QUIT=1
       return 0
     fi
-    exec "${REPO_ROOT}/bin/omarig" "$@"
+    exec "${REPO_ROOT}/bin/omarig" --vm "${VM_NAME}" "$@"
   fi
   while [[ -n "${rest}" ]] && [[ "${rc}" -eq 0 ]]; do
     case ${rest} in *" && "*)
@@ -89,21 +89,23 @@ menu::run_one() {
   set -- $1
   set +f
   if [[ -t 0 ]]; then
-    "${REPO_ROOT}/bin/omarig" "$@"
+    "${REPO_ROOT}/bin/omarig" --vm "${VM_NAME}" "$@"
   else
-    "${REPO_ROOT}/bin/omarig" "$@" </dev/null
+    "${REPO_ROOT}/bin/omarig" --vm "${VM_NAME}" "$@" </dev/null
   fi
 }
 
-# Replaces the menu with another VM's menu (key V): its checkout's bin/omarig,
-# run as one argument, never split into words like a table command (A29).
+# Replaces the menu with another VM's menu (key V): this checkout's bin/omarig
+# with --vm <name>, or an old second checkout's bin/omarig. The arguments stay
+# separate, never split into words like a table command (A29).
 # Globals:
 #   MENU_POPUP (read)
 # Arguments:
-#   $1: the other checkout's bin/omarig, checked by lib/py/other_vms.py
+#   $@: the command: a bin/omarig checked by lib/py/other_vms.py, and
+#     --vm <name> (valid_vm_name) for a VM of this checkout
 menu::run_vm() {
   menu::restore_terminal
   [[ -t 1 ]] && printf '\033[H\033[2J'
-  [[ "${MENU_POPUP}" != 1 ]] || exec "$1" menu --popup
-  exec "$1" menu
+  [[ "${MENU_POPUP}" != 1 ]] || exec "$@" menu --popup
+  exec "$@" menu
 }

@@ -258,7 +258,7 @@ and what it does, including what runs underneath.
 | `omarig setup` | **Set up or re-provision**<br>Installs missing host tools (asks first where it needs sudo), creates the VM or brings an existing one in line with `config.env`, copies the provisioning scripts into the VM and runs them. Steps that are already done are skipped, so you can run it any time |
 | `omarig doctor` | **Check everything**<br>Runs every check: host tools, isolation (mounts, SSH agent, firewall, ports), daemon, Claude sign-in, the agents' git account, secrets, seat context (compaction) and rigs. Prints one `ok` or `FAIL` line per check; each `FAIL` names the fix |
 | `omarig self-update` | **Update omarig**<br>`git pull --ff-only` in the omarig repo, then `omarig setup` (also refreshes the Claude Code skill; starts the VM if it's stopped) |
-| `omarig self-destroy` | **Delete the VM**<br>Lists unpushed work in the VM, asks you to type the VM name, then deletes the VM with everything in it. On the host it also removes the VM's entry in `~/.config/omarig/vms` and its command `omarig-<vm>` (only if that points to this checkout; otherwise it says so); `config.env`, the SSH config, the hotkey and the bar icon stay |
+| `omarig self-destroy` | **Delete the VM**<br>Lists unpushed work in the VM, asks you to type the VM name, then deletes the VM with everything in it. On the host it also removes the VM's entry in `~/.config/omarig/vms`; its settings file (`config.env`, or `~/.config/omarig/vm-config/<vm>.env` for another VM), the SSH config, the hotkey and the bar icon stay, so a later `setup` creates the VM again. `omarig vm remove <vm>` also deletes a second VM's settings file and SSH config |
 
 ### 2. Sign in
 Sign in before you start a team: OpenRig, and with it every team, starts only after the first
@@ -314,7 +314,7 @@ what the team needs, with the shortest practical expiry. A worked example:
 
 | Command | Purpose / description |
 |---|---|
-| `omarig menu [--page <key>] [--popup]` | **Keyboard menu**<br>One key per command, without typing names: `o` then `1` opens your first team, `s` shows the status, `t`, `g`, `v`, `m` and `l` open pages for teams, sign-in, the VM, omarig itself, and logs. Commands that need a team or an agent show a numbered list (`]` and `[` turn the page, Backspace goes back); `?` lists all keys with their commands, `q` quits. With more than one VM on the host, the section "Other VMs" lists the others with their state and the command for them (`omarig-<vm> <command>`), and `V` opens another VM's menu; the page still asks only `limactl`, never a VM. `--page v` opens a page directly; `--popup` makes commands that need a terminal (`attach`, `shell`, `login`, …) open in a new terminal window (Omarchy). On Omarchy: `Super+Alt+O` in a floating window |
+| `omarig menu [--page <key>] [--popup]` | **Keyboard menu**<br>One key per command, without typing names: `o` then `1` opens your first team, `s` shows the status, `t`, `g`, `v`, `m` and `l` open pages for teams, sign-in, the VM, omarig itself, and logs. Commands that need a team or an agent show a numbered list (`]` and `[` turn the page, Backspace goes back); `?` lists all keys with their commands, `q` quits. With more than one VM on the host, the section "Other VMs" lists the others with their state and the command for them (`omarig --vm <vm> <command>`), and `V` opens another VM's menu; the page still asks only `limactl`, never a VM. `--page v` opens a page directly; `--popup` makes commands that need a terminal (`attach`, `shell`, `login`, …) open in a new terminal window (Omarchy). On Omarchy: `Super+Alt+O` in a floating window |
 
 **Open a team in herdr-app**
 
@@ -331,7 +331,7 @@ what the team needs, with the shortest practical expiry. A worked example:
 | Command | Purpose / description |
 |---|---|
 | `omarig status` | **VM, daemon and rigs at a glance**<br>Shows the VM's state, then the output of `rig status` and `rig ps` from the VM. Terminal control characters from the VM are removed from the output; error messages go to stdout as well |
-| `omarig hotkey add\|remove` | **Hotkey for the menu**<br>Adds or removes the key that opens the menu (`OMARIG_MENU_KEY`, default `Super+Alt+O`) on the desktop you run on; today Omarchy, elsewhere it says so and changes nothing. `remove` takes out only what omarig added and keeps `setup` from offering it again. If the hotkey runs another checkout's omarig (the checkout was moved or cloned again), `setup` and `add` point it at this one and keep your key. One hotkey for all VMs: only the default VM (`omarig`) has one; for another VM, `add` says so and `remove` still takes out what an older setup added |
+| `omarig hotkey add\|remove` | **Hotkey for the menu**<br>Adds or removes the key that opens the menu (`OMARIG_MENU_KEY`, default `Super+Alt+O`) on the desktop you run on; today Omarchy, elsewhere it says so and changes nothing. `remove` takes out only what omarig added and keeps `setup` from offering it again. If the hotkey runs another checkout's omarig (the checkout was moved or cloned again), `setup` and `add` point it at this one and keep your key. One hotkey for all VMs: only the default VM (`VM_NAME` in `config.env`, whatever its name) has one; for another VM, `add` says so and `remove` still takes out what an older setup added |
 | `omarig bar-icon add\|remove` | **Bar icon**<br>The same for the bar icon that shows the VM state and running rigs; a click opens the menu. Like the hotkey, only the default VM has one |
 | `omarig desktop add\|remove` | **Both in one go**<br>Hotkey and bar icon together, and nothing else |
 | `omarig status --short` | **One line of JSON**<br>`{"vm":"omarig","state":"running","rigs":2}` (`state` is `running`, `stopped` or `missing`; `rigs` is a number or `null`). Fast, never hangs: the bar icon on Omarchy reads it every 30 s |
@@ -444,16 +444,34 @@ that should leave the VM must be committed.**
 | `omarig editor zed [dir]` | **Zed**<br>Opens the directory via `zed ssh://lima-omarig/…` |
 
 ### A second VM
-Each omarig checkout runs one VM. For a second one, use a second checkout with its own
-`config.env`:
+One omarig checkout runs all your VMs, for example one per git account or team. Without `--vm`,
+every command is for the default VM, the `VM_NAME` in `config.env`. Any other VM has its own
+settings file, and `--vm <name>`, right after `omarig`, chooses it. One `self-update` updates the
+code for all of them.
 
 | Command | Purpose / description |
 |---|---|
-| `OMARIG_DIR=~/.local/share/omarig-b bash install.sh` | **Second checkout**<br>Or a `git clone` anywhere; creates its own `config.env` |
-| `VM_NAME=b`, `UI_HOST_PORT=17434` in its `config.env` | **Configure it**<br>`setup` stops early if the name belongs to another checkout or the port is taken, and names a free port |
-| `~/.local/share/omarig-b/bin/omarig setup` | **Create it**<br>Also creates the command `omarig-<VM_NAME>` in `~/.local/bin`, here `omarig-b` (`omarig` stays the first VM's). The hotkey and the bar icon stay the default VM's: setup says so in one line and changes neither |
-| `omarig-b status`, `omarig-b open example-team`, … | **Use it**<br>Every command, for that VM. Its herdr spaces and tabs carry ` (b)` |
-| `omarig menu`, section "Other VMs" | **See all VMs**<br>Each VM's menu lists the others with their state and command; `V` opens another VM's menu. A VM shows there once `setup` has run for it with this version (it writes `~/.config/omarig/vms/<vm>`) |
+| `omarig vm add work --rigs-repo git@example.com:team/rigs.git` | **Add VM `work`**<br>Writes its settings file `~/.config/omarig/vm-config/work.env` and runs `setup` for it, which creates and starts the VM. It picks the first free web UI port from 17433, the default size (8 GiB) or less if the host has less free (host RAM minus 2 GiB minus the running VMs; it stops below 4 GiB), and 4 CPUs or the host's count. `--ui-port`, `--memory` and `--cpus` set them yourself. A name uses A-Z, a-z, 0-9 and `-`, not first. Without `--rigs-repo` the VM is created all the same, and the steps say where to set `RIGS_REPO_URL`. It ends with the next steps, `omarig --vm work login`, `git-token` or `forge-login`, `rigs pull`. A second call with the same values changes nothing; other values are refused with the file to edit. A taken name or port, a size that doesn't fit or an invalid value stops it with one line that names the fix, before anything is created |
+| `omarig vm list` | **See all VMs**<br>Every omarig VM of this host with its state (`running`, `stopped`, or `missing`: the settings exist, the VM doesn't), its web UI port and where its settings are: `config.env`, its file, or another checkout. One `limactl` call, no ssh |
+| `omarig vm remove work` | **Remove VM `work`**<br>Deletes it like `self-destroy` (unpushed work listed, type the name to confirm), and its settings file and SSH config, so nothing of it is left. A wrong name removes nothing. For the default VM use `self-destroy` |
+| `mkdir -p ~/.config/omarig/vm-config && cp config.example.env ~/.config/omarig/vm-config/work.env` | **Or by hand: settings for VM `work`**<br>The file `vm add` writes, for settings it has no option for. Run it in your checkout. The file replaces `config.env` for that VM, so it is a full copy: a setting it leaves out takes omarig's default, not the default VM's value. Set `VM_NAME=work` (or leave it out), a free `UI_HOST_PORT` (`17434`, say), `VM_MEMORY` and `RIGS_REPO_URL`. A name uses A-Z, a-z, 0-9 and `-`, not first. A `vm-config/<name>.env` for the default VM's name is ignored: `config.env` wins |
+| `omarig --vm work setup` | **Create it (by hand) or apply changed settings**<br>`setup` stops early if the name belongs to another checkout or the port is taken, and names a free port. The hotkey and the bar icon stay the default VM's: on Omarchy, setup says so in one line and changes neither |
+| `omarig --vm work status`, `omarig --vm work open example-team`, … | **Use it**<br>Every command, for that VM. `--vm` counts only right after `omarig`: `omarig --vm work rig ps --vm x` passes `--vm x` on to OpenRig. Its herdr spaces and tabs carry ` (work)` |
+| `omarig menu`, section "Other VMs" | **Switch between VMs**<br>Each VM's menu lists the others with their state and command; `V` opens another VM's menu. A VM shows there once `setup` has run for it (it writes `~/.config/omarig/vms/<vm>`) |
+| `omarig self-update` | **Update all VMs**<br>Updates the checkout once and runs `setup` for the VM you chose (the default VM without `--vm`), then lists every other VM of this checkout as `omarig --vm <vm> setup`: run that for each when it suits you |
+
+**Moving an old second checkout.** Older omarig versions ran a second VM from a second checkout,
+with its own command in `~/.local/bin`. To run that VM from your first checkout instead:
+1. `mkdir -p ~/.config/omarig/vm-config && cp <old checkout>/config.env ~/.config/omarig/vm-config/<vm>.env`
+   copies its settings (`<vm>` is its `VM_NAME`).
+2. Stop the work in it, then remove the old checkout (`rm -rf <old checkout>`) and its command
+   link (`rm ~/.local/bin/omarig-<vm>`, which points into it).
+3. `omarig --vm <vm> setup` from your first checkout takes the VM over. It provisions the VM
+   once more; the VM, its data and its sign-in stay. While the old checkout still exists,
+   `setup` stops and says so.
+
+`setup` removes the command links an older `setup` made for this checkout and prints one line
+for each, with the `--vm` form that replaces it.
 
 ### 7. Logs and debugging
 | Command | Purpose / description |
@@ -731,8 +749,8 @@ Copy `config.example.env` to `config.env`. `config.env` is listed in `.gitignore
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `VM_NAME` | `omarig` | Name of the VM; SSH alias `lima-<VM_NAME>`. A second VM needs its own checkout, its own name and its own `UI_HOST_PORT` (cheatsheet, "A second VM") |
-| `VM_CPUS` / `VM_MEMORY` / `VM_DISK` | `4` / `12GiB` / `60GiB` | Size. 12 GiB because each seat runs roughly one Claude Code process. `VM_DISK` applies only when the VM is created; the disk image grows on the host as the VM fills it, up to that size |
+| `VM_NAME` | `omarig` | Name of the VM; SSH alias `lima-<VM_NAME>`. In `config.env` it names the default VM. Every other VM has its own settings file `~/.config/omarig/vm-config/<vm>.env` with the same settings, its own name and its own `UI_HOST_PORT`, and is chosen with `omarig --vm <vm>` (cheatsheet, "A second VM") |
+| `VM_CPUS` / `VM_MEMORY` / `VM_DISK` | `4` / `8GiB` / `60GiB` | Size. Each seat runs roughly one Claude Code process; a VM with the kernel and 13 mostly idle seats used about 4 GiB, so 8 GiB leaves room for builds. Raise it for larger teams. `omarig vm add` chooses a new VM's `VM_MEMORY` (at most 8 GiB, less if the host has less free) and `VM_CPUS` (4, or the host's count). `VM_DISK` applies only when the VM is created; the disk image grows on the host as the VM fills it, up to that size |
 | `RIGS_REPO_URL` / `RIGS_REPO_REF` | – / `main` | Team rigs repo, cloned with the agents' git access (the VM's SSH key, or the token after `git-setup`). The ref can be a branch, tag or commit |
 | `RIGS_LOCAL_PATH` | empty | Optional: your host clone of the team rigs repo, the default source for `omarig rigs push` |
 | `VM_EXTRA_PACKAGES` | empty | Extra apt packages for the VM. Agents run without sudo and can't install them themselves |
@@ -742,7 +760,7 @@ Copy `config.example.env` to `config.env`. `config.env` is listed in `.gitignore
 | `UI_HOST_PORT` | `17433` | Host port for the web UI. Not 7433, so it doesn't clash with an OpenRig daemon running on the host |
 | `PRIVATE_NET_ALLOW` | empty | Private addresses the agents may reach anyway, e.g. an internal git server or mirror: IPv4 or IPv6 addresses or CIDR networks, separated by spaces or commas (`192.0.2.10 198.51.100.0/24 2001:db8::/32`). Everything else in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10` and `fec0::/10` stays blocked. Each exception is open to every agent; the host's loopback stays blocked even if an exception covers it. No host names. Apply with `omarig setup` |
 | `SEAT_COMPACT_PERCENT` | `40` | Claude seats compact themselves at this share of their context window: OpenRig's automatic compaction, for every rig in the VM, once a seat is idle. `omarig setup` replaces a value you set by hand with `rig config set`; `0` leaves OpenRig's setting alone, so set `0` to keep your own. Going back to `0` doesn't switch the compaction off again (`omarig shell rig config set policies.claude_compaction.enabled false` does). Codex seats compact by themselves. Apply with `omarig setup` |
-| `OMARIG_MENU_KEY` | empty | Omarchy only: the Hyprland hotkey for `omarig menu`, written as in a Hyprland binding, with `+` between all keys. Empty means `SUPER + ALT + O`. Only the default VM (`omarig`) has a hotkey; its menu lists the other VMs, so a second VM's setting is not used |
+| `OMARIG_MENU_KEY` | empty | Omarchy only: the Hyprland hotkey for `omarig menu`, written as in a Hyprland binding, with `+` between all keys. Empty means `SUPER + ALT + O`. Only the default VM (`VM_NAME` in `config.env`) has a hotkey; its menu lists the other VMs, so a second VM's setting is not used |
 | `OPEN_IN` | `herdr` | Where `omarig open` and the web UI's open buttons open seats on the host: `herdr` (herdr-app), or `cmux` (macOS, not yet fully covered, see [cmux on macOS](#opening-seats-in-cmux-on-macos-open_incmux-not-yet-fully-covered)) |
 
 `omarig setup` applies changes to CPUs, memory or ports and asks before restarting the VM.
@@ -1284,6 +1302,21 @@ conveniences, and the others are [planned](#next-steps).
 - `self-destroy` removes the VM's entry in `~/.config/omarig/vms` and, for a VM other than `omarig`, its command link if it points to this checkout; a link elsewhere or a file is kept and named; a wrong name or no answer removes nothing; `config.env` and the SSH config stay; a new `setup` writes both again (`tests/cli.sh`)
 - Not yet run for real: `self-destroy` of a second VM on Omarchy and on macOS
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-03: several VMs from one checkout (OMARIG-39):**
+- `omarig --vm <name>` chooses the VM and reads its own settings file `~/.config/omarig/vm-config/<name>.env` instead of `config.env`; without `--vm`, or with the default VM's name, `config.env` as before; `--vm` after the command is the command's own; an invalid or unknown name, a missing file or a file with another `VM_NAME` ends with one line before any `ssh` or `limactl` (`tests/cli.sh`)
+- the bridge, the menu's commands, `V` and a tab's "Open it again" keep the VM; two VMs get their own `.state` files and provisioning folder; `git-setup` and the messages name the VM's own file (`tests/cli.sh`)
+- `setup` creates no `omarig-<vm>` command any more and removes the ones an older `setup` made for this checkout, one line each; a link elsewhere or a file stays; an old second checkout's VM is taken over once that checkout is gone; `self-update` runs `setup` for the chosen VM and names the others (`tests/cli.sh`)
+- the hotkey and the bar icon belong to the default VM whatever its name: a single VM `solo` gets them, a second VM gets a note only where Omarchy is detected (`tests/desktop.sh`, `tests/cli.sh`)
+- Not yet run for real: a second VM from one checkout on Omarchy, the migration of old links and of an old second checkout, `self-update` with two VMs, a single VM not called `omarig` getting the hotkey
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-03: `omarig vm add`, `vm list`, `vm remove` (OMARIG-40):**
+- `vm add` writes the six settings, runs `setup` for the new VM and prints the steps login, git-token or forge-login, rigs pull; the first free port (not another VM's forward, a listening process, another settings file or the default VM's port), the size at the boundaries (exactly what fits, one MiB over, the 4 GiB floor) and the host's CPUs; a second call writes nothing, other values are refused (`tests/cli.sh`, `tests/py.sh`)
+- every refusal is one line with the fix and creates nothing: the default VM's name, a foreign Lima VM, another checkout's VM, a taken port, too much memory, too many CPUs, invalid and hostile names, URLs, sizes and numbers (`tests/cli.sh`)
+- `vm list` from one `limactl` call and no ssh: the default VM, VMs with settings files (running, stopped, missing), another checkout's VMs; foreign VMs and orphaned entries left out, hostile names and paths never printed (`tests/cli.sh`, `tests/py.sh`)
+- `vm remove`: a wrong name removes nothing; the right one deletes the VM, its entry, settings file and SSH config; the default VM is refused with `self-destroy`; a VM whose Lima VM is gone gets the same prompt (`tests/cli.sh`)
+- the default `VM_MEMORY` is 8 GiB (`tests/cli.sh`)
+- Not yet run for real: `vm add`, `vm list` and `vm remove` on Omarchy (with a real team), `setup` lowering an existing VM from 12 to 8 GiB
+
 **Untested on Linux:**
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
   quoting, seat validation, TTY detection): `attach`, `dashboard`, `editor`, `shell --admin`,
@@ -1299,9 +1332,9 @@ conveniences, and the others are [planned](#next-steps).
   `rigs up` for a missing secret (only with a stubbed `rig`, `tests/vm-helper.sh`)
 - `omarig git-setup` (only tested with stubbed `gh` on host and VM: checks before acting, commit
   identity, invitation, token form, HTTPS setup, ruleset)
-- several VMs on one host (one checkout per VM): only the `setup` checks and tab names are tested,
-  with stubs; two real VMs side by side are untested (a throwaway second VM was set up, started
-  and deleted again on 2026-12-02, with the checks above)
+- several VMs on one host (one checkout, `--vm`): only tested with stubs; two real VMs side by
+  side are untested (a throwaway second VM from a second checkout was set up, started and deleted
+  again on 2026-12-02, with the checks above)
 - `omarig doctor`, `open` and the menu with a VM whose helper is older than omarig on the host, the
   automatic compaction of an idle seat above `SEAT_COMPACT_PERCENT`, and `omarig self-update`
 
@@ -1316,6 +1349,8 @@ conveniences, and the others are [planned](#next-steps).
 - [ ] bash 3.2: `bin/omarig --help`, `setup`, `doctor` without syntax errors
 - [ ] `tar` (bsdtar) with `COPYFILE_DISABLE=1`: no `._*` files in `/opt/omarig/vm`
 - [ ] ControlPath length (`~/.ssh/omarig-cm-%C`) below the macOS limit of 104 characters
+- [ ] `--vm`: a second VM from one checkout, its settings file, and `setup` removing old command links (bash 3.2, BSD tools)
+- [ ] `omarig vm add`, `vm list`, `vm remove`: the free port from `lsof`, the host's size from `sysctl`
 - [ ] `omarig doctor`: isolation checks (`/Users` absent in the VM, no virtiofs mounts)
 - [ ] `omarig rigs push` from a host clone
 - [ ] `tests/smoke.sh` green

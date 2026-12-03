@@ -98,12 +98,12 @@ doctor::compact_setting() {
         "SEAT_COMPACT_PERCENT=0 leaves it alone)"
   elif [[ "$1" = false ]]; then
     doctor::hint "automatic compaction is off in the VM" \
-      "(SEAT_COMPACT_PERCENT=${SEAT_COMPACT_PERCENT} in config.env: run" \
-      "omarig setup)"
+      "(SEAT_COMPACT_PERCENT=${SEAT_COMPACT_PERCENT} in ${CONFIG_FILE}: run" \
+      "$(omarig_cmd) setup)"
   elif [[ "$2" != "${SEAT_COMPACT_PERCENT}" ]]; then
     doctor::hint "automatic compaction is on at ${2:-?} % in the VM" \
-      "(SEAT_COMPACT_PERCENT=${SEAT_COMPACT_PERCENT} in config.env: run" \
-      "omarig setup)"
+      "(SEAT_COMPACT_PERCENT=${SEAT_COMPACT_PERCENT} in ${CONFIG_FILE}: run" \
+      "$(omarig_cmd) setup)"
   else
     doctor::ok "automatic compaction on at $2 %"
   fi

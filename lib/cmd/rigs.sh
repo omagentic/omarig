@@ -12,7 +12,7 @@ rigs::push() {
   local src=${1:-${RIGS_LOCAL_PATH}}
   [[ -n "${src}" ]] \
     || die "Usage: omarig rigs push <path>  (or set RIGS_LOCAL_PATH in" \
-      "config.env)"
+      "${CONFIG_FILE})"
   git -C "${src}" rev-parse --git-dir >/dev/null 2>&1 \
     || die "${src} is not a git repo"
   src=$(cd "${src}" && pwd -P)

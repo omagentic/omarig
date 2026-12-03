@@ -7,6 +7,23 @@
 # shellcheck disable=SC2034 # for the whole file: read by the files bin/omarig sources after this one
 
 readonly UI_PORT=7433 # OpenRig web UI inside the VM
+# The longest VM name (--vm, VM_NAME, a settings file): far above the names
+# people use, and lib/py/other_vms.py's display limit.
+readonly VM_NAME_MAX=64
+# omarig vm add: the first UI_HOST_PORT it tries, and how many after it.
+readonly VM_PORT_FIRST=17433
+readonly VM_PORT_TRIES=100
+# omarig vm add: below this size it refuses to choose VM_MEMORY (it says what
+# to stop or lower instead).
+readonly VM_MEMORY_FLOOR_MIB=4096
+# RAM the host keeps for itself: check_vm_size and omarig vm add.
+readonly HOST_RAM_SPARE_MIB=2048
+# long-line: one quoted value
+readonly VM_ADD_USAGE="Usage: omarig vm add <name> [--rigs-repo <url>] [--ui-port <port>] [--memory <size>] [--cpus <n>]"
+# What limactl tells omarig vm add and vm list about every VM (Memory in bytes:
+# Lima's limatype.Instance, https://github.com/lima-vm/lima/blob/v2.3.0/pkg/limatype/lima_instance.go).
+# long-line: one quoted value with a URL
+readonly VM_LIST_FORMAT='{{.Name}} {{.Status}} {{.Memory}} {{json .Config.PortForwards}}'
 # Unprivileged VM user that runs the OpenRig daemon and all seats (no sudo).
 readonly AGENT_USER=agent
 # Provisioning files in the VM (root-owned, readable for the agent user).

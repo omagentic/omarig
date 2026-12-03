@@ -44,10 +44,10 @@ setup::check() {
   setup::check_image
 }
 
-# Installs the host tools, writes the Lima template and the SSH config, links
-# the omarig command and offers the desktop extras.
+# Installs the host tools, writes the Lima template and the SSH config, removes
+# old command links and offers the desktop extras.
 # Globals:
-#   HOME, REPO_ROOT, VM_NAME (read)
+#   DEFAULT_VM, HOME, REPO_ROOT, VM_NAME (read)
 # Arguments:
 #   $1: --yes or empty, passed to host/install.sh and host/desktop.sh
 # Outputs:
@@ -61,17 +61,15 @@ setup::host() {
   export PATH="${HOME}/.local/bin:${PATH}"
   render_lima_yaml
   write_ssh_conf
-  link_vm_command
+  setup::drop_old_links
   # Optional desktop extras (hotkey, bar icon): they ask first, skip a desktop
-  # they don't support, and never stop setup. One of each for all VMs: the
-  # default VM's menu lists the others.
-  if [[ "${VM_NAME}" != omarig ]]; then
-    desktop_default_only
-    return 0
-  fi
+  # they don't support, and never stop setup. One of each for all VMs, the
+  # default VM's: its menu lists the others. For another VM, the hotkey's
+  # offer only says so, and only on a desktop it supports.
   export_desktop_env
-  local extra
-  for extra in hotkey bar-icon; do
+  local extra extras="hotkey bar-icon"
+  [[ "${VM_NAME}" = "${DEFAULT_VM}" ]] || extras=hotkey
+  for extra in ${extras}; do
     # shellcheck disable=SC2086 # unquoted on purpose: $inst_args is empty or --yes
     "${REPO_ROOT}/host/desktop.sh" ${extra} offer ${inst_args} \
       || warn \
@@ -80,7 +78,7 @@ setup::host() {
   done
 }
 
-# Creates the VM or applies config.env to the existing one, starts it,
+# Creates the VM or applies its settings to the existing one, starts it,
 # provisions it and starts the bridge.
 # Globals:
 #   RENDERED_YAML, STATE_DIR, VM_CPUS, VM_DISK, VM_MEMORY, VM_NAME (read)
@@ -103,23 +101,48 @@ setup::vm() {
   bridge::start
 }
 
-# Prints the next steps after a finished setup.
+# Prints the next steps after a finished setup, with the command for this VM.
 # Outputs:
 #   Text to stdout.
 setup::report() {
+  local c w
+  c=$(omarig_cmd)
+  w=$((${#c} + 23))
+  printf '\nDone. Try it first, no git account needed:\n'
+  printf '  %-*s %s\n' "${w}" "${c} login" \
+    "sign in to Claude Code inside the VM" \
+    "${w}" "${c} rigs up --example" "start the example team" \
+    "${w}" "${c} open example-team" "its seats as tabs in herdr-app"
   cat <<EOF
 
-Done. Try it first, no git account needed:
-  omarig login                  sign in to Claude Code inside the VM
-  omarig rigs up --example      start the example team
-  omarig open example-team      its seats as tabs in herdr-app
-
 For your own team:
-  1. omarig git-setup github <org>/<repo>   gives the agents their own GitHub account
+  1. ${c} git-setup github <org>/<repo>   gives the agents their own GitHub account
      for your repos, step by step (other git hosts: docs/agent-identity.md)
-  2. omarig rigs pull && omarig rigs up
-  3. omarig doctor
+  2. ${c} rigs pull && ${c} rigs up
+  3. ${c} doctor
 EOF
+}
+
+# After self-update: names every other VM of this checkout (its entry in
+# ~/.config/omarig/vms holds this checkout's path) with the command that
+# applies the update to it. Sets up and restarts none of them.
+# Globals:
+#   DEFAULT_VM, OMARIG_CFG_DIR, REPO_ROOT, VM_NAME (read)
+# Outputs:
+#   Text to stdout.
+setup::other_vms() {
+  local f vm c
+  for f in "${OMARIG_CFG_DIR}/vms/"*; do
+    vm=${f##*/}
+    if [[ ! -f "${f}" ]] || [[ -L "${f}" ]] || ! valid_vm_name "${vm}" \
+      || [[ "${vm}" = "${VM_NAME}" ]] \
+      || [[ "$(head -n 1 "${f}")" != "${REPO_ROOT}" ]]; then
+      continue
+    fi
+    c="omarig --vm ${vm}"
+    [[ "${vm}" != "${DEFAULT_VM}" ]] || c=omarig
+    printf '  %-28s apply the update to VM %s\n' "${c} setup" "${vm}"
+  done
 }
 
 # check_image: before a VM is created, the pinned Ubuntu image is still on
@@ -153,6 +176,28 @@ setup::check_image() {
   esac
 }
 
+# Removes the command links ~/.local/bin/omarig-<vm> that older setups made for
+# this checkout (OMARIG-39: omarig --vm <vm> replaces them), one line each. A
+# link elsewhere or a file is left alone (A30). Quiet when there is none.
+# Globals:
+#   HOME, REPO_ROOT (read)
+# Outputs:
+#   Progress lines to stdout.
+setup::drop_old_links() {
+  local link vm mine
+  mine=$(abspath "${REPO_ROOT}/bin/omarig")
+  for link in "${HOME}/.local/bin/omarig-"*; do
+    vm=${link##*/omarig-}
+    if [[ ! -L "${link}" ]] || ! valid_vm_name "${vm}" \
+      || [[ "$(abspath "${link}")" != "${mine}" ]]; then
+      continue
+    fi
+    rm -f "${link}"
+    # shellcheck disable=SC2088 # ~ in the message is meant literally
+    info "~/.local/bin/omarig-${vm} removed: use omarig --vm ${vm} instead"
+  done
+}
+
 # Prints the VM settings that setup::apply_vm_config compares (cpus, memory,
 # port forwards).
 # Globals:
@@ -163,13 +208,13 @@ setup::applied_state() {
   printf '%s|%s|[]|%s' "${VM_CPUS}" "${VM_MEMORY}" "$(port_forwards_json)"
 }
 
-# Brings an existing VM's Lima config in line with config.env.
+# Brings an existing VM's Lima config in line with its settings file.
 # Globals:
-#   STATE_DIR, VM_CPUS, VM_MEMORY, VM_NAME (read)
+#   CONFIG_FILE, STATE_DIR, VM_CPUS, VM_MEMORY, VM_NAME (read)
 # Outputs:
 #   Progress lines to stdout; the error it stops with to stderr.
 setup::apply_vm_config() {
-  # Bring an existing VM in line with config.env (cpus, memory, portForwards)
+  # Bring an existing VM in line with its settings (cpus, memory, portForwards)
   # and always reset mounts to [] (A1, docs/security.md#attack-patterns). The
   # last applied state is kept in .state/<vm>.applied.
   local applied="${STATE_DIR}/${VM_NAME}.applied" want expr
@@ -178,12 +223,13 @@ setup::apply_vm_config() {
     info "VM configuration unchanged"
     return
   fi
-  info "Bringing the VM configuration in line with config.env (cpus, memory," \
-    "mounts, portForwards)"
+  info "Bringing the VM configuration in line with ${CONFIG_FILE} (cpus," \
+    "memory, mounts, portForwards)"
   if [[ "$(vm_status)" = Running ]]; then
     # long-line: confirm's question is one argument
     confirm "This requires restarting VM ${VM_NAME}. Seats are stopped and restored on start. Restart now?" \
-      || die "Aborted. The change will be applied on the next 'omarig setup'."
+      || die "Aborted. The change will be applied on the next" \
+        "'$(omarig_cmd) setup'."
     limactl stop "${VM_NAME}"
   fi
   # long-line: one quoted value
@@ -197,15 +243,15 @@ setup::apply_vm_config() {
 # there and replaced on every setup, so agents can't plant code that setup runs
 # as root.
 # Globals:
-#   AGENT_USER, REPO_ROOT, STATE_DIR, VM_DIR (read)
+#   AGENT_USER, REPO_ROOT, STATE_DIR, VM_DIR, VM_NAME (read)
 # Outputs:
 #   Progress lines to stdout.
 setup::provision() {
   require_running
   info "Copying provisioning scripts into the VM"
-  # A fixed temp dir under .state: emptied on every run, so a failed run leaves
-  # nothing behind.
-  local tmp="${STATE_DIR}/provision.tmp"
+  # A fixed temp dir per VM under .state: emptied on every run, so a failed run
+  # leaves nothing behind, and two VMs' setups never share it.
+  local tmp="${STATE_DIR}/provision-${VM_NAME}.tmp"
   rm -rf "${tmp}" && mkdir -p "${tmp}"
   cp "${REPO_ROOT}"/vm/* "${tmp}/"
   # omarig's example team, for `omarig rigs up` without a team rigs repo of your
@@ -276,17 +322,24 @@ EOF
 }
 
 # Installs the host tools, creates or updates the VM and provisions it: the
-# options, the checks that can stop it, the host, the VM, the next steps.
+# options, the checks that can stop it, the host, the VM, the next steps, and
+# after self-update the other VMs that still need the update.
+# Globals:
+#   OMARIG_SELF_UPDATE (read, then unset; set by self_update::main)
+#   OMARIG_VM_ADD (read, then unset; set by vm::add, which prints the steps)
 # Arguments:
 #   $@: all arguments
 # Outputs:
 #   Progress lines and text to stdout; warnings and the error it stops with to
 #     stderr.
 setup::main() {
-  local inst_args=""
+  local inst_args="" updated=${OMARIG_SELF_UPDATE:-0} added=${OMARIG_VM_ADD:-0}
+  unset OMARIG_SELF_UPDATE OMARIG_VM_ADD
   setup::parse_args "$@"
   setup::check
   setup::host "${inst_args}"
   setup::vm
-  setup::report
+  # omarig vm add prints its own next steps.
+  [[ "${added}" = 1 ]] || setup::report
+  [[ "${updated}" != 1 ]] || setup::other_vms
 }

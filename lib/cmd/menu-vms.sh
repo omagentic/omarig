@@ -66,49 +66,64 @@ menu::draw_vms() {
     || printf '      … and %s more (key V)\n' "$((n - max))"
 }
 
-# Prints the command that runs omarig for other VM <index>: omarig for the
-# default VM, omarig-<vm> if that link exists or no checkout is known, else
-# <checkout>/bin/omarig.
+# Prints the command that runs omarig for other VM <index>: an old second
+# checkout's <checkout>/bin/omarig while that checkout exists, else omarig for
+# this checkout's default VM and omarig --vm <vm> for any other.
 # Globals:
-#   HOME, OV_CHECKOUT, OV_NAME (read)
+#   DEFAULT_VM, OV_CHECKOUT, OV_NAME (read)
 # Arguments:
 #   $1: the index
 # Outputs:
 #   Its result to stdout.
 menu::vm_cmd() {
   local name=${OV_NAME[$1]} checkout=${OV_CHECKOUT[$1]}
-  local link="${HOME}/.local/bin/omarig-${OV_NAME[$1]}"
-  if [[ "${name}" = omarig ]]; then
-    printf 'omarig'
-  elif [[ -e "${link}" ]] || [[ -z "${checkout}" ]]; then
-    printf 'omarig-%s' "${name}"
-  else
+  if menu::other_checkout "${checkout}"; then
     printf '%s/bin/omarig' "${checkout}"
+  elif [[ "${name}" = "${DEFAULT_VM}" ]]; then
+    printf 'omarig'
+  else
+    printf 'omarig --vm %s' "${name}"
   fi
 }
 
-# Picks another VM and replaces this menu with that VM's menu; says so and goes
-# back when its checkout has no omarig to run.
+# Succeeds if the path is another omarig checkout than this one that still
+# exists (a VM an older omarig set up there, not moved yet).
 # Globals:
-#   OV_CHECKOUT, OV_NAME, OV_STATE, PICKED (read)
+#   REPO_ROOT (read)
+# Arguments:
+#   $1: the checkout path from the VM's entry, or empty
+# Returns:
+#   0 if it is another existing checkout, 1 otherwise.
+menu::other_checkout() {
+  [[ -n "$1" ]] && [[ "$1" != "${REPO_ROOT}" ]] && [[ -e "$1/bin/omarig" ]]
+}
+
+# Picks another VM and replaces this menu with that VM's menu: this checkout's
+# bin/omarig --vm <name>, or an old second checkout's bin/omarig. Says so and
+# goes back when there is nothing to run.
+# Globals:
+#   OV_CHECKOUT, OV_NAME, OV_STATE, PICKED, REPO_ROOT (read)
 #   PICK_INFO, PICK_NAME (changed)
 # Outputs:
 #   Its result to stdout.
 # Returns:
 #   0 when it goes back to the menu (it doesn't return after a pick).
 menu::open_vm() {
-  local i=0 checkout cmd=omarig
+  local i=0 checkout
   # shellcheck disable=SC2034 # read by menu::pick in menu-pick.sh
   PICK_NAME=("${OV_NAME[@]}") PICK_INFO=("${OV_STATE[@]}")
   menu::pick "Which VM's menu?" "other VMs" || return 0
   while [[ "${OV_NAME[${i}]}" != "${PICKED}" ]]; do i=$((i + 1)); done
   checkout=${OV_CHECKOUT[${i}]}
-  if [[ -n "${checkout}" ]] && [[ -x "${checkout}/bin/omarig" ]]; then
-    menu::run_vm "${checkout}/bin/omarig"
+  if menu::other_checkout "${checkout}"; then
+    [[ ! -x "${checkout}/bin/omarig" ]] \
+      || menu::run_vm "${checkout}/bin/omarig"
+  elif valid_vm_name "${PICKED}"; then
+    menu::run_vm "${REPO_ROOT}/bin/omarig" --vm "${PICKED}"
   fi
-  [[ "${PICKED}" = omarig ]] || cmd="omarig-${PICKED}"
   [[ -t 1 ]] && printf '\033[H\033[2J'
-  printf '\n No command known for VM %s; use %s menu\n' "${PICKED}" "${cmd}"
+  printf '\n No command known for VM %s; use omarig --vm %s menu\n' \
+    "${PICKED}" "${PICKED}"
   printf '\n Press any key to go back '
   menu::key || true
 }

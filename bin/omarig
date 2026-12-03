@@ -30,15 +30,26 @@ done
 
 # Dispatches the command line to the commands' <ns>::main functions. One flat
 # case over all commands, over 40 lines on purpose (OMARIG-21): split, the
-# dispatch would only be harder to follow.
+# dispatch would only be harder to follow. --vm <name> is read only as the
+# first argument; anywhere else it belongs to the command (rig, status).
 # Globals:
 #   SSH_CONF (read)
+#   SELECTED_VM (changed; config::read reads it)
 # Arguments:
-#   $1: the command (optional)
-#   $@: the rest (after shift), passed on to the command that $1 chooses
+#   $1: --vm or the command (optional)
+#   $@: the rest, passed on to the command
 # Outputs:
 #   The error it stops with to stderr.
 main() {
+  SELECTED_VM=""
+  if [[ "${1:-}" = --vm ]]; then
+    # A31: checked before any config, ssh or limactl.
+    valid_vm_name "${2:-}" \
+      || die "omarig --vm <name> <command>; a name uses A-Z, a-z, 0-9 and -" \
+        "(not first), at most ${VM_NAME_MAX} characters"
+    SELECTED_VM=$2
+    shift 2
+  fi
   local cmd=${1:-}
   [[ $# -gt 0 ]] && shift
   case ${cmd} in
@@ -93,10 +104,12 @@ main() {
     bridge) bridge::main "$@" ;;
     doctor) filtered doctor::main ;;
     self-destroy) self_destroy::main ;;
+    vm) vm::main "$@" ;;
     ssh-config) echo "${SSH_CONF}" ;;
     *)
       help::usage >&2
-      die "unknown command: ${cmd}"
+      die "unknown command: ${cmd} (a VM is chosen with omarig --vm <name>" \
+        "<command>)"
       ;;
   esac
 }

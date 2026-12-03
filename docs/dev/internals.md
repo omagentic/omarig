@@ -6,7 +6,9 @@ Where a command's code lives and what it calls: `docs/dev/architecture.md`.
 ## `omarig setup`, step by step
 
 1. `host/install.sh`: host dependencies (idempotent, prompts before sudo or `~/.ssh/config`).
-2. `load_config` (`lib/common.sh`): reads `config.env`, applies defaults, validates values. Every
+2. `load_config` (`lib/common.sh`): reads the VM's settings file (`config.env` for the default
+   VM; for `omarig --vm <vm>`, `~/.config/omarig/vm-config/<vm>.env` instead), applies defaults,
+   validates values. Every
    new setting needs a default, a validation line and an entry in `config.example.env` and the
    README configuration table.
 3. `render_lima_yaml`: `lima/omarig.yaml.tmpl` → `.state/<vm>.yaml` (`@@NAME@@` placeholders;
@@ -17,8 +19,9 @@ Where a command's code lives and what it calls: `docs/dev/architecture.md`.
    `.state/<vm>.applied` (`cpus|memory|[]|portforwards`) and uses `limactl edit --set` (only works
    while the VM is stopped, so it asks before restarting). `mounts` is always reset to `[]`.
 6. `setup::provision`:
-   - `vm/` plus a generated `vm.env` (`setup::write_vm_env`) go as a tar stream over `limactl shell`
-     (admin user) into `/opt/omarig/vm`, root-owned, world-readable.
+   - `vm/` plus a generated `vm.env` (`setup::write_vm_env`), staged in `.state/provision-<vm>.tmp`
+     (one folder per VM, removed afterwards), go as a tar stream over `limactl shell` (admin
+     user) into `/opt/omarig/vm`, root-owned, world-readable.
    - `sudo bash provision-system.sh` (admin user): packages, `agent` user, firewall, linger.
    - `ssh lima-<vm> bash provision-user.sh` (as `agent`): tools, OpenRig config, units, UI labels.
 7. `bridge::start` (host).
@@ -59,8 +62,8 @@ systemd user units of `agent`: `openrig-daemon` (enabled, started by `omarig log
 | `~/.local/state/omarig/bridge-<vm>.{pid,log}` | `omarig bridge` |
 | `~/.local/state/omarig/cmux-<vm>.json` | workspace/surface handles with `OPEN_IN=cmux` |
 | `~/.local/state/omarig/herdr-<vm>.json` | herdr-app space and tab ids of `omarig open` |
-| `~/.config/omarig/vms/<vm>` | the checkout a VM belongs to (`claim_vm_name`); a second checkout with the same `VM_NAME` stops in `setup`; the menu lists the other VMs from it (`lib/py/other_vms.py`); `self-destroy` removes it (`self_destroy::forget`) |
-| `~/.local/bin/omarig-<vm>` | command for a VM with a non-default `VM_NAME` (`link_vm_command`); `self-destroy` removes it if it points to this checkout |
+| `~/.config/omarig/vms/<vm>` | the checkout a VM belongs to (`claim_vm_name`); another checkout with the same VM stops in `setup` while it exists; the menu lists the other VMs from it (`lib/py/other_vms.py`); `self-update` names this checkout's other VMs from it; `self-destroy` removes it (`self_destroy::forget`) |
+| `~/.config/omarig/vm-config/<vm>.env` | the settings of a VM other than the checkout's default one, chosen with `omarig --vm <vm>` (`config::choose`); read instead of `config.env`; written by `omarig vm add` (six settings, `vm_defaults.py`), deleted by `omarig vm remove` together with `~/.config/omarig/ssh/<vm>.conf` |
 
 Environment variables omarig reads besides `config.env`: `XDG_STATE_HOME` (base of
 `~/.local/state/omarig`), `LIMA_HOME` (Lima's instance directory, default `~/.lima`), `OMARIG_YES`

@@ -30,7 +30,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 |---|---|---|
 | `setup` | `setup.sh` | `host/install.sh`, `host/desktop.sh`, `bridge::start`; copies `vm/` into the VM and runs `vm/provision-*.sh` |
 | `hotkey`, `bar-icon`, `desktop` | `desktop.sh` | `host/desktop.sh` |
-| `menu` | `menu.sh`, `menu-view.sh`, `menu-pick.sh`, `menu-actions.sh`, `menu-vms.sh` | `omarig-vm rig-list`, `seat-names` (pickers only); one `limactl list` (no ssh) and `lib/py/other_vms.py` for the first page; runs the other commands through `bin/omarig`, another VM's menu through its checkout's `bin/omarig` |
+| `menu` | `menu.sh`, `menu-view.sh`, `menu-pick.sh`, `menu-actions.sh`, `menu-vms.sh` | `omarig-vm rig-list`, `seat-names` (pickers only); one `limactl list` (no ssh) and `lib/py/other_vms.py` for the first page; runs the other commands through `bin/omarig --vm <vm>`, another VM's menu through `bin/omarig --vm <name>` (an old second checkout's through its own `bin/omarig`) |
 | `up` | `up.sh` | `bridge::start` |
 | `down` | `down.sh` | |
 | `status` | `status.sh` | `omarig-vm rig-count` (`--short`), `rig status` and `rig ps` in the VM |
@@ -50,8 +50,9 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `bridge` | `bridge.sh` | `lib/py/seat_known.py`, `omarig open` |
 | `doctor` | `doctor.sh`, `doctor-isolation.sh`, `doctor-net.sh`, `doctor-ssh.sh`, `doctor-openrig.sh`, `doctor-seats.sh` | `omarig-vm rig-status`, `secret-check`, `compact-check`, `firewall-allow`, `auth-check`, `forge-status` |
 | `ssh-config` | (`bin/omarig` prints it; its help entry is in `help.sh`) | |
-| `self-update` | `self-update.sh` | `git` on the host, then `setup` |
+| `self-update` | `self-update.sh` | `git` on the host, then `setup` for the chosen VM, which names the checkout's other VMs |
 | `self-destroy` | `self-destroy.sh` | |
+| `vm` | `vm.sh`, `vm-add.sh`, `vm-list.sh`, `vm-remove.sh` | `lib/py/vm_defaults.py` (`vm add`), `lib/py/vm_list.py` (`vm list`), one `limactl list`; `vm add` runs `bin/omarig --vm <name> setup` as a child, `vm remove` runs `self_destroy::run` |
 
 `tests/smoke.sh` checks that every command in `omarig --help` has a row here.
 

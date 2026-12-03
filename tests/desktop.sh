@@ -186,34 +186,34 @@ fresh
 offer --yes
 P="$HOME_DIR/.config/omarchy/plugins/omarig.bar"
 hb=$(sha256sum <"$BINDINGS"); hp=$(tree "$P"); n=$(backups)
-VM_NAME=omarig-b offer --yes
-expect "second VM, offer: says hotkey and bar icon belong to the default VM" 'Hotkey and bar icon belong to the default VM \(omarig\); this VM \(omarig-b\) is listed in its menu\.'
+VM_NAME=work offer --yes
+expect "second VM, offer: says hotkey and bar icon belong to the default VM" 'Hotkey and bar icon belong to the default VM \(omarig\); this VM \(work\) is listed in its menu\.'
 expect "second VM, offer: exit 0" 'exit=0$'
 check "second VM's offer: bindings.lua unchanged (hash)" [ "$(sha256sum <"$BINDINGS")" = "$hb" ]
 check "second VM's offer: omarig.bar unchanged (hash)" [ "$(tree "$P")" = "$hp" ]
 check "second VM's offer: no backup" [ "$(backups)" = "$n" ]
-check "second VM's offer: no omarig.bar-omarig-b" [ ! -e "$HOME_DIR/.config/omarchy/plugins/omarig.bar-omarig-b" ]
-VM_NAME=omarig-b OMARIG_MENU_KEY="SUPER + ALT + B" run hotkey add
-expect "second VM, hotkey add: the same message" 'belong to the default VM \(omarig\); this VM \(omarig-b\)'
+check "second VM's offer: no omarig.bar-work" [ ! -e "$HOME_DIR/.config/omarchy/plugins/omarig.bar-work" ]
+VM_NAME=work OMARIG_MENU_KEY="SUPER + ALT + B" run hotkey add
+expect "second VM, hotkey add: the same message" 'belong to the default VM \(omarig\); this VM \(work\)'
 expect "second VM, hotkey add: exit 1" 'exit=1$'
-VM_NAME=omarig-b run bar-icon add
+VM_NAME=work run bar-icon add
 expect "second VM, bar-icon add: the same message, exit 1" 'exit=1$'
 check "second VM, add: still nothing changed" [ "$(sha256sum <"$BINDINGS")" = "$hb" ] && [ "$(tree "$P")" = "$hp" ]
 # Entries an older setup made for the second VM can still be removed.
 cat >>"$BINDINGS" <<LUA
 
--- >>> omarig menu (omarig-b): added by omarig setup; delete this block to remove the hotkey
-o.bind("SUPER + ALT + B", "omarig menu (omarig-b)", "omarchy-launch-or-focus-tui --app-id=TUI.float /old/b/bin/omarig menu --popup")
--- <<< omarig menu (omarig-b)
+-- >>> omarig menu (work): added by omarig setup; delete this block to remove the hotkey
+o.bind("SUPER + ALT + B", "omarig menu (work)", "omarchy-launch-or-focus-tui --app-id=TUI.float /old/b/bin/omarig menu --popup")
+-- <<< omarig menu (work)
 LUA
-cp -R "$P" "$HOME_DIR/.config/omarchy/plugins/omarig.bar-omarig-b"
-VM_NAME=omarig-b run hotkey remove
+cp -R "$P" "$HOME_DIR/.config/omarchy/plugins/omarig.bar-work"
+VM_NAME=work run hotkey remove
 expect "second VM, hotkey remove: an old block is taken out" 'Hotkey for omarig.s menu removed'
-expect_not "second VM, hotkey remove: no omarig-b block left" 'omarig-b' "$BINDINGS"
+expect_not "second VM, hotkey remove: no work block left" 'work' "$BINDINGS"
 expect "second VM, hotkey remove: the default VM's block stays" '^-- >>> omarig menu \(omarig\)' "$BINDINGS"
-VM_NAME=omarig-b run bar-icon remove
+VM_NAME=work run bar-icon remove
 expect "second VM, bar-icon remove: an old icon is taken out" 'omarig bar icon removed'
-check "second VM, bar-icon remove: its folder is gone" [ ! -e "$HOME_DIR/.config/omarchy/plugins/omarig.bar-omarig-b" ]
+check "second VM, bar-icon remove: its folder is gone" [ ! -e "$HOME_DIR/.config/omarchy/plugins/omarig.bar-work" ]
 check "second VM, bar-icon remove: omarig.bar stays" [ "$(tree "$P")" = "$hp" ]
 check "second VM, remove: the default VM's hotkey isn't marked declined" [ ! -e "$HOME_DIR/.config/omarig/menu-key-declined" ]
 check "second VM, remove: the default VM's bar icon isn't marked declined" [ ! -e "$HOME_DIR/.config/omarig/bar-declined" ]
@@ -291,6 +291,22 @@ expect "remove an edited copy with --yes: removed" 'omarig bar icon removed'
 mkdir -p "$P"
 run bar-icon remove
 expect "remove a folder that isn't omarig's: left alone" 'is not omarig.s; left unchanged'
+
+echo "the default VM, whatever its name (OMARIG-39)"
+fresh
+VM_NAME=solo OMARIG_DEFAULT_VM=solo offer --yes
+expect_not "a single VM solo: no note" 'belong to the default VM'
+expect "a single VM solo: gets the hotkey" '^-- >>> omarig menu \(solo\)' "$BINDINGS"
+check "a single VM solo: gets the bar icon as omarig.bar" [ -d "$HOME_DIR/.config/omarchy/plugins/omarig.bar" ]
+check "a single VM solo: no omarig.bar-solo" [ ! -e "$HOME_DIR/.config/omarchy/plugins/omarig.bar-solo" ]
+hb=$(sha256sum <"$BINDINGS")
+VM_NAME=omarig OMARIG_DEFAULT_VM=solo offer --yes
+expect "next to a default VM solo, VM omarig is the second one" 'belong to the default VM \(solo\); this VM \(omarig\)'
+check "next to a default VM solo: bindings.lua unchanged" [ "$(sha256sum <"$BINDINGS")" = "$hb" ]
+VM_NAME=solo OMARIG_DEFAULT_VM=solo run hotkey remove
+VM_NAME=solo OMARIG_DEFAULT_VM=solo run hotkey add
+expect "a single VM solo: hotkey add works" 'opens omarig.s menu'
+
 check "foreign folder still there" [ -d "$P" ]
 
 echo "desktop without support"
@@ -303,6 +319,9 @@ expect "remove on an unsupported desktop: says so" 'no supported desktop found'
 run hotkey offer
 expect "offer on an unsupported desktop: silent success" 'exit=0'
 expect_not "offer on an unsupported desktop: says nothing" 'hotkey|bar'
+VM_NAME=work run hotkey offer
+expect "a second VM's offer without a supported desktop: exit 0" 'exit=0'
+expect_not "a second VM's offer without a supported desktop: no note" 'belong to the default VM'
 run hotkey frobnicate
 expect "unknown action: usage" 'usage: host/desktop.sh hotkey'
 

@@ -179,7 +179,7 @@ menu::help_page() {
         printf '\n %s\n' "$(menu::page_title "${page}")"
       fi
       cmd="omarig ${M_ARGS[${i}]// && /"${chain}"}"
-      [[ "${M_MODE[${i}]}" != vms ]] || cmd="omarig-<vm> menu"
+      [[ "${M_MODE[${i}]}" != vms ]] || cmd="omarig --vm <vm> menu"
       printf '   %s  %-38s %s%s%s\n' "${M_KEY[${i}]}" "${M_LABEL[${i}]}" \
         "${C_D}" "${cmd}" "${C_0}"
     fi
