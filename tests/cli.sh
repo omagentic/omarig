@@ -1504,6 +1504,19 @@ expect "your own account: ends with exit 0" 'exit=0'
 sed -i.bak '/^GIT_USER_NAME=/d; /^GIT_USER_EMAIL=/d' "$REPO/config.env"
 printf 'GIT_USER_NAME="omarig VM"\nGIT_USER_EMAIL=omarig@example.invalid\n' >>"$REPO/config.env"
 
+echo "forge-login: the GitLab token hint (OMARIG-41)"
+printf 'x\n' | o forge-login gitlab
+sed -n '/^Create the token:/,/^Details:/p' "$OUT" >"$WORK/hint"
+expect "gitlab: the hint says where the token is created" 'Create the token: Edit profile > Access > Personal access tokens\.'
+expect "gitlab: the hint names the classic scopes" 'Classic: scopes api and write_repository\.'
+expect "gitlab: the hint names the fine-grained rights" 'Fine-grained, on the team.s projects: User \(Read\), Project \(Read\)'
+expect "gitlab: the hint ends with the docs pointer" '^Details: docs/agent-identity.md#gitlab$'
+expect "gitlab: the hint is five lines" '^5$' <(wc -l <"$WORK/hint" | tr -d ' ')
+expect_not "gitlab: no hint line over 80 columns" . <(awk 'length > 80' "$WORK/hint")
+check "gitlab: the hint comes before the token prompt" [ "$(grep -n '^Details:' "$OUT" | cut -d: -f1)" -lt "$(grep -n '^Token for gitlab.com' "$OUT" | cut -d: -f1)" ]
+printf 'x\n' | o forge-login github
+expect_not "github: no hint" 'Create the token:'
+
 echo "secret"
 S=s3cret-Value_0123456789
 : >"$GH_STATE/ssh_argv"

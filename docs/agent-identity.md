@@ -202,9 +202,28 @@ your instance.
 2. **SSH key:** add the VM's public key to the account (*Preferences → SSH keys*). Bot users of
    access tokens can't hold SSH keys. In that case, set `RIGS_REPO_URL` and the project URLs in
    `rigs.yaml` to HTTPS, and store the token for git with `omarig git-token <host>`.
-3. **Token:**
-   - Scopes `api` and `write_repository`, with an expiry date.
-   - For access tokens: role *Developer*.
+3. **Token:** create it under *Edit profile → Access → Personal access tokens*, with an expiry
+   date. Pick one of two types; `forge-login` accepts both.
+   - **Classic** (*Generate token → Legacy token*): scopes `api` and `write_repository`. For
+     access tokens: role *Developer*. Group and project access tokens always use this type.
+   - **Fine-grained** (*Generate token → Fine-grained token*), limited to the team's projects:
+
+     | Resource | Permission | Why |
+     |---|---|---|
+     | User | Read | `GET /user`, the check after sign-in |
+     | Project | Read | `glab` looks the project up first |
+     | Merge Request | Create, Read, Update | open, read, comment and edit merge requests |
+     | Code | Download, Push | Git over HTTPS only (`git-token`) |
+
+   - Fine-grained tokens are personal access tokens and need GitLab 19.2 or later. Older
+     self-managed instances use the classic scopes.
+   - Leave out *Merge Request: Approve* and *Merge*: merging stays with a human (step 5).
+   - *Code* is needed only for Git over HTTPS (`git-token`); with the SSH key of step 2 it is not.
+   - GitLab's docs: [classic tokens](https://docs.gitlab.com/user/profile/personal_access_tokens/),
+     [fine-grained tokens](https://docs.gitlab.com/auth/tokens/fine_grained_access_tokens/),
+     [fine-grained REST](https://docs.gitlab.com/auth/tokens/fine_grained_access_tokens_rest/),
+     [fine-grained other](https://docs.gitlab.com/auth/tokens/fine_grained_access_tokens_other/),
+     [scopes](https://docs.gitlab.com/security/tokens/access_token_scopes/).
 4. **Sign in the VM:**
    ```bash
    omarig forge-login gitlab                       # gitlab.com

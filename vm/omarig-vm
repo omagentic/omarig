@@ -1293,7 +1293,9 @@ def cmd_forge_login(args):
         die(f"{cmd[0]} auth login failed: {(res.stderr or res.stdout).strip()[:300]}")
     user = forge_user(forge, host)
     if not user:
-        die(f"signed in, but {cmd[0]} cannot read the account on {host}. Check the token's permissions.")
+        hint = ("The token needs the scope api (classic) or the resource User with permission Read (fine-grained); see docs/agent-identity.md#gitlab"
+                if forge == "gitlab" else "Check the token's permissions.")
+        die(f"signed in, but {cmd[0]} cannot read the account on {host}. {hint}")
     os.makedirs(CFG_DIR, mode=0o700, exist_ok=True)
     entries = set()
     if os.path.exists(FORGES):
