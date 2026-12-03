@@ -7,6 +7,12 @@ title = "omarig"
 [extend]
 useDefault = true
 
+# OpenRig writes its runtime files (conversation summaries with e-mail addresses) into a seat's
+# working directory, in .openrig/. git excludes the folder, `gitleaks dir` doesn't know that.
+[[allowlists]]
+description = "OpenRig's runtime files in a seat's working directory"
+paths = ['''^\.openrig/''']
+
 # Docs, examples and tests use placeholders. A real address in a file is
 # usually somebody's private one, so every other address is reported.
 [[rules]]
