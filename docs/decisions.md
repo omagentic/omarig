@@ -50,6 +50,7 @@ in the [README](../README.md#the-idea).
 - [Versions: pin the infrastructure, keep the harness current](#versions-pin-the-infrastructure-keep-the-harness-current)
 - [Keyboard menu: bash and one key press](#keyboard-menu-bash-and-one-key-press)
 - [Several VMs: one hotkey and one bar icon](#several-vms-one-hotkey-and-one-bar-icon)
+- [One checkout, several VMs: `--vm`](#one-checkout-several-vms---vm)
 - [Git hosts: plain git first, conveniences per host](#git-hosts-plain-git-first-conveniences-per-host)
 - [The agents' GitHub access: one token, git over HTTPS, set up from the host](#the-agents-github-access-one-token-git-over-https-set-up-from-the-host)
 - [Secrets for the agents: files read on demand, not environment variables](#secrets-for-the-agents-files-read-on-demand-not-environment-variables)
@@ -729,6 +730,33 @@ VMs and opens their menus (key `V`).
 wrote over the first one's bar icon. One menu that knows all VMs needs one key.
 
 **Alternative considered:** *a hotkey and a bar icon per VM*, as before: rejected for the reasons above.
+
+## One checkout, several VMs: `--vm`
+
+**Choice:** one omarig checkout runs all of a host's VMs. The default VM's settings stay in
+`config.env`; every other VM has its own settings file `~/.config/omarig/vm-config/<vm>.env`, and
+`omarig --vm <vm> <command>`, with `--vm` right after `omarig`, chooses it. The file replaces
+`config.env` for that VM; it is not read on top of it. Internal calls of `bin/omarig` (the bridge,
+the menu) always pass `--vm`; there is no environment variable for it. The command `omarig-<vm>`
+of older versions goes away, and `setup` removes the links it made.
+
+**Why**
+- *One checkout instead of one per VM.* With a clone per VM, each VM ran its own code state, and
+  every update had to be pulled once per VM; the states drifted apart, and a later `vm add` would
+  have had to clone. State, SSH config and the VM registry were already per VM, so only where the
+  settings and the name come from had to change.
+- *One form everywhere.* `omarig --vm <vm>` works the same on every host and in every message;
+  a link per VM was a second form, and the link was what tied a VM to a checkout.
+- *Next to omarig's other host files.* `~/.config/omarig/vm-config/` sits beside `ssh/` and `vms/`,
+  is easy to list, and keeps `vms/<vm>` the plain registry file the menu reads.
+- *Replaced, not layered.* Read on top of `config.env`, the file would hand the default VM's port,
+  memory, hotkey and git identity to the second VM. The cost: the file is a full copy of
+  `config.example.env`.
+
+**Alternatives considered:** *a checkout per VM*, as before: rejected for the drift and the
+update per VM. *`vms/<vm>/config.env`*: `vms/<vm>` stays a file. *Settings layered on
+`config.env`*: rejected for the reason above. *An environment variable `OMARIG_VM`*: it would leak
+into users' shells and child processes; the maintainer chose `--vm` as the only form.
 
 ## Git hosts: plain git first, conveniences per host
 

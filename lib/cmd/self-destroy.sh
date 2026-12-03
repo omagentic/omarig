@@ -2,32 +2,18 @@
 # omarig self-destroy.
 
 # Removes what only this VM needed on the host, after it was deleted: its entry
-# in ~/.config/omarig/vms and, for a VM other than omarig, its command link,
-# only if that points to this checkout's bin/omarig (A30). Sets REMOVED to what
-# went, for the final message.
+# in ~/.config/omarig/vms (A30). Sets REMOVED to what went, for the final
+# message.
 # Globals:
-#   HOME, OMARIG_CFG_DIR, REPO_ROOT, VM_NAME (read)
+#   OMARIG_CFG_DIR, VM_NAME (read)
 #   REMOVED (changed)
-# Outputs:
-#   Warnings to stderr.
-# Returns:
-#   0 on success, else the status of the step that failed.
 self_destroy::forget() {
   local entry="${OMARIG_CFG_DIR}/vms/${VM_NAME}"
-  local link="${HOME}/.local/bin/omarig-${VM_NAME}" mine
   REMOVED=""
   if [[ -f "${entry}" ]] || [[ -L "${entry}" ]]; then
     rm -f "${entry}"
     # shellcheck disable=SC2088 # ~ in the message is meant literally
     REMOVED="~/.config/omarig/vms/${VM_NAME}"
-  fi
-  [[ "${VM_NAME}" != omarig ]] || return 0
-  mine=$(abspath "${REPO_ROOT}/bin/omarig")
-  if [[ -L "${link}" ]] && [[ "$(abspath "${link}")" = "${mine}" ]]; then
-    rm -f "${link}"
-    REMOVED="${REMOVED:+${REMOVED}, }${link/#${HOME}/\~}"
-  elif [[ -e "${link}" ]] || [[ -L "${link}" ]]; then
-    warn "${link} kept: it is not a link to this checkout's bin/omarig"
   fi
 }
 
@@ -39,15 +25,15 @@ self_destroy::help() {
   local text
   IFS= read -r -d '' text <<'EOF' || true
   self-destroy       Delete the VM (after confirmation). Unpushed work is lost. Also removes
-                     its entry in ~/.config/omarig/vms and its command omarig-<vm> if that
-                     points to this checkout; config.env and the SSH config stay
+                     its entry in ~/.config/omarig/vms; its settings file (config.env or
+                     ~/.config/omarig/vm-config/<vm>.env) and the SSH config stay
 EOF
   printf '%s' "${text}"
 }
 
 # Deletes the VM after listing unpushed work and asking for its name.
 # Globals:
-#   REMOVED, SSH_ALIAS, SSH_CONF, STATE_DIR, VM_NAME (read)
+#   CONFIG_FILE, REMOVED, SSH_ALIAS, SSH_CONF, STATE_DIR, VM_NAME (read)
 # Outputs:
 #   Progress lines and text to stdout; warnings and the error it stops with to
 #     stderr.
@@ -75,6 +61,6 @@ self_destroy::main() {
   limactl delete --force "${VM_NAME}"
   rm -f "${STATE_DIR}/${VM_NAME}.applied"
   self_destroy::forget
-  info "VM deleted.${REMOVED:+ Removed: ${REMOVED}.} config.env and the SSH" \
-    "config ${SSH_CONF} are kept for a later setup."
+  info "VM deleted.${REMOVED:+ Removed: ${REMOVED}.} The settings file" \
+    "${CONFIG_FILE} and the SSH config ${SSH_CONF} are kept for a later setup."
 }

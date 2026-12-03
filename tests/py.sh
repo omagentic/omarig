@@ -255,28 +255,28 @@ expect "wrong arguments: exit 2" '^2$' "$WORK/rc"
 echo "other_vms.py (omarig menu, A29)"
 C="$WORK/cfg"
 mkdir -p "$C/vms" "$WORK/co-b/bin"
-echo "$WORK/co-b" >"$C/vms/omarig-b"
+echo "$WORK/co-b" >"$C/vms/work"
 echo "/srv/co-c" >"$C/vms/omarig-c"
 echo "/srv/me" >"$C/vms/omarig"
 echo "/srv/orphan" >"$C/vms/orphan"
-printf 'omarig Running\nomarig-b Running\nomarig-c Stopped\nforeign Running\n' | r other_vms.py "$C" omarig
-expect "normal: a running VM with its checkout" "^omarig-b	running	$WORK/co-b\$"
+printf 'omarig Running\nwork Running\nomarig-c Stopped\nforeign Running\n' | r other_vms.py "$C" omarig
+expect "normal: a running VM with its checkout" "^work	running	$WORK/co-b\$"
 expect "normal: a stopped one" '^omarig-c	stopped	/srv/co-c$'
 expect "normal: exactly those two lines" '^2$' <(wc -l <"$OUT")
 expect_not "normal: this VM, a foreign VM and an orphan aren't listed" '^(omarig|foreign|orphan)	'
 expect "normal: exit 0" '^0$' "$WORK/rc"
-printf 'omarig-b Running\nomarig Stopped\n' | r other_vms.py "$C" omarig-b
+printf 'work Running\nomarig Stopped\n' | r other_vms.py "$C" work
 expect "from the second VM: the default VM is listed" '^omarig	stopped	/srv/me$'
-expect_not "from the second VM: not itself" '^omarig-b	'
-printf 'omarig-b Running\nomarig-b Stopped\n' | r other_vms.py "$C" omarig
-expect "a name twice in limactl's list: the first line wins" '^omarig-b	running	'
+expect_not "from the second VM: not itself" '^work	'
+printf 'work Running\nwork Stopped\n' | r other_vms.py "$C" omarig
+expect "a name twice in limactl's list: the first line wins" '^work	running	'
 r other_vms.py "$C" omarig </dev/null
 expect_empty "empty limactl output: nothing listed"
 expect "empty limactl output: exit 0" '^0$' "$WORK/rc"
-printf 'omarig-b Running\n' | r other_vms.py "$WORK/none" omarig
+printf 'work Running\n' | r other_vms.py "$WORK/none" omarig
 expect_empty "no config directory: nothing listed"
 expect "no config directory: exit 0" '^0$' "$WORK/rc"
-printf 'garbage\n\n  \nomarig-b\nomarig-b Running extra\n\377\376 Running\n' | r other_vms.py "$C" omarig
+printf 'garbage\n\n  \nwork\nwork Running extra\n\377\376 Running\n' | r other_vms.py "$C" omarig
 expect_empty "broken limactl lines: nothing listed"
 expect "broken limactl lines: exit 0" '^0$' "$WORK/rc"
 expect_not "broken input: no traceback" 'Traceback' "$WORK/err"

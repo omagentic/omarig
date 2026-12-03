@@ -44,8 +44,8 @@ setup::check() {
   setup::check_image
 }
 
-# Installs the host tools, writes the Lima template and the SSH config, links
-# the omarig command and offers the desktop extras.
+# Installs the host tools, writes the Lima template and the SSH config, removes
+# old command links and offers the desktop extras.
 # Globals:
 #   HOME, REPO_ROOT, VM_NAME (read)
 # Arguments:
@@ -61,7 +61,7 @@ setup::host() {
   export PATH="${HOME}/.local/bin:${PATH}"
   render_lima_yaml
   write_ssh_conf
-  link_vm_command
+  setup::drop_old_links
   # Optional desktop extras (hotkey, bar icon): they ask first, skip a desktop
   # they don't support, and never stop setup. One of each for all VMs: the
   # default VM's menu lists the others.
@@ -176,6 +176,28 @@ setup::check_image() {
       "Creating the VM downloads the Ubuntu image from there: check the" \
       "network, then run omarig setup again." ;;
   esac
+}
+
+# Removes the command links ~/.local/bin/omarig-<vm> that older setups made for
+# this checkout (OMARIG-39: omarig --vm <vm> replaces them), one line each. A
+# link elsewhere or a file is left alone (A30). Quiet when there is none.
+# Globals:
+#   HOME, REPO_ROOT (read)
+# Outputs:
+#   Progress lines to stdout.
+setup::drop_old_links() {
+  local link vm mine
+  mine=$(abspath "${REPO_ROOT}/bin/omarig")
+  for link in "${HOME}/.local/bin/omarig-"*; do
+    vm=${link##*/omarig-}
+    if [[ ! -L "${link}" ]] || ! valid_vm_name "${vm}" \
+      || [[ "$(abspath "${link}")" != "${mine}" ]]; then
+      continue
+    fi
+    rm -f "${link}"
+    # shellcheck disable=SC2088 # ~ in the message is meant literally
+    info "~/.local/bin/omarig-${vm} removed: use omarig --vm ${vm} instead"
+  done
 }
 
 # Prints the VM settings that setup::apply_vm_config compares (cpus, memory,

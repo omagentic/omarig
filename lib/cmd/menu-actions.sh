@@ -95,15 +95,17 @@ menu::run_one() {
   fi
 }
 
-# Replaces the menu with another VM's menu (key V): its checkout's bin/omarig,
-# run as one argument, never split into words like a table command (A29).
+# Replaces the menu with another VM's menu (key V): this checkout's bin/omarig
+# with --vm <name>, or an old second checkout's bin/omarig. The arguments stay
+# separate, never split into words like a table command (A29).
 # Globals:
 #   MENU_POPUP (read)
 # Arguments:
-#   $1: the other checkout's bin/omarig, checked by lib/py/other_vms.py
+#   $@: the command: a bin/omarig checked by lib/py/other_vms.py, and
+#     --vm <name> (valid_vm_name) for a VM of this checkout
 menu::run_vm() {
   menu::restore_terminal
   [[ -t 1 ]] && printf '\033[H\033[2J'
-  [[ "${MENU_POPUP}" != 1 ]] || exec "$1" menu --popup
-  exec "$1" menu
+  [[ "${MENU_POPUP}" != 1 ]] || exec "$@" menu --popup
+  exec "$@" menu
 }

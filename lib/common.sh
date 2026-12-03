@@ -267,7 +267,7 @@ omarig_cmd() {
 # claim_vm_name: VM_NAME belongs to this checkout. ~/.config/omarig/vms/<vm>
 # records the owning checkout; a checkout that no longer exists gives it up.
 # Globals:
-#   CONFIG_FILE, OMARIG_CFG_DIR, REPO_ROOT, VM_NAME (read)
+#   OMARIG_CFG_DIR, REPO_ROOT, VM_NAME (read)
 # Outputs:
 #   The error it stops with to stderr.
 claim_vm_name() {
@@ -275,9 +275,8 @@ claim_vm_name() {
   owner=$(cat "${f}" 2>/dev/null || true)
   if [[ -n "${owner}" ]] && [[ "${owner}" != "${REPO_ROOT}" ]] \
     && [[ -f "${owner}/bin/omarig" ]]; then
-    die "VM ${VM_NAME} belongs to the omarig checkout ${owner}. For a" \
-      "second VM, set another VM_NAME (and UI_HOST_PORT) in" \
-      "${CONFIG_FILE}, then run omarig setup again."
+    die "VM ${VM_NAME} belongs to the omarig checkout ${owner}. To move it" \
+      "here: remove that checkout, then run $(omarig_cmd) setup"
   fi
   mkdir -p "$(dirname "${f}")"
   printf '%s\n' "${REPO_ROOT}" >"${f}"
@@ -322,34 +321,6 @@ check_ui_port() {
     "${other:+VM ${other}}${owner:+${owner}}. Set" \
     "UI_HOST_PORT=${free:-<a free port>} in ${CONFIG_FILE}, then run" \
     "$(omarig_cmd) setup again."
-}
-
-# link_vm_command: ~/.local/bin/omarig-<vm> for a VM with a non-default name, so
-# every VM has its own command (`omarig` stays the default checkout's).
-# Globals:
-#   REPO_ROOT, VM_NAME (read)
-# Outputs:
-#   Progress lines to stdout; warnings to stderr.
-# Returns:
-#   0 on success, else the status of the step that failed.
-link_vm_command() {
-  [[ "${VM_NAME}" != omarig ]] || return 0
-  local link="${HOME}/.local/bin/omarig-${VM_NAME}" \
-    target="${REPO_ROOT}/bin/omarig"
-  if [[ -L "${link}" ]] \
-    && [[ "$(abspath "${link}")" = "$(abspath "${target}")" ]]; then
-    return 0
-  fi
-  if [[ -e "${link}" ]] || [[ -L "${link}" ]]; then
-    confirm "${link} exists ($(readlink "${link}" \
-      || echo file)). Point it to ${target}?" || {
-      warn "${link} unchanged. Call this checkout directly: ${target}"
-      return 0
-    }
-  fi
-  mkdir -p "${HOME}/.local/bin"
-  ln -sfn "${target}" "${link}"
-  info "${link} → ${target} (the command for VM ${VM_NAME})"
 }
 
 # export_desktop_env: what host/desktop.sh reads from omarig, exported the same

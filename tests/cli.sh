@@ -374,7 +374,7 @@ echo "$WORK/other" >"$WORK/home/.config/omarig/vms/omarig"
 o setup
 expect "VM name of another checkout: stops" 'VM omarig belongs to the omarig checkout'
 rm -rf "$WORK/other"
-set_cfg VM_NAME omarig-b
+set_cfg VM_NAME work
 LIMA_OTHER="omarig-c 17433" o setup
 expect "UI port of another VM: stops and names a free port" 'UI_HOST_PORT=17433 is already used by VM omarig\. Set UI_HOST_PORT=17434'
 set_cfg VM_NAME omarig
@@ -725,21 +725,22 @@ VMS="$WORK/home/.config/omarig/vms"
 LIMA_VMS='foreign Running\n' m 'q'
 expect_not "no other omarig VM: no section, no key V" 'Other VMs|Menu of another VM'
 expect "no other omarig VM: one limactl call" '^1$' <(wc -l <"$GH_STATE/limactl_argv")
-# Two other checkouts whose bin/omarig records how it was called; omarig-b has its command link.
+# work is a second VM of this checkout (its settings file is from the --vm section, its entry
+# points here); omarig-c belongs to an old second checkout whose bin/omarig records its calls.
+echo "$REPO" >"$VMS/work"
 for v in b c; do
   mkdir -p "$WORK/vm-$v/bin"
   printf '#!/bin/sh\necho "vm-%s: $*" >>"$GH_STATE/other-argv"\n' "$v" >"$WORK/vm-$v/bin/omarig"
   chmod +x "$WORK/vm-$v/bin/omarig"
-  echo "$WORK/vm-$v" >"$VMS/omarig-$v"
 done
+echo "$WORK/vm-c" >"$VMS/omarig-c"
 echo "$WORK/vm-b" >"$VMS/orphan"
-mkdir -p "$WORK/home/.local/bin" && ln -sfn "$WORK/vm-b/bin/omarig" "$WORK/home/.local/bin/omarig-omarig-b"
-export LIMA_VMS='omarig-b Running\nomarig-c Stopped\nforeign Running\n'
+export LIMA_VMS='work Running\nomarig-c Stopped\nforeign Running\n'
 : >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
 m 'q'
 expect "other VMs: a section" '^ Other VMs$'
-expect "other VMs: a running one with its command" '^ +omarig-b +running +omarig-omarig-b <command>$'
-expect "other VMs: no link, the checkout's bin/omarig" "^ +omarig-c +stopped +$WORK/vm-c/bin/omarig <command>$"
+expect "other VMs: a VM of this checkout with omarig --vm" '^ +work +running +omarig --vm work <command>$'
+expect "other VMs: an old second checkout's VM with its bin/omarig" "^ +omarig-c +stopped +$WORK/vm-c/bin/omarig <command>$"
 expect "other VMs: key V" '^   V  Menu of another VM'
 expect_not "other VMs: a Lima VM without an entry isn't listed" 'foreign'
 expect_not "other VMs: an entry without a Lima VM isn't listed" 'orphan'
@@ -748,20 +749,21 @@ expect_not "other VMs: no ssh call before the first page" '.' "$GH_STATE/ssh_arg
 expect "other VMs: exactly one limactl call before the first page" '^1$' <(wc -l <"$GH_STATE/limactl_argv")
 expect "other VMs: that call lists every VM" '^list --format \{\{\.Name\}\} \{\{\.Status\}\}$' "$GH_STATE/limactl_argv"
 m '?q'
-expect "help page: key V with its command" 'V  Menu of another VM … +omarig-<vm> menu'
+expect "help page: key V with its command" 'V  Menu of another VM … +omarig --vm <vm> menu'
 : >"$GH_STATE/other-argv"
-m 'V1'
-expect "V, 1: opens omarig-b's menu" '^vm-b: menu$' "$GH_STATE/other-argv"
-m 'V2' --popup
-expect "V, 2 with --popup: opens omarig-c's menu as a popup" '^vm-c: menu --popup$' "$GH_STATE/other-argv"
+m 'V2'
+expect "V, 2: opens work's menu from this checkout" 'omarig · VM work · running$'
+expect "V, 2: work's menu lists the default VM as plain omarig" '^ +omarig +running +omarig <command>$'
+m 'V1' --popup
+expect "V, 1 with --popup: opens omarig-c's menu as a popup" '^vm-c: menu --popup$' "$GH_STATE/other-argv"
 LIMA_NONE=1 m 'q'
-expect "this VM missing: the other VMs still show" '^ +omarig-b +running'
+expect "this VM missing: the other VMs still show" '^ +work +running'
 expect "this VM missing: key V too" '^   V  Menu of another VM'
-LIMA_VMS='omarig-b Running\nomarig-c Stopped\nomarig-d Running\nomarig-e Running\nomarig-f Running\nomarig-g Running\n'
+LIMA_VMS='work Running\nomarig-c Stopped\nomarig-d Running\nomarig-e Running\nomarig-f Running\nomarig-g Running\n'
 for v in d e f g; do echo "$WORK/vm-b" >"$VMS/omarig-$v"; done
 m 'q'
 expect "six other VMs: five lines, then how many more" '^ +… and 1 more \(key V\)$'
-expect_not "six other VMs: the sixth isn't on the page" 'omarig-g'
+expect_not "six other VMs: the sixth (by name) isn't on the page" '^ +work +running'
 rm -f "$VMS"/omarig-[defg]
 # Hostile entries (A29): names and paths with an escape sequence, a newline and shell syntax,
 # next to valid ones that must still show. Nothing of them is printed raw.
@@ -770,28 +772,28 @@ for n in "$esc" "$(printf 'nl\nx')" 'x;id' '$(id)' '-dash' 'omarig-p' 'omarig-q'
   : >"$VMS/$n"
 done
 echo "/tmp/a dir" >"$VMS/omarig-p"
-printf '/tmp/a\n/x;id\n' >"$VMS/omarig-q"     # only the first line counts: a plain path
+printf '%s\n/x;id\n' "$WORK/vm-b" >"$VMS/omarig-q"     # only the first line counts: a plain path
 printf '\033[2J/tmp' >"$VMS/omarig-r"
 long=$(printf 'a%.0s' $(seq 5000))
-LIMA_VMS="omarig-b Running\n${esc} Running\nnl\nx Running\nx;id Running\n\$(id) Running\n-dash Running\nomarig-p Running\nomarig-q Stopped\nomarig-r Running\n${long} Running\n" m 'q'
+LIMA_VMS="work Running\n${esc} Running\nnl\nx Running\nx;id Running\n\$(id) Running\n-dash Running\nomarig-p Running\nomarig-q Stopped\nomarig-r Running\n${long} Running\n" m 'q'
 expect_not "hostile: no escape sequence printed" "$(printf '\033')"
 expect_not "hostile: no shell syntax printed" 'x;id|\$\(id\)|-dash'
 expect_not "hostile: no 5000-byte name" 'aaaaaaaaaaaaaaaaaaaa'
-expect "hostile: the valid VM next to them still shows" '^ +omarig-b +running'
-expect "hostile: a path with a space hides the path, not the VM" '^ +omarig-p +running +omarig-omarig-p <command>$'
-expect "hostile: only an entry's first line is its path" '^ +omarig-q +stopped +/tmp/a/bin/omarig <command>$'
-expect "hostile: a path with an escape sequence is left out" '^ +omarig-r +running +omarig-omarig-r <command>$'
+expect "hostile: the valid VM next to them still shows" '^ +work +running'
+expect "hostile: a path with a space hides the path, not the VM" '^ +omarig-p +running +omarig --vm omarig-p <command>$'
+expect "hostile: only an entry's first line is its path" "^ +omarig-q +stopped +$WORK/vm-b/bin/omarig <command>$"
+expect "hostile: a path with an escape sequence is left out" '^ +omarig-r +running +omarig --vm omarig-r <command>$'
 : >"$GH_STATE/other-argv"
-LIMA_VMS='omarig-b Running\nomarig-p Running\n' m 'V2'
-expect "V on a VM without a valid path: says what to use" 'No command known for VM omarig-p; use omarig-omarig-p menu'
-expect_not "V on a VM without a valid path: opens nothing" '.' "$GH_STATE/other-argv"
+LIMA_VMS='work Running\nomarig-p Running\n' m 'V1'
+expect "V on a VM without a valid path: this checkout's omarig --vm, which names the fix" 'no settings file for VM omarig-p'
+expect_not "V on a VM without a valid path: no other checkout runs" '.' "$GH_STATE/other-argv"
 mkdir -p "$WORK/vm-x/bin" && printf '#!/bin/sh\necho "vm-x: $*" >>"$GH_STATE/other-argv"\n' >"$WORK/vm-x/bin/omarig"
 echo "$WORK/vm-x" >"$VMS/omarig-x"
-LIMA_VMS='omarig-b Running\nomarig-x Running\n' m 'V2'
-expect "V on a checkout whose bin/omarig isn't executable: says what to use" 'No command known for VM omarig-x; use omarig-omarig-x menu'
+LIMA_VMS='work Running\nomarig-x Running\n' m 'V1'
+expect "V on a checkout whose bin/omarig isn't executable: says what to use" 'No command known for VM omarig-x; use omarig --vm omarig-x menu'
 expect_not "V on a checkout whose bin/omarig isn't executable: runs nothing" '.' "$GH_STATE/other-argv"
 rm -f "$VMS/omarig-x"
-for n in "$esc" "$(printf 'nl\nx')" 'x;id' '$(id)' '-dash' 'omarig-p' 'omarig-q' 'omarig-r' orphan; do rm -f "$VMS/$n"; done
+for n in "$esc" "$(printf 'nl\nx')" 'x;id' '$(id)' '-dash' 'omarig-p' 'omarig-q' 'omarig-r' orphan omarig-c; do rm -f "$VMS/$n"; done
 unset LIMA_VMS
 
 stub omarchy-launch-tui 'printf "launch-tui:" >>"$LAUNCH_LOG"; printf " <%s>" "$@" >>"$LAUNCH_LOG"; echo >>"$LAUNCH_LOG"'
@@ -864,66 +866,86 @@ else echo "  skip  hotkey add for a second VM (host/desktop.sh needs Linux for O
 set_cfg VM_NAME omarig
 set_cfg OMARIG_MENU_KEY ''
 
-echo "self-destroy cleans up (OMARIG-35, A30)"
+echo "self-destroy cleans up (OMARIG-35, OMARIG-39, A30)"
 VMS="$WORK/home/.config/omarig/vms"
 LB="$WORK/home/.local/bin"
 mkdir -p "$VMS" "$LB" "$WORK/home/.config/omarig/ssh"
-# sd_prepare <vm>: VM_NAME=<vm> with its entry, this checkout's command link and its SSH config
+# sd_prepare <vm>: the VM's entry and SSH config; config.env's VM_NAME for the default VM omarig
 sd_prepare() {
-  set_cfg VM_NAME "$1"
+  [ "$1" != omarig ] || set_cfg VM_NAME omarig
   echo "$REPO" >"$VMS/$1"
   : >"$WORK/home/.config/omarig/ssh/$1.conf"
-  [ "$1" = omarig ] || ln -sfn "$REPO/bin/omarig" "$LB/omarig-$1"
   : >"$GH_STATE/limactl_argv"
 }
-sd_prepare omarig-b
-printf 'nope\n' | o self-destroy
+sd_prepare work
+printf 'nope\n' | o --vm work self-destroy
 expect "wrong name: aborted" 'Aborted'
 expect_not "wrong name: the VM isn't deleted" 'delete' "$GH_STATE/limactl_argv"
-# check_kept <case>: the entry and the link of omarig-b are still there
-check_kept() {
-  expect "$1: the entry stays" '.' <(ls "$VMS/omarig-b")
-  expect "$1: the link stays" '.' <(ls "$LB/omarig-omarig-b")
-}
+# check_kept <case>: the entry of work is still there
+check_kept() { expect "$1: the entry stays" '.' <(ls "$VMS/work"); }
 check_kept "wrong name"
-o self-destroy </dev/null
+o --vm work self-destroy </dev/null
 expect "no answer: aborted" 'Aborted'
 check_kept "no answer"
-printf 'omarig-b\n' | o self-destroy
-expect "right name: the VM is deleted" '^delete --force omarig-b$' "$GH_STATE/limactl_argv"
-expect "right name: the entry is gone" '^gone$' <([ -e "$VMS/omarig-b" ] || echo gone)
-expect "right name: the link is gone" '^gone$' <([ -e "$LB/omarig-omarig-b" ] || [ -L "$LB/omarig-omarig-b" ] || echo gone)
-expect "right name: says what it removed" 'Removed: ~/\.config/omarig/vms/omarig-b, ~/\.local/bin/omarig-omarig-b\.'
-expect "right name: config.env and the SSH config are kept" 'config\.env and the SSH config .*/ssh/omarig-b\.conf are kept'
-expect "right name: config.env is still there" '^ok$' <([ -f "$REPO/config.env" ] && echo ok)
-expect "right name: the SSH config is still there" '^ok$' <([ -f "$WORK/home/.config/omarig/ssh/omarig-b.conf" ] && echo ok)
+# A command link of an older setup is setup's to remove, not self-destroy's.
+ln -sfn "$REPO/bin/omarig" "$LB/omarig-work"
+printf 'work\n' | o --vm work self-destroy
+expect "right name: the VM is deleted" '^delete --force work$' "$GH_STATE/limactl_argv"
+expect "right name: the entry is gone" '^gone$' <([ -e "$VMS/work" ] || echo gone)
+expect "right name: says what it removed" 'Removed: ~/\.config/omarig/vms/work\. '
+expect "right name: the settings file and the SSH config are named as kept" 'settings file .*/vm-config/work\.env and the SSH config .*/ssh/work\.conf are kept'
+expect "right name: the settings file is still there" '^ok$' <([ -f "$VMC/work.env" ] && echo ok)
+expect "right name: the SSH config is still there" '^ok$' <([ -f "$WORK/home/.config/omarig/ssh/work.conf" ] && echo ok)
 expect "right name: the default VM's entry stays" '^ok$' <([ -f "$VMS/omarig" ] && echo ok)
-# A second setup with the same name starts clean: claim_vm_name and link_vm_command as setup calls them.
+expect "right name: no link code, an old link is left to setup" '^ok$' <([ -L "$LB/omarig-work" ] && echo ok)
+rm -f "$LB/omarig-work"
+# A second setup with the same name starts clean: claim_vm_name as setup calls it.
 (cd "$REPO" && HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" REPO_ROOT="$REPO" bash -c 'set -euo pipefail
-  . lib/common.sh; . lib/constants.sh; load_config; claim_vm_name; link_vm_command') >"$OUT" 2>&1
-expect "setup again: the entry is back" "^$REPO\$" "$VMS/omarig-b"
-expect "setup again: the link is back, without a question" "omarig-omarig-b → $REPO/bin/omarig"
-sd_prepare omarig-b
-ln -sfn "$WORK/vm-b/bin/omarig" "$LB/omarig-omarig-b"
-printf 'omarig-b\n' | o self-destroy
-expect "a link to another checkout: kept and named" "$LB/omarig-omarig-b kept: it is not a link to this checkout's bin/omarig"
-expect "a link to another checkout: it still points there" "^$WORK/vm-b/bin/omarig\$" <(readlink "$LB/omarig-omarig-b")
-expect "a link to another checkout: the entry goes anyway" '^gone$' <([ -e "$VMS/omarig-b" ] || echo gone)
-sd_prepare omarig-b
-rm -f "$LB/omarig-omarig-b" && echo '#!/bin/sh' >"$LB/omarig-omarig-b"
-printf 'omarig-b\n' | o self-destroy
-expect "a regular file: kept and named" "$LB/omarig-omarig-b kept"
-expect "a regular file: still there" '^ok$' <([ -f "$LB/omarig-omarig-b" ] && echo ok)
-rm -f "$LB/omarig-omarig-b"
+  . lib/common.sh; . lib/constants.sh; SELECTED_VM=work; load_config; claim_vm_name') >"$OUT" 2>&1
+expect "setup again: the entry is back" "^$REPO\$" "$VMS/work"
 sd_prepare omarig
 echo '#!/bin/sh' >"$LB/omarig"
 printf 'omarig\n' | o self-destroy
 expect "default VM: its entry goes" '^gone$' <([ -e "$VMS/omarig" ] || echo gone)
+expect "default VM: config.env is named as kept" 'settings file [^ ]*/config\.env and the SSH config'
 expect "default VM: ~/.local/bin/omarig stays" '^ok$' <([ -f "$LB/omarig" ] && echo ok)
-expect_not "default VM: no link to report" 'kept: it is not a link'
-rm -f "$LB/omarig" "$WORK/home/.config/omarig/ssh/omarig.conf" "$WORK/home/.config/omarig/ssh/omarig-b.conf"
-set_cfg VM_NAME omarig
+rm -f "$LB/omarig" "$WORK/home/.config/omarig/ssh/omarig.conf" "$WORK/home/.config/omarig/ssh/work.conf" "$VMS/work"
 echo "$WORK/other" >"$VMS/omarig"
+
+echo "old command links and old second checkouts (OMARIG-39, A30)"
+export LIMA_VMS='work Running\n'
+# Migration (AK 4): setup removes this checkout's old command links, one line each, and only those.
+for l in work old; do ln -sfn "$REPO/bin/omarig" "$LB/omarig-$l"; done
+ln -sfn "$WORK/vm-b/bin/omarig" "$LB/omarig-elsewhere"
+echo '#!/bin/sh' >"$LB/omarig-file"
+ln -sfn "$REPO/bin/omarig" "$LB/omarig-x;id"
+vx '' 'setup::drop_old_links'
+expect "migration: own link removed with the line" '^==> ~/\.local/bin/omarig-work removed: use omarig --vm work instead$'
+expect "migration: the default VM's name gets the same line" '^==> ~/\.local/bin/omarig-old removed: use omarig --vm old instead$'
+expect "migration: both are gone" '^gone$' <([ -e "$LB/omarig-work" ] || [ -e "$LB/omarig-old" ] || echo gone)
+expect "migration: a link to another checkout stays" "^$WORK/vm-b/bin/omarig\$" <(readlink "$LB/omarig-elsewhere")
+expect "migration: a regular file stays" '^ok$' <([ -f "$LB/omarig-file" ] && [ ! -L "$LB/omarig-file" ] && echo ok)
+expect "migration: a link with a name omarig never made stays, unmentioned" '^ok$' <([ -L "$LB/omarig-x;id" ] && echo ok)
+expect_not "migration: nothing else mentioned" 'elsewhere|file|x;id'
+vx '' 'setup::drop_old_links'
+expect "migration: a second run prints nothing" '^exit=0$'
+expect "migration: a second run prints nothing" '^1$' <(wc -l <"$OUT")
+rm -f "$LB/omarig-elsewhere" "$LB/omarig-file" "$LB/omarig-x;id"
+expect_not "migration: nothing links a command any more" '.' <(grep -rn 'link_vm_command' "$REPO/lib" "$REPO/bin" || true)
+
+# Moving an old second checkout (AK 5): refused while it exists, taken over after it is gone.
+mkdir -p "$WORK/oldco/bin" && echo '#!/bin/sh' >"$WORK/oldco/bin/omarig"
+echo "$WORK/oldco" >"$VMS/legacy"
+sed -e 's/^VM_NAME=.*/VM_NAME=legacy/' "$REPO/config.example.env" >"$VMC/legacy.env"
+vx legacy 'claim_vm_name'
+expect "old checkout: refused while it exists" "VM legacy belongs to the omarig checkout $WORK/oldco\. To move it here: remove that checkout, then run omarig --vm legacy setup$"
+expect "old checkout: its entry is unchanged" "^$WORK/oldco\$" "$VMS/legacy"
+rm -r "$WORK/oldco"
+vx legacy 'claim_vm_name'
+expect "old checkout gone: taken over" "^$REPO\$" "$VMS/legacy"
+rm -f "$VMS/legacy" "$VMC/legacy.env"
+echo "$WORK/other" >"$VMS/omarig"
+unset LIMA_VMS
 
 echo "git-setup"
 # g <input lines> <args…>: git-setup with these lines typed, yes to every question.
