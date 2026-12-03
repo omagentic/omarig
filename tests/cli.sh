@@ -235,7 +235,7 @@ case "$*" in
     if [ -n "${GH_NO_ADMIN_ORG:-}" ]; then echo "X-Oauth-Scopes: admin:org_hook, read:org, repo"
     else echo "X-Oauth-Scopes: admin:org, repo"; fi ;;
   "api user --jq .id") echo 42 ;;
-  "api user --jq "*) echo "42 me-user Me Person" ;;
+  "api user --jq "*) echo "${GH_USER_LINE:-42 me-user Me Person}" ;;
   *"--jq .permissions.admin") echo "${GH_ADMIN:-true}" ;;
   "api users/my-org --jq .type") echo Organization ;;
   "api users/me-user --jq .type"|"api users/agents-bot --jq .type") echo User ;;
@@ -1398,6 +1398,10 @@ o git-setup github
 expect "no repo: usage" 'Usage: omarig git-setup github <owner>/<repo>'
 o git-setup github 'my-org/x;id'
 expect "repo with shell syntax: refused" 'not a GitHub repo'
+: >"$GH_STATE/ssh_argv"
+o git-setup github "$(printf 'my-org/x\n;id')"
+expect "repo with a line break: refused as a whole (OMARIG-45)" 'not a GitHub repo'
+expect_not "repo with a line break: no ssh (OMARIG-45)" lima- "$GH_STATE/ssh_argv"
 GH_NOAUTH=1 g '' my-org/my-repo
 expect "gh on the host not signed in: names the fix" "isn't signed in to github.com. Run: gh auth login"
 GH_ADMIN=none g '' my-org/my-repo
@@ -1474,6 +1478,11 @@ g 'agents-bot\nAgent "x"\n\n' my-org/my-repo
 expect "a name with a quote: refused" "can't contain"
 g 'agents-bot\n\nnot-an-email\n' my-org/my-repo
 expect "not an email: refused" 'not an email address: not-an-email'
+cp "$REPO/config.env" "$WORK/config.keep"
+set_cfg GIT_USER_EMAIL "\$'x@example.com\\n;id'"
+g 'agents-bot\n\n\n' my-org/my-repo
+expect "an earlier email with a line break: refused as a whole (OMARIG-45)" 'not an email address: x@example\.com'
+cp "$WORK/config.keep" "$REPO/config.env"
 
 rm -f "$GH_STATE/ruleset.json"
 GH_FREE_PRIVATE=1 GH_PERM="write" g "\n\n\n\n\n$T\n" my-org/my-repo
@@ -1482,6 +1491,11 @@ expect "private repo on a free plan: says the branch can't be protected and why 
 echo '$(id)' >"$GH_STATE/vm_login"
 GH_PERM="write" g "agents-bot\n\n\n\n\n$T\n" my-org/my-repo
 expect_not "a login from the VM with shell syntax isn't offered" 'account \['
+printf 'agents-bot\n$(id)\n' >"$GH_STATE/vm_login"
+GH_PERM="write" g "agents-bot\n\n\n\n\n$T\n" my-org/my-repo
+expect_not "a login from the VM with a second line isn't offered (OMARIG-45)" 'account \['
+GH_USER_LINE='4x2 me-user Me' g 'agents-bot\n' my-org/my-repo
+expect "an account id that isn't a number: stops (OMARIG-45)" 'gh returned no account id'
 VM_NOREAD=1 GH_PERM="write" g "agents-bot\n\n\n\n\n$T\n" my-org/my-repo
 expect "VM can't read the repo: names the likely cause" "the VM can't read it yet"
 rm -f "$GH_STATE/member"
