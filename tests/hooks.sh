@@ -30,6 +30,13 @@ if [ -z "$GL" ]; then
   echo "hooks test: gitleaks missing (host/install.sh --dev)"
   exit 1
 fi
+# A mise shim needs mise's configuration in $HOME, which the sandbox below doesn't have: the shim
+# would report "not a valid shim" and every hook run would look like a finding. Use the real binary.
+case $GL in
+  */mise/shims/*)
+    if command -v mise >/dev/null 2>&1; then GL=$(mise which gitleaks 2>/dev/null || echo "$GL"); fi
+    ;;
+esac
 # A PATH with git and the system tools but no gitleaks, for the case that it is missing.
 mkdir -p "$WORK/nogl"
 for f in /usr/bin/*; do
