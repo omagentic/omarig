@@ -63,7 +63,7 @@ rigs::up() {
     vm_ssh 'omarig-vm rigs-up --example'
     info "Open it with: omarig open example-team"
   else
-    vm_ssh 'omarig-vm rigs-up'
+    vm_ssh "OMARIG_CMD='$(omarig_cmd)' omarig-vm rigs-up"
   fi
 }
 
@@ -93,7 +93,7 @@ EOF
 rigs::main() {
   require_running
   case "${1:-}" in
-    pull) vm_ssh 'omarig-vm rigs-pull' ;;
+    pull) vm_ssh "OMARIG_CMD='$(omarig_cmd)' omarig-vm rigs-pull" ;;
     push)
       shift
       rigs::push "$@"

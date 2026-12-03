@@ -125,6 +125,106 @@ def run(cmd, check=True, capture=False, **kw):
     return res
 
 
+# A35 (docs/security.md#attack-patterns): a git server's or a URL's text reaches the host's terminal only
+# through clean(), the cause comes from a fixed table, the key is checked against its pattern.
+# The same key pattern as git_setup::gitlab_key (lib/cmd/git-setup-gitlab.sh).
+KEY_RE = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]{68}( [A-Za-z0-9._@-]{1,64})?")
+GIT_FAILURES = (
+    ("hostkey", ("ssh",), r"host key verification failed"),
+    ("key", ("ssh",), r"permission denied|repository not found|could not be found or you don't have permission"),
+    ("token", ("https", "http"),
+     r"authentication failed|could not read username|terminal prompts disabled|access denied|repository '.*' not found"),
+)
+
+
+def git_remote(cmd, url, what, again):
+    """Runs git clone or fetch of a remote like run(); on failure dies with one line of cause and fix first,
+    then git's last lines (`again` is the omarig command to run after the fix)."""
+    say("   $ " + oneline(" ".join(cmd)))
+    env = dict(os.environ, LC_ALL="C", GIT_TERMINAL_PROMPT="0")
+    res = subprocess.run(cmd, text=True, errors="replace", capture_output=True, env=env)
+    if res.returncode == 0:
+        sys.stdout.write(res.stdout)
+        sys.stderr.write(res.stderr)
+        return res
+    out = clean(res.stdout + "\n" + res.stderr).splitlines()
+    tail = [line for line in out if line.strip()][-5:]
+    parts = remote_parts(url)
+    kind = access_failure(parts[0], res.stdout + "\n" + res.stderr) if parts else "other"
+    c = own_cmd()
+    extra = []
+    _, user, host, port = parts or (None,) * 4
+    if kind == "other":
+        line = f"git failed for {oneline(url)}."
+    elif kind == "hostkey":
+        p = f"-p {port} " if port else ""
+        line = (f"{host}'s host key isn't known to the VM yet. Once: {c} shell ssh -T {p}{user}@{host} "
+                f"(answer yes), then run {c} {again} again.")
+    elif kind == "key":
+        line = (f"The VM's SSH key isn't on the agents' account at {host}. Add it, or use the HTTPS URL "
+                f"with {c} git-token {host}.")
+        extra = vm_public_key() + [f"{c} git-setup github|gitlab walks you through it."]
+    else:
+        line = f"No git access for {host}: {c} git-token {host}."
+    # git's lines indented: one that quotes a URL can't pass for omarig's own line.
+    die("\n".join([f"{oneline(what)}: {line}"] + extra + ["git said:"] + ["  " + t for t in tail]))
+
+
+def remote_parts(url):
+    """(scheme, user, host, port) of an ssh://, scp-like or http(s):// URL, or None (a local path, file://,
+    git://, or a host that isn't a plain host name)."""
+    if len(url) > 2048 or not url.isprintable() or " " in url:
+        return None
+    m = re.fullmatch(r"(ssh|https?)://(?:([A-Za-z0-9._-]+)@)?([^/:@]+)(?::([0-9]{1,5}))?/.*", url)
+    if m:
+        scheme, user, host, port = m.groups()
+    elif "://" not in url and (m := re.fullmatch(r"(?:([A-Za-z0-9._-]+)@)?([^/:@]+):.*", url)):
+        scheme, (user, host), port = "ssh", m.groups(), None
+    else:
+        return None
+    if len(host) > 253 or not HOST_RE.fullmatch(host):
+        return None
+    return scheme, user or "git", host, port
+
+
+def access_failure(scheme, text):
+    """The kind of a failed git access, one word of GIT_FAILURES or "other"."""
+    for kind, schemes, words in GIT_FAILURES:
+        if scheme in schemes and re.search(words, text, re.IGNORECASE):
+            return kind
+    return "other"
+
+
+def clean(text):
+    """Printable characters only (a tab becomes a space), each line cut at 200 characters."""
+    lines = []
+    for line in str(text).splitlines():
+        lines.append("".join(ch for ch in line.replace("\t", " ") if ch.isprintable())[:200])
+    return "\n".join(lines)
+
+
+def oneline(text):
+    """clean(), with its lines joined by a space: a URL or a name can't start a line of its own."""
+    return " ".join(clean(text).splitlines())
+
+
+def own_cmd():
+    """omarig, or omarig --vm <vm> as the host passes it in OMARIG_CMD (checked: it comes from outside)."""
+    c = os.environ.get("OMARIG_CMD", "")
+    return c if re.fullmatch(r"omarig( --vm [A-Za-z0-9][A-Za-z0-9-]*)?", c) else "omarig"
+
+
+def vm_public_key():
+    """The VM's public SSH key as a one-item list if it has the expected form, else []."""
+    try:
+        with open(os.path.join(HOME, ".ssh", "id_ed25519.pub"), errors="replace") as fh:
+            key = fh.read(4096)
+    except OSError:
+        return []
+    key = key[:-1] if key.endswith("\n") else key
+    return [key] if KEY_RE.fullmatch(key) else []
+
+
 def load_vm_env():
     env = {}
     if os.path.exists(VM_ENV):
@@ -183,8 +283,8 @@ def cmd_rigs_pull(args=()):
         if not os.path.isdir(os.path.join(root, ".git")):
             if os.path.isdir(root) and os.listdir(root):
                 die(f"{root} exists but is not a git clone. Please check and empty it.")
-            say(f"==> Cloning {url} ({ref}) into {root}")
-            run(["git", "clone", "--branch", ref, url, root])
+            say(f"==> Cloning {oneline(url)} ({oneline(ref)}) into {root}")
+            git_remote(["git", "clone", "--branch", ref, url, root], url, "team rigs repo", "rigs pull")
         else:
             if "origin" not in run(["git", "-C", root, "remote"], capture=True).stdout.split():
                 run(["git", "-C", root, "remote", "add", "origin", url])  # so far only filled via rigs push
@@ -194,7 +294,7 @@ def cmd_rigs_pull(args=()):
                 run(["git", "-C", root, "remote", "set-url", "origin", url])
             require_clean(root)
             say(f"==> Updating {root} to {ref}")
-            run(["git", "-C", root, "fetch", "--prune", "origin"])
+            git_remote(["git", "-C", root, "fetch", "--prune", "origin"], url, "team rigs repo", "rigs pull")
             run(["git", "-C", root, "checkout", "-q", ref])
             # Branch: fast-forward to origin; tag/commit: stays checked out.
             is_branch = run(["git", "-C", root, "show-ref", "--verify", "--quiet", f"refs/remotes/origin/{ref}"],
@@ -805,8 +905,8 @@ def clone_repos(repos, team_home=None):
         cmd = ["git", "clone"]
         if r.get("ref"):
             cmd += ["--branch", str(r["ref"])]
-        say(f"==> Cloning {r['url']} into {shown(dest)}")
-        run(cmd + [r["url"], dest])
+        say(f"==> Cloning {oneline(r['url'])} into {shown(dest)}")
+        git_remote(cmd + [r["url"], dest], r["url"], f"repo {r['name']} (rigs.yaml)", "rigs up")
 
 
 def repo_dest(repo, team_home):
