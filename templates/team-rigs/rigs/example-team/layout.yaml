@@ -1,0 +1,18 @@
+# How `omarig open example-team --panes` arranges the seats in herdr-app. Without this file the
+# seats fill a grid (OPEN_PANES_COLUMNS, OPEN_PANES_PER_TAB in omarig's config.env).
+#
+# Every split halves a pane: {right: [A, B]} puts A left and B right, {down: [A, B]} A on top and
+# B below. A part can be split again, so a pane gets a half, a quarter or an eighth of the tab;
+# three equal columns are not possible. A seat is <pod>-<member>, without @<rig>.
+#
+# A seat named here that the rig doesn't have is skipped with one line; its neighbour takes the
+# space. A seat of the rig that isn't named here opens after these tabs in the grid (tab all).
+# Limits: 8 tabs, 8 seats per tab, 4 splits deep, each seat once.
+version: 1
+tabs:
+  - name: lead                      # letters, digits, . _ -, at most 16
+    panes: {right: [orch-lead, spec-req]}
+  - name: dev
+    # dev-impl on the left half, dev-review on the right half. For three seats, split a half
+    # again: {right: [dev-impl, {down: [dev-review, spec-req]}]} gives 50 | 25 over 25.
+    panes: {right: [dev-impl, dev-review]}

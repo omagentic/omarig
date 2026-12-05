@@ -144,9 +144,12 @@ open::help() {
                      characters: architectur…ewer; a non-default VM_NAME is
                      appended in brackets).
                      Reuses the space and live tabs on every call. --panes: the
-                     seats in a grid, OPEN_PANES_COLUMNS side by side and at most
-                     OPEN_PANES_PER_TAB per tab (tabs all, all-2, ...). Without
-                     herdr-app, prints the attach commands instead.
+                     tabs of rigs/<rig>/layout.yaml in the team repo, where
+                     every split halves a pane (a seat the rig lacks is
+                     skipped); the other seats in a grid, OPEN_PANES_COLUMNS
+                     side by side and at most OPEN_PANES_PER_TAB per tab (tabs
+                     all, all-2, ...). Without herdr-app, prints the attach
+                     commands instead.
   open <seat@rig> [--read-only]
                      Open (or show) one seat in its rig's space
 EOF

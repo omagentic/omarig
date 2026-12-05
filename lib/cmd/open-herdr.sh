@@ -60,17 +60,21 @@ open::herdr_state() {
     | python3 -I "${REPO_ROOT}/lib/py/herdr_state.py" "$1"
 }
 
-# Opens a tab per seat, or the seats of --panes in grid tabs, reusing live ones,
-# then shows the rig's space and the first tab.
+# Opens a tab per seat, or the seats of --panes in the rig's layout and grid
+# tabs, reusing live ones, then shows the rig's space and the first tab.
 # Globals:
 #   focus_tab, panes, rig, ro, seats, space, space_label (read;
-#   open::herdr_open's locals)
+#   open::herdr_open's locals); target (read; open::main's local)
 # Outputs:
 #   Progress lines to stdout.
 open::herdr_tabs() {
   local seat key label
   if [[ "${panes}" = 1 ]]; then
-    open::grid_tabs
+    # A rig's layout.yaml first (open-layout.sh); the seats it leaves out, or
+    # all of them without one, fill the grid.
+    # shellcheck disable=SC2154 # target: open::main's local
+    [[ "${target}" = *@* ]] || open::layout_tabs
+    [[ -z "${seats}" ]] || open::grid_tabs
   else
     for seat in ${seats}; do
       key="${seat}${ro:+:ro}"
