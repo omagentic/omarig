@@ -21,7 +21,8 @@ git_setup::token() {
     && [[ -z "${GIT_SETUP_INVITES}" ]] \
     && ! confirm \
       "  gh in the VM is already signed in as ${bot}. Replace its token?" n; then
-    git_setup::https
+    git_setup::https github.com \
+      "gh auth setup-git --hostname github.com || exit 1"
     return
   fi
   for inv in ${GIT_SETUP_INVITES}; do
@@ -42,21 +43,26 @@ git_setup::vm_gh_login() {
   if git_setup::valid_login "${l}"; then echo "${l}"; fi
 }
 
-# Signs git in the VM in to github.com through gh, also for git@github.com URLs.
+# Sets git in the VM up for HTTPS on a host, also for git@<host> URLs, with the
+# token of the host's CLI. The host is checked by the caller (A23).
+# Arguments:
+#   $1: the host
+#   $2: the VM's shell commands that set the credential helper, each ending with
+#     || exit 1
 # Outputs:
 #   Progress lines to stdout; the error it stops with to stderr.
 git_setup::https() {
+  local host=$1 setup=$2
   # Adds only what's missing and leaves other insteadOf rules of the VM's git
   # alone.
-  # shellcheck disable=SC2016 # $ in single quotes is expanded inside the VM, not here
-  vm_ssh 'gh auth setup-git --hostname github.com || exit 1
-    for v in git@github.com: ssh://git@github.com/; do
-      git config --global --get-all url.https://github.com/.insteadOf 2>/dev/null | grep -qxF "$v" ||
-        git config --global --add url.https://github.com/.insteadOf "$v" || exit 1
-    done' </dev/null \
-    || die "git in the VM couldn't be set up for github.com"
-  info "  git in the VM uses the token for github.com (also for" \
-    "git@github.com URLs)"
+  vm_ssh "${setup}
+    for v in git@${host}: ssh://git@${host}/; do
+      git config --global --get-all url.https://${host}/.insteadOf 2>/dev/null | grep -qxF \"\$v\" ||
+        git config --global --add url.https://${host}/.insteadOf \"\$v\" || exit 1
+    done" </dev/null \
+    || die "git in the VM couldn't be set up for ${host}"
+  info "  git in the VM uses the token for ${host} (also for" \
+    "git@${host} URLs)"
 }
 
 # Tells which GitHub account to switch to and what to do there, then opens the
@@ -135,7 +141,8 @@ git_setup::token_enter() {
     || die "The token belongs to '${who:-an unknown account}', not ${bot}." \
       "Create it while signed in as ${bot}."
   info "  gh in the VM signed in as ${bot}"
-  git_setup::https
+  git_setup::https github.com \
+    "gh auth setup-git --hostname github.com || exit 1"
 }
 
 # Checks from the VM that the agents can read and push to a repo.

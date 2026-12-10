@@ -188,7 +188,7 @@ its tab (`orch-lead`): it has `spec-req` write a specification, `dev-impl` imple
    organization (a free one is enough). A private repo can only be protected on a paid plan;
    `git-setup` tells you when that's the case. Your own account works too, after a warning: the
    agents could then merge. On GitLab it guides you through the same with click paths and
-   links, nothing needed on your computer. With a token you create yourself: `omarig
+   links, nothing needed on your computer. Git in the VM uses the token over HTTPS by default; the VM's SSH key only if you choose it, for a dedicated machine account. With a token you create yourself: `omarig
    forge-login github|gitlab`. Other hosts, and what each step means:
    [agent identity](docs/agent-identity.md).
 3. **Start it:**
@@ -283,11 +283,11 @@ it to; you don't need it with a token.
 | Command | Purpose / description |
 |---|---|
 | `omarig git-setup github <org>/<repo> [<org>/<repo>…]` | **Set up the agents' GitHub account**<br>Uses `gh` on your computer, signed in as you, and asks before each step: the agents' account (your own works after a warning: they could then merge), the name and email on their commits (Enter takes yours with GitHub's noreply address), an invitation to the organization and write access to the repos, a prefilled token form (opened in your browser; you paste the token, input hidden, and approve it as the organization's owner), `gh` and git in the VM signed in with it, a push check from the VM, and a protected default branch. Without admin rights it does the rest and says what an admin has to do. Run it again to renew the token or add a repo |
-| `omarig git-setup gitlab [--host <host>] <group>/<project> […]` | **Set up the agents' GitLab account**<br>Guided, with nothing on your computer: asks before each step, opens each project to invite the agents' account as *Developer*, prints the VM's SSH key for the agents' account, signs `glab` in the VM in like `forge-login gitlab` (or keeps a sign-in), checks from the VM that the agents can read and push, and names the branch rules to set. `--host` for a self-managed GitLab |
+| `omarig git-setup gitlab [--host <host>] <group>/<project> […]` | **Set up the agents' GitLab account**<br>Guided, with nothing on your computer: asks before each step, opens each project to invite the agents' account as *Developer* (or asks for a token of the project or group), asks whether git in the VM uses the token (Enter, the default: over HTTPS) or the VM's SSH key (`k`, for a dedicated machine account only), signs `glab` in the VM in like `forge-login gitlab` (or keeps a sign-in), checks from the VM that the agents can read each project with role Developer, and names the branch rules to set. `--host` for a self-managed GitLab |
 | `omarig forge-login github [host]` | **Sign in gh with your own token**<br>Asks you to paste a token of the agents' account (input hidden), sends it over SSH stdin into the VM and runs `gh auth login --with-token` there. Then shows which account `gh` is signed in as |
 | `omarig forge-login gitlab [host]` | **Sign in glab**<br>The same with `glab auth login --stdin` |
 | `omarig forge-login --status` | **Which account?**<br>Shows for each host which account `gh` or `glab` in the VM is signed in as, or that the token has expired |
-| `omarig git-token <host>` | **Other git hosts over HTTPS**<br>Asks for a user name and a token (input hidden), sends both over SSH stdin into the VM and saves them with git's credential store in `~/.git-credentials` (0600) |
+| `omarig git-token <host>` | **Other git hosts over HTTPS**<br>Not needed for GitLab's token path, which `git-setup gitlab` sets up. Asks for a user name and a token (input hidden), sends both over SSH stdin into the VM and saves them with git's credential store in `~/.git-credentials` (0600) |
 | `omarig shell gh pr list --repo <org>/<repo>` | **Try it**<br>Or `omarig shell glab mr list --repo <group>/<project>` |
 
 **Secrets for the agents** (tokens for an issue tracker, a registry, a monitoring service, see
@@ -1037,7 +1037,8 @@ and how many sessions are in use, and says when the open connection still has th
 
 **`omarig rigs pull` or `rigs up` fails: no access:** the first line names the cause and the
 command that fixes it, git's own lines follow. An SSH URL needs the VM's SSH key on the agents'
-account, an HTTPS URL needs `omarig git-token <host>`
+account, unless `git-setup github` or `git-setup gitlab` set git up with the token (then `git@` URLs
+go over HTTPS). An HTTPS URL needs the token in git (`omarig git-setup github|gitlab`, or `omarig git-token <host>` for another host)
 ([what goes where](docs/agent-identity.md#what-goes-where)).
 
 **`omarig rigs pull/push` aborts with "local changes":** someone changed `~/rigs` inside the VM.
@@ -1337,6 +1338,12 @@ conveniences, and the others are [planned](#next-steps).
 - `omarig-vm resume-seat`: types nothing; only for a Claude seat with one of OpenRig's shells in the foreground of its single pane does it run `rig launch --plan`, `rig seat stop` and `rig launch` (pinned to the plan's snapshot unless OpenRig picked an auto-periodic one itself), then wait for the binding. Claude running, another program, two panes, no session or no tmux server, a seat without a live session in OpenRig (neither `running` nor `attention_required`, the state of a seat whose Claude was quit), a missing `resumeCommand`, a Codex seat, a hostile logical id, tmux missing, failing or hanging: nothing stopped; no usable snapshot in the plan: nothing stopped; a failed stop: no launch, and OpenRig's reason as one cleaned line; a failed launch, or one that starts a new conversation: its own word (`tests/vm-helper.sh`)
 - the facts it relies on, from OpenRig 0.7.13's source and a VM with running seats: the shell list, tmux's default server, a running Claude seat's foreground command (Claude Code's version, e.g. `2.1.334`, or `claude`), and the JSON of `rig launch --plan` and `rig launch`
 - Not yet run for real: quitting Claude in a seat, `omarig resume` and `omarig doctor`'s note on Omarchy, and the resumed seat's launch arguments in `rig seat status`
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-10: `git-setup gitlab` token by default (OMARIG-55):**
+- `git-setup gitlab`: Enter at the choice sets git in the VM up for the token (the helper entries and both URL rewrites, not doubled on a second run, also on a kept sign-in); `k` removes the token's git entries for the host and prints the key; a failing git setup or removal stops in one line before the check; the check names the steps of the chosen path; the git helper runs glab from `/`, so a project's `mise.toml` isn't read; GitHub's cases are unchanged (`tests/cli.sh`: 1457 ok, 0 failed)
+- `omarig rigs pull` and `omarig rigs up` on the token path: a refused token or a project the token can't read names `omarig forge-login gitlab <host>` (`tests/vm-helper.sh`: 1008 ok, 0 failed)
+- `tests/smoke.sh`: 188 ok, 0 failed (static checks; the VM checks were skipped, no VM config here)
+- Not yet run for real: `omarig setup` twice, `omarig doctor` and `tests/smoke.sh --herdr --restart` (`vm/` changed); the GitLab runs (the token path on gitlab.com, `git@` clone and push over HTTPS, and the key path on a dedicated machine account); the GitHub run for the `git@` hint; the commands are in the pull request
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-03: `rigs pull`/`up` explain a failed git access (OMARIG-46):**
 - a failed clone or fetch of a remote (`rigs-pull` clone and fetch, the repos of `rigs.yaml`; `git@host:`, `ssh://…:port` and HTTPS URLs) starts with one line of cause and fix: the VM's SSH key (printed, with `git-setup`), `git-token`, the host key step or, for anything else, the URL and git's last line; then git's last five lines, printable only and cut at 200 characters; a hostile URL (an escape sequence or a line break, also in the echo lines), key file or git text never reaches the screen raw; `--vm` names its own command; success is unchanged with a real git (`tests/vm-helper.sh`, `tests/cli.sh`)
