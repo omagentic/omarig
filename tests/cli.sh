@@ -2851,6 +2851,19 @@ expect "api: doctor as a whole: still ends with its summary" '^doctor: [0-9]+ fa
 dc 'doctor_daemon=1; doctor::check_rigs' RIG_JSON='[{"name":"$(id)","status":"running","runningCount":1,"nodeCount":1},{"name":"ok-team","status":"running","runningCount":1,"nodeCount":2},{"name":"x-team","status":"up;id","runningCount":1,"nodeCount":1}]'
 expect "rigs from a hostile VM: the valid rig is shown" '^   ok-team running 1/2 seats running$'
 expect_not "rigs from a hostile VM: no other line" '\$\(id\)|x-team|up;id'
+# Rigs omarig doesn't manage (OMARIG-56, A21): the VM's unmanaged lines become a note, never raw.
+pre 'vm_ssh() { cat >/dev/null; printf "%s\n" "$ANSWER"; }'
+dc 'doctor_daemon=1; doctor::check_rigs' ANSWER=$'ok-team\trunning\t1\t2\nunmanaged\tscratch-team'
+expect "unmanaged rig: the exact note" '^  note  rig scratch-team: omarig doesn'"'"'t manage it\. To move it into your team repo, ask Claude Code on your computer \(omarig skill\): "Move the rig scratch-team from my VM into my team rigs repo"$'
+expect "unmanaged rig: the status line stays" '^   ok-team running 1/2 seats running$'
+dc_ok "unmanaged rig"
+dc 'doctor_daemon=1; doctor::check_rigs' ANSWER=$'ok-team\trunning\t1\t2'
+expect "no unmanaged line: nothing extra" '^3$' <(wc -l <"$OUT" | tr -d ' ')
+LONG=$(head -c 201 /dev/zero | tr '\0' a)
+dc 'doctor_daemon=1; doctor::check_rigs' ANSWER=$'ok-team\trunning\t1\t2\nunmanaged\t$(id)\nunmanaged\tx\e[2J\nunmanaged\tthird\tfield\nunmanaged\t'"$LONG"
+expect_not "hostile unmanaged lines: nothing printed" 'note|id\)|third|aaaa|'"$(printf '\033')"
+expect "hostile unmanaged lines: the status line stays" '^   ok-team running 1/2 seats running$'
+dc_ok "hostile unmanaged lines"
 # The host's number is the one it sends.
 o open example-team
 expect "api: open sends omarig-vm --api 1 seat-names <rig>" '^-F .* lima-omarig omarig-vm --api 1 seat-names example-team$' "$GH_STATE/ssh_argv"

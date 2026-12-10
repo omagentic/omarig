@@ -200,6 +200,10 @@ its tab (`orch-lead`): it has `spec-req` write a specification, `dev-impl` imple
 
 The example team keeps running until you stop it: `omarig rig down example-team`.
 
+Build teams on your computer with Claude Code and the omarig skill, so they live in your team rigs
+repo; a team built inside the VM is named by `omarig doctor` and `omarig rigs up`, and the skill
+moves it into your repo, so it survives a rebuilt VM.
+
 ### 4. Run commands with one key
 
 ```bash
@@ -1363,6 +1367,9 @@ conveniences, and the others are [planned](#next-steps).
 - `omarig-vm resume-seat`: types nothing; only for a Claude seat with one of OpenRig's shells in the foreground of its single pane does it run `rig launch --plan`, `rig seat stop` and `rig launch` (pinned to the plan's snapshot unless OpenRig picked an auto-periodic one itself), then wait for the binding. Claude running, another program, two panes, no session or no tmux server, a seat without a live session in OpenRig (neither `running` nor `attention_required`, the state of a seat whose Claude was quit), a missing `resumeCommand`, a Codex seat, a hostile logical id, tmux missing, failing or hanging: nothing stopped; no usable snapshot in the plan: nothing stopped; a failed stop: no launch, and OpenRig's reason as one cleaned line; a failed launch, or one that starts a new conversation: its own word (`tests/vm-helper.sh`)
 - the facts it relies on, from OpenRig 0.7.13's source and a VM with running seats: the shell list, tmux's default server, a running Claude seat's foreground command (Claude Code's version, e.g. `2.1.334`, or `claude`), and the JSON of `rig launch --plan` and `rig launch`
 - Not yet run for real: quitting Claude in a seat, `omarig resume` and `omarig doctor`'s note on Omarchy, and the resumed seat's launch arguments in `rig seat status`
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-10: rigs omarig doesn't manage (OMARIG-56):**
+- `omarig rigs up` and `omarig doctor` name a rig in the VM that neither `rigs.yaml` nor the example lists, once, also when a start fails; not `kernel`, nothing with `--example`, no note with a broken `rigs.yaml`, and a hostile or 201-character name never printed (`tests/vm-helper.sh`: 1087 ok, 0 failed; `tests/cli.sh`: 1516 ok, 0 failed; `tests/smoke.sh`: 190 ok, 0 failed, VM checks skipped). Not yet run for real: `omarig setup`, `doctor` and `rigs up` with a rig made in the VM, and the move with the omarig skill
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-10: `git-setup gitlab` token by default (OMARIG-55):**
 - `git-setup gitlab`: Enter at the choice sets git in the VM up for the token (the helper entries and both URL rewrites, not doubled on a second run, also on a kept sign-in); `k` removes the token's git entries for the host and prints the key; a failing git setup or removal stops in one line before the check; the check names the steps of the chosen path; the git helper runs glab from `/`, so a project's `mise.toml` isn't read; GitHub's cases are unchanged (`tests/cli.sh`: 1457 ok, 0 failed)

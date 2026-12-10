@@ -1289,6 +1289,29 @@ def refresh_team_rules(rig, root, rig_entry):
             "start or restore.")
 
 
+def unmanaged_rigs(names):
+    """The rigs among names that omarig doesn't manage, each once, sorted: plain names (A21) other
+    than kernel that neither the team's rigs.yaml nor the example team's lists. The lists are read
+    without checking the file, as secret-check does; a broken one gives none, never an error."""
+    listed = {"kernel"}
+    for root in (rigs_root(), EXAMPLE):
+        try:
+            with open(os.path.join(root, "rigs.yaml"), encoding="utf-8") as fh:
+                data = yaml.safe_load(fh) or {}
+        except FileNotFoundError:
+            continue
+        except (OSError, ValueError, RecursionError, yaml.YAMLError):
+            return []
+        rigs = (data.get("rigs") or []) if isinstance(data, dict) else None
+        if not isinstance(rigs, list):
+            return []
+        for r in rigs:
+            if isinstance(r, dict) and isinstance(r.get("name"), str):
+                listed.add(r["name"])
+    return sorted({n for n in names if isinstance(n, str) and len(n) <= SEAT_NAME_MAX
+                   and NAME_RE.fullmatch(n) and n not in listed})
+
+
 def cmd_rigs_up(args=()):
     if list(args) == ["--example"]:
         root = EXAMPLE
@@ -1346,6 +1369,9 @@ def cmd_rigs_up(args=()):
             res = run(["rig", "up", spec, "--name", name, "--yes"], check=False)
         if res.returncode != 0:
             failed.append(name)
+    for name in [] if args else unmanaged_rigs(states):
+        say(f"Note: rig {name}: omarig doesn't manage it. To move it into your team repo, ask Claude Code "
+            f'on your computer (omarig skill): "Move the rig {name} from my VM into my team rigs repo"')
     if failed:
         die(f"not fully started, or shared_dirs not applied: {', '.join(dict.fromkeys(failed))}. "
             "Details: rig ps --nodes --rig <name>")
@@ -1902,6 +1928,8 @@ def gone_seats(entries, deadline):
 # HOST_API is the version of these subcommands' output. The host passes the number it was written
 # for as `--api N`; a helper from another omarig version refuses with API_MISMATCH and the host
 # says to run `omarig setup`. Raise it in the commit that changes one of these output formats.
+# Lines added in a new shape don't raise it: rig-status's `unmanaged` lines (two fields) are skipped
+# by an older host, which reads only its four-field lines, and an older helper sends none.
 HOST_API = 1
 API_MISMATCH = 78
 # A usage error of these queries (EX_USAGE): not 2, which a helper from before them answers --api with.
@@ -2151,10 +2179,11 @@ def cmd_layout(args):
 
 def cmd_rig_status():
     """`<name>\t<status>\t<running>\t<seats>` per rig (omarig doctor's Rigs section; A11). A count
-    that isn't a whole number is `?`; a rig without a plain name or a status word is left out. Exit 1
-    when rig ps fails, so doctor can tell a stopped daemon from a failure; 3 for an unreadable
-    answer."""
-    for r in rig_ps():
+    that isn't a whole number is `?`; a rig without a plain name or a status word is left out. Then
+    `unmanaged\t<name>` for each rig omarig doesn't manage (A21). Exit 1 when rig ps fails, so doctor
+    can tell a stopped daemon from a failure; 3 for an unreadable answer."""
+    rows = rig_ps()
+    for r in rows:
         if not isinstance(r, dict):
             continue
         name, status = str(r.get("name", "")), str(r.get("status", ""))
@@ -2166,6 +2195,8 @@ def cmd_rig_status():
             counts.append(str(v) if isinstance(v, int) and not isinstance(v, bool)
                           and WHOLE_RE.fullmatch(str(v)) else "?")
         print(f"{name}\t{status}\t{counts[0]}\t{counts[1]}")
+    for name in unmanaged_rigs(r.get("name") for r in rows if isinstance(r, dict)):
+        print(f"unmanaged\t{name}")
 
 
 # ── Firewall exceptions ────────────────────────────────────────────────────

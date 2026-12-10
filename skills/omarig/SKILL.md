@@ -1,6 +1,6 @@
 ---
 name: omarig
-description: Use when the user mentions omarig, wants to configure, start, stop, check or troubleshoot their omarig VM, asks which omarig settings or commands exist, wants seats or rigs opened in herdr-app or cmux from omarig, wants a language or tool installed in the VM for the agents (e.g. "install Go in my omarig VM"), says the agents can't reach a server in their home or company network (an internal git server, a mirror), or wants to move an existing OpenRig setup (rigs on the host, ~/.openrig) into an omarig team rigs repository.
+description: Use when the user mentions omarig, wants to configure, start, stop, check or troubleshoot their omarig VM, asks which omarig settings or commands exist, wants seats or rigs opened in herdr-app or cmux from omarig, wants a language or tool installed in the VM for the agents (e.g. "install Go in my omarig VM"), says the agents can't reach a server in their home or company network (an internal git server, a mirror), or wants to move an existing OpenRig setup (rigs on the host, ~/.openrig) or a rig that runs in the VM outside rigs.yaml into an omarig team rigs repository.
 ---
 
 # omarig
@@ -154,7 +154,8 @@ names such seats.
 The user's rigs move into **their own** team rigs repo (not into omarig, no fork); omarig reads it
 via `RIGS_REPO_URL` (git remote) or `RIGS_LOCAL_PATH` + `omarig rigs push`. Follow
 [references/migrate-openrig.md](references/migrate-openrig.md) step by step; it lists the spec
-fields that must be rewritten for the VM.
+fields that must be rewritten for the VM. It also applies when a rig runs in the VM that
+`rigs.yaml` doesn't list (`omarig doctor` or `omarig rigs up` names it): its section 7.
 
 ## Common mistakes
 
