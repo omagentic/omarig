@@ -42,6 +42,8 @@ expects; another number exits 78):
   omarig-vm rig-list                 <name> TAB <running> TAB <seats> per rig (the menu)
   omarig-vm seat-names <rig>         One name per seat of the rig (open, the menu)
   omarig-vm rig-status               <name> TAB <status> TAB <running> TAB <seats> per rig (doctor)
+  omarig-vm layout <rig> <seat@rig>...
+                                     The rig's layout.yaml as lines to build (open --panes)
 """
 import ipaddress
 import json
@@ -1980,6 +1982,173 @@ def cmd_seat_names(args):
             print(name)
 
 
+# A36 (docs/security.md#attack-patterns): a rig's pane layout for `omarig open <rig> --panes`, from
+# layout.yaml beside the rig's spec in the team repo. Only lines of a fixed shape leave the VM, with
+# names that passed these patterns; nothing else from the file is printed.
+LAYOUT_FILE = "layout.yaml"
+LAYOUT_BYTES_MAX = 16 * 1024
+LAYOUT_TABS_MAX = 8
+LAYOUT_TAB_SEATS_MAX = 8
+LAYOUT_DEPTH_MAX = 4   # nested splits: a pane below about 6% of the screen is too small to use
+LAYOUT_SEATS_MAX = 1000
+TAB_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,16}")
+# The path printed as `file`: plain parts only, as the host checks it again (LAYOUT_FILE_RE).
+LAYOUT_REL_RE = re.compile(r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}){0,7}")
+SPLITS = ("right", "down")
+
+
+class LayoutError(Exception):
+    """A layout.yaml that can't be used; its argument is one of the `bad` words."""
+
+
+def layout_file(rig):
+    """(root, the path of the rig's layout.yaml relative to it) for the first team repo whose
+    rigs.yaml names the rig, ~/rigs before omarig's example team; None without one, or when the
+    path isn't plain (it is printed). rigs.yaml is read here, not with load_manifest: a manifest
+    problem `rigs pull` reports must not stop `open --panes` for a team without a template."""
+    for root in (rigs_root(), EXAMPLE):
+        try:
+            with open(os.path.join(root, "rigs.yaml"), encoding="utf-8") as f:
+                data = yaml.safe_load(f.read(1024 * 1024))
+        except (OSError, ValueError, yaml.YAMLError):
+            continue
+        rigs = data.get("rigs") if isinstance(data, dict) else None
+        for r in rigs if isinstance(rigs, list) else []:
+            if isinstance(r, dict) and r.get("name") == rig and isinstance(r.get("spec"), str):
+                rel = os.path.normpath(os.path.join(os.path.dirname(r["spec"]), LAYOUT_FILE))
+                if not LAYOUT_REL_RE.fullmatch(rel):
+                    return None
+                return root, rel
+    return None
+
+
+def layout_read(path, root):
+    """The parsed layout.yaml; LayoutError for a link, a file outside the repo, a big or unparsable
+    file."""
+    real = os.path.realpath(path)
+    if os.path.islink(path) or not os.path.isfile(path) \
+            or os.path.commonpath([real, os.path.realpath(root)]) != os.path.realpath(root):
+        raise LayoutError("unreadable")
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "rb") as f:
+            raw = f.read(LAYOUT_BYTES_MAX + 1)
+    except OSError:
+        raise LayoutError("unreadable") from None
+    if len(raw) > LAYOUT_BYTES_MAX:
+        raise LayoutError("size")
+    try:
+        return yaml.safe_load(raw.decode("utf-8"))
+    except (UnicodeDecodeError, yaml.YAMLError):
+        raise LayoutError("format") from None
+
+
+def layout_tree(node, depth, seen):
+    """A pane node checked: a seat name, or (direction, first, second). `seen` collects the seats;
+    with the depth and each seat once it also bounds a walk through repeated YAML aliases."""
+    if isinstance(node, str):
+        if not NAME_RE.fullmatch(node) or len(node) > SEAT_NAME_MAX // 2:
+            raise LayoutError("seat")
+        if node in seen:
+            raise LayoutError("duplicate")
+        seen.append(node)
+        return node
+    if not isinstance(node, dict) or len(node) != 1:
+        raise LayoutError("shape")
+    (way, parts), = node.items()
+    if way not in SPLITS or not isinstance(parts, list) or len(parts) != 2:
+        raise LayoutError("shape")
+    if depth >= LAYOUT_DEPTH_MAX:
+        raise LayoutError("size")
+    return (way, layout_tree(parts[0], depth + 1, seen), layout_tree(parts[1], depth + 1, seen))
+
+
+def layout_tabs(data):
+    """[(tab name, pane tree)] of a parsed layout.yaml; LayoutError for anything else."""
+    if not isinstance(data, dict) or set(data) != {"version", "tabs"} \
+            or type(data["version"]) is not int or data["version"] != 1 \
+            or not isinstance(data["tabs"], list) or not data["tabs"]:
+        raise LayoutError("format")
+    if len(data["tabs"]) > LAYOUT_TABS_MAX:
+        raise LayoutError("size")
+    tabs, names, seen = [], set(), []
+    for t in data["tabs"]:
+        if not isinstance(t, dict) or set(t) != {"name", "panes"}:
+            raise LayoutError("format")
+        name = t["name"]
+        if not isinstance(name, str) or not TAB_NAME_RE.fullmatch(name):
+            raise LayoutError("name")
+        if name in names:
+            raise LayoutError("duplicate")
+        names.add(name)
+        before = len(seen)
+        tree = layout_tree(t["panes"], 0, seen)
+        if len(seen) - before > LAYOUT_TAB_SEATS_MAX:
+            raise LayoutError("size")
+        tabs.append((name, tree))
+    return tabs
+
+
+def layout_prune(node, have, skipped):
+    """The tree without the seats the rig lacks (into `skipped`): a split left with one part
+    becomes that part, which takes the space; None when nothing is left."""
+    if isinstance(node, str):
+        if node in have:
+            return node
+        skipped.append(node)
+        return None
+    a, b = layout_prune(node[1], have, skipped), layout_prune(node[2], have, skipped)
+    return (node[0], a, b) if a and b else a or b
+
+
+def layout_first(node):
+    """The seat in a tree's first (left or top) pane."""
+    return node if isinstance(node, str) else layout_first(node[1])
+
+
+def layout_splits(node, rig, out):
+    """The split lines of a tree, outer first: a node's own split before those inside its parts."""
+    if isinstance(node, str):
+        return
+    out.append(f"split\t{layout_first(node[1])}@{rig}\t{node[0]}\t{layout_first(node[2])}@{rig}")
+    layout_splits(node[1], rig, out)
+    layout_splits(node[2], rig, out)
+
+
+def cmd_layout(args):
+    """The rig's pane layout from layout.yaml, as lines to build in order (omarig open --panes;
+    A36): `file`, then `tab`/`split` and `skip` (in the file, not in the rig); or `file` and
+    `bad <word>`. No file: nothing. The seats are the ones the host got from seat-names, checked
+    again; the host works out itself which of them the file leaves to the grid."""
+    if not args or len(args) > LAYOUT_SEATS_MAX + 1 or not NAME_RE.fullmatch(args[0]):
+        die("usage: omarig-vm layout <rig> <seat@rig>...", QUERY_USAGE)
+    rig, seats = args[0], args[1:]
+    for s in seats:
+        if len(s) > SEAT_NAME_MAX or not SEAT_RE.fullmatch(s) or s.rsplit("@", 1)[1] != rig:
+            die("usage: omarig-vm layout <rig> <seat@rig>... (seats of that rig)", QUERY_USAGE)
+    found = layout_file(rig)
+    if not found or not os.path.lexists(os.path.join(*found)):
+        return
+    root, rel = found
+    print(f"file\t{rel}")
+    try:
+        tabs = layout_tabs(layout_read(os.path.join(root, rel), root))
+    except LayoutError as e:
+        print(f"bad\t{e.args[0]}")
+        return
+    have = {s.rsplit("@", 1)[0] for s in seats}
+    lines, skipped = [], []
+    for name, tree in tabs:
+        tree = layout_prune(tree, have, skipped)
+        if tree is None:
+            continue
+        lines.append(f"tab\t{name}\t{layout_first(tree)}@{rig}")
+        layout_splits(tree, rig, lines)
+    lines += [f"skip\t{s}@{rig}" for s in skipped]
+    for line in lines:
+        print(line)
+
+
 def cmd_rig_status():
     """`<name>\t<status>\t<running>\t<seats>` per rig (omarig doctor's Rigs section; A11). A count
     that isn't a whole number is `?`; a rig without a plain name or a status word is left out. Exit 1
@@ -2352,18 +2521,20 @@ def main():
         "rig-list": cmd_rig_list,
         "seat-names": cmd_seat_names,
         "rig-status": cmd_rig_status,
+        "layout": cmd_layout,
     }
     argv = sys.argv[1:]
     if argv[:1] == ["--api"]:
         if len(argv) < 3 or argv[2] not in queries or not re.fullmatch(r"[0-9]{1,4}", argv[1]):
-            die("usage: omarig-vm --api <number> rig-count|rig-list|seat-names <rig>|rig-status", QUERY_USAGE)
+            die("usage: omarig-vm --api <number> rig-count|rig-list|seat-names <rig>|rig-status|"
+                "layout <rig> <seat@rig>...", QUERY_USAGE)
         if int(argv[1]) != HOST_API:
             die(f"this helper speaks API {HOST_API}, omarig on the host expects {int(argv[1])}: "
                 "run omarig setup", API_MISMATCH)
         argv = argv[2:]
     if argv and argv[0] in queries:
-        if argv[0] == "seat-names":
-            cmd_seat_names(argv[1:])
+        if argv[0] in ("seat-names", "layout"):
+            queries[argv[0]](argv[1:])
         elif len(argv) > 1:
             die(f"{argv[0]}: no arguments expected", QUERY_USAGE)
         else:

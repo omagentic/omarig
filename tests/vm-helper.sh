@@ -1122,6 +1122,102 @@ grep -q '^HOST_API = 1$' "$WORK/opt/omarig-vm"
 expect "api: HOST_API matches the host's VM_HELPER_API" "^readonly VM_HELPER_API=$(sed -n 's/^HOST_API = //p' "$WORK/opt/omarig-vm")\$" "$REPO_ROOT/lib/constants.sh"
 rm -f "$WORK/bin/rig"
 
+echo "the host's query layout (OMARIG-51, A36)"
+# The team repo in $WORK/home/rigs (kept aside and put back after these cases); the example team
+# in $WORK/opt/example is the fallback.
+[ ! -e "$WORK/home/rigs" ] || mv "$WORK/home/rigs" "$WORK/rigs.keep"
+EX4=(orch-lead@example-team spec-req@example-team dev-impl@example-team dev-review@example-team)
+h --api 1 layout example-team "${EX4[@]}"
+expect "the example's layout.yaml is valid: tab lead" '^tab	lead	orch-lead@example-team$'
+expect "and its split" '^split	orch-lead@example-team	right	spec-req@example-team$'
+expect "and tab dev" '^tab	dev	dev-impl@example-team$'
+expect "it names the file first" '^file	rigs/example-team/layout.yaml$' <(head -1 "$OUT")
+expect_not "no skip or bad for the example's own seats" '^(skip|bad)' "$OUT"
+h --api 1 layout example-team orch-lead@example-team dev-impl@example-team new-seat@example-team
+expect "a seat of the file the rig lacks: skip" '^skip	spec-req@example-team$'
+expect_not "a seat of the rig the file lacks: no line, the host leaves it to the grid" 'new-seat' "$OUT"
+expect_not "the split of a skipped seat is gone" '^split' "$OUT"
+LR="$WORK/home/rigs/rigs/lt"
+mkdir -p "$LR"
+printf 'version: 1\nrigs:\n  - name: lt\n    spec: rigs/lt/rig.yaml\n  - name: up\n    spec: ../rig.yaml\n' >"$WORK/home/rigs/rigs.yaml"
+h --api 1 layout lt a-b@lt
+expect "an entry without layout.yaml: nothing, exit 0" '^exit=0$'
+expect "an entry without layout.yaml: no line" '^1$' <(wc -l <"$OUT")
+h --api 1 layout up a-b@up
+expect "a spec outside the repo: no layout" '^exit=0$'
+h --api 1 layout no-rig a-b@no-rig
+expect "no entry: nothing, exit 0" '^exit=0$'
+# A spec path with a newline would forge lines after `file` (A36): no layout, nothing printed.
+NLD="$WORK/home/rigs/x"$'\n'"tab	evil	a-a@nl"
+mkdir -p "$NLD"
+printf 'version: 1\ntabs:\n  - name: t\n    panes: a-a\n' >"$NLD/layout.yaml"
+printf 'version: 1\nrigs:\n  - name: nl\n    spec: "x\\ntab\\tevil\\ta-a@nl/rig.yaml"\n' >"$WORK/home/rigs/rigs.yaml"
+h --api 1 layout nl a-a@nl
+expect "a newline in the spec path: no line, exit 0" '^exit=0$' <(cat "$OUT")
+expect "a newline in the spec path: nothing printed" '^1$' <(wc -l <"$OUT")
+rm "$NLD/layout.yaml"; rmdir "$NLD"
+printf 'rigs: [\n' >"$WORK/home/rigs/rigs.yaml"
+h --api 1 layout example-team "${EX4[@]}"
+expect "a broken rigs.yaml is no error: the example team's file" '^tab	lead	' "$OUT"
+printf 'version: 1\nrigs:\n  - name: lt\n    spec: rigs/lt/rig.yaml\n' >"$WORK/home/rigs/rigs.yaml"
+# lt <file content>: layout.yaml of rig lt, then the query for seats a-a, a-b, a-c.
+lt() { printf '%b' "$1" >"$LR/layout.yaml"; h --api 1 layout lt a-a@lt a-b@lt a-c@lt; }
+lt 'version: 1\ntabs:\n  - name: t\n    panes: {right: [a-a, {down: [a-b, a-c]}]}\n'
+expect "nested: the outer split first" '^split	a-a@lt	right	a-b@lt$' <(sed -n 3p "$OUT")
+expect "nested: then the inner one, on the pane of its first seat" '^split	a-b@lt	down	a-c@lt$' <(sed -n 4p "$OUT")
+for c in 'format|version: 2\ntabs:\n  - name: t\n    panes: a-a\n' \
+  'format|version: 1\ntabs:\n  - name: t\n    panes: a-a\n    size: 3\n' \
+  'format|- just a list\n' \
+  'format|\xff\xfe\n' \
+  'name|version: 1\ntabs:\n  - name: "a b"\n    panes: a-a\n' \
+  'name|version: 1\ntabs:\n  - name: "\\e[31m$(id)"\n    panes: a-a\n' \
+  'shape|version: 1\ntabs:\n  - name: t\n    panes: {right: [a-a, a-b, a-c]}\n' \
+  'shape|version: 1\ntabs:\n  - name: t\n    panes: {left: [a-a, a-b]}\n' \
+  'shape|version: 1\ntabs:\n  - name: t\n    panes: [a-a]\n' \
+  'seat|version: 1\ntabs:\n  - name: t\n    panes: a-a@lt\n' \
+  'seat|version: 1\ntabs:\n  - name: t\n    panes: "$(id)"\n' \
+  'duplicate|version: 1\ntabs:\n  - name: t\n    panes: {right: [a-a, a-a]}\n' \
+  'duplicate|version: 1\ntabs:\n  - name: t\n    panes: a-a\n  - name: t\n    panes: a-b\n' \
+  'size|version: 1\ntabs:\n  - name: t\n    panes: {right: [a, {right: [b, {right: [c, {right: [d, {right: [e, f]}]}]}]}]}\n'; do
+  word=${c%%|*}
+  bn=$((${bn:-0} + 1))
+  lt "${c#*|}"
+  printf 'file\trigs/lt/layout.yaml\nbad\t%s\nexit=0\n' "$word" >"$HQ/old"
+  same_out "bad $word ($bn): the file, one bad line, exit 0, nothing else" "$HQ/old" "$OUT"
+done
+lt "version: 1\ntabs:\n$(for i in 1 2 3 4 5 6 7 8 9; do printf '  - name: t%s\\n    panes: s-%s\\n' "$i" "$i"; done)"
+expect "nine tabs: bad size" '^bad	size$'
+lt "version: 1\ntabs:\n  - name: t\n    panes: {down: [{right: [{right: [s-1, s-2]}, {right: [s-3, s-4]}]}, {right: [{right: [s-5, s-6]}, {right: [s-7, {right: [s-8, s-9]}]}]}]}\n"
+expect "nine seats in a tab: bad size" '^bad	size$'
+head -c 16385 /dev/zero | tr '\0' '#' >"$LR/layout.yaml"
+h --api 1 layout lt a-a@lt
+expect "16 KiB + 1: bad size" '^bad	size$'
+lt 'version: 1\ntabs:\n  - name: t\n    panes: &a {down: [*a, *a]}\n'
+expect "an alias that holds itself (an endless tree): bad size, quickly" '^bad	size$'
+lt 'version: 1\ntabs:\n  - name: t\n    panes: &p {right: [a-a, a-b]}\n  - name: u\n    panes: *p\n'
+expect "an alias that repeats seats: bad duplicate" '^bad	duplicate$'
+rm -f "$LR/layout.yaml"; ln -s "$WORK/opt/example/rigs/example-team/layout.yaml" "$LR/layout.yaml"
+h --api 1 layout lt a-a@lt
+expect "a symlink: bad unreadable" '^bad	unreadable$'
+rm -f "$LR/layout.yaml"; mkdir "$LR/layout.yaml"
+h --api 1 layout lt a-a@lt
+expect "a directory: bad unreadable" '^bad	unreadable$'
+rmdir "$LR/layout.yaml"
+lt 'version: 1\ntabs:\n  - name: t\n    panes: "\\e]0;x\\a"\n'
+expect_not "hostile content: no escape byte leaves the VM" $'\033|\a' "$OUT"
+for a in '$(id)@lt' 'a-a@other' "$(printf 'a-a@lt\nfile\tx')" "$(head -c 300 /dev/zero | tr '\0' a)@lt" 'a b@lt'; do
+  h --api 1 layout lt "$a"
+  expect "hostile seat argument: usage, 64" '^exit=64$'
+done
+h --api 1 layout 'l/t' a-a@l/t
+expect "a rig with /: usage, 64" '^exit=64$'
+h --api 1 layout
+expect "no rig: usage" 'usage: omarig-vm layout <rig> <seat@rig>'
+h --api 1 rigs-root
+expect "the usage line names layout" 'layout <rig> <seat@rig>'
+rm -rf "$WORK/home/rigs"
+[ ! -e "$WORK/rigs.keep" ] || mv "$WORK/rigs.keep" "$WORK/home/rigs"
+
 echo "shared_dirs (OMARIG-17)"
 # A rig stub that also reports team-a as stopped (TEAM_STOPPED=1) and fails set-permissions (SP_FAIL=1).
 stub rig "echo \"rig \$*\" >> '$CALLS'

@@ -7,6 +7,7 @@ This repository holds our team's OpenRig rigs for [omarig](https://github.com/om
 | `rigs.yaml` | manifest: the team home (`team_home`) and its project folders (`project_dirs`), project repos (cloned to `<team_home>/projects/<name>/repo` in the VM), tools for the agents (installed with mise) and rigs in start order |
 | `team-home/AGENTS.md` | the team rules for every seat and project; omarig hands them to every seat at its start (Claude Code and Codex) |
 | `rigs/<name>/rig.yaml` | rig spec (RigSpec 0.2, `rig export` format) and its `CULTURE.md` |
+| `rigs/<name>/layout.yaml` | optional: the tabs and panes of `omarig open <name> --panes` |
 | `agents/<role>/` | agent specs, referenced as `agent_ref: "local:…"` (they may also live next to a rig, e.g. `rigs/<name>/agents/`) |
 | `context/` | optional context packs |
 | `hooks/post-pull.sh` | optional, runs in the VM on every `omarig rigs pull` / `rigs push` (see below) |
@@ -25,6 +26,11 @@ To let the seats read or write a directory without an approval prompt each time,
 `shared_dirs` in `rigs.yaml` (the template has a commented example). `omarig rigs up` creates a missing
 directory itself, owner only; an existing one is left as it is. omarig also tells each seat about its
 directories, so no role file needs a line for them.
+
+`rigs/<name>/layout.yaml` sets the tabs of `omarig open <name> --panes`: each tab names its seats as
+`<pod>-<member>` in a tree of `{right: [a, b]}` and `{down: [a, b]}`, and every split halves a pane
+(50/50, nested 50/25/25, 2 x 2; three equal columns aren't possible). A seat the rig lacks is skipped,
+and seats the file leaves out open in the grid tab `all`. `rigs/example-team/layout.yaml` is an example.
 
 ## Team home
 

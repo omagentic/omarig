@@ -79,3 +79,11 @@ readonly VM_HELPER_API=1
 # number (or doesn't know --api yet).
 # long-line: one quoted value
 readonly VM_HELPER_STALE="The VM helper is out of date (omarig expects API ${VM_HELPER_API}). Run: omarig setup"
+
+# omarig open --panes with a layout.yaml (A36): what the host accepts from
+# omarig-vm layout. The VM checks the same limits; the host checks them again.
+readonly LAYOUT_TABS_MAX=8
+readonly LAYOUT_TAB_SEATS_MAX=8
+readonly LAYOUT_TAB_RE='^[A-Za-z0-9._-]{1,16}$'
+# long-line: one quoted pattern
+readonly LAYOUT_FILE_RE='^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}){0,7}$'

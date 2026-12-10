@@ -325,7 +325,7 @@ what the team needs, with the shortest practical expiry. A worked example:
 | Command | Purpose / description |
 |---|---|
 | `omarig open example-team` | **A whole team**<br>herdr space `example-team@omarig` with one tab per seat (`dev-impl`, see tab names below), each attached to its seat over SSH (`rig terminal attach <seat>`). herdr-app sees whether a seat works, waits for you or is done, so you get its usual notice when a seat in another tab finishes or asks you something. Running again reuses the space and its live tabs, and replaces tabs whose terminal has ended |
-| `omarig open example-team --panes` | **A team in a grid**<br>Seats side by side in tabs `all`, `all-2`, … (`herdr-app do pane.split`; `OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB`) |
+| `omarig open example-team --panes` | **A team in a grid or your own layout**<br>With `rigs/<rig>/layout.yaml` in the team repo: its tabs, where every split halves a pane (`{right: [a, b]}`, `{down: [a, b]}`, nested for 50/25/25 or 2 x 2); a seat the rig lacks is skipped. Seats the file leaves out, or all of them without one, go side by side in tabs `all`, `all-2`, … (`herdr-app do pane.split`; `OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB`) |
 | `omarig open orch-lead@example-team` | **One seat**<br>Shows that seat's tab in the team's space, or opens it |
 | `omarig open … --read-only` | **Watch only**<br>Watch without typing (`rig terminal attach --read-only`); its own tabs with the suffix `(ro)` |
 | `omarig attach orch-lead@example-team [--read-only]` | **One seat in this terminal**<br>No herdr-app needed; leave without stopping the seat with `Ctrl-b`, then `d` |
@@ -809,6 +809,7 @@ rigs.yaml              manifest: the team home (team_home) and its project folde
 team-home/AGENTS.md    optional, with team_home: the team rules, handed to every seat at its start
 rigs/<name>/rig.yaml   rig spec in the format of `rig export` / `rig up` (RigSpec 0.2)
 rigs/<name>/CULTURE.md
+rigs/<name>/layout.yaml optional: the tabs and panes of `omarig open <name> --panes`
 agents/<role>/         agent specs (agent.yaml + guidance/), referenced via agent_ref: local:…
 context/               optional context packs
 hooks/post-pull.sh     optional, runs in the VM on every pull and push (see below)
@@ -1393,6 +1394,7 @@ conveniences, and the others are [planned](#next-steps).
 
 **Untested on Linux:**
 - `omarig open <rig> --panes` as a grid (`OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB`, tabs `all-2` …) in a real herdr-app on Omarchy and on macOS, until the maintainer's run (OMARIG-37)
+- `omarig open <rig> --panes` with a `layout.yaml` (tabs, nested halvings, a skipped seat, a bad file) in a real herdr-app on Omarchy and on macOS; as of 2026-12-05 only against a stubbed herdr-app and the real `omarig-vm layout` (`tests/cli.sh`, `tests/vm-helper.sh`), until the maintainer's run (OMARIG-51)
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
   quoting, seat validation, TTY detection): `attach`, `dashboard`, `editor`, `shell --admin`,
   `login --status`, `forge-login --status`, and the renamed `self-update` (`omarig rig ps`,

@@ -96,6 +96,11 @@ omarig-vm() {
   # (78: another API, 2: one from before the queries, 127: none).
   if [ "$1" = --api ]; then
     [ -z "${HELPER_EXIT:-}" ] || { echo "omarig-vm: exit $HELPER_EXIT"; return "$HELPER_EXIT"; }
+    # LAYOUT_ANSWER (printf %b) and LAYOUT_EXIT replace the answer of layout, to test lines the host
+    # must not trust (A36); without them the real helper reads $WORK/home/rigs.
+    if [ "$3" = layout ] && [ -n "${LAYOUT_ANSWER+x}${LAYOUT_EXIT:-}" ]; then
+      printf "%b" "${LAYOUT_ANSWER-}"; return "${LAYOUT_EXIT:-0}"
+    fi
     # RIG_NODES and RIG_JSON stand for a VM that answers anything: its helper passes the names on
     # unchecked (raw-query.py), so the cases test the checks of the host itself (A10, A21, A22).
     # HELPER_REAL=1 sends them through the real helper instead.
@@ -702,6 +707,110 @@ rm -f "$HERDR_STATE"; : >"$HERDR_LOG"
 o open dev-a@grid-team
 expect "open <seat@rig> without --panes: its own tab" '"tab":"dev-a"' "$HERDR_LOG"
 expect_not "open <seat@rig> without --panes: no pane split" 'pane.split' "$HERDR_LOG"
+
+echo "open --panes with layout.yaml (OMARIG-51)"
+# The rig lay-team with the layout below in $WORK/home/rigs (the team repo in the VM); lay-none has
+# an entry but no layout.yaml.
+LAYD="$WORK/home/rigs/rigs/lay-team"
+mkdir -p "$LAYD" "$WORK/home/rigs/rigs/lay-none"
+printf 'version: 1\nrigs:\n  - name: lay-team\n    spec: rigs/lay-team/rig.yaml\n  - name: lay-none\n    spec: rigs/lay-none/rig.yaml\n' >"$WORK/home/rigs/rigs.yaml"
+LAYOUT3='version: 1
+tabs:
+  - name: lead
+    panes: {right: [lead-a, lead-b]}
+  - name: dev
+    panes: {right: [dev-a, {down: [dev-b, dev-c]}]}
+  - name: review
+    panes: {down: [{right: [rev-a, rev-b]}, {right: [rev-c, rev-d]}]}'
+printf '%s\n' "$LAYOUT3" >"$LAYD/layout.yaml"
+LAY9=(lead-a@lay-team lead-b@lay-team dev-a@lay-team dev-b@lay-team dev-c@lay-team rev-a@lay-team rev-b@lay-team rev-c@lay-team rev-d@lay-team)
+LAY9_CALLS=$'right p1 lead-b@lay-team\nright p3 dev-b@lay-team\ndown p4 dev-c@lay-team\ndown p6 rev-c@lay-team\nright p6 rev-b@lay-team\nright p7 rev-d@lay-team'
+# Opens lay-team with --panes and $LAY_OPTS, the rig's seats being the arguments.
+# shellcheck disable=SC2086 # LAY_OPTS is empty or one option
+lay_open() { RIG_NODES=$(seat_nodes "$@") o open lay-team --panes ${LAY_OPTS:-}; }
+# lay_open from a fresh herdr-app: no state file, an empty log.
+lay() { rm -f "$HERDR_STATE" "$WORK"/state/omarig/herdr-*.json; : >"$HERDR_LOG"; lay_open "$@"; }
+
+lay "${LAY9[@]}"
+expect "three tabs: lead opens the space" 'space.new \{"name":"lay-team@omarig","tab":"lead"' "$HERDR_LOG"
+expect "three tabs: then dev" 'tab.new \{"name":"dev"' "$HERDR_LOG"
+expect "three tabs: then review" 'tab.new \{"name":"review"' "$HERDR_LOG"
+expect_calls "three tabs: 50/50, 50/25/25 and 2 x 2, outer splits first" "$LAY9_CALLS"
+expect_not "three tabs: no grid tab" '"name":"all' "$HERDR_LOG"
+expect "three tabs: exit 0" 'exit=0'
+: >"$HERDR_LOG"
+lay_open "${LAY9[@]}"
+expect "repeat: lead is reused" 'already open: layout/lead@lay-team'
+expect "repeat: review is reused" 'already open: layout/review@lay-team'
+expect_not "repeat: no space, tab or pane is created" 'space.new|tab.new|pane.split' "$HERDR_LOG"
+: >"$HERDR_LOG"
+HERDR_DEAD=t3 lay_open "${LAY9[@]}"
+expect "one dead layout tab (dev): it is closed" 'tab.close \{"id":"t3"' "$HERDR_LOG"
+expect "and rebuilt with its splits" $'tab.new \\{"name":"dev"' "$HERDR_LOG"
+expect_calls "and only its own splits are made" $'right p10 dev-b@lay-team\ndown p11 dev-c@lay-team'
+: >"$HERDR_LOG"
+LAY_OPTS=--read-only lay_open "${LAY9[@]}"
+expect "read-only next to read-write: its own tab lead (ro)" 'tab.new \{"name":"lead \(ro\)"' "$HERDR_LOG"
+expect_not "read-only: nothing reported as open" 'already open' "$OUT"
+expect "read-only: every split passes --read-only" 'pane.split .*"--read-only"\]' "$HERDR_LOG"
+
+lay lead-a@lay-team lead-b@lay-team dev-a@lay-team dev-b@lay-team rev-a@lay-team rev-b@lay-team rev-c@lay-team rev-d@lay-team
+expect "a seat the rig lacks: one line" '^==> skipped dev-c@lay-team: not in the rig$'
+expect_calls "and its sibling takes the space" $'right p1 lead-b@lay-team\nright p3 dev-b@lay-team\ndown p5 rev-c@lay-team\nright p5 rev-b@lay-team\nright p6 rev-d@lay-team'
+lay dev-a@lay-team dev-b@lay-team dev-c@lay-team rev-a@lay-team rev-b@lay-team rev-c@lay-team rev-d@lay-team
+expect "a tab without any seat: not created" 'space.new \{"name":"lay-team@omarig","tab":"dev"' "$HERDR_LOG"
+expect_not "a tab without any seat: no tab lead" '"name":"lead"' "$HERDR_LOG"
+lay "${LAY9[@]}" x-one@lay-team x-two@lay-team
+expect "seats not in the file: after the layout's tabs in all" 'tab.new \{"name":"all","space":"s1".*x-one@lay-team' "$HERDR_LOG"
+expect "and split as the grid does" 'pane.split .*"x-two@lay-team"' "$HERDR_LOG"
+expect_not "and no layout seat in all" 'tab.new \{"name":"all".*(lead|dev|rev)-' "$HERDR_LOG"
+
+rm -f "$HERDR_STATE"; : >"$HERDR_LOG"
+RIG_NODES=$(seat_nodes a-a@lay-none a-b@lay-none) o open lay-none --panes
+expect "an entry without layout.yaml: the grid as before" '"tab":"all"' "$HERDR_LOG"
+expect_calls "an entry without layout.yaml: the grid's split" 'right p1 a-b@lay-none'
+rm -f "$HERDR_STATE"; : >"$HERDR_LOG"
+o open lead-a@lay-team --panes
+expect "one seat with --panes: the grid, no layout" '"tab":"all"' "$HERDR_LOG"
+
+# A broken layout.yaml: one sentence with the file and the fix, nothing opened.
+for c in 'name|  - name: "a b"|a tab name is not 1 to 16' \
+  'shape|    panes: {right: [lead-a, lead-b, dev-a]}|a split needs right or down and exactly two parts' \
+  'duplicate|    panes: {right: [lead-a, lead-a]}|a tab name or a seat is there twice' \
+  'format|tabs: []|it needs version: 1 and tabs'; do
+  IFS='|' read -r word line why <<<"$c"
+  case $word in
+    name) printf 'version: 1\ntabs:\n%s\n    panes: lead-a\n' "$line" ;;
+    format) printf 'version: 1\n%s\n' "$line" ;;
+    *) printf 'version: 1\ntabs:\n  - name: lead\n%s\n' "$line" ;;
+  esac >"$LAYD/layout.yaml"
+  lay "${LAY9[@]}"
+  expect "bad layout ($word): one line with the file and the fix" "^omarig: rigs/lay-team/layout.yaml in the team repo is not a valid layout \\($why.*\\)\\. Fix it, run omarig rigs push <clone> \\(or commit and omarig rigs pull\\), then omarig open lay-team --panes again\\.$"
+  expect "bad layout ($word): exit 1" 'exit=1'
+  expect_not "bad layout ($word): herdr-app opens nothing" 'space.new|tab.new|pane.split' "$HERDR_LOG"
+done
+printf '%s\n' "$LAYOUT3" >"$LAYD/layout.yaml"
+
+# Hostile answers from the VM (A36): never printed, never a tab of their own.
+LAYOUT_ANSWER='file\trigs/lay-team/layout.yaml\ntab\t\033[31mred\tlead-a@lay-team\ntab\t$(id)\tlead-a@lay-team\ntab\tok\tother@else\nsplit\tlead-a@lay-team\tright\t$(id)@lay-team\nskip\t\033]0;x\a@lay-team\nbad\t$(id)\nfile\t../../etc/passwd\n' lay "${LAY9[@]}"
+expect "hostile answer: counted in one warning" 'WARNING: skipped 7 layout line\(s\) from the VM that are not valid'
+expect_not "hostile answer: no escape byte printed" $'\033' "$OUT"
+expect_not "hostile answer: nothing of it printed" 'id\)|red|other@else|passwd' "$OUT"
+expect_not "hostile answer: no tab with its names" '\$\(id|red|"name":"ok"' "$HERDR_LOG"
+expect "hostile answer: the seats open in the grid" '"tab":"all"' "$HERDR_LOG"
+LAYOUT_ANSWER='file\trigs/lay-team/layout.yaml\ntab\tlead\tlead-a@lay-team\nsplit\tdev-a@lay-team\tright\tlead-b@lay-team\nsplit\tlead-a@lay-team\tup\tlead-b@lay-team\nsplit\tlead-a@lay-team\tright\tlead-a@lay-team\n' lay "${LAY9[@]}"
+expect "split of a seat outside the tab, a bad direction, a seat twice: dropped" 'WARNING: skipped 3 layout line'
+expect_not "and no split is sent" 'pane.split \{"direction":"(right|up)","pane":"p1"' "$HERDR_LOG"
+LAYOUT_ANSWER='' LAYOUT_EXIT=64 lay "${LAY9[@]}"
+expect "a helper without the layout query: run omarig setup" 'The VM helper is out of date .* Run: omarig setup'
+expect_not "a helper without the layout query: herdr-app opens nothing" '.' "$HERDR_LOG"
+LAYOUT_ANSWER='' LAYOUT_EXIT=1 lay "${LAY9[@]}"
+expect "a failed layout query: one line" "the VM did not answer with the rig's layout \\(omarig doctor\\)"
+expect "a failed layout query: exit 1" 'exit=1'
+HERDR_NO_FIELD=pane lay "${LAY9[@]}"
+expect "no pane in a layout split's reply: the grid's line" "herdr-app has no pane,"
+expect "and the half-built tab is closed (layout)" 'tab.close \{"id":"t2"' "$HERDR_LOG"
+rm -rf "$WORK/home/rigs"
 
 echo "menu"
 : >"$GH_STATE/ssh_argv"
