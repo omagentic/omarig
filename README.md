@@ -811,7 +811,7 @@ rigs/<name>/rig.yaml   rig spec in the format of `rig export` / `rig up` (RigSpe
 rigs/<name>/CULTURE.md
 agents/<role>/         agent specs (agent.yaml + guidance/), referenced via agent_ref: local:…
 context/               optional context packs
-hooks/post-pull.sh     optional, runs inside the VM after every pull or push
+hooks/post-pull.sh     optional, runs in the VM on every pull and push (see below)
 README.md
 ```
 
@@ -921,7 +921,31 @@ shared_dirs:
 | Back to the remote state | `omarig rigs pull` | Leaves the pushed state and checks out `RIGS_REPO_REF` again |
 
 Both commands abort if `~/rigs` has local changes. Then they run `hooks/post-pull.sh` and validate
-`rigs.yaml`.
+`rigs.yaml`; [the hook section](#the-post-pullsh-hook) says when and how the hook runs.
+
+### The `post-pull.sh` hook
+
+`hooks/post-pull.sh` in the team rigs repo is optional. `omarig rigs pull` and `omarig rigs push` run it
+every time, also when nothing changed. `omarig rigs up`, `setup` and the other commands don't. It runs only
+if the file exists.
+
+- **How:** as user `agent` in the VM (no root), with the working directory at the repo root (`~/rigs`) and
+  `OMARIG_RIGS_ROOT` set to that path. It runs as `bash hooks/post-pull.sh`, so it needs no executable bit.
+  Its output appears in the command's output.
+- **Order:** the command first gets the repo's state (pull: clone, or update to `RIGS_REPO_REF`; push:
+  check out the pushed state), then runs the hook, then validates `rigs.yaml` and prints "Team rigs ready".
+- **Failure:** an exit code other than 0 stops the command with `omarig-vm: command failed (<code>): bash
+  …/hooks/post-pull.sh` and exit 1. `rigs.yaml` is not validated and "Team rigs ready" is not printed. Nothing
+  is rolled back: the repo stays at the new state, and the next pull or push runs the hook again.
+- **Repeats:** it runs on every pull and push, so it must be idempotent: `mkdir -p`, not `mkdir`. A file it
+  adds or changes in `~/rigs` makes the next pull or push stop with "has local changes". Write outside
+  `~/rigs`, or into a path git ignores.
+- **Not for:** directories listed in `shared_dirs` or `project_dirs`; `rigs up` creates those itself. The hook
+  is for what omarig doesn't know about. For example, a folder a seat starts in:
+
+```bash
+mkdir -p "${HOME}/work/notes"
+```
 
 ### Typical workflow
 

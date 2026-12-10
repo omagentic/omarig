@@ -9,7 +9,13 @@ This repository holds our team's OpenRig rigs for [omarig](https://github.com/om
 | `rigs/<name>/rig.yaml` | rig spec (RigSpec 0.2, `rig export` format) and its `CULTURE.md` |
 | `agents/<role>/` | agent specs, referenced as `agent_ref: "local:…"` (they may also live next to a rig, e.g. `rigs/<name>/agents/`) |
 | `context/` | optional context packs |
-| `hooks/post-pull.sh` | optional, runs in the VM after every `omarig rigs pull` / `rigs push` |
+| `hooks/post-pull.sh` | optional, runs in the VM on every `omarig rigs pull` / `rigs push` (see below) |
+
+`hooks/post-pull.sh` runs in the VM on every `omarig rigs pull` and `rigs push`, also when nothing
+changed, but not on `rigs up` or other commands. It runs as user `agent` (no root) in the repo root,
+with `OMARIG_RIGS_ROOT` set to that path. An exit code other than 0 stops the command, `rigs.yaml` is
+not checked, and the repo stays at the new state. It runs on every pull and push, so keep it
+idempotent (`mkdir -p`, not `mkdir`); a file it adds or changes in the repo blocks the next pull or push.
 
 Use it with omarig: set `RIGS_REPO_URL` in omarig's `config.env`, then `omarig rigs pull && omarig
 rigs up`. To try local changes first: `omarig rigs push <this clone> && omarig rigs up`.
