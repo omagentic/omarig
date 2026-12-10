@@ -54,6 +54,7 @@ in the [README](../README.md#the-idea).
 - [A new VM in one command: `omarig vm add`](#a-new-vm-in-one-command-omarig-vm-add)
 - [Git hosts: plain git first, conveniences per host](#git-hosts-plain-git-first-conveniences-per-host)
 - [The agents' GitHub access: one token, git over HTTPS, set up from the host](#the-agents-github-access-one-token-git-over-https-set-up-from-the-host)
+- [The agents' GitLab access: one token, git over HTTPS](#the-agents-gitlab-access-one-token-git-over-https)
 - [Secrets for the agents: files read on demand, not environment variables](#secrets-for-the-agents-files-read-on-demand-not-environment-variables)
 - [Cleaning the VM's output: a byte-wise awk filter](#cleaning-the-vms-output-a-byte-wise-awk-filter)
 
@@ -821,8 +822,6 @@ rewritten to HTTPS, so `rigs.yaml` works unchanged.
 - The agents' commits carry your name and GitHub's noreply address: they show up under your
   profile, your real address stays private, and the pull requests still come from the agents'
   account, so you can review and approve them.
-- `git-setup gitlab` needs no `glab` on the host: its steps are clicks in GitLab, so it names
-  them and checks the result from the VM.
 
 **Alternatives considered**
 - *Your own account with a narrow token:* nothing on GitHub separates you from the agents then;
@@ -831,7 +830,44 @@ rewritten to HTTPS, so `rigs.yaml` works unchanged.
   that something in the VM must refresh.
 
 **Trade-off:** fine-grained tokens reach only repos of their resource owner, so the repos must
-belong to an organization, and repos of two owners need two runs. GitLab is still set up by hand.
+belong to an organization, and repos of two owners need two runs.
+
+## The agents' GitLab access: one token, git over HTTPS
+
+**Choice:** `git-setup gitlab` gives the agents one token for the API (`glab`) and for git over HTTPS.
+Git in the VM takes the token from glab as its credential helper for the host, and `git@<host>:` and
+`ssh://git@<host>/` URLs are rewritten to HTTPS, as `git-setup github` does. The VM's SSH key is a
+choice, made with `k`, and only for a dedicated machine account.
+
+**Why:**
+- One credential for git and the API, limited to the team's projects and with an expiry date.
+  Renewing it is one step: run `git-setup gitlab` again.
+- No key by default. A key on an account reaches every repo of that account, without expiry; on
+  your own account that is everything you can reach. So the key is asked for explicitly, and the
+  output says what it means.
+- glab as the helper, written directly. glab's docs describe this helper
+  ([glab auth login](https://docs.gitlab.com/cli/auth/login/); set up by
+  [git_credentials.go at v1.131.0](https://gitlab.com/gitlab-org/cli/-/blob/v1.131.0/internal/commands/auth/authutils/git_credentials.go)).
+  `glab auth login --setup-git-credential-helper` exists only at login (a kept sign-in couldn't get
+  it) and records glab's mise path. The empty helper value comes first, so another helper (an old
+  `git-token` entry, say) can't answer first.
+- The helper starts in `/` (`!cd / && glab auth git-credential`). git runs it in the repo's folder,
+  and mise's shim would read that folder's `mise.toml`: a trust check there fails the fetch, and a
+  `[tools] glab` pin would start another glab. `/` has no project config, and glab still comes from
+  omarig's global mise config. An absolute glab path would avoid the shim too, but goes stale on
+  each glab upgrade.
+- `git-setup gitlab` needs no `glab` on the host: its steps are clicks in GitLab, so it names them
+  and checks the result from the VM.
+- Choosing the key removes the token path's git entries for that host. Otherwise SSH wouldn't be
+  used, and a leftover helper could still answer.
+- Only `k` picks the key. The answer isn't stored, so each run asks again.
+
+**Alternatives considered**
+- *The SSH key by default:* the agents would reach every repo of the account before anyone chose it.
+- *`git-token` for GitLab:* a second credential store, and a second paste of the same token.
+
+**Trade-off:** the token has the rights of the account or project it was made for, so its scope is
+set when it's created. A project or group access token needs no second account.
 
 ## Secrets for the agents: files read on demand, not environment variables
 

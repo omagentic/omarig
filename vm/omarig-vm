@@ -150,7 +150,10 @@ def git_remote(cmd, url, what, again):
     out = clean(res.stdout + "\n" + res.stderr).splitlines()
     tail = [line for line in out if line.strip()][-5:]
     parts = remote_parts(url)
-    kind = access_failure(parts[0], res.stdout + "\n" + res.stderr) if parts else "other"
+    # The transport that failed is the rewritten one: on the token path a git@ URL goes over HTTPS.
+    # Only a URL omarig can parse is looked up; the rewrite is then the one git used.
+    sent = remote_parts(effective_url(url)) if parts else None
+    kind = access_failure(sent[0], res.stdout + "\n" + res.stderr) if sent else "other"
     c = own_cmd()
     extra = []
     _, user, host, port = parts or (None,) * 4
@@ -164,6 +167,9 @@ def git_remote(cmd, url, what, again):
         line = (f"The VM's SSH key isn't on the agents' account at {host}. Add it, or use the HTTPS URL "
                 f"with {c} git-token {host}.")
         extra = vm_public_key() + [f"{c} git-setup github|gitlab walks you through it."]
+    elif kind == "token" and (forge := token_helper(host)):
+        line = (f"The token of the agents' account on {host} is refused or can't read this project (expired, "
+                f"or its rights or project access are missing): {c} forge-login {forge} {host}.")
     else:
         line = f"No git access for {host}: {c} git-token {host}."
     # git's lines indented: one that quotes a URL can't pass for omarig's own line.
@@ -193,6 +199,31 @@ def access_failure(scheme, text):
         if scheme in schemes and re.search(words, text, re.IGNORECASE):
             return kind
     return "other"
+
+
+def effective_url(url):
+    """The URL git really uses after its insteadOf rewrites (git ls-remote --get-url), or url itself."""
+    if url.startswith("-"):
+        return url
+    env = dict(os.environ, LC_ALL="C", GIT_TERMINAL_PROMPT="0")
+    res = subprocess.run(["git", "ls-remote", "--get-url", url], text=True, errors="replace",
+                         capture_output=True, env=env)
+    out = res.stdout.strip()
+    return out if res.returncode == 0 and out and "\n" not in out else url
+
+
+def token_helper(host):
+    """"gitlab" or "github" when git in the VM takes its token for host from glab or gh (the token path of
+    git-setup), else None."""
+    env = dict(os.environ, LC_ALL="C")
+    res = subprocess.run(["git", "config", "--global", "--get-all", f"credential.https://{host}.helper"],
+                         text=True, errors="replace", capture_output=True, env=env)
+    for line in res.stdout.splitlines():
+        if re.search(r"(^|[/ !])glab auth git-credential$", line):
+            return "gitlab"
+        if re.search(r"(^|[/ !])gh auth git-credential$", line):
+            return "github"
+    return None
 
 
 def clean(text):
@@ -1408,7 +1439,7 @@ def cmd_forge_login(args):
     with open(FORGES, "w") as fh:
         fh.write("\n".join(sorted(entries)) + "\n")
     say(f"==> {cmd[0]} on {host} signed in as: {user}")
-    say("    This must be the agents' own git account, not your personal account.")
+    say("    With your own account's token the agents act as you, merging included.")
 
 
 def cmd_forge_status():

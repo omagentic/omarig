@@ -118,6 +118,10 @@ expect "gitlab: exits 1" '^exit=1$'
 printf 'ghp_0123456789abcdefghij\n' | h forge-login github github.com
 expect "github: the message is unchanged" 'signed in, but gh cannot read the account on github\.com\. Check the token.s permissions\.'
 stub gh "echo \"gh \$*\" >> '$CALLS'; echo machine-user"
+stub glab "case \"\$1\" in api) echo '{\"username\": \"machine-user\"}';; esac; cat >/dev/null"
+printf 'gltest-0123456789abcdefghij\n' | h forge-login gitlab gitlab.com
+expect "gitlab: signed in, names the own-account consequence" 'With your own account.s token the agents act as you, merging included\.'
+expect_not "gitlab: the old rule is gone" 'must be the agents. own git account'
 
 echo "project-access (git-setup gitlab)"
 # pa <glab's answer> <args…>: project-access with glab printing that answer (GLAB_FAIL: exit 1).
@@ -2194,6 +2198,35 @@ gf clone git@gl.example.com:org/repo.git 'ERROR: Repository not found.\nfatal: C
 expect "key: by repository not found" "SSH key isn't on the agents' account at gl\\.example\\.com"
 gf clone git@gitlab.com:org/repo.git "remote: The project you were looking for could not be found or you don't have permission to view it.\nfatal: Could not read from remote repository.\n"
 expect "key: by GitLab's wording" "SSH key isn't on the agents' account at gitlab\\.com"
+# The token path (git-setup gitlab): git@ URLs go over HTTPS with glab's token. A refused token or a missing project
+# names forge-login, not git-token (glab answers first, so the stored entry is never asked).
+export GIT_CONFIG_GLOBAL="$WORK/gl-gitconfig"
+printf '[url "https://gl.example.com/"]\n\tinsteadOf = git@gl.example.com:\n[credential "https://gl.example.com"]\n\thelper =\n\thelper = !cd / && glab auth git-credential\n' >"$GIT_CONFIG_GLOBAL"
+GLAB_LINE="The token of the agents' account on gl\\.example\\.com is refused or can't read this project \\(expired, or its rights or project access are missing\\): omarig forge-login gitlab gl\\.example\\.com\\."
+gf clone git@gl.example.com:org/repo.git "$HTTPS_ERR"
+expect "token path: a git@ URL refused over HTTPS names forge-login" "^omarig-vm: team rigs repo: $GLAB_LINE\$" <(first)
+gf clone https://gl.example.com/org/repo.git "$HTTPS_ERR"
+expect "token path: an https URL refused names forge-login too" "^omarig-vm: team rigs repo: $GLAB_LINE\$" <(first)
+gf clone git@gl.example.com:org/repo.git "fatal: repository 'https://gl.example.com/org/repo.git/' not found\n"
+expect "token path: a git@ URL not found names forge-login" "^omarig-vm: team rigs repo: $GLAB_LINE\$" <(first)
+printf '[credential "https://gl.example.com"]\n\thelper = !/usr/local/bin/git-token-helper\n' >"$GIT_CONFIG_GLOBAL"
+gf clone https://gl.example.com/org/repo.git "$HTTPS_ERR"
+expect "no glab helper: an https URL refused keeps the git-token line" 'No git access for gl\.example\.com: omarig git-token gl\.example\.com\.$' <(first)
+gf clone git@gl.example.com:org/repo.git "$SSH_ERR"
+expect "key path (no rewrite): a git@ URL keeps the key line" "SSH key isn't on the agents' account at gl\\.example\\.com" <(first)
+# GitHub's token path (git-setup github): gh's helper, as gh setup-git writes it, names forge-login github, not git-token.
+printf '[url "https://gh.example.com/"]\n\tinsteadOf = git@gh.example.com:\n[credential "https://gh.example.com"]\n\thelper =\n\thelper = !/usr/bin/gh auth git-credential\n' >"$GIT_CONFIG_GLOBAL"
+gf clone git@gh.example.com:org/repo.git "$HTTPS_ERR"
+expect "github token path: a git@ URL refused over HTTPS names forge-login github" "^omarig-vm: team rigs repo: The token of the agents' account on gh\\.example\\.com is refused .*omarig forge-login github gh\\.example\\.com\\.\$" <(first)
+expect_not "github token path: no git-token line" 'git-token'
+gf clone https://gh.example.com/org/repo.git "$HTTPS_ERR"
+expect "github token path: an https URL refused names forge-login github" 'omarig forge-login github gh\.example\.com\.$' <(first)
+# A git:// URL that git rewrites to HTTPS: omarig can't parse the given URL, so it names the URL and no host (no "None").
+printf '[url "https://gl.example.com/"]\n\tinsteadOf = git://gl.example.com/\n' >"$GIT_CONFIG_GLOBAL"
+gf clone git://gl.example.com/org/repo.git "$HTTPS_ERR"
+expect "a git:// URL rewritten to HTTPS: the plain line with the URL" '^omarig-vm: team rigs repo: git failed for git://gl\.example\.com/org/repo\.git\.$' <(first)
+expect_not "a git:// URL rewritten to HTTPS: no None" 'None'
+unset GIT_CONFIG_GLOBAL
 gf clone ssh://git@gl.example.com:2222/org/repo.git 'Host key verification failed.\nfatal: Could not read from remote repository.\n'
 expect "hostkey: the one-time step with the port, then rigs pull" "^omarig-vm: team rigs repo: gl\\.example\\.com's host key isn't known to the VM yet\\. Once: omarig shell ssh -T -p 2222 git@gl\\.example\\.com \\(answer yes\\), then run omarig rigs pull again\\.\$"
 gf up deploy@gl.example.com:org/repo.git 'Host key verification failed.\n'

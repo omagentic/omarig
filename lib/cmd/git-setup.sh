@@ -205,7 +205,8 @@ git_setup::help() {
                      token form, git over HTTPS in the VM, a protected default branch
   git-setup gitlab [--host <host>] <group>/<project> [<group>/<project>…]
                      Guided, nothing needed on this computer: the role Developer, the
-                     VM's SSH key, the token (as forge-login), a check, branch rules.
+                     token (as forge-login, git over HTTPS; or the VM's SSH key with
+                     k, for a machine account only), a check, branch rules.
                      Other git hosts: docs/agent-identity.md
 EOF
   printf '%s' "${text}"

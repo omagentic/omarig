@@ -58,16 +58,17 @@ step by step for GitHub and GitLab.
 
 | Credential | Lives in | What the agents can do with it | Set up with |
 |---|---|---|---|
-| Machine account token (fine-grained) | VM only (gh/glab config, mode 0600) | In the repos selected in the token, within its permissions and until it expires: clone, fetch and push over HTTPS (GitHub, after `git-setup github`; on GitLab the token is for `glab` only), open and comment on pull/merge requests, read and write issues. Merging into the default branch only where no branch rule stops it. Nothing in other repos, no settings, no workflows | `omarig git-setup github\|gitlab`, `omarig forge-login github\|gitlab` |
-| The VM's SSH key (`~/.ssh/id_ed25519` in the VM) | VM only | Only git: clone, fetch and push, in **every** repo of the account you add it to, with no expiry. No pull requests, no API. On GitHub, after `git-setup github`, not needed when the token above is set up, because git uses the token. On GitLab git uses this key for SSH URLs ([GitLab](#gitlab)). For other git servers that offer nothing but SSH, add it as a deploy key for one repo, not to an account | the machine account's SSH keys, or a repo's deploy keys |
+| Machine account token (fine-grained) | VM only (gh/glab config, mode 0600) | In the repos selected in the token, within its permissions and until it expires: clone, fetch and push over HTTPS (GitHub and GitLab, after `git-setup github\|gitlab`), open and comment on pull/merge requests, read and write issues. Merging into the default branch only where no branch rule stops it. Nothing in other repos, no settings, no workflows | `omarig git-setup github\|gitlab`, `omarig forge-login github\|gitlab` |
+| The VM's SSH key (`~/.ssh/id_ed25519` in the VM) | VM only | Only git: clone, fetch and push, in **every** repo of the account you add it to, with no expiry. No pull requests, no API. On GitHub, after `git-setup github`, not needed when the token above is set up, because git uses the token. On GitLab, git uses this key only if you choose it in `git-setup gitlab` (for a dedicated machine account; [GitLab](#gitlab)). For other git servers that offer nothing but SSH, add it as a deploy key for one repo, not to an account | the machine account's SSH keys, or a repo's deploy keys |
 | Machine account password, 2FA | your password manager | nothing: they never enter the VM | – |
 | Your personal account | your laptop only | nothing: you review and merge the agents' pull requests with it | – |
 | Your own account's token (only if you choose it in `git-setup`) | VM only | everything you can do in the selected repos, including merging, and branch rules don't stop it, because your bypass is theirs too | `omarig git-setup github`, after a warning |
 
-**Which access git uses depends on the URL** in `RIGS_REPO_URL` and `rigs.yaml`: an SSH URL
-(`git@<host>:…`, `ssh://`) needs the VM's SSH key on the agents' account, an HTTPS URL needs
-`omarig git-token <host>` (or, on GitHub, `git-setup github`). `forge-login` signs in only the API
-(`gh`, `glab`). When `rigs pull` or `rigs up` can't clone, its first line says which one is missing.
+**Which access git uses depends on the URL** in `RIGS_REPO_URL` and `rigs.yaml`. On GitHub and
+GitLab, `git-setup github` and `git-setup gitlab` set git up with the token, and `git@<host>:…`
+URLs then go over HTTPS with it: no SSH key is needed. Without that setup, an SSH URL (`git@<host>:…`,
+`ssh://`) needs the VM's SSH key on the agents' account, and an HTTPS URL needs `omarig git-token <host>`.
+`forge-login` signs in only the API (`gh`, `glab`). When `rigs pull` or `rigs up` can't clone, its first line says which one is missing.
 
 ---
 
@@ -207,29 +208,31 @@ omarig git-setup gitlab <group>/<project> [<group>/<project>…]
 omarig git-setup gitlab --host gitlab.example.com <group>/<sub>/<project>   # self-managed
 ```
 
-It needs nothing on your computer: it names each click path, opens the page and waits for Enter,
-for steps 1 and 2 below, signs the VM in with the token as `forge-login` does (steps 3 and 4),
-then checks from the VM that the agents can read and push to each project, and names the branch
-rules of step 5. Run it again to renew the token: it asks before
-replacing a sign-in. The steps below explain what it does, and how to do it by hand.
+It needs nothing on your computer. It names each click path and waits for Enter on each page
+(steps 1 and 2 below), asks how git in the VM gets access (the token by default, or the VM's SSH
+key with `k`), signs the VM in with the token as `forge-login` does (steps 3 and 4), sets git up
+for that choice, then checks from the VM that the agents can read each project with role Developer, and
+names the branch rules of step 5. Run it again to renew the token: it asks before replacing a
+sign-in. The steps below explain what it does, and how to do it by hand.
 
-What git in the VM needs depends on the URLs in `rigs.yaml` and `RIGS_REPO_URL`:
+Which URLs git in the VM uses depends on the choice in step 2:
 
-| URL | What git in the VM needs |
+| Choice | `git@<host>:…` and HTTPS URLs |
 |---|---|
-| SSH (`git@<host>:…`) | the VM's SSH key on the agents' account (step 2) |
-| HTTPS | `omarig git-token <host>` |
+| Token (default) | both go over HTTPS with the token; `git-setup gitlab` sets this up, no key and no `git-token` |
+| SSH key (`k`) | `git@<host>:…` goes over SSH with the VM's key on the agents' account; HTTPS needs `omarig git-token <host>` |
 
-The token from `forge-login` covers `glab` (merge requests) only.
+`forge-login` signs in only `glab` (merge requests). It doesn't set git up: use `git-setup gitlab`
+for the token path, or `omarig git-token <host>`.
 
 ### Setup
 
 1. **Create the identity** using the best option from the table, with the *Developer* role on the
    team's projects only.
-2. **SSH key:** add the VM's public key to the account (*Edit profile → Access → SSH keys → Add
-   new key*). Bot users of
-   access tokens can't hold SSH keys. In that case, set `RIGS_REPO_URL` and the project URLs in
-   `rigs.yaml` to HTTPS, and store the token for git with `omarig git-token <host>`.
+2. **SSH key (optional):** only for a dedicated machine account, never your own. Add the VM's
+   public key to the account (*Edit profile → Access → SSH keys → Add new key*), then choose `k`
+   in `git-setup gitlab`. Bot users of access tokens can't hold SSH keys: they use the token
+   (step 3) and need no key.
 3. **Token:** create it under *Edit profile → Access → Personal access tokens*, with an expiry
    date. Pick one of two types; `forge-login` accepts both.
    - **Classic** (*Generate token → Legacy token*): scopes `api` and `write_repository`. For
@@ -241,12 +244,12 @@ The token from `forge-login` covers `glab` (merge requests) only.
      | User | Read | `GET /user`, the check after sign-in |
      | Project | Read | `glab` looks the project up first |
      | Merge Request | Create, Read, Update | open, read, comment and edit merge requests |
-     | Code | Download, Push | Git over HTTPS only (`git-token`) |
+     | Code | Download, Push | Git over HTTPS, the default (`git-setup gitlab`, or `git-token`) |
 
    - Fine-grained tokens are personal access tokens and need GitLab 19.2 or later. Older
      self-managed instances use the classic scopes.
    - Leave out *Merge Request: Approve* and *Merge*: merging stays with a human (step 5).
-   - *Code* is needed only for Git over HTTPS (`git-token`); with the SSH key of step 2 it is not.
+   - *Code* is needed for Git over HTTPS (the default of `git-setup gitlab`, or `git-token`); with the SSH key of step 2 it is not.
    - GitLab's docs: [classic tokens](https://docs.gitlab.com/user/profile/personal_access_tokens/),
      [fine-grained tokens](https://docs.gitlab.com/auth/tokens/fine_grained_access_tokens/),
      [fine-grained REST](https://docs.gitlab.com/auth/tokens/fine_grained_access_tokens_rest/),
@@ -262,6 +265,19 @@ The token from `forge-login` covers `glab` (merge requests) only.
    - allowed to push: *No one*
    - code owner approval required
    - in merge request approval settings, prevent approval by the author
+
+### Your own account instead of the agents'
+
+In `git-setup gitlab`, step 1 lets you use your own account or a project or group access token: nothing to invite, press Enter. With your own account, the agents get what you get:
+
+- they reach every repo you can reach;
+- branch rules don't stop you: the default branch rule lets Maintainers merge;
+- you can't approve your own merge requests, so an approval by you means nothing;
+- the audit log shows your account.
+
+A project or group access token needs no second account: create it under *Settings → Access tokens*
+of the project or group, with role *Developer*, and use it as the token of step 3. Its bot user can't
+hold an SSH key, so it uses the token path.
 
 ---
 
