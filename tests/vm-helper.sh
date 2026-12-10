@@ -91,6 +91,30 @@ h rigs-up
 expect "shell characters rejected" 'must be <tool>@<version>'
 expect_not "shell characters: nothing runs" '.' "$CALLS"
 
+echo "rigs up: rigs omarig doesn't manage (OMARIG-56, A21)"
+# rig ps answers with the kernel, the team's rig, the example's, one made in the VM and hostile names.
+LONG=$(head -c 201 /dev/zero | tr '\0' a)
+stub rig "echo \"rig \$*\" >> '$CALLS'
+[ \"\$1 \$2\" = 'ps --json' ] && echo '[{\"name\":\"kernel\",\"status\":\"running\"},{\"name\":\"team-a\",\"status\":\"stopped\"},{\"name\":\"example-team\",\"status\":\"stopped\"},{\"name\":\"scratch-team\",\"status\":\"running\"},{\"name\":\"\$(id)\"},{\"name\":\"x\\\\u001b[2J\"},{\"name\":null},{\"rigName\":\"$LONG\"}]'
+[ \"\$1\" = up ] && [ -n \"\${UP_FAILS:-}\" ] && exit 1
+exit 0"
+team ''
+h rigs-up
+expect "one unmanaged rig: the exact note" '^Note: rig scratch-team: omarig doesn'"'"'t manage it\. To move it into your team repo, ask Claude Code on your computer \(omarig skill\): "Move the rig scratch-team from my VM into my team rigs repo"$'
+expect "one unmanaged rig: one note" '^1$' <(grep -c '^Note: rig ' "$OUT")
+expect_not "kernel, the team's rig and the example's are not named" '^Note: rig (kernel|team-a|example-team):'
+expect_not "a hostile or 201-character name is not printed" "id\)|$(printf '\033')|aaaa"
+UP_FAILS=1 h rigs-up
+expect "a failed start doesn't hide the note" '^Note: rig scratch-team:'
+expect "and still fails" 'not fully started'
+h rigs-up --example
+expect_not "--example: no note" '^Note: rig '
+stub rig "echo \"rig \$*\" >> '$CALLS'
+[ \"\$1 \$2\" = 'ps --json' ] && echo '[{\"name\":\"kernel\",\"status\":\"running\"},{\"name\":\"team-a\",\"status\":\"running\"}]'
+exit 0"
+h rigs-up
+expect_not "no unmanaged rig: no note" '^Note: rig '
+
 echo "Robustness"
 # rig ps without JSON (daemon starting, error text): a clear message, no traceback.
 stub rig "echo \"rig \$*\" >> '$CALLS'; echo 'daemon not reachable'; exit 0"
@@ -1010,9 +1034,33 @@ oracle "$ORACLE_SEATS" "$HQ/nodes.json" >"$HQ/old"; hq seat-names example-team >
 same_out "seat-names: the old snippet's lines" "$HQ/old" "$HQ/new"
 expect "seat-names: the rig reaches rig as one argument" '^rig ps --nodes --rig example-team --json --fields canonicalSessionName$' "$CALLS"
 oracle "$ORACLE_STATUS" "$HQ/ps.json" >"$HQ/old"
-hq rig-status | awk -F '\t' '{printf "   %s %s %s/%s seats running\n", $1, $2, $3, $4}' >"$HQ/new"
+hq rig-status | awk -F '\t' 'NF == 4 {printf "   %s %s %s/%s seats running\n", $1, $2, $3, $4}' >"$HQ/new"
 same_out "rig-status: doctor's old lines, once printed by the host" "$HQ/old" "$HQ/new"
 expect "rig-status: the fixed shape" '^kernel	running	4	4$' <(hq rig-status)
+# Its unmanaged lines (OMARIG-56, A21): rigs neither the team's rigs.yaml nor the example's lists.
+[ ! -e "$WORK/home/rigs" ] || mv "$WORK/home/rigs" "$WORK/rigs.keep56"
+mkdir -p "$WORK/home/rigs"
+printf '%s\n' '[{"name":"kernel","status":"running"},{"name":"example-team","status":"running"},{"name":"my-team","status":"stopped"},{"name":"scratch-team","status":"running"}]' >"$HQ/ps.json"
+printf 'version: 1\nrigs:\n  - name: my-team\n    spec: rigs/my-team/rig.yaml\n' >"$WORK/home/rigs/rigs.yaml"
+expect "rig-status: an unmanaged line, after the status lines" '^unmanaged	scratch-team$' <(hq rig-status | tail -1)
+expect "rig-status: only that one" '^1$' <(hq rig-status | grep -c '^unmanaged')
+rm "$WORK/home/rigs/rigs.yaml"
+expect "rig-status without rigs.yaml: every rig but the kernel's and the example's" '^unmanaged	my-team,unmanaged	scratch-team,$' <(hq rig-status | grep '^unmanaged' | tr '\n' ',')
+for c in 'version: 1\nrigs: []' 'version: 1\nrepos: []' 'version: 1\nrigs:\n  # - name: my-team' ''; do
+  printf '%b\n' "$c" >"$WORK/home/rigs/rigs.yaml"
+  expect "a rigs.yaml without rigs ($c): every rig but the kernel's and the example's" '^unmanaged	my-team,unmanaged	scratch-team,$' <(hq rig-status | grep '^unmanaged' | tr '\n' ',')
+done
+for c in 'rigs: [' '- a list' 'version: 1\nrigs: 3'; do
+  printf '%b\n' "$c" >"$WORK/home/rigs/rigs.yaml"
+  HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" python3 -I "$WORK/opt/omarig-vm" --api 1 rig-status >"$OUT" 2>&1; echo "exit=$?" >>"$OUT"
+  expect "a broken rigs.yaml ($c): the four status lines" '^4$' <(grep -c '^[^	]*	[^	]*	[^	]*	[^	]*$' "$OUT")
+  expect "a broken rigs.yaml ($c): exit 0" '^exit=0$'
+  expect_not "a broken rigs.yaml ($c): no traceback" 'Traceback'
+  expect_not "a broken rigs.yaml ($c): no unmanaged line" '^unmanaged'
+done
+rm -r "$WORK/home/rigs"
+[ ! -e "$WORK/rigs.keep56" ] || mv "$WORK/rigs.keep56" "$WORK/home/rigs"
+printf '%s\n' "$ps3" >"$HQ/ps.json"
 # Empty answers.
 printf '[]\n' >"$HQ/ps.json"; printf '{"entries":[]}\n' >"$HQ/nodes.json"
 expect "empty: rig-count 0, as before" '^0$' <(hq rig-count)

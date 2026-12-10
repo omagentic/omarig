@@ -113,12 +113,12 @@ doctor::secrets() {
     "no secrets stored (optional: omarig secret set <NAME>)"; fi
 }
 
-# Doctor's Rigs section: one line per rig, from omarig-vm rig-status. Only lines
-# of its fixed shape are printed (A11); an out-of-date helper is a failure with
-# the fix.
+# Doctor's Rigs section: one line per rig, from omarig-vm rig-status, and a
+# note for each rig omarig doesn't manage. Only lines of its fixed shapes are
+# printed (A11, A21); an out-of-date helper is a failure with the fix.
 # Globals:
-#   SECRET_BYTES_MAX, SECRET_LIST_MAX, VM_HELPER_STALE, VM_LINES,
-#   VM_LINES_CUT (read)
+#   DOCTOR_SEAT_NAME_MAX, SECRET_BYTES_MAX, SECRET_LIST_MAX, VM_HELPER_STALE,
+#   VM_LINES, VM_LINES_CUT (read)
 #   doctor_daemon (read; doctor::main's local)
 # Outputs:
 #   Check results to stdout.
@@ -126,6 +126,7 @@ doctor::check_rigs() {
   # long-line: one regular expression
   local rc=0 line LC_ALL=C \
     re=$'^([A-Za-z0-9][A-Za-z0-9._-]*)\t([a-z][a-z-]{0,31})\t([0-9]{1,9}|[?])\t([0-9]{1,9}|[?])$'
+  local re_unmanaged=$'^unmanaged\t([A-Za-z0-9][A-Za-z0-9._-]*)$'
   vm_helper rig-status || rc=$?
   if [[ "${rc}" = 2 ]]; then
     doctor::bad "${VM_HELPER_STALE}"
@@ -135,9 +136,16 @@ doctor::check_rigs() {
     doctor::bad "rig ps --json failed"
   else
     while IFS= read -r line; do
-      [[ ${line} =~ ${re} ]] || continue
-      printf '   %s %s %s/%s seats running\n' "${BASH_REMATCH[1]}" \
-        "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
+      if [[ ${line} =~ ${re} ]]; then
+        printf '   %s %s %s/%s seats running\n' "${BASH_REMATCH[1]}" \
+          "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
+      elif [[ ${line} =~ ${re_unmanaged} ]] \
+        && [[ "${#BASH_REMATCH[1]}" -le "${DOCTOR_SEAT_NAME_MAX}" ]]; then
+        doctor::hint "rig ${BASH_REMATCH[1]}: omarig doesn't manage it. To" \
+          "move it into your team repo, ask Claude Code on your computer" \
+          "(omarig skill): \"Move the rig ${BASH_REMATCH[1]} from my VM into" \
+          "my team rigs repo\""
+      fi
     done <<<"${VM_LINES}"
     [[ "${VM_LINES_CUT}" = 0 ]] \
       || doctor::hint \
