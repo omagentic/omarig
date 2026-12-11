@@ -87,3 +87,6 @@ readonly LAYOUT_TAB_SEATS_MAX=8
 readonly LAYOUT_TAB_RE='^[A-Za-z0-9._-]{1,16}$'
 # long-line: one quoted pattern
 readonly LAYOUT_FILE_RE='^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}){0,7}$'
+# The sentence a user without a team rigs repo gives Claude Code (the omarig
+# skill) to make one; setup prints it, and install.sh has the same words.
+readonly FIRST_TEAM_ASK='Create my first omarig team rigs repo'

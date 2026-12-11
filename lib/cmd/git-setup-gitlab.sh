@@ -3,36 +3,34 @@
 # (no glab on this computer), the token through forge-login, and git in the VM
 # over HTTPS with that token, or over SSH with the VM's key by choice.
 
-# Leads through the agents' access to GitLab projects in five steps.
+# Leads through the agents' access to GitLab projects in five steps. The
+# projects are optional: given, step 4 checks them and step 5 names them.
 # Arguments:
 #   $@: [--host <host>] and the project paths
 # Outputs:
 #   Progress lines and text to stdout; warnings and the error it stops with to
 #     stderr.
 git_setup::gitlab() {
-  local host=gitlab.com path owner what way
-  owner="your own account (Maintainer or Owner of the project)"
-  what="invite the agents' account as Developer: Manage > Members > Invite"
+  local host=gitlab.com path way opt=""
   if [[ "${1:-}" = --host ]]; then
     [[ $# -ge 2 ]] || git_setup::gitlab_usage
     host=$2
+    opt="--host ${host} "
     shift 2
   fi
   git_setup::gitlab_parse "${host}" "$@"
   require_running
   echo
-  info "1/5 The agents' account: role Developer on each project"
-  info "  Your own account or a project or group access token: nothing to" \
-    "invite, press Enter (Settings > Access tokens, role Developer)."
-  for path in "$@"; do
-    git_setup::browser_step "${owner}" "${what} members" \
-      "https://${host}/${path}"
-  done
+  info "1/5 The agents' account on the projects"
+  info "  A dedicated machine account: invite it as Developer to every" \
+    "project the agents work on, easier once to the group (Manage > Members)." \
+    "With your own account there is nothing to do."
   echo
   info "2/5 How git in the VM gets access"
-  info "  Token [Enter], the default: git over HTTPS with the token of step 3."
-  info "  SSH key [k]: only with a dedicated machine account, never with your" \
-    "own account. The key reaches every repo of that account, without expiry;" \
+  info "  Token: git over HTTPS with the token of step 3, to the projects you" \
+    "choose for it."
+  info "  SSH key: only with a dedicated machine account, never with your own" \
+    "account. The key reaches every repo of that account, without expiry;" \
     "a repo added later needs no new token."
   info "  Your own account instead of the agents': they reach every repo you" \
     "reach; branch rules don't stop you (Maintainers can merge); you can't" \
@@ -52,17 +50,30 @@ git_setup::gitlab() {
   fi
   echo
   info "4/5 Check"
+  if [[ $# -eq 0 ]]; then
+    info "  No project named, so nothing to read. To check one later:" \
+      "$(omarig_cmd) git-setup gitlab ${opt}<group>/<project>"
+  fi
   for path in "$@"; do
     git_setup::gitlab_check "${way}" "${host}" "${path}"
   done
   echo
   info "5/5 Protect the default branch (by hand: git-setup only names it)"
+  if [[ $# -eq 0 ]]; then
+    git_setup::gitlab_protect "On each project:" \
+      "https://${host}/<group>/<project>"
+  fi
   for path in "$@"; do
-    git_setup::gitlab_protect "${host}" "${path}"
+    git_setup::gitlab_protect "${path}:" "https://${host}/${path}"
   done
   echo
-  info "Done. The agents clone, push branches and open merge requests in $*" \
-    "on ${host}."
+  if [[ $# -gt 0 ]]; then
+    info "Done. The agents clone, push branches and open merge requests in $*" \
+      "on ${host}."
+  else
+    info "Done. The agents clone, push branches and open merge requests in" \
+      "their projects on ${host}."
+  fi
   info "Check any time with: $(omarig_cmd) doctor"
 }
 
@@ -70,12 +81,11 @@ git_setup::gitlab() {
 # Outputs:
 #   The error it stops with to stderr.
 git_setup::gitlab_usage() {
-  die "Usage: omarig git-setup gitlab [--host <host>] <group>/<project>" \
-    "[<group>/<project> …]"
+  die "Usage: omarig git-setup gitlab [--host <host>] [<group>/<project> …]"
 }
 
-# Checks the host and the project paths as whole strings, before any ssh (A23,
-# docs/security.md#attack-patterns): grep would match line by line.
+# Checks the host and the project paths given as whole strings, before any ssh
+# (A23, docs/security.md#attack-patterns): grep would match line by line.
 # Arguments:
 #   $1: the host
 #   $@: the project paths (after shift)
@@ -86,22 +96,21 @@ git_setup::gitlab_parse() {
   local path_re='^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)+$'
   [[ "$1" =~ ${host_re} ]] || git_setup::gitlab_usage
   shift
-  [[ $# -gt 0 ]] || git_setup::gitlab_usage
   for p in "$@"; do
     [[ "${p}" =~ ${path_re} ]] || git_setup::gitlab_usage
   done
 }
 
-# Asks how git in the VM gets access: the token, unless the answer is k (the
+# Asks how git in the VM gets access: the token, unless the answer is no (the
 # SSH key). Anything else, and the end of input, is the token.
 # Outputs:
 #   The prompt to stderr; "token" or "key" to stdout.
 git_setup::gitlab_way() {
   local answer
-  printf '  Token [Enter] or SSH key [k]: ' >&2
+  printf '  Use a token for git (recommended)? [Y/n] ' >&2
   read -r answer || answer=""
   case ${answer} in
-    k | K)
+    n | N | no | No | NO)
       echo key
       ;;
     *)
@@ -189,8 +198,8 @@ git_setup::gitlab_token_git() {
 }
 
 # Step 4: checks from the VM that the agents can read a project over the way
-# step 2 chose and have the role Developer (30) or higher; the level is checked
-# (A23).
+# step 2 chose: one git ls-remote, its output not shown. omarig checks no role:
+# a push shows it.
 # Arguments:
 #   $1: token or key, the way step 2 chose
 #   $2: the host
@@ -198,44 +207,35 @@ git_setup::gitlab_token_git() {
 # Outputs:
 #   Progress lines to stdout; warnings to stderr.
 git_setup::gitlab_check() {
-  local way=$1 host=$2 path=$3 level_re='^[0-9]{1,2}$' url
+  local way=$1 host=$2 path=$3 url
   if [[ "${way}" = key ]]; then
     url="git@${host}:${path}.git"
   else
     url="https://${host}/${path}.git"
   fi
-  if ! vm_ssh "git ls-remote -q ${url} HEAD" </dev/null >/dev/null 2>&1; then
-    if [[ "${way}" = key ]]; then
-      warn "  ${path}: the VM can't read it yet (step 2: key not on the" \
-        "agents' account or host key not accepted; step 1: not a member?)"
-    else
-      warn "  ${path}: the VM can't read it yet (step 3: the token's rights," \
-        "write_repository or Code (Download, Push), project access; step 1:" \
-        "not a member?; new token: $(omarig_cmd) forge-login gitlab ${host})"
-    fi
-    return
-  fi
-  vm_lines "omarig-vm project-access ${host} ${path}" </dev/null \
-    || VM_LINES=""
-  if [[ "${VM_LINES}" =~ ${level_re} ]] && ((10#${VM_LINES} >= 30)); then
-    info "  ${path}: the VM can read it; the role is Developer or higher"
+  if vm_ssh "git ls-remote -q ${url} HEAD" </dev/null >/dev/null 2>&1; then
+    info "  ${path}: the VM can read it"
+  elif [[ "${way}" = key ]]; then
+    warn "  ${path}: the VM can't read it yet (step 2: key not on the" \
+      "agents' account or host key not accepted; step 1: not a member?)"
   else
-    warn "  ${path}: readable, but not writable yet (step 1: the role" \
-      "Developer)"
+    warn "  ${path}: the VM can't read it yet (step 3: the project not chosen" \
+      "for the token, or its rights; step 1: not a member?; new token:" \
+      "$(omarig_cmd) forge-login gitlab ${host})"
   fi
 }
 
-# Step 5: names where to protect a project's default branch and how.
+# Step 5: names where to protect a default branch and how.
 # Arguments:
-#   $1: the host
-#   $2: the project path
+#   $1: the lead: "<project path>:" or "On each project:"
+#   $2: the project's page
 # Outputs:
 #   Text to stdout.
 git_setup::gitlab_protect() {
-  info "  ${2}: https://$1/$2 > Settings > Repository > Branch rules, on the" \
-    "default branch: allowed to merge Maintainers, allowed to push and merge" \
-    "No one, code owner approval; Settings > Merge requests > Approvals:" \
-    "prevent approval by the author"
+  info "  $1 $2 > Settings > Repository > Branch rules, on the default" \
+    "branch: allowed to merge Maintainers, allowed to push and merge No one," \
+    "code owner approval; Settings > Merge requests > Approvals: prevent" \
+    "approval by the author"
 }
 
 # Prints the account glab in the VM is signed in as on a host, or nothing; from

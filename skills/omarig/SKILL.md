@@ -1,6 +1,6 @@
 ---
 name: omarig
-description: Use when the user mentions omarig, wants to configure, start, stop, check or troubleshoot their omarig VM, asks which omarig settings or commands exist, wants seats or rigs opened in herdr-app or cmux from omarig, wants a language or tool installed in the VM for the agents (e.g. "install Go in my omarig VM"), says the agents can't reach a server in their home or company network (an internal git server, a mirror), or wants to move an existing OpenRig setup (rigs on the host, ~/.openrig) or a rig that runs in the VM outside rigs.yaml into an omarig team rigs repository.
+description: Use when the user mentions omarig, wants to configure, start, stop, check or troubleshoot their omarig VM, asks which omarig settings or commands exist, wants seats or rigs opened in herdr-app or cmux from omarig, wants a language or tool installed in the VM for the agents (e.g. "install Go in my omarig VM"), says the agents can't reach a server in their home or company network (an internal git server, a mirror), wants to create their first team ("Create my first omarig team rigs repo"), or wants to move an existing OpenRig setup (rigs on the host, ~/.openrig) or a rig that runs in the VM outside rigs.yaml into an omarig team rigs repository.
 ---
 
 # omarig
@@ -148,6 +148,20 @@ conversation (`rig seat launch <seat> --fresh --stop --reason <why>`; name it to
 A seat launched before this feature has no note and gets one only when its rig is created again:
 `omarig rig down <rig> --delete`, then `omarig rigs up` (new conversations, the old rig can't be restored). `rigs up`
 names such seats.
+
+## Creating the first team rigs repo
+
+When the user has no team rigs repo yet ("Create my first omarig team rigs repo"): start from the template
+`$OMARIG_ROOT/templates/team-rigs/` and its `README.md`. Follow
+[references/migrate-openrig.md](references/migrate-openrig.md) section 2 and section 5 (commit, try it with
+`rigs push`, create the repo on the git host, `omarig config set RIGS_REPO_URL <url>`), then
+`omarig rigs pull && omarig rigs up`. Two differences from a migration:
+
+- Copy the whole template under a local path the user names, the example team included
+  (`rigs/example-team/` as `rigs/<team>/`, and `agents/`): its roles, culture and team rules work as they are.
+- Ask only for the team's name and its project repos, then change in `rigs.yaml` the rig's `name` and
+  `spec`, `repos:`, and the `seat_shared_dirs` paths (`projects/<repo>/…`); in `rigs/<team>/rig.yaml` the
+  `name`. No questionnaire. Commit with `git commit -m "First omarig team rigs repo"`.
 
 ## Moving an existing OpenRig setup into omarig
 

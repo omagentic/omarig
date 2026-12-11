@@ -9,8 +9,8 @@
 #   tests/installer.sh            all cases
 #   tests/installer.sh -v         also print each case's output
 #
-# Linux only (the PATH sandbox links /usr/bin). Needs a usable /dev/kvm, because
-# the installer checks it for real.
+# Linux only (the PATH sandbox links /usr/bin). The host/install.sh cases need a
+# usable /dev/kvm, because the installer checks it for real.
 # shellcheck disable=SC2016 # for the whole file: stub bodies expand when the stub runs
 set -uo pipefail
 
@@ -20,7 +20,6 @@ VERBOSE=0
 PASS=0 FAIL=0
 
 [ "$(uname -s)" = Linux ] || { echo "installer test: Linux only, skipped"; exit 0; }
-[ -r /dev/kvm ] && [ -w /dev/kvm ] || { echo "installer test: /dev/kvm not usable, skipped"; exit 0; }
 
 WORK=$(mktemp -d)
 SERVER_PID=""
@@ -166,6 +165,48 @@ expect_not() {
   if grep -qE -- "$3" "$CASE_DIR/$2"; then FAIL=$((FAIL + 1)); printf '  FAIL  %s (unexpected /%s/ in %s)\n' "$1" "$3" "$2"
   else PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; fi
 }
+
+echo "install.sh: the next steps (OMARIG-61)"
+# A throwaway upstream with a stand-in host/install.sh: install.sh clones it and prints its next steps.
+UP="$WORK/upstream"
+mkdir -p "$UP/bin" "$UP/host"
+cp "$REPO_ROOT/install.sh" "$REPO_ROOT/config.example.env" "$UP/"
+printf '#!/bin/sh\n' >"$UP/bin/omarig"
+printf '#!/bin/sh\necho stand-in host/install.sh\n' >"$UP/host/install.sh"
+chmod +x "$UP/bin/omarig" "$UP/host/install.sh"
+git -C "$UP" init -q -b main && git -C "$UP" add -A \
+  && git -C "$UP" -c user.name=test -c user.email=test@example.invalid commit -qm upstream
+# inst <case> [dir]: install.sh in a sandbox HOME, with that directory under it (.claude, .claude/skills/omarig).
+inst() {
+  CASE_DIR="$WORK/inst-$1"
+  mkdir -p "$CASE_DIR/home"
+  [ -z "${2:-}" ] || mkdir -p "$CASE_DIR/home/$2"
+  HOME="$CASE_DIR/home" OMARIG_DIR="$CASE_DIR/omarig" OMARIG_REPO="$UP" OMARIG_YES=1 \
+    bash "$REPO_ROOT/install.sh" </dev/null >"$CASE_DIR/out" 2>&1
+  echo "exit=$?" >>"$CASE_DIR/out"
+  [ "$VERBOSE" = 1 ] && cat "$CASE_DIR/out"
+  return 0
+}
+inst skill .claude/skills/omarig
+expect "next steps: installed" out '^exit=0$'
+expect "next steps: 1 is omarig setup, no repo needed" out '^  1\. omarig setup     creates the VM; the example team runs without a repo$'
+expect "next steps: 2 is the sentence for Claude Code" out '^  2\. For your own team, ask Claude Code on this computer:$'
+expect "next steps: the sentence to copy" out '^     "Create my first omarig team rigs repo"$'
+expect_not "next steps: no config.env editing, identity, SSH key or machine account" out 'Edit .*config\.env|git identity|SSH key|machine account'
+inst noskill .claude
+expect "without the skill: install it first" out '2\. For your own team, install the omarig skill first; answer yes when this asks:$'
+expect "without the skill: the command on its own line, ready to paste" out '^       rm -f ~/\.config/omarig/skill-declined && omarig setup$'
+expect "without the skill: then the sentence" out '^     then ask Claude Code: "Create my first omarig team rigs repo"\.$'
+expect "without the skill: the template" out "^     Or start from the template $WORK/inst-noskill/omarig/templates/team-rigs\$"
+inst noclaude
+expect "without Claude Code: only the template" out "^  2\. For your own team, start from the template $WORK/inst-noclaude/omarig/templates/team-rigs\$"
+expect_not "without Claude Code: no skill command" out 'skill-declined'
+
+# host/install.sh checks /dev/kvm for real; without it only the cases above run.
+if ! { [ -r /dev/kvm ] && [ -w /dev/kvm ]; }; then
+  echo "installer: $PASS ok, $FAIL failed (host/install.sh cases skipped: /dev/kvm not usable)"
+  [ "$FAIL" = 0 ]; exit
+fi
 
 echo "Package managers"
 run_case arch ssh,python3 pacman

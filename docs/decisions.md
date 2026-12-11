@@ -860,7 +860,11 @@ choice, made with `k`, and only for a dedicated machine account.
   and checks the result from the VM.
 - Choosing the key removes the token path's git entries for that host. Otherwise SSH wouldn't be
   used, and a leftover helper could still answer.
-- Only `k` picks the key. The answer isn't stored, so each run asks again.
+- Only `n` (or `no`) picks the key, at the question `Use a token for git (recommended)? [Y/n]`. The
+  answer isn't stored, so each run asks again.
+- omarig checks no membership or role (OMARIG-62): a fine-grained token is limited to the
+  projects chosen in GitLab's form, and a role read from the VM proved little more than the first
+  push does. Projects are optional; a given one is read once with `git ls-remote`.
 
 **Alternatives considered**
 - *The SSH key by default:* the agents would reach every repo of the account before anyone chose it.

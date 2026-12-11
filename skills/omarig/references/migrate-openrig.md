@@ -46,8 +46,8 @@ the VM team takes over, so two teams don't work on the same branch.
 Without the host daemon, `rig ps` and `rig export` fail with "Daemon not running"; the sqlite query
 in step 1 still works.
 
-Copy the skeleton from `$OMARIG_ROOT/templates/team-rigs/` (`rigs.yaml`, `README.md`, `hooks/`, `context/`),
-without `rigs/example-team` and the example agents. Put each rig's whole spec directory at
+Copy the skeleton from `$OMARIG_ROOT/templates/team-rigs/` (`rigs.yaml`, `README.md`, `hooks/`, `context/`,
+`team-home/`), without `rigs/example-team` and the example agents. Put each rig's whole spec directory at
 `rigs/<rig>/` so its relative refs (`agent_ref: "local:agents/…"`, `culture_file`) stay valid.
 Agents shared by several rigs may move to top-level `agents/` (then fix their `agent_ref`).
 

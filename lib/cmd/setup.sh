@@ -23,16 +23,16 @@ setup::parse_args() {
 # Creates config.env from the example if there is none, then checks everything
 # that can stop setup, before host/install.sh installs anything.
 # Globals:
-#   REPO_ROOT (read)
+#   FIRST_TEAM_ASK, REPO_ROOT (read)
 # Outputs:
 #   Progress lines to stdout; the error it stops with to stderr.
 setup::check() {
   if [[ ! -f "${REPO_ROOT}/config.env" ]]; then
     cp "${REPO_ROOT}/config.example.env" "${REPO_ROOT}/config.env"
     info "Created ${REPO_ROOT}/config.env from the example. Its defaults" \
-      "work for a first run;"
-    info "later: omarig config set RIGS_REPO_URL <url>; the git identity of" \
-      "the agents' git account comes with omarig git-setup."
+      "work for a first run with the example team;"
+    info "your own team later: ask Claude Code \"${FIRST_TEAM_ASK}\"" \
+      "(omarig skill); setup names it again at the end."
   fi
   # Everything that can stop setup is checked before host/install.sh installs
   # anything.
@@ -102,10 +102,13 @@ setup::vm() {
 }
 
 # Prints the next steps after a finished setup, with the command for this VM.
+# Without a team rigs repo, the first step makes one.
+# Globals:
+#   RIGS_LOCAL_PATH, RIGS_REPO_URL (read)
 # Outputs:
 #   Text to stdout.
 setup::report() {
-  local c w
+  local c w n=1
   c=$(omarig_cmd)
   w=$((${#c} + 23))
   printf '\nDone. Try it first, no git account needed:\n'
@@ -113,15 +116,18 @@ setup::report() {
     "sign in to Claude Code inside the VM" \
     "${w}" "${c} rigs up --example" "start the example team" \
     "${w}" "${c} open example-team" "its seats as tabs in herdr-app"
+  printf '\nFor your own team:\n'
+  if [[ -z "${RIGS_REPO_URL}" ]] && [[ -z "${RIGS_LOCAL_PATH}" ]]; then
+    setup::first_team
+    n=2
+  fi
   cat <<EOF
-
-For your own team:
-  1. The agents' own git account for your repos. Either way works:
+  ${n}. The agents' own git account for your repos. Either way works:
      guided:     ${c} git-setup github|gitlab <org>/<repo>
      own token:  ${c} forge-login github|gitlab   (you create the token yourself)
      (other git hosts: docs/agent-identity.md)
-  2. ${c} rigs pull && ${c} rigs up
-  3. ${c} doctor
+  $((n + 1)). ${c} rigs pull && ${c} rigs up
+  $((n + 2)). ${c} doctor
 EOF
 }
 
@@ -277,6 +283,31 @@ setup::provision() {
   vm_admin sudo bash "${VM_DIR}/provision-system.sh"
   info "User provisioning (as ${AGENT_USER})"
   vm_ssh "bash ${VM_DIR}/provision-user.sh"
+}
+
+# Prints the first step without a team rigs repo: the sentence for Claude Code;
+# without the omarig skill the command that installs it and the template;
+# without Claude Code only the template.
+# Globals:
+#   FIRST_TEAM_ASK, HOME, REPO_ROOT, VM_NAME (read)
+# Outputs:
+#   Text to stdout.
+setup::first_team() {
+  if [[ -d "${HOME}/.claude/skills/omarig" ]]; then
+    printf '  1. Your team rigs repo: ask Claude Code on this computer\n'
+    printf '     "%s"\n' "${FIRST_TEAM_ASK}"
+  elif [[ -d "${HOME}/.claude" ]]; then
+    printf '  1. Your team rigs repo: install the omarig skill first; answer yes\n'
+    printf '     when this asks:\n'
+    printf '       rm -f ~/.config/omarig/skill-declined && %s setup\n' \
+      "$(omarig_cmd)"
+    printf '     then ask Claude Code "%s".\n' "${FIRST_TEAM_ASK}"
+    printf '     Or start from the template %s/templates/team-rigs\n' \
+      "${REPO_ROOT}"
+  else
+    printf '  1. Your team rigs repo: start from the template\n'
+    printf '     %s/templates/team-rigs\n' "${REPO_ROOT}"
+  fi
 }
 
 # Prints vm.env: the settings provisioning reads in the VM.
