@@ -204,44 +204,51 @@ your instance.
 ### The quick way: `omarig git-setup gitlab`
 
 ```bash
-omarig git-setup gitlab <group>/<project> [<group>/<project>…]
+omarig git-setup gitlab                                        # gitlab.com, no check
+omarig git-setup gitlab <group>/<project> [<group>/<project>…]  # checks these projects
 omarig git-setup gitlab --host gitlab.example.com <group>/<sub>/<project>   # self-managed
 ```
 
-It needs nothing on your computer. It names each click path and waits for Enter on each page
-(steps 1 and 2 below), asks how git in the VM gets access (the token by default, or the VM's SSH
-key with `k`), signs the VM in with the token as `forge-login` does (steps 3 and 4), sets git up
-for that choice, then checks from the VM that the agents can read each project with role Developer, and
-names the branch rules of step 5. Run it again to renew the token: it asks before replacing a
-sign-in. The steps below explain what it does, and how to do it by hand.
+It needs nothing on your computer. It reminds you to invite a dedicated machine account (step 1
+below), asks `Use a token for git (recommended)? [Y/n]` (`n`: the VM's SSH key, step 2), names
+the token page and the list of rights, signs the VM in with the token as `forge-login` does
+(steps 3 and 4), and sets git up for that choice. With projects named, it reads each one once
+from the VM (`git ls-remote`) and names its branch rules (step 5); without, it names step 5 in
+general. omarig checks no membership or role: the first push shows it. Run it again to renew
+the token: it asks before replacing a sign-in. The steps below explain what it does, and how to
+do it by hand.
 
 Which URLs git in the VM uses depends on the choice in step 2:
 
 | Choice | `git@<host>:…` and HTTPS URLs |
 |---|---|
 | Token (default) | both go over HTTPS with the token; `git-setup gitlab` sets this up, no key and no `git-token` |
-| SSH key (`k`) | `git@<host>:…` goes over SSH with the VM's key on the agents' account; HTTPS needs `omarig git-token <host>` |
+| SSH key (`n`) | `git@<host>:…` goes over SSH with the VM's key on the agents' account; HTTPS needs `omarig git-token <host>` |
 
 `forge-login` signs in only `glab` (merge requests). It doesn't set git up: use `git-setup gitlab`
 for the token path, or `omarig git-token <host>`.
 
 ### Setup
 
-1. **Create the identity** using the best option from the table, with the *Developer* role on the
-   team's projects only.
+1. **Create the identity** using the best option from the table. A dedicated machine account must
+   be invited, role *Developer*, to every project the agents work on; inviting it once to the
+   group is easier. With your own account there is nothing to invite.
 2. **SSH key (optional):** only for a dedicated machine account, never your own. Add the VM's
-   public key to the account (*Edit profile → Access → SSH keys → Add new key*), then choose `k`
-   in `git-setup gitlab`. Bot users of access tokens can't hold SSH keys: they use the token
+   public key to the account (*Edit profile → Access → SSH keys → Add new key*), then answer `n`
+   to the token question of `git-setup gitlab`. Bot users of access tokens can't hold SSH keys: they use the token
    (step 3) and need no key.
-3. **Token:** create it under *Edit profile → Access → Personal access tokens*, with an expiry
-   date. Pick one of two types; `forge-login` accepts both.
+3. **Token:** create it at `https://<host>/-/user_settings/personal_access_tokens` (*Edit profile →
+   Access → Personal access tokens*), with an expiry date. Pick one of two types; `forge-login`
+   accepts both.
    - **Classic** (*Generate token → Legacy token*): scopes `api` and `write_repository`. For
      access tokens: role *Developer*. Group and project access tokens always use this type.
-   - **Fine-grained** (*Generate token → Fine-grained token*), limited to the team's projects:
+   - **Fine-grained** (*Generate token → Fine-grained token*): choose the team's projects there,
+     then these permissions. *User* is on the *User* tab, the other three on *Group and
+     project*. `git-setup gitlab` and `forge-login gitlab` print the same list:
 
      | Resource | Permission | Why |
      |---|---|---|
-     | User | Read | `GET /user`, the check after sign-in |
+     | User | Read, on the *User* tab | `GET /user`, the check after sign-in |
      | Project | Read | `glab` looks the project up first |
      | Merge Request | Create, Read, Update | open, read, comment and edit merge requests |
      | Code | Download, Push | Git over HTTPS, the default (`git-setup gitlab`, or `git-token`) |
@@ -249,6 +256,9 @@ for the token path, or `omarig git-token <host>`.
    - Fine-grained tokens are personal access tokens and need GitLab 19.2 or later. Older
      self-managed instances use the classic scopes.
    - Leave out *Merge Request: Approve* and *Merge*: merging stays with a human (step 5).
+   - With GitLab Duo (Ultimate), *Add permissions with Duo* on the same page opens the
+     [Permissions Assistant](https://docs.gitlab.com/auth/tokens/permissions_assistant/): paste the
+     list, and it selects the permissions. Check them before you generate the token.
    - *Code* is needed for Git over HTTPS (the default of `git-setup gitlab`, or `git-token`); with the SSH key of step 2 it is not.
    - GitLab's docs: [classic tokens](https://docs.gitlab.com/user/profile/personal_access_tokens/),
      [fine-grained tokens](https://docs.gitlab.com/auth/tokens/fine_grained_access_tokens/),
@@ -268,7 +278,7 @@ for the token path, or `omarig git-token <host>`.
 
 ### Your own account instead of the agents'
 
-In `git-setup gitlab`, step 1 lets you use your own account or a project or group access token: nothing to invite, press Enter. With your own account, the agents get what you get:
+With your own account or a project or group access token, step 1 of `git-setup gitlab` falls away: there is nothing to invite. With your own account, the agents get what you get:
 
 - they reach every repo you can reach;
 - branch rules don't stop you: the default branch rule lets Maintainers merge;

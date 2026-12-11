@@ -125,9 +125,8 @@ omarig-vm() {
     # RESUME_ANSWER (printf %b) and RESUME_EXIT replace its answer and status.
     resume-seat) printf "%s\n" "$#" "$@" >"$GH_STATE/resume_argv"; printf "%b" "${RESUME_ANSWER-resumed-bound\n}"
       return "${RESUME_EXIT:-0}" ;;
-    # FORGE_STATUS and PROJECT_LEVEL (printf %b) replace the answers of forge-status and project-access.
+    # FORGE_STATUS (printf %b) replaces the answer of forge-status.
     forge-status) printf "%b" "${FORGE_STATUS-}"; return ;;
-    project-access) printf "%b" "${PROJECT_LEVEL-30\n}"; return ;;
     # The real helper merges the value from stdin; FW_ALLOW replaces its answer, FW_ALLOW_FAIL fails it.
     firewall-allow) if [ -n "${FW_ALLOW_FAIL:-}" ]; then return 1; elif [ -n "${FW_ALLOW+x}" ]; then printf "%b" "$FW_ALLOW"; return; fi
       python3 -I "'"$REPO"'/vm/omarig-vm" firewall-allow "$2"; return ;;
@@ -1662,10 +1661,10 @@ expect "your own account: ends with exit 0" 'exit=0'
 sed -i.bak '/^GIT_USER_NAME=/d; /^GIT_USER_EMAIL=/d' "$REPO/config.env"
 printf 'GIT_USER_NAME="omarig VM"\nGIT_USER_EMAIL=omarig@example.invalid\n' >>"$REPO/config.env"
 
-echo "git-setup gitlab (OMARIG-43, OMARIG-55)"
+echo "git-setup gitlab (OMARIG-43, OMARIG-55, OMARIG-62)"
 # gl <input lines> <args…>: git-setup gitlab with these lines typed, yes to every question.
-# Lines in order: one Enter per project (step 1), the choice (Enter: the token, k: the key), for the
-# key one Enter (step 2), then the token.
+# Lines in order: the token question (Enter: the token, n: the key), for the key one Enter (step 2),
+# then the token.
 gl() { : >"$GH_STATE/ssh_argv"; rm -f "$GH_STATE/opened" "$GH_STATE/token"; printf '%b' "$1" | OMARIG_YES=1 o git-setup gitlab "${@:2}"; }
 GL_CONF="$WORK/home/.gitconfig"
 mkdir -p "$WORK/home/.ssh"
@@ -1673,12 +1672,12 @@ KEY="ssh-ed25519 $(printf 'A%.0s' $(seq 68)) omarig@test"
 echo "$KEY" >"$WORK/home/.ssh/id_ed25519.pub"
 LIMA_STATUS=Stopped o git-setup gitlab my-group/my-project
 expect "VM stopped: says so" 'is not running.*omarig up'
-for args in 'grp/x;id' 'grp/a b' "$(printf 'grp/a\n;id')" grp '' '--host' '--host x;id grp/proj' \
-  '--host gitlab.example.com:2222 grp/proj' '--host gitlab.example.com' 'grp/proj --host h'; do
+for args in 'grp/x;id' 'grp/a b' "$(printf 'grp/a\n;id')" grp '--host' '--host x;id grp/proj' \
+  '--host gitlab.example.com:2222 grp/proj' 'grp/proj --host h' 'grp/proj <empty>'; do
   : >"$GH_STATE/ssh_argv"
   # shellcheck disable=SC2086 # split on purpose, except for the path with a line break
-  case $args in *$'\n'*) o git-setup gitlab "$args" ;; *) o git-setup gitlab $args ;; esac
-  expect "refused with the usage line: '$args'" '^omarig: Usage: omarig git-setup gitlab \[--host <host>\] <group>/<project> \[<group>/<project> …\]$'
+  case $args in *$'\n'*) o git-setup gitlab "$args" ;; *'<empty>') o git-setup gitlab grp/proj '' ;; *) o git-setup gitlab $args ;; esac
+  expect "refused with the usage line: '$args'" '^omarig: Usage: omarig git-setup gitlab \[--host <host>\] \[<group>/<project> …\]$'
   expect "refused in one line: '$args'" '^1$' <(grep -vc '^exit=' "$OUT")
   expect_not "refused before ssh: '$args'" lima- "$GH_STATE/ssh_argv"
 done
@@ -1687,27 +1686,29 @@ o git-setup gitlab --host "$(printf 'a.com\n;id')" grp/proj
 expect "a host with a line break: refused with the usage line" '^omarig: Usage: omarig git-setup gitlab \['
 expect_not "a host with a line break: refused before ssh" lima- "$GH_STATE/ssh_argv"
 
-# The token, by default: Enter at the choice.
-gl "\n\n$T\n" grp/proj
-sleep 0.5   # open_url starts the browser in the background
+# The token, by default: Enter at the question.
+gl "\n$T\n" grp/proj
+sleep 0.5   # open_url would start the browser in the background
 check "gitlab.com: the five steps in order" [ "$(grep -o '^==> [1-5]/5' "$OUT" | tr -d '=> ' | tr '\n' ' ')" = "1/5 2/5 3/5 4/5 5/5 " ]
-expect "gitlab.com: step 1 opens the project" '^https://gitlab\.com/grp/proj$' "$GH_STATE/opened"
-expect "gitlab.com: step 1 names the role and the click path" 'invite the agents.* account as Developer: Manage > Members > Invite members'
-expect "step 1: your own account or a project or group token: nothing to invite, press Enter; where the token is made" 'Your own account or a project or group access token: nothing to invite, press Enter \(Settings > Access tokens, role Developer\)\.'
-expect_not "step 1: the access token is named once" 'Or an access token of the project'
-expect "step 2: the token is the default" 'Token \[Enter\], the default: git over HTTPS with the token of step 3'
-expect "step 2: the key only for a dedicated machine account" 'SSH key \[k\]: only with a dedicated machine account, never with your own account'
+check "step 1: only a hint, no page opened" [ ! -e "$GH_STATE/opened" ]
+expect "step 1: invite a dedicated machine account, easier once to the group" 'A dedicated machine account: invite it as Developer to every project the agents work on, easier once to the group \(Manage > Members\)\. With your own account there is nothing to do\.'
+expect_not "step 1: no Enter per project" 'Press Enter to open'
+expect "step 2: a yes/no question, the token the default" 'Use a token for git \(recommended\)\? \[Y/n\]'
+expect "step 2: the key only for a dedicated machine account" 'SSH key \(answer n\): only with a dedicated machine account, never with your own account'
 expect "step 2: your own account's consequences" "Your own account instead of the agents': they reach every repo you reach"
 expect_not "token: no key printed" 'ssh-ed25519'
 expect_not "token: the VM's key is not read" 'id_ed25519' "$GH_STATE/ssh_argv"
 expect "token: git in the VM uses the token for the host" 'git in the VM uses the token for gitlab\.com \(also for git@gitlab\.com URLs\)'
-expect "gitlab.com: OMARIG-41's hint once" '^1$' <(grep -c '^Create the token:' "$OUT")
+expect "gitlab.com: the token hint once" '^1$' <(grep -c '^Create the token at$' "$OUT")
+expect "gitlab.com: the token page" '^https://gitlab\.com/-/user_settings/personal_access_tokens$'
+expect "gitlab.com: the list of rights" '^  Merge Request: Create, Read, Update$'
 expect "gitlab.com: the token goes to forge-login gitlab" 'omarig-vm forge-login gitlab gitlab\.com' "$GH_STATE/ssh_argv"
 expect "gitlab.com: the token only on stdin" "^$T\$" "$GH_STATE/token"
 expect_not "gitlab.com: the token not in an argument" "$T" "$GH_STATE/ssh_argv"
 expect_not "gitlab.com: the token never in the output" "$T"
 expect "gitlab.com: read over HTTPS with the token" 'git ls-remote -q https://gitlab\.com/grp/proj\.git HEAD' "$GH_STATE/ssh_argv"
-expect "readable and Developer: the VM reads it, role Developer" 'grp/proj: the VM can read it; the role is Developer or higher'
+expect "readable: the VM reads it" 'grp/proj: the VM can read it$'
+expect_not "no role check from the VM" 'project-access' "$GH_STATE/ssh_argv"
 expect "step 5: the branch rules, not set" 'grp/proj: https://gitlab\.com/grp/proj > Settings > Repository > Branch rules'
 expect "step 5: the approvals click path" 'Settings > Merge requests > Approvals: prevent approval by the author'
 expect "gitlab.com: ends with exit 0" 'exit=0'
@@ -1722,26 +1723,28 @@ printf '[tools]\nglab = "9.9.9"\n' >"$PROBE/repo/mise.toml"
 HELPER=$(git config --file "$GL_CONF" --get-all credential.https://gitlab.com.helper | tail -n 1)
 check "token: the helper runs glab from / (a repo's mise.toml is not read)" [ "$(cd "$PROBE/repo" && PATH="$PROBE/bin:$PATH" sh -c "${HELPER#!}")" = / ]
 check "token: the two rewrites for gitlab.com" [ "$(git config --file "$GL_CONF" --get-all url.https://gitlab.com/.insteadOf | sort)" = "$(printf 'git@gitlab.com:\nssh://git@gitlab.com/' | sort)" ]
-gl "\n\n$T\n" grp/proj
+gl "\n$T\n" grp/proj
 check "token, again: the helper entries are not doubled" [ "$(git config --file "$GL_CONF" --get-all credential.https://gitlab.com.helper | wc -l | tr -d ' ')" = 2 ]
 check "token, again: the rewrites are not doubled" [ "$(git config --file "$GL_CONF" --get-all url.https://gitlab.com/.insteadOf | wc -l | tr -d ' ')" = 2 ]
-# The choice: only k and K pick the key; any other answer, a typo included, is the token.
-for ans in y x; do
-  gl "\n$ans\n$T\n" grp/proj
-  expect "choice '$ans': the token" 'git in the VM uses the token for gitlab\.com'
-  expect_not "choice '$ans': no key printed" 'ssh-ed25519'
+# The question: only n and no pick the key; any other answer, a typo or the old k included, is the token.
+for ans in y Y yes x k; do
+  gl "$ans\n$T\n" grp/proj
+  expect "answer '$ans': the token" 'git in the VM uses the token for gitlab\.com'
+  expect_not "answer '$ans': no key printed" 'ssh-ed25519'
 done
-gl "\nK\n\n$T\n" grp/proj
-expect "choice K: the key, as k" 'git in the VM uses SSH for gitlab\.com'
+for ans in N no; do
+  gl "$ans\n\n$T\n" grp/proj
+  expect "answer '$ans': the key, as n" 'git in the VM uses SSH for gitlab\.com'
+done
 # A rejected token stops before the check.
-FORGE_LOGIN_FAIL=1 gl "\n\n$T\n" grp/proj
+FORGE_LOGIN_FAIL=1 gl "\n$T\n" grp/proj
 expect "a rejected token: the VM's line" 'glab auth login failed: 401 Unauthorized'
 expect_not "a rejected token: stops before the check" '4/5'
 expect_not "a rejected token: no Done" 'Done\.'
 expect "a rejected token: exit 1" 'exit=1'
 
-# The VM's SSH key, by choice (k): the token path's git entries for the host go.
-gl "\nk\n\n$T\n" grp/proj
+# The VM's SSH key, by choice (n): the token path's git entries for the host go.
+gl "n\n\n$T\n" grp/proj
 sleep 0.5
 expect "key: the VM's key is printed" "^  $KEY\$"
 expect "key: step 2 names the click path" 'Edit profile > Access > SSH keys > Add new key, title omarig@omarig'
@@ -1756,87 +1759,103 @@ check "key: the token's rewrites and helper entries for gitlab.com are gone" [ -
 expect "key: ends with exit 0" 'exit=0'
 
 # A kept glab sign-in: the choice still sets git up for the token.
-printf '\n\n\n' | FORGE_STATUS='glab gitlab.com: agents-bot\n' o git-setup gitlab grp/proj
+printf '\n\n' | FORGE_STATUS='glab gitlab.com: agents-bot\n' o git-setup gitlab grp/proj
 expect_not "signed in already, no: no token step" 'Token for gitlab\.com'
-expect "signed in already, no: the check still runs" 'grp/proj: the VM can read it; the role is Developer or higher'
+expect "signed in already, no: the check still runs" 'grp/proj: the VM can read it$'
 check "signed in already, no: the git setup still runs" [ "$(git config --file "$GL_CONF" --get-all credential.https://gitlab.com.helper | wc -l | tr -d ' ')" = 2 ]
 
 # --host: the same for another host; the other host's entries stay.
-gl "\n\n\n$T\n" --host gitlab.example.com grp/sub/proj grp/other
-sleep 0.5
-expect "--host: step 1 per project" '^https://gitlab\.example\.com/grp/other$' "$GH_STATE/opened"
+gl "\n$T\n" --host gitlab.example.com grp/sub/proj grp/other
+expect "--host: the token page on that host" '^https://gitlab\.example\.com/-/user_settings/personal_access_tokens$'
 expect "--host: the token goes to that host" 'omarig-vm forge-login gitlab gitlab\.example\.com' "$GH_STATE/ssh_argv"
-expect "--host: the role level of a subgroup's project" 'omarig-vm project-access gitlab\.example\.com grp/sub/proj' "$GH_STATE/ssh_argv"
+expect "--host: a subgroup's project read once" 'git ls-remote -q https://gitlab\.example\.com/grp/sub/proj\.git HEAD' "$GH_STATE/ssh_argv"
+expect "--host: step 5 per project" 'grp/other: https://gitlab\.example\.com/grp/other > Settings > Repository > Branch rules'
+expect "--host: Done names the projects" 'Done\. The agents clone, push branches and open merge requests in grp/sub/proj grp/other on gitlab\.example\.com\.'
+
 expect "--host: git in the VM uses the token for that host" 'git in the VM uses the token for gitlab\.example\.com'
 expect_not "--host: no host key step with the token" 'ssh-host-keys-fingerprints'
 expect "--host: ends with exit 0" 'exit=0'
 check "--host: the helper entries for that host" [ "$(git config --file "$GL_CONF" --get-all credential.https://gitlab.example.com.helper | wc -l | tr -d ' ')" = 2 ]
-gl "\nk\n\n$T\n" grp/proj
+gl "n\n\n$T\n" grp/proj
 check "key on gitlab.com: the other host's entries stay" [ "$(git config --file "$GL_CONF" --get-all credential.https://gitlab.example.com.helper | wc -l | tr -d ' ')" = 2 ]
-gl "\n\nk\n\n$T\n" --host gitlab.example.com grp/sub/proj grp/other
+gl "n\n\n$T\n" --host gitlab.example.com grp/sub/proj grp/other
 expect "--host key: names the host key step" 'gitlab\.example\.com/help/instance_configuration#ssh-host-keys-fingerprints.*omarig shell ssh -T git@gitlab\.example\.com'
 expect "--host key: the token goes to that host" 'omarig-vm forge-login gitlab gitlab\.example\.com' "$GH_STATE/ssh_argv"
 check "--host key: the host's entries are gone" [ -z "$(git config --file "$GL_CONF" --get-all url.https://gitlab.example.com/.insteadOf)$(git config --file "$GL_CONF" --get-all credential.https://gitlab.example.com.helper)" ]
 expect "--host key: ends with exit 0" 'exit=0'
 
 # A sign-in already there: asked whether to replace it.
-FORGE_STATUS='glab gitlab.com: agents-bot\n' gl "\n\n$T\n" grp/proj
+FORGE_STATUS='glab gitlab.com: agents-bot\n' gl "\n$T\n" grp/proj
 expect "signed in already, yes: the token is replaced" 'omarig-vm forge-login gitlab' "$GH_STATE/ssh_argv"
-printf '\n\n' | FORGE_STATUS='glab gitlab.example.com: agents-bot\n' o git-setup gitlab grp/proj
+printf '\n' | FORGE_STATUS='glab gitlab.example.com: agents-bot\n' o git-setup gitlab grp/proj
 expect "a login on another host doesn't count" 'Token for gitlab\.com'
 
-# Checks per path: the token's and the key's warning, and the level.
-VM_NOREAD=1 gl "\n\n$T\n" grp/proj
-expect "token, can't read: names the token's rights and the steps" "grp/proj: the VM can't read it yet \(step 3: the token's rights, write_repository or Code \(Download, Push\), project access; step 1: not a member\?; new token: .*forge-login gitlab gitlab\.com\)"
-VM_NOREAD=1 gl "\nk\n\n$T\n" grp/proj
+# Checks per path: the token's and the key's warning.
+VM_NOREAD=1 gl "\n$T\n" grp/proj
+expect "token, can't read: names the token's projects and rights and the steps" "grp/proj: the VM can't read it yet \(step 3: the project not chosen for the token, or its rights; step 1: not a member\?; new token: .*forge-login gitlab gitlab\.com\)"
+VM_NOREAD=1 gl "n\n\n$T\n" grp/proj
 expect "key, can't read: names the steps" "grp/proj: the VM can't read it yet \(step 2: key not on the agents' account or host key not accepted; step 1: not a member\?\)"
-for lvl in '20\n' '' '30;id\n' '30\n30\n' '\e[31m30\n'; do
-  PROJECT_LEVEL=$lvl gl "\n\n$T\n" grp/proj
-  expect "level '$lvl': not writable, names the step" 'grp/proj: readable, but not writable yet \(step 1: the role Developer\)'
-  expect_not "level '$lvl': nothing raw on the screen" $'\e|;id'
-done
+# Without a project (OMARIG-62): no check, step 5 in general.
+gl "\n$T\n"
+check "no project: the five steps in order" [ "$(grep -o '^==> [1-5]/5' "$OUT" | tr -d '=> ' | tr '\n' ' ')" = "1/5 2/5 3/5 4/5 5/5 " ]
+expect "no project: the token is signed in" 'omarig-vm forge-login gitlab gitlab\.com' "$GH_STATE/ssh_argv"
+expect_not "no project: nothing read" 'ls-remote' "$GH_STATE/ssh_argv"
+expect "no project: says how to check one later" 'No project named, so nothing to read\. To check one later: omarig git-setup gitlab <group>/<project>$'
+expect "no project: step 5 in general" 'On each project: https://gitlab\.com/<group>/<project> > Settings > Repository > Branch rules'
+expect "no project: Done in general" 'Done\. The agents clone, push branches and open merge requests in their projects on gitlab\.com\.'
+expect "no project: ends with exit 0" 'exit=0'
+gl "\n$T\n" --host gitlab.example.com
+expect "no project, --host: the later check names the host" 'To check one later: omarig git-setup gitlab --host gitlab\.example\.com <group>/<project>$'
+expect "no project, --host: ends with exit 0" 'exit=0'
 printf '%s\x1b[31m\n' "$KEY" >"$WORK/home/.ssh/id_ed25519.pub"
-gl "\nk\n\n$T\n" grp/proj
+gl "n\n\n$T\n" grp/proj
 expect "a key with an escape sequence: stops" 'the VM returned no valid SSH public key'
 expect_not "a key with an escape sequence: not printed" $'\e'
 printf '%s\n$(id)\n' "$KEY" >"$WORK/home/.ssh/id_ed25519.pub"
-gl "\nk\n\n$T\n" grp/proj
+gl "n\n\n$T\n" grp/proj
 expect "a key with a second line: stops" 'the VM returned no valid SSH public key'
 expect_not "a key with a second line: not printed" 'ssh-ed25519'
 echo "$KEY" >"$WORK/home/.ssh/id_ed25519.pub"
 for who in 'bad\e[31mname' 'a\rb'; do
   # Without OMARIG_YES the question answers no: a login taken would skip the token step.
-  printf '\n\n%s\n' "$T" | FORGE_STATUS="glab gitlab.com: $who\n" o git-setup gitlab grp/proj
+  printf '\n%s\n' "$T" | FORGE_STATUS="glab gitlab.com: $who\n" o git-setup gitlab grp/proj
   expect "a login with control characters ('$who'): ignored, the token step runs" 'Token for gitlab\.com'
   expect_not "a login with control characters ('$who'): never shown" $'\e|\r'
 done
 
 # AC 5: a failing git setup or removal in the VM stops with one line, before step 4.
-VM_GITCONF_FAIL=1 gl "\n\n$T\n" grp/proj
+VM_GITCONF_FAIL=1 gl "\n$T\n" grp/proj
 expect "git setup fails in the VM: one line that names the host" "git in the VM couldn't be set up for gitlab\.com"
 expect_not "git setup fails: no check" '4/5'
 expect_not "git setup fails: no Done" 'Done\.'
-VM_GITCONF_FAIL=1 gl "\nk\n\n$T\n" grp/proj
+VM_GITCONF_FAIL=1 gl "n\n\n$T\n" grp/proj
 expect "removal fails: one line that names the host" "git in the VM couldn't be set back to SSH for gitlab\.com"
 expect_not "removal fails: no check" '4/5'
 o --help
 expect "--help: git-setup gitlab, guided" 'git-setup gitlab \[--host <host>\]'
+expect "--help: git-setup gitlab, projects optional" 'git-setup gitlab \[--host <host>\] \[<group>/<project>…\]'
 expect "--help: the token or the key by choice" 'token \(as forge-login'
 expect "--help: forge-login, own token" 'Own token: sign in gh/glab'
 
 echo "forge-login: the GitLab token hint (OMARIG-41)"
 printf 'x\n' | o forge-login gitlab
 expect "forge-login: the own-account consequence, not the old rule" "With your own account's token the agents act as you, merging included \(docs/agent-identity\.md\)\." "$OUT"
-sed -n '/^Create the token:/,/^Details:/p' "$OUT" >"$WORK/hint"
-expect "gitlab: the hint says where the token is created" 'Create the token: Edit profile > Access > Personal access tokens\.'
-expect "gitlab: the hint names the classic scopes" 'Classic: scopes api and write_repository\.'
-expect "gitlab: the hint names the fine-grained rights" 'Fine-grained, on the team.s projects: User \(Read\), Project \(Read\)'
+sed -n '/^Create the token at$/,/^Details:/p' "$OUT" >"$WORK/hint"
+expect "gitlab: only the token page, on gitlab.com, the URL alone on its line" '^https://gitlab\.com/-/user_settings/personal_access_tokens$'
+expect "gitlab: the click path to a fine-grained token" '^Generate token > Fine-grained token\. Choose the agents. projects there,$'
+# The one list (OMARIG-62), GitLab's names: git over HTTPS, merge requests, glab's project lookup and GET /user.
+check "gitlab: the list, one block to copy" [ "$(sed -n '/^  Code:/,/^  User:/p' "$WORK/hint")" = "$(printf '  Code: Download, Push\n  Merge Request: Create, Read, Update\n  Project: Read\n  User: Read            (on the User tab)')" ]
+expect_not "gitlab: no merge, no approve" 'Merge\b[^ ]|Approve' <(sed -n '/^  Code:/,/^  User:/p' "$WORK/hint")
+expect "gitlab: the GitLab Duo hint" 'With GitLab Duo \(Ultimate\): Add permissions with Duo on that page, then'
+expect "gitlab: older GitLab, the legacy scopes" 'token with the scopes api and write_repository\.'
+expect "gitlab: set an expiry date" '^Set an expiry date; to renew the token, make a new one and run this\.$'
 expect "gitlab: the hint ends with the docs pointer" '^Details: docs/agent-identity.md#gitlab$'
-expect "gitlab: the hint is five lines" '^5$' <(wc -l <"$WORK/hint" | tr -d ' ')
 expect_not "gitlab: no hint line over 80 columns" . <(awk 'length > 80' "$WORK/hint")
 check "gitlab: the hint comes before the token prompt" [ "$(grep -n '^Details:' "$OUT" | cut -d: -f1)" -lt "$(grep -n '^Token for gitlab.com' "$OUT" | cut -d: -f1)" ]
+printf 'x\n' | o forge-login gitlab gitlab.example.com
+expect "gitlab --host: the token page on that host" '^https://gitlab\.example\.com/-/user_settings/personal_access_tokens$'
 printf 'x\n' | o forge-login github
-expect_not "github: no hint" 'Create the token:'
+expect_not "github: no hint" 'Create the token'
 
 echo "config: path, get, list, set (OMARIG-44, A34)"
 cp "$REPO/config.example.env" "$REPO/config.env"
@@ -1957,7 +1976,8 @@ o rigs push
 expect "rigs push without a path: names config set RIGS_LOCAL_PATH" 'or: omarig config set RIGS_LOCAL_PATH <path>\)'
 rm -f "$REPO/config.env"
 o setup
-expect "setup on a first run: names config set RIGS_REPO_URL" 'later: omarig config set RIGS_REPO_URL <url>'
+expect "setup on a first run: names the sentence for Claude Code (OMARIG-61)" 'your own team later: ask Claude Code "Create my first omarig team rigs repo" \(omarig skill\)'
+expect_not "setup on a first run: no identity or key step" 'git identity|SSH key'
 cp "$REPO/config.example.env" "$REPO/config.env"
 o --help
 expect "help: config is in the Setup group" '^  config path\|get\|set\|list$'
@@ -2786,6 +2806,33 @@ expect "git account: none yet names both ways for both hosts" '^  note  no forge
 dc setup::report
 expect "setup report: the guided way for both hosts" '^     guided: +omarig git-setup github\|gitlab <org>/<repo>$'
 expect "setup report: the own-token way for both hosts" '^     own token: +omarig forge-login github\|gitlab +\(you create the token yourself\)$'
+# Without a team rigs repo the first step makes one (OMARIG-61): the sentence, or without the skill how to get it.
+expect "setup report, no repo: the git account is step 2" "^  2\\. The agents' own git account"
+expect "setup report, no repo: doctor is step 4" '^  4\. omarig doctor$'
+# The first step by what is installed: Claude Code with the skill, without it, or no Claude Code.
+mkdir -p "$WORK/home/.claude/skills/omarig"
+dc setup::report
+expect "setup report, no repo: step 1 is the sentence for Claude Code" '^  1\. Your team rigs repo: ask Claude Code on this computer$'
+expect "setup report, no repo: the sentence to copy" '^     "Create my first omarig team rigs repo"$'
+rmdir "$WORK/home/.claude/skills/omarig"
+dc setup::report
+expect "setup report, no skill: install it first, answer yes" '^  1\. Your team rigs repo: install the omarig skill first; answer yes$'
+expect "setup report, no skill: the command on its own line, ready to paste" '^       rm -f ~/\.config/omarig/skill-declined && omarig setup$'
+expect "setup report, no skill: then the sentence" '^     then ask Claude Code "Create my first omarig team rigs repo"\.$'
+expect "setup report, no skill: the template" '^     Or start from the template .*/templates/team-rigs$'
+pre 'VM_NAME=work'
+dc setup::report
+expect "setup report, no skill, a second VM: its own command" '^       rm -f ~/\.config/omarig/skill-declined && omarig --vm work setup$'
+pre ':'
+mv "$WORK/home/.claude" "$WORK/home/.claude-off"
+dc setup::report
+expect "setup report, no Claude Code: only the template" '^  1\. Your team rigs repo: start from the template$'
+expect_not "setup report, no Claude Code: no skill command" 'skill-declined'
+mv "$WORK/home/.claude-off" "$WORK/home/.claude"
+pre 'RIGS_REPO_URL=git@example.com:team/rigs.git'
+dc setup::report
+expect "setup report with a repo: step 1 is the git account, as before" "^  1\. The agents' own git account"
+expect_not "setup report with a repo: no team rigs repo step" 'Your team rigs repo'
 pre ':'
 dc doctor::secrets SECRET_CHECK='dir 700\nfile API_TOKEN 600\n'
 dc_ok "secrets"

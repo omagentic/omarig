@@ -170,9 +170,11 @@ its tab (`orch-lead`): it has `spec-req` write a specification, `dev-impl` imple
 
 ### 3. Deploy your own team
 
-1. **Create your team rigs repo** from [`templates/team-rigs`](templates/team-rigs): which agents
-   your team has, their roles, and the project repos they work on
-   ([more](#team-rigs-repo)). Set its URL with `omarig config set RIGS_REPO_URL <url>`.
+1. **Create your team rigs repo**: which agents your team has, their roles, and the project repos
+   they work on ([more](#team-rigs-repo)). Ask Claude Code on your computer
+   `Create my first omarig team rigs repo` (the omarig skill), or start from
+   [`templates/team-rigs`](templates/team-rigs). Set its URL with
+   `omarig config set RIGS_REPO_URL <url>`.
 2. **Give the agents their own git account**, rather than your personal one:
 
    ```bash
@@ -218,7 +220,8 @@ them later (`omarig hotkey` and `omarig bar-icon` for one of them; [SETUP.md](SE
 
 The installer clones omarig to `~/.local/share/omarig` (or `OMARIG_DIR`), creates `config.env`
 from the example and installs the host dependencies, the `omarig` command and, after asking, the
-Claude Code skill. It doesn't create the VM. Read it first if you like:
+Claude Code skill. It doesn't create the VM; it ends with the next steps: `omarig setup`, then for
+your own team the sentence to give Claude Code. Read it first if you like:
 [`install.sh`](install.sh). Options: `OMARIG_DIR`, `OMARIG_REF` (branch or tag),
 `OMARIG_REPO` (git URL, e.g. a fork), `OMARIG_YES=1`. Running it again updates the clone, like `omarig self-update`.
 
@@ -287,7 +290,7 @@ it to; you don't need it with a token.
 | Command | Purpose / description |
 |---|---|
 | `omarig git-setup github <org>/<repo> [<org>/<repo>…]` | **Set up the agents' GitHub account**<br>Uses `gh` on your computer, signed in as you, and asks before each step: the agents' account (your own works after a warning: they could then merge), the name and email on their commits (Enter takes yours with GitHub's noreply address), an invitation to the organization and write access to the repos, a prefilled token form (opened in your browser; you paste the token, input hidden, and approve it as the organization's owner), `gh` and git in the VM signed in with it, a push check from the VM, and a protected default branch. Without admin rights it does the rest and says what an admin has to do. Run it again to renew the token or add a repo |
-| `omarig git-setup gitlab [--host <host>] <group>/<project> […]` | **Set up the agents' GitLab account**<br>Guided, with nothing on your computer: asks before each step, opens each project to invite the agents' account as *Developer* (or asks for a token of the project or group), asks whether git in the VM uses the token (Enter, the default: over HTTPS) or the VM's SSH key (`k`, for a dedicated machine account only), signs `glab` in the VM in like `forge-login gitlab` (or keeps a sign-in), checks from the VM that the agents can read each project with role Developer, and names the branch rules to set. `--host` for a self-managed GitLab |
+| `omarig git-setup gitlab [--host <host>] [<group>/<project> …]` | **Set up the agents' GitLab account**<br>Guided, with nothing on your computer: reminds you to invite a dedicated machine account to the projects (easier once to the group; nothing to do with your own account), asks `Use a token for git (recommended)? [Y/n]` (`n`: the VM's SSH key, for a dedicated machine account only), names the token page and the one list of rights to choose, signs `glab` in the VM in like `forge-login gitlab` (or keeps a sign-in), reads each project you name once from the VM, and names the branch rules to set. No membership or role check. `--host` for a self-managed GitLab |
 | `omarig forge-login github [host]` | **Sign in gh with your own token**<br>Asks you to paste a token of the agents' account (input hidden), sends it over SSH stdin into the VM and runs `gh auth login --with-token` there. Then shows which account `gh` is signed in as |
 | `omarig forge-login gitlab [host]` | **Sign in glab**<br>The same with `glab auth login --stdin` |
 | `omarig forge-login --status` | **Which account?**<br>Shows for each host which account `gh` or `glab` in the VM is signed in as, or that the token has expired |
@@ -1368,13 +1371,21 @@ conveniences, and the others are [planned](#next-steps).
 - the facts it relies on, from OpenRig 0.7.13's source and a VM with running seats: the shell list, tmux's default server, a running Claude seat's foreground command (Claude Code's version, e.g. `2.1.334`, or `claude`), and the JSON of `rig launch --plan` and `rig launch`
 - Not yet run for real: quitting Claude in a seat, `omarig resume` and `omarig doctor`'s note on Omarchy, and the resumed seat's launch arguments in `rig seat status`
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-11: `git-setup gitlab`, a simpler token step (OMARIG-62):**
+- Step 1 is a hint, with no page and no Enter; step 2 asks `Use a token for git (recommended)? [Y/n]` (`n`, `N`, `no`: the SSH key; anything else the token); the token step names only `https://<host>/-/user_settings/personal_access_tokens` and one list of rights, the same in `forge-login gitlab`; projects are optional: given, one `git ls-remote` each and step 5 per project; without, no check and step 5 in general; `omarig-vm project-access` is gone and no role is read from the VM (`tests/cli.sh`, `tests/vm-helper.sh`)
+- Not yet run for real: `omarig git-setup gitlab` against gitlab.com, with and without a project, and the list in GitLab's token form and its Permissions Assistant
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-11: the first steps explain themselves (OMARIG-61):**
+- `install.sh` ends with `omarig setup`, then the sentence for Claude Code (`Create my first omarig team rigs repo`), without the omarig skill the command that installs it (on its own line) and the template, without Claude Code only the template; `omarig setup` names the same as its first step without a team rigs repo, and its first-run note matches (`tests/installer.sh`, `tests/cli.sh`)
+- Not yet run for real: the installer from scratch and `omarig setup` on a new computer
+
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-10: rigs omarig doesn't manage (OMARIG-56):**
 - Run for real on Omarchy (Arch, x86_64), 2026-12-11: `omarig setup` twice, `doctor`, `tests/smoke.sh --herdr --restart`, the scratch-team note and the move
 - `omarig rigs up` and `omarig doctor` name a rig in the VM that neither `rigs.yaml` nor the example lists, once, also when a start fails; not `kernel`, nothing with `--example`, no note with a broken `rigs.yaml`, and a hostile or 201-character name never printed (`tests/vm-helper.sh`: 1087 ok, 0 failed; `tests/cli.sh`: 1516 ok, 0 failed; `tests/smoke.sh`: 190 ok, 0 failed, VM checks skipped)
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-10: `git-setup gitlab` token by default (OMARIG-55):**
 - Run for real on Omarchy (Arch, x86_64), 2026-12-11: `omarig setup` twice, `doctor`, `tests/smoke.sh --herdr --restart`, the token path on gitlab.com, the `git@` clone and push over HTTPS, and the GitHub hint
-- Not yet run for real: the key path (`k`) on a dedicated machine account
+- Not yet run for real: the key path (since OMARIG-62 the answer `n` to the token question) on a dedicated machine account
 - `git-setup gitlab`: Enter at the choice sets git in the VM up for the token (the helper entries and both URL rewrites, not doubled on a second run, also on a kept sign-in); `k` removes the token's git entries for the host and prints the key; a failing git setup or removal stops in one line before the check; the check names the steps of the chosen path; the git helper runs glab from `/`, so a project's `mise.toml` isn't read; GitHub's cases are unchanged (`tests/cli.sh`: 1457 ok, 0 failed)
 - `omarig rigs pull` and `omarig rigs up` on the token path: a refused token or a project the token can't read names `omarig forge-login gitlab <host>` (`tests/vm-helper.sh`: 1008 ok, 0 failed)
 - `tests/smoke.sh`: 188 ok, 0 failed (static checks; the VM checks were skipped, no VM config here)

@@ -837,7 +837,7 @@ belong to an organization, and repos of two owners need two runs.
 **Choice:** `git-setup gitlab` gives the agents one token for the API (`glab`) and for git over HTTPS.
 Git in the VM takes the token from glab as its credential helper for the host, and `git@<host>:` and
 `ssh://git@<host>/` URLs are rewritten to HTTPS, as `git-setup github` does. The VM's SSH key is a
-choice, made with `k`, and only for a dedicated machine account.
+choice, made by answering `n` to the token question, and only for a dedicated machine account.
 
 **Why:**
 - One credential for git and the API, limited to the team's projects and with an expiry date.
@@ -860,7 +860,11 @@ choice, made with `k`, and only for a dedicated machine account.
   and checks the result from the VM.
 - Choosing the key removes the token path's git entries for that host. Otherwise SSH wouldn't be
   used, and a leftover helper could still answer.
-- Only `k` picks the key. The answer isn't stored, so each run asks again.
+- Only `n` (or `no`) picks the key, at the question `Use a token for git (recommended)? [Y/n]`. The
+  answer isn't stored, so each run asks again.
+- omarig checks no membership or role (OMARIG-62): a fine-grained token is limited to the
+  projects chosen in GitLab's form, and a role read from the VM proved little more than the first
+  push does. Projects are optional; a given one is read once with `git ls-remote`.
 
 **Alternatives considered**
 - *The SSH key by default:* the agents would reach every repo of the account before anyone chose it.
