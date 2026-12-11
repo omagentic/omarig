@@ -65,6 +65,11 @@ main() {
       config::main "$@"
       exit 0
       ;;
+    uninstall)
+      # Before load_config: a broken settings file must not stop it (OMARIG-60).
+      uninstall::main "$@"
+      exit 0
+      ;;
     self-update) self_update::main "$@" ;;
     update | destroy) die "'omarig ${cmd}' is now 'omarig self-${cmd}'" ;;
   esac

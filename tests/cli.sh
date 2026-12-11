@@ -22,9 +22,11 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home" "$WORK/bin" "$WORK/state"
 # A copy of the repo, so config.env and .state stay out of the real checkout.
+# .claude and .openrig are ignored by the user's own git ignore, not the repo's:
+# the copy must not depend on it (uninstall runs with its own HOME).
 REPO="$WORK/repo"
 mkdir -p "$REPO"
-(cd "$REPO_ROOT" && tar --exclude=.git --exclude=.state --exclude=config.env -cf - .) | tar -C "$REPO" -xf -
+(cd "$REPO_ROOT" && tar --exclude=.git --exclude=.state --exclude=config.env --exclude=.claude --exclude=.openrig -cf - .) | tar -C "$REPO" -xf -
 cp "$REPO/config.example.env" "$REPO/config.env"
 # setup's checks must stop before the installer; if one doesn't, this shows it.
 printf '#!/bin/sh\necho "INSTALLER RAN"\nexit 1\n' >"$REPO/host/install.sh"
@@ -40,6 +42,7 @@ stub() { rm -f "$WORK/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" >"$WORK/b
 stub limactl 'case "$1" in
   --version) echo "limactl version 2.3.0" ;;
   list) printf "%s\n" "$*" >>"$GH_STATE/limactl_argv"
+    [ -z "${LIMA_FAIL:-}" ] || exit 1
     case "$*" in *"{{.Name}} {{.Status}}"*)
       [ -n "${LIMA_NONE:-}" ] || echo "omarig ${LIMA_STATUS:-Running}"
       printf "%b" "${LIMA_VMS:-}"; exit 0 ;; esac
@@ -73,6 +76,8 @@ else exec env PATH=/usr/bin:/bin ps "$@"; fi'
 # SSH_EXIT=<status>: ssh itself fails with it (255: the VM unreachable), for calls into the VM.
 stub ssh '[ -z "${SSH_HANG:-}" ] || exec sleep 30
 printf "%s\n" "$*" >>"$GH_STATE/ssh_argv"
+# UNSAVED_OUT=<lines>: the unsaved-work check in a running VM prints them (uninstall, OMARIG-60).
+case "$*" in *"NOT SAVED"*) printf "%b" "${UNSAVED_OUT:-}"; exit 0 ;; esac
 for a in "$@"; do [ "$a" = -G ] && { echo "hostname 127.0.0.1"; exit 0; }; done
 while [ $# -gt 0 ]; do case $1 in -t) shift ;; -F) shift 2 ;; -O) [ "${2:-}" != check ] || [ -z "${MASTER_HANG:-}" ] || exec sleep 30; [ "${2:-}" != check ] || [ -z "${MASTER_PID:-}" ] || echo "Master running (pid=$MASTER_PID)" >&2; exit 0 ;; lima-*) shift; break ;; *) shift ;; esac; done
 # SSH_FAIL_MOUNTS=1: the mounts check in doctor fails in the VM (exit 255), with no output.
@@ -2957,6 +2962,353 @@ bh "${REQS[@]}" 'dev-lead@lab-team rw'
 expect "bridge: the 31st request in a minute is ignored" 'rate limit, ignored: dev-lead@lab-team rw$'
 expect_not "bridge: and does not open" '^omarig .*open'
 expect "bridge: the 30 before it were counted (all unlisted)" '^30$' <(grep -c 'unknown seat, ignored' "$OUT")
+
+echo "uninstall (OMARIG-60): list, typed word, what is kept, one checkout"
+UH="$WORK/home"
+UCFG="$UH/.config/omarig"
+# un_hash <dir>: the skill hash of host/install.sh, through lib/common.sh's helpers
+un_hash() {
+  bash -c '. "$1"; cd "$2" && find . -type f ! -name .omarig-skill | LC_ALL=C sort |
+    while IFS= read -r f; do printf "%s %s\n" "$f" "$(sha256_of "$f")"; done |
+    sha256_stdin' _ "$REPO/lib/common.sh" "$1"
+}
+# un_prepare: this checkout owns the default VM, which is running; an SSH include
+# with its comment; a skill copy that matches its marker; a link to this checkout.
+un_prepare() {
+  rm -rf "$UCFG" "$UH/.ssh" "$UH/.local/bin" "$UH/.claude" "$UH/.local/share/omarig"
+  mkdir -p "$UCFG/vms" "$UCFG/vm-config" "$UCFG/ssh" "$UH/.ssh" "$UH/.local/bin" \
+    "$UH/.claude/skills"
+  echo "$REPO" >"$UCFG/vms/omarig"
+  : >"$UCFG/ssh/omarig.conf"
+  printf '# omarig: SSH aliases lima-<vm>\nInclude ~/.config/omarig/ssh/*.conf\n\nHost mine\n  HostName a\n\nHost other\n' >"$UH/.ssh/config"
+  ln -sfn "$REPO/bin/omarig" "$UH/.local/bin/omarig"
+  cp -R "$REPO/skills/omarig" "$UH/.claude/skills/omarig"
+  printf 'version=test\nhash=%s\n' "$(un_hash "$UH/.claude/skills/omarig")" >"$UH/.claude/skills/omarig/.omarig-skill"
+  : >"$GH_STATE/limactl_argv"
+  unset UNSAVED_OUT LIMA_VMS
+}
+# un_installed: a clean git copy of this checkout at ~/.local/share/omarig, where
+# the full run also removes the checkout; the links point to it.
+un_installed() {
+  local c="$UH/.local/share/omarig"
+  rm -rf "$c"; mkdir -p "$UH/.local/share"
+  cp -R "$REPO" "$c"
+  (cd "$c" && git init -q && git add -A && git -c user.name=t -c user.email=t@example.invalid commit -qm init \
+    && git update-ref refs/remotes/origin/main HEAD)
+  ln -sfn "$c/bin/omarig" "$UH/.local/bin/omarig"
+  echo "$c" >"$UCFG/vms/omarig"
+}
+# ou <args…>: run the installed copy's omarig (output in $OUT)
+ou() {
+  HOME="$UH" XDG_STATE_HOME="$WORK/state" XDG_CONFIG_HOME="$UH/.config" \
+    GIT_CONFIG_GLOBAL="$UH/.gitconfig" PATH="$WORK/bin:/usr/bin:/bin" \
+    bash "$UH/.local/share/omarig/bin/omarig" "$@" >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+}
+
+un_prepare
+printf 'yes\n' | o uninstall
+expect "a wrong word aborts" 'Aborted: nothing was removed'
+expect "the list names the VM of this checkout" 'VM omarig: the Lima VM with all its data'
+# shellcheck disable=SC2088 # the ~ is the text of the list, not a shell tilde
+expect "the list names the command link" '~/.local/bin/omarig: link to this checkout'
+# shellcheck disable=SC2088 # the ~ is the text of the list, not a shell tilde
+expect "the list names the SSH include" "~/.ssh/config: omarig's include line"
+# shellcheck disable=SC2088 # the ~ is the text of the list, not a shell tilde
+expect "the list names the skill copy" "~/.claude/skills/omarig: omarig's copy"
+expect_not "a wrong word deletes no VM" 'delete' "$GH_STATE/limactl_argv"
+check "a wrong word keeps the VM entry" test -f "$UCFG/vms/omarig"
+check "a wrong word keeps the SSH include" grep -qxF 'Include ~/.config/omarig/ssh/*.conf' "$UH/.ssh/config"
+o uninstall </dev/null
+expect "an empty answer aborts" 'Aborted: nothing was removed'
+check "an empty answer keeps the link" test -L "$UH/.local/bin/omarig"
+o --vm work uninstall </dev/null
+expect "--vm is refused" 'removes every VM of this checkout'
+expect_not "--vm deletes nothing" 'delete' "$GH_STATE/limactl_argv"
+un_prepare
+echo 'UI_HOST_PORT=not-a-port' >>"$REPO/config.env"
+printf 'no\n' | o uninstall
+expect "a setting that fails validation doesn't stop the list" 'VMs of this checkout'
+sed -i.bak '/^UI_HOST_PORT=not-a-port$/d' "$REPO/config.env"
+
+un_prepare
+export UNSAVED_OUT='  NOT SAVED: /home/agent/work/app\n'
+printf 'no\n' | o uninstall
+unset UNSAVED_OUT
+expect "unsaved work of a running VM is listed first" 'VM omarig: NOT SAVED: /home/agent/work/app'
+
+un_prepare
+printf 'Host other\n' >"$UH/.ssh/config"
+cp "$UH/.ssh/config" "$WORK/ssh.before"
+printf 'no\n' | o uninstall
+expect "an SSH config without the line stays" 'has no omarig line: unchanged'
+check "an SSH config without the line is byte for byte the same" cmp -s "$WORK/ssh.before" "$UH/.ssh/config"
+
+# Full run from an installed copy: this checkout's two VMs, a foreign link, a
+# VM of another checkout, a foreign Lima VM, a changed skill in a second run.
+un_prepare
+echo "$UH/.local/share/omarig" >"$UCFG/vms/work"
+echo "x" >"$UCFG/vm-config/work.env"
+: >"$UCFG/ssh/work.conf"
+ln -sfn /elsewhere/other-checkout/bin/omarig "$UH/.local/bin/omarig-foreign"
+echo "/elsewhere/other-checkout" >"$UCFG/vms/elsewhere"
+un_installed
+export LIMA_VMS='work Running\nother Running\n'
+printf 'uninstall\n' | ou uninstall
+unset LIMA_VMS
+check "full run: the VM of this checkout is deleted" \
+  grep -qxF 'delete --force work' "$GH_STATE/limactl_argv"
+expect "full run: the second VM's end is reported" 'VM work deleted'
+expect_not "full run: the foreign Lima VM is not deleted" 'delete --force other' \
+  "$GH_STATE/limactl_argv"
+expect "full run: the foreign Lima VM is named" 'Lima VM other: not an omarig VM'
+expect "full run: a VM of another checkout is named" 'VM elsewhere belongs to the omarig checkout /elsewhere/other-checkout: kept'
+# shellcheck disable=SC2088 # the ~ is the text of the list, not a shell tilde
+expect "full run: the foreign link is named" '~/.local/bin/omarig-foreign: not a link to this checkout: kept'
+check "full run: the foreign link is still there" test -L "$UH/.local/bin/omarig-foreign"
+check "full run: the own links are gone" test ! -e "$UH/.local/bin/omarig"
+expect "full run: the skill is kept while another checkout is registered" 'another omarig checkout is registered: kept'
+check "full run: the skill copy stays" test -d "$UH/.claude/skills/omarig"
+check "full run: the VM entries are gone" test ! -e "$UCFG/vms/work"
+check "full run: the SSH configs of this checkout are gone" test ! -e "$UCFG/ssh/work.conf"
+check "full run: the SSH include line is gone" test -z "$(grep -F 'Include ~/.config/omarig/ssh' "$UH/.ssh/config")"
+check "full run: the SSH include comment is gone" test -z "$(grep -F 'omarig: SSH aliases' "$UH/.ssh/config")"
+check "full run: the other host block is byte for byte the same" \
+  test "$(cat "$UH/.ssh/config")" = "$(printf 'Host mine\n  HostName a\n\nHost other')"
+check "full run: a backup of ~/.ssh/config was made" \
+  test -n "$(ls "$UH/.ssh"/config.bak-omarig-uninstall-* 2>/dev/null)"
+expect "full run: the checkout is named as deleted last" 'the checkout .* \(deleted last\)'
+check "full run: the checkout is deleted" test ! -e "$UH/.local/share/omarig"
+expect "full run: the end line" 'omarig is removed from this host'
+expect_not "full run off Omarchy: no desktop error or warning" 'no supported desktop|WARNING'
+expect "full run: herdr-app is named with its path" 'herdr-app: kept, it also runs without omarig. It is at'
+
+# Another checkout's SSH config uses the include line: the line stays and is named.
+un_prepare
+un_installed
+echo "/elsewhere/other-checkout" >"$UCFG/vms/elsewhere"
+: >"$UCFG/ssh/elsewhere.conf"
+printf 'no\n' | ou uninstall
+expect "the include line stays for another checkout's SSH config" 'the omarig line stays, other SSH configs use it: elsewhere'
+check "the include line is still in the SSH config" grep -qxF 'Include ~/.config/omarig/ssh/*.conf' "$UH/.ssh/config"
+
+un_prepare
+un_installed
+printf 'x\n' >>"$UH/.claude/skills/omarig/README.md"
+printf 'Host other\n' >"$UH/.ssh/config"
+printf 'uninstall\n' | ou uninstall
+expect "changed skill: named and kept" 'changed since omarig installed it: kept'
+check "changed skill: its copy is still there" test -d "$UH/.claude/skills/omarig"
+check "no include line: the SSH config is unchanged" test "$(cat "$UH/.ssh/config")" = 'Host other'
+check "the checkout is deleted in a run with kept items" test ! -e "$UH/.local/share/omarig"
+expect "shared tools are named with the manual command" 'Remove it by hand'
+
+# Round 1 of PR #22 (OMARIG-60): one case per finding.
+noesc() { ! grep -q "$(printf '\033')" "$OUT"; }
+
+# Finding 15: only the first line of an entry in ~/.config/omarig/vms is read.
+un_prepare
+printf '%s\n%s\n' "$REPO" "$WORK/victim" >"$UCFG/vms/omarig"
+mkdir -p "$WORK/victim"
+printf 'no\n' | o uninstall
+expect_not "an entry's second line adds no record" 'victim'
+check "an entry's second line removes nothing" test -d "$WORK/victim"
+un_prepare
+printf 'not-a-path\nrm -rf %s\n' "$WORK/victim" >"$UCFG/vms/omarig"
+printf 'no\n' | o uninstall
+expect "an entry whose first line is no path keeps its VM" 'VM omarig: its entry in ~/.config/omarig/vms is not a checkout path: kept'
+check "an entry whose first line is no path removes nothing" test -d "$WORK/victim"
+
+# Finding 1: the installer's own SSH block (comment, include, blank line).
+un_prepare
+printf 'no\n' | o uninstall
+check "the fixture has the installer's comment line" grep -qxF '# omarig: SSH aliases lima-<vm>' "$UH/.ssh/config"
+
+# Finding 2: the declined flags stay while another checkout is registered.
+un_prepare
+un_installed
+echo "/elsewhere/other-checkout" >"$UCFG/vms/elsewhere"
+: >"$UCFG/bar-declined"
+printf 'no\n' | ou uninstall
+check "a declined flag stays while another checkout is registered" test -e "$UCFG/bar-declined"
+
+# Finding 2: the flags host/desktop.sh writes go too, after the desktop step.
+un_prepare
+un_installed
+: >"$UCFG/bar-declined"
+stub omarchy 'exit 0'
+printf 'uninstall\n' | ou uninstall
+rm -f "$WORK/bin/omarchy"
+check "the declined flags go after the desktop step" test ! -e "$UCFG/bar-declined"
+
+# Finding 3: a VM with no entry and no Lima VM leaves its files behind otherwise.
+un_prepare
+un_installed
+: >"$UCFG/ssh/work.conf"
+echo x >"$UCFG/vm-config/work.env"
+# LIMA_NONE: no Lima VM at all, so "work" is a leftover with no VM to stop
+export LIMA_NONE=1
+printf 'no\n' | ou uninstall
+expect "a leftover VM's files are listed" 'VM work: no Lima VM; its settings file, SSH config and entry'
+printf 'uninstall\n' | ou uninstall
+unset LIMA_NONE
+check "a leftover VM's settings file is removed" test ! -e "$UCFG/vm-config/work.env"
+check "a leftover VM's SSH config is removed" test ! -e "$UCFG/ssh/work.conf"
+
+# Finding 4: the default VM of another checkout keeps the hotkey and the skill.
+un_prepare
+un_installed
+echo "/elsewhere/other-checkout" >"$UCFG/vms/omarig"
+# Omarchy: the hotkey and bar icon exist only there
+stub omarchy 'exit 0'
+printf 'no\n' | ou uninstall
+rm -f "$WORK/bin/omarchy"
+expect "another checkout's default VM keeps the hotkey and bar icon" 'hotkey and bar icon: kept, the default VM belongs to another checkout'
+expect "another checkout's default VM keeps the skill" 'another omarig checkout is registered: kept'
+
+# Finding 5: a commit no remote has, and a stash, keep the checkout.
+un_prepare
+un_installed
+(cd "$UH/.local/share/omarig" && git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m local)
+printf 'no\n' | ou uninstall
+expect "a commit no remote has is named as not saved" 'NOT SAVED: commits no remote has'
+check "the checkout with a local commit stays" test -d "$UH/.local/share/omarig"
+un_prepare
+un_installed
+(cd "$UH/.local/share/omarig" && echo x >>README.md && git -c user.name=t -c user.email=t@example.invalid stash push -q)
+printf 'no\n' | ou uninstall
+expect "a stash is named as not saved" 'NOT SAVED: a stash'
+check "the checkout with a stash stays" test -d "$UH/.local/share/omarig"
+
+# Finding 6: a failing limactl list stops before anything is planned.
+un_prepare
+export LIMA_FAIL=1
+printf 'uninstall\n' | o uninstall
+unset LIMA_FAIL
+expect "a failing limactl list stops with one line" 'limactl cannot list the VMs'
+expect_not "a failing limactl list shows no list" 'Type uninstall'
+expect_not "a failing limactl list deletes nothing" 'delete' "$GH_STATE/limactl_argv"
+check "a failing limactl list keeps the VM entry" test -f "$UCFG/vms/omarig"
+
+# Finding 7: an escape sequence from the VM is not printed.
+un_prepare
+export UNSAVED_OUT='  NOT SAVED: /home/agent/work/app\033[2J\n'
+printf 'no\n' | o uninstall
+unset UNSAVED_OUT
+expect "the VM's unsaved work is listed" 'VM omarig: NOT SAVED: /home/agent/work/app'
+check "an escape sequence from the VM never reaches the list" noesc
+
+# Finding 8: off Omarchy the list has no hotkey and no bar icon.
+un_prepare
+printf 'no\n' | o uninstall
+expect_not "off Omarchy the list has no hotkey or bar icon" '[Hh]otkey and bar icon'
+
+# Finding 9: the suggested rm -rf quotes a checkout path with a space.
+un_prepare
+rm -rf "$WORK/my projects"
+mkdir -p "$WORK/my projects"
+cp -R "$REPO" "$WORK/my projects/omarig"
+printf 'no\n' | HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" \
+  XDG_CONFIG_HOME="$WORK/home/.config" GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" \
+  PATH="$WORK/bin:/usr/bin:/bin" bash "$WORK/my projects/omarig/bin/omarig" uninstall >"$OUT" 2>&1
+check "the checkout's rm -rf quotes its path" grep -qF 'my\ projects/omarig' "$OUT"
+
+# Round 2 of PR #22 (OMARIG-60): nits 16-19 and the finding-2 case.
+# Nit 16: the installer's comment goes wherever it is, not only on line 1.
+un_prepare
+un_installed
+printf 'Host zero\n# omarig: SSH aliases lima-<vm>\nInclude ~/.config/omarig/ssh/*.conf\n\nHost mine\n  HostName a\n\nHost other\n' >"$UH/.ssh/config"
+printf 'uninstall\n' | ou uninstall
+check "nit 16: the SSH comment goes below another line" test -z "$(grep -F 'omarig: SSH aliases' "$UH/.ssh/config")"
+check "nit 16: the other lines stay" test "$(cat "$UH/.ssh/config")" = "$(printf 'Host zero\nHost mine\n  HostName a\n\nHost other')"
+
+# Finding 2 and nit 17: this VM's state files go, a file of a VM removed earlier
+# goes, and the flags that host/desktop.sh remove creates during the run go too.
+un_prepare
+un_installed
+ST="$WORK/state/omarig"
+rm -rf "$ST"
+mkdir -p "$ST"
+: >"$ST/herdr-omarig.json"
+: >"$ST/cmux-omarig.json"
+: >"$ST/bridge-omarig.log"
+: >"$ST/bridge-omarig.pid"
+: >"$ST/herdr-work.json"
+: >"$ST/bridge-work.log"
+# The hotkey step needs the bindings file: then remove writes the declined flags.
+rm -rf "$UH/.config/hypr"
+mkdir -p "$UH/.config/hypr"
+: >"$UH/.config/hypr/bindings.lua"
+stub omarchy 'exit 0'
+printf 'uninstall\n' | ou uninstall
+rm -f "$WORK/bin/omarchy"
+check "finding 2: the herdr-app state of this VM goes" test ! -e "$ST/herdr-omarig.json"
+check "finding 2: the cmux state of this VM goes" test ! -e "$ST/cmux-omarig.json"
+check "finding 2: the bridge log and pid of this VM go" test ! -e "$ST/bridge-omarig.log" -a ! -e "$ST/bridge-omarig.pid"
+check "finding 2: the menu key flag created by the run goes" test ! -e "$UCFG/menu-key-declined"
+check "finding 2: the bar flag created by the run goes" test ! -e "$UCFG/bar-declined"
+check "nit 17: a state file of a VM removed earlier goes" test ! -e "$ST/herdr-work.json"
+check "nit 17: a bridge log of a VM removed earlier goes" test ! -e "$ST/bridge-work.log"
+check "nit 17: the state directory goes" test ! -e "$ST"
+
+# Nit 17: a state file stays while another checkout is registered.
+un_prepare
+un_installed
+echo "/elsewhere/other-checkout" >"$UCFG/vms/elsewhere"
+rm -rf "$ST"
+mkdir -p "$ST"
+: >"$ST/herdr-work.json"
+printf 'uninstall\n' | ou uninstall
+check "nit 17: a state file stays while another checkout is registered" test -e "$ST/herdr-work.json"
+
+# Nit 18: a commit on a detached HEAD keeps the checkout.
+un_prepare
+un_installed
+(cd "$UH/.local/share/omarig" && git checkout -q --detach \
+  && git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m detached)
+printf 'no\n' | ou uninstall
+expect "nit 18: a commit on a detached HEAD is named as not saved" 'NOT SAVED: commits no remote has'
+check "nit 18: the checkout with a detached commit stays" test -d "$UH/.local/share/omarig"
+
+# Nit 19: the Arch command for QEMU names sudo.
+un_prepare
+stub qemu-system-x86_64 'exit 0'
+printf 'no\n' | o uninstall
+rm -f "$WORK/bin/qemu-system-x86_64"
+expect "nit 19: the Arch command for QEMU has sudo" 'sudo pacman -Rs qemu-base'
+
+# sec-itsec finding 1: a tab in the checkout path stops before the list and
+# deletes nothing (the plan records split at a tab).
+un_prepare
+TAB_DIR="$WORK/my"$'\t'"projects"
+rm -rf "$TAB_DIR"
+mkdir -p "$TAB_DIR"
+cp -R "$REPO" "$TAB_DIR/omarig"
+printf 'uninstall\n' | HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" \
+  XDG_CONFIG_HOME="$WORK/home/.config" GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" \
+  PATH="$WORK/bin:/usr/bin:/bin" bash "$TAB_DIR/omarig/bin/omarig" uninstall >"$OUT" 2>&1
+expect "a tab in the checkout path stops with one line" 'must not contain a tab'
+expect_not "a tab in the checkout path shows no list" 'Type uninstall'
+check "a tab in the checkout path deletes nothing" test -f "$TAB_DIR/omarig/bin/omarig"
+
+# sec-itsec gap: the state directory is checked the same way (plan_state removes
+# files under it), so a tab in XDG_STATE_HOME stops before the list too.
+un_prepare
+un_installed
+printf 'uninstall\n' | HOME="$UH" XDG_STATE_HOME="$WORK/state"$'\t'"x" \
+  XDG_CONFIG_HOME="$UH/.config" GIT_CONFIG_GLOBAL="$UH/.gitconfig" \
+  PATH="$WORK/bin:/usr/bin:/bin" bash "$UH/.local/share/omarig/bin/omarig" uninstall >"$OUT" 2>&1
+expect "a tab in XDG_STATE_HOME stops with one line" 'must not contain a tab'
+expect_not "a tab in XDG_STATE_HOME shows no list" 'Type uninstall'
+check "a tab in XDG_STATE_HOME deletes nothing" test -d "$UH/.local/share/omarig" -a -f "$UH/.ssh/config"
+
+# sec-itsec note 1: an escape sequence in another checkout's entry is not printed.
+un_prepare
+un_installed
+printf '/elsewhere/\033[2Jother\n' >"$UCFG/vms/elsewhere"
+printf 'no\n' | ou uninstall
+expect "another checkout's path is named" 'belongs to the omarig checkout /elsewhere/'
+check "an escape sequence in another checkout's entry never reaches the list" noesc
 
 echo
 echo "cli: $PASS ok, $FAIL failed"

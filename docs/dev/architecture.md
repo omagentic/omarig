@@ -53,6 +53,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `ssh-config` | (`bin/omarig` prints it; its help entry is in `help.sh`) | |
 | `self-update` | `self-update.sh` | `git` on the host, then `setup` for the chosen VM, which names the checkout's other VMs |
 | `self-destroy` | `self-destroy.sh` | |
+| `uninstall` | `uninstall.sh`, `uninstall-plan.sh`, `uninstall-plan-host.sh` | `vm_status`, `self_destroy::unsaved` (the unsaved-work check), `bridge::stop`, `limactl delete --force`, `host/desktop.sh hotkey\|bar-icon remove`; dispatched in `bin/omarig` before `load_config`, so a broken settings file does not stop it |
 | `config` | `config.sh` | `lib/py/config_edit.py` (`config set` checks and rewrites the line, A34); `write_setting` and `config::check_value` in `lib/common.sh`; no `ssh` or `limactl`, and it runs before `load_config` |
 | `vm` | `vm.sh`, `vm-add.sh`, `vm-list.sh`, `vm-remove.sh` | `lib/py/vm_defaults.py` (`vm add`), `lib/py/vm_list.py` (`vm list`), one `limactl list`; `vm add` runs `bin/omarig --vm <name> setup` as a child, `vm remove` runs `self_destroy::run` |
 

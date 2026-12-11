@@ -18,7 +18,6 @@ readonly REPO_ROOT
 readonly LOCAL_BIN="${HOME}/.local/bin"
 readonly SKILL_SRC="${REPO_ROOT}/skills/omarig"
 readonly SKILL_DST="${HOME}/.claude/skills/omarig"
-readonly SKILL_MARKER=".omarig-skill"
 readonly SKILL_DECLINED="${HOME}/.config/omarig/skill-declined"
 
 # Installs curl, tar, ssh, git and awk if one is missing.
@@ -675,20 +674,6 @@ install_skill_copy() {
     || echo unknown)" "$(skill_hash "${tmp}")" >"${tmp}/${SKILL_MARKER}"
   rm -rf "${SKILL_DST}"
   mv "${tmp}" "${SKILL_DST}"
-}
-
-# skill_hash <dir>: hash over relative paths and contents, without the marker
-# Globals:
-#   SKILL_MARKER (read)
-# Arguments:
-#   $1: dir
-# Outputs:
-#   Its result to stdout.
-skill_hash() {
-  (cd "$1" && find . -type f ! -name "${SKILL_MARKER}" \
-    | LC_ALL=C sort | while IFS= read -r f; do
-    printf '%s %s\n' "${f}" "$(sha256_of "${f}")"
-  done) | sha256_stdin
 }
 
 # pacman_check <packages>: 0 if pacman can download them. With a local package

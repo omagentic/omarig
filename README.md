@@ -269,6 +269,7 @@ and what it does, including what runs underneath.
 | `omarig doctor` | **Check everything**<br>Runs every check: host tools, isolation (mounts, SSH agent, firewall, ports), daemon, Claude sign-in, the agents' git account, secrets, seat context (compaction, seats whose Claude was quit) and rigs. Prints one `ok` or `FAIL` line per check; each `FAIL` names the fix |
 | `omarig self-update` | **Update omarig**<br>`git pull --ff-only` in the omarig repo, then `omarig setup` (also refreshes the Claude Code skill; starts the VM if it's stopped) |
 | `omarig self-destroy` | **Delete the VM**<br>Lists unpushed work in the VM, asks you to type the VM name, then deletes the VM with everything in it. On the host it also removes the VM's entry in `~/.config/omarig/vms`; its settings file (`config.env`, or `~/.config/omarig/vm-config/<vm>.env` for another VM), the SSH config, the hotkey and the bar icon stay, so a later `setup` creates the VM again. `omarig vm remove <vm>` also deletes a second VM's settings file and SSH config |
+| `omarig uninstall` | **Remove omarig from this host**<br>Lists what it removes: the VMs of this checkout with their data, their files, the command links, the SSH include, the skill, the hotkey and the bar icon, and the checkout itself. Then asks you to type `uninstall`; anything else removes nothing. Lima, QEMU, herdr-app, a PATH line you added and anything of another checkout stay: the list names them, with the command to remove them by hand |
 
 ### 2. Sign in
 Sign in before you start a team: OpenRig, and with it every team, starts only after the first
@@ -1436,6 +1437,12 @@ conveniences, and the others are [planned](#next-steps).
   automatic compaction of an idle seat above `SEAT_COMPACT_PERCENT`, and `omarig self-update`
 - `omarig resume` in a real seat (only with stubbed `ssh`, `rig` and `tmux`), and `omarig doctor`'s
   note on a seat whose Claude was quit
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-11: `omarig uninstall` (OMARIG-60):**
+- the list comes first and names every item; only the typed word `uninstall` goes on (a wrong or empty answer removes nothing); `--vm` is refused; a setting that fails validation does not stop the list; unsaved work of a running VM is listed first
+- a full run from an installed copy: this checkout's VM is deleted with its data (`limactl delete --force`), its entries, SSH config and bridge files go, `~/.ssh/config` loses omarig's include line and its comment (backup made, every other line byte for byte), the skill copy, the command links, the config files and the checkout go last
+- kept and named, not touched: a link to another checkout, a changed skill copy, an SSH config without omarig's line, a VM of another checkout, a Lima VM that omarig does not own, an SSH config of another checkout (the include line stays for it); Lima, QEMU, herdr-app, the `--dev` tools and the PATH line are listed with their manual removal
+- not run for real yet: `omarig uninstall` on Omarchy (the hotkey and bar icon removal, the real `limactl delete`) and on macOS
 
 **Untested: macOS.** Checklist for the first run:
 - [ ] `host/install.sh` on Apple Silicon and Intel: Homebrew present, `brew install lima`, note about `~/.local/bin` in PATH

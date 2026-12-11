@@ -49,7 +49,7 @@ user learns it. Then act according to its class in [references/commands.md](refe
 - **Read-only** (`status`, `doctor`, `bridge status`, `ssh-config`, `secret list`, `shell <read-only command>`): run it.
 - **Changes state** (`up`, `down`, `setup`, `rigs pull|push|up`, `open`, `resume`, `bridge start|stop`, `ui`, `secret remove`):
   run it when the user asked for that outcome; otherwise show it and ask.
-- **Interactive** (`menu`, `login`, `login --token`, `git-setup`, `forge-login`, `git-token`, `secret set`, `self-destroy`): never run it
+- **Interactive** (`menu`, `login`, `login --token`, `git-setup`, `forge-login`, `git-token`, `secret set`, `self-destroy`, `uninstall`): never run it
   yourself, they read secrets or confirmations from a terminal. Tell the user to type it with the
   `!` prefix, e.g. `! omarig login`, so it runs in their terminal session.
 
