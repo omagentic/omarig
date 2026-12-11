@@ -13,12 +13,7 @@ self_destroy::run() {
   [[ -n "$(vm_status)" ]] || die "VM ${VM_NAME} does not exist"
   if [[ "$(vm_status)" = Running ]]; then
     info "Looking for unpushed work in ~/work and ~/rigs inside the VM"
-    # shellcheck disable=SC2016 # $ in single quotes is expanded inside the VM, not here
-    # long-line: one command string for the VM
-    vm_ssh 'for d in ~/work/* ~/rigs; do [ -d "$d/.git" ] || continue
-      s=$(git -C "$d" status --porcelain | head -n 1)
-      u=$(git -C "$d" log --branches --not --remotes --oneline 2>/dev/null | head -n 1)
-      if [ -n "$s$u" ]; then echo "  NOT SAVED: $d"; fi; done' </dev/null || true
+    self_destroy::unsaved
   fi
   self_destroy::ask
   bridge::stop
@@ -26,6 +21,22 @@ self_destroy::run() {
   limactl delete --force "${VM_NAME}"
   rm -f "${STATE_DIR}/${VM_NAME}.applied"
   self_destroy::forget
+}
+
+# Prints a "  NOT SAVED: <dir>" line for each repo in a running VM's ~/work and
+# ~/rigs with uncommitted changes or commits no remote has. Shared by
+# self-destroy and uninstall (OMARIG-60).
+# Globals:
+#   SSH_ALIAS, SSH_CONF (read)
+# Outputs:
+#   One line per repo to stdout; nothing if ssh fails.
+self_destroy::unsaved() {
+  # shellcheck disable=SC2016 # $ in single quotes is expanded inside the VM, not here
+  # long-line: one command string for the VM
+  vm_ssh 'for d in ~/work/* ~/rigs; do [ -d "$d/.git" ] || continue
+    s=$(git -C "$d" status --porcelain | head -n 1)
+    u=$(git -C "$d" log --branches --not --remotes --oneline 2>/dev/null | head -n 1)
+    if [ -n "$s$u" ]; then echo "  NOT SAVED: $d"; fi; done' </dev/null || true
 }
 
 # Warns what goes with the VM and asks for its name; anything else stops.

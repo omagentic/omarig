@@ -46,6 +46,7 @@ handle it on the user's behalf.
 | `omarig git-token <host>` | interactive | asks for user and token (hidden input) and stores them in the VM's git credential store |
 | `omarig secret set <NAME>` | interactive | asks the user for a token's value (hidden input) and stores it in the VM as `~/.config/omarig/secrets/<NAME>` (0600); seats read it with `omarig-vm secret-get <NAME>`. Never pipe a value in yourself: the value must not pass through your context |
 | `omarig secret remove <NAME>` | changes state | deletes that secret from the VM; remind the user to revoke the token at its source |
+| `omarig uninstall` | interactive, destructive | removes omarig from the host after a list and a typed `uninstall`: this checkout's VMs (with their data), their files, command links, the SSH include, the skill copy, the hotkey and bar icon, the checkout. Lima, QEMU, herdr-app, a PATH line and anything of another checkout stay and are named with the manual command. Never suggest it as a fix without saying what is lost |
 | `omarig self-destroy` | interactive, destructive | deletes the VM and everything in it after typing its name, and its entry in `~/.config/omarig/vms` on the host; its settings file and SSH config stay. Never suggest it as a fix without saying what is lost (`~/work` unpushed commits, `~/.openrig`, sign-ins) |
 
 Use `omarig rig …` for OpenRig's own CLI rather than `ssh lima-<vm> rig …`, so the user sees one
