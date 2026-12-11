@@ -1694,13 +1694,13 @@ check "step 1: only a hint, no page opened" [ ! -e "$GH_STATE/opened" ]
 expect "step 1: invite a dedicated machine account, easier once to the group" 'A dedicated machine account: invite it as Developer to every project the agents work on, easier once to the group \(Manage > Members\)\. With your own account there is nothing to do\.'
 expect_not "step 1: no Enter per project" 'Press Enter to open'
 expect "step 2: a yes/no question, the token the default" 'Use a token for git \(recommended\)\? \[Y/n\]'
-expect "step 2: the key only for a dedicated machine account" 'SSH key: only with a dedicated machine account, never with your own account'
+expect "step 2: the key only for a dedicated machine account" 'SSH key \(answer n\): only with a dedicated machine account, never with your own account'
 expect "step 2: your own account's consequences" "Your own account instead of the agents': they reach every repo you reach"
 expect_not "token: no key printed" 'ssh-ed25519'
 expect_not "token: the VM's key is not read" 'id_ed25519' "$GH_STATE/ssh_argv"
 expect "token: git in the VM uses the token for the host" 'git in the VM uses the token for gitlab\.com \(also for git@gitlab\.com URLs\)'
-expect "gitlab.com: the token hint once" '^1$' <(grep -c '^Create the token:' "$OUT")
-expect "gitlab.com: the token page" '^Create the token: https://gitlab\.com/-/user_settings/personal_access_tokens,$'
+expect "gitlab.com: the token hint once" '^1$' <(grep -c '^Create the token at$' "$OUT")
+expect "gitlab.com: the token page" '^https://gitlab\.com/-/user_settings/personal_access_tokens$'
 expect "gitlab.com: the list of rights" '^  Merge Request: Create, Read, Update$'
 expect "gitlab.com: the token goes to forge-login gitlab" 'omarig-vm forge-login gitlab gitlab\.com' "$GH_STATE/ssh_argv"
 expect "gitlab.com: the token only on stdin" "^$T\$" "$GH_STATE/token"
@@ -1766,7 +1766,7 @@ check "signed in already, no: the git setup still runs" [ "$(git config --file "
 
 # --host: the same for another host; the other host's entries stay.
 gl "\n$T\n" --host gitlab.example.com grp/sub/proj grp/other
-expect "--host: the token page on that host" '^Create the token: https://gitlab\.example\.com/-/user_settings/personal_access_tokens,$'
+expect "--host: the token page on that host" '^https://gitlab\.example\.com/-/user_settings/personal_access_tokens$'
 expect "--host: the token goes to that host" 'omarig-vm forge-login gitlab gitlab\.example\.com' "$GH_STATE/ssh_argv"
 expect "--host: a subgroup's project read once" 'git ls-remote -q https://gitlab\.example\.com/grp/sub/proj\.git HEAD' "$GH_STATE/ssh_argv"
 expect "--host: step 5 per project" 'grp/other: https://gitlab\.example\.com/grp/other > Settings > Repository > Branch rules'
@@ -1840,21 +1840,22 @@ expect "--help: forge-login, own token" 'Own token: sign in gh/glab'
 echo "forge-login: the GitLab token hint (OMARIG-41)"
 printf 'x\n' | o forge-login gitlab
 expect "forge-login: the own-account consequence, not the old rule" "With your own account's token the agents act as you, merging included \(docs/agent-identity\.md\)\." "$OUT"
-sed -n '/^Create the token:/,/^Details:/p' "$OUT" >"$WORK/hint"
-expect "gitlab: only the token page, on gitlab.com" '^Create the token: https://gitlab\.com/-/user_settings/personal_access_tokens,$'
+sed -n '/^Create the token at$/,/^Details:/p' "$OUT" >"$WORK/hint"
+expect "gitlab: only the token page, on gitlab.com, the URL alone on its line" '^https://gitlab\.com/-/user_settings/personal_access_tokens$'
 expect "gitlab: the click path to a fine-grained token" '^Generate token > Fine-grained token\. Choose the agents. projects there,$'
 # The one list (OMARIG-62), GitLab's names: git over HTTPS, merge requests, glab's project lookup and GET /user.
-check "gitlab: the list, one block to copy" [ "$(sed -n '/^  Code:/,/^  User:/p' "$WORK/hint")" = "$(printf '  Code: Download, Push\n  Merge Request: Create, Read, Update\n  Project: Read\n  User: Read')" ]
+check "gitlab: the list, one block to copy" [ "$(sed -n '/^  Code:/,/^  User:/p' "$WORK/hint")" = "$(printf '  Code: Download, Push\n  Merge Request: Create, Read, Update\n  Project: Read\n  User: Read            (on the User tab)')" ]
 expect_not "gitlab: no merge, no approve" 'Merge\b[^ ]|Approve' <(sed -n '/^  Code:/,/^  User:/p' "$WORK/hint")
 expect "gitlab: the GitLab Duo hint" 'With GitLab Duo \(Ultimate\): Add permissions with Duo on that page, then'
 expect "gitlab: older GitLab, the legacy scopes" 'token with the scopes api and write_repository\.'
+expect "gitlab: set an expiry date" '^Set an expiry date; to renew the token, make a new one and run this\.$'
 expect "gitlab: the hint ends with the docs pointer" '^Details: docs/agent-identity.md#gitlab$'
 expect_not "gitlab: no hint line over 80 columns" . <(awk 'length > 80' "$WORK/hint")
 check "gitlab: the hint comes before the token prompt" [ "$(grep -n '^Details:' "$OUT" | cut -d: -f1)" -lt "$(grep -n '^Token for gitlab.com' "$OUT" | cut -d: -f1)" ]
 printf 'x\n' | o forge-login gitlab gitlab.example.com
-expect "gitlab --host: the token page on that host" '^Create the token: https://gitlab\.example\.com/-/user_settings/personal_access_tokens,$'
+expect "gitlab --host: the token page on that host" '^https://gitlab\.example\.com/-/user_settings/personal_access_tokens$'
 printf 'x\n' | o forge-login github
-expect_not "github: no hint" 'Create the token:'
+expect_not "github: no hint" 'Create the token'
 
 echo "config: path, get, list, set (OMARIG-44, A34)"
 cp "$REPO/config.example.env" "$REPO/config.env"

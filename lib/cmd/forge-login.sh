@@ -14,19 +14,21 @@
 forge_login::gitlab_hint() {
   local host=${1:-gitlab.com}
   printf '%s\n' \
-    "Create the token: https://${host}/-/user_settings/personal_access_tokens," \
+    "Create the token at" \
+    "https://${host}/-/user_settings/personal_access_tokens" \
     "Generate token > Fine-grained token. Choose the agents' projects there," \
     "then these permissions:" \
     "" \
     "  Code: Download, Push" \
     "  Merge Request: Create, Read, Update" \
     "  Project: Read" \
-    "  User: Read" \
+    "  User: Read            (on the User tab)" \
     "" \
     "With GitLab Duo (Ultimate): Add permissions with Duo on that page, then" \
     "paste the list; the Permissions Assistant selects the permissions." \
     "GitLab before 19.2 (no fine-grained tokens): a legacy" \
     "token with the scopes api and write_repository." \
+    "Set an expiry date; to renew the token, make a new one and run this." \
     "Details: docs/agent-identity.md#gitlab"
 }
 

@@ -837,7 +837,7 @@ belong to an organization, and repos of two owners need two runs.
 **Choice:** `git-setup gitlab` gives the agents one token for the API (`glab`) and for git over HTTPS.
 Git in the VM takes the token from glab as its credential helper for the host, and `git@<host>:` and
 `ssh://git@<host>/` URLs are rewritten to HTTPS, as `git-setup github` does. The VM's SSH key is a
-choice, made with `k`, and only for a dedicated machine account.
+choice, made by answering `n` to the token question, and only for a dedicated machine account.
 
 **Why:**
 - One credential for git and the API, limited to the team's projects and with an expiry date.

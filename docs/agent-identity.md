@@ -243,11 +243,12 @@ for the token path, or `omarig git-token <host>`.
    - **Classic** (*Generate token → Legacy token*): scopes `api` and `write_repository`. For
      access tokens: role *Developer*. Group and project access tokens always use this type.
    - **Fine-grained** (*Generate token → Fine-grained token*): choose the team's projects there,
-     then these permissions. `git-setup gitlab` and `forge-login gitlab` print the same list:
+     then these permissions. *User* is on the *User* tab, the other three on *Group and
+     project*. `git-setup gitlab` and `forge-login gitlab` print the same list:
 
      | Resource | Permission | Why |
      |---|---|---|
-     | User | Read | `GET /user`, the check after sign-in |
+     | User | Read, on the *User* tab | `GET /user`, the check after sign-in |
      | Project | Read | `glab` looks the project up first |
      | Merge Request | Create, Read, Update | open, read, comment and edit merge requests |
      | Code | Download, Push | Git over HTTPS, the default (`git-setup gitlab`, or `git-token`) |

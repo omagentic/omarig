@@ -29,9 +29,9 @@ git_setup::gitlab() {
   info "2/5 How git in the VM gets access"
   info "  Token: git over HTTPS with the token of step 3, to the projects you" \
     "choose for it."
-  info "  SSH key: only with a dedicated machine account, never with your own" \
-    "account. The key reaches every repo of that account, without expiry;" \
-    "a repo added later needs no new token."
+  info "  SSH key (answer n): only with a dedicated machine account, never" \
+    "with your own account. The key reaches every repo of that account," \
+    "without expiry; a repo added later needs no new token."
   info "  Your own account instead of the agents': they reach every repo you" \
     "reach; branch rules don't stop you (Maintainers can merge); you can't" \
     "approve your own merge requests, so an approval means nothing; the audit" \

@@ -1385,7 +1385,7 @@ conveniences, and the others are [planned](#next-steps).
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-10: `git-setup gitlab` token by default (OMARIG-55):**
 - Run for real on Omarchy (Arch, x86_64), 2026-12-11: `omarig setup` twice, `doctor`, `tests/smoke.sh --herdr --restart`, the token path on gitlab.com, the `git@` clone and push over HTTPS, and the GitHub hint
-- Not yet run for real: the key path (`k`) on a dedicated machine account
+- Not yet run for real: the key path (since OMARIG-62 the answer `n` to the token question) on a dedicated machine account
 - `git-setup gitlab`: Enter at the choice sets git in the VM up for the token (the helper entries and both URL rewrites, not doubled on a second run, also on a kept sign-in); `k` removes the token's git entries for the host and prints the key; a failing git setup or removal stops in one line before the check; the check names the steps of the chosen path; the git helper runs glab from `/`, so a project's `mise.toml` isn't read; GitHub's cases are unchanged (`tests/cli.sh`: 1457 ok, 0 failed)
 - `omarig rigs pull` and `omarig rigs up` on the token path: a refused token or a project the token can't read names `omarig forge-login gitlab <host>` (`tests/vm-helper.sh`: 1008 ok, 0 failed)
 - `tests/smoke.sh`: 188 ok, 0 failed (static checks; the VM checks were skipped, no VM config here)
