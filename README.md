@@ -1555,6 +1555,8 @@ What each release brought for users, newest first. `omarig version` shows which 
   - `omarig rigs up` names rigs running in the VM that your `rigs.yaml` doesn't list.
   - The Claude Code skill reads only the parts of the docs a question needs, so its answers
     come from the right section, not from the whole README.
+  - `omarig setup` no longer prints the VM's SSH key. It is still there on request
+    (`omarig shell cat .ssh/id_ed25519.pub`) and where git over SSH needs it.
 - **0.2**
   - `omarig open <rig> --panes` builds its tabs from the team's `layout.yaml`: which seats share
     a tab, and how it is split.

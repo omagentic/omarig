@@ -502,6 +502,12 @@ rm -f "$DROPIN"
 RELOAD_BAD=1 ps_ssh
 expect_not "reload fails for a new drop-in: removed again" '.' <(ls "$SSHD/etc/ssh/sshd_config.d")
 
+echo "User provisioning output (vm/provision-user.sh, static)"
+# OMARIG-59: setup ends without the VM's SSH key; the key is still generated.
+expect "provision-user.sh still generates the VM's key" '^  ssh-keygen -q -t ed25519 .*-f "\$\{key\}"$' "$REPO_ROOT/vm/provision-user.sh"
+expect_not "provision-user.sh prints no public key" '\.pub|public SSH key' "$REPO_ROOT/vm/provision-user.sh"
+expect "provision-user.sh ends with the done line" '^echo "==> User provisioning done"$' <(grep -Ev '^[[:space:]]*(#|$)' "$REPO_ROOT/vm/provision-user.sh" | tail -n 1)
+
 echo "Seat compaction provisioning (vm/provision-user.sh, stubbed rig)"
 # The compaction block of provision-user.sh. The rig stub keeps `rig config` values in files under
 # $RCFG (OpenRig's defaults when there is none: false, 80) and logs every call; GET_FAIL makes
