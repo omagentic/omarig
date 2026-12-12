@@ -75,7 +75,9 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
    test status), `SETUP.md`, `docs/security.md` where relevant, the Claude Code skill in
    `skills/omarig/`, and `docs/decisions.md` for a new technology. A security change also updates
    its row in [docs/security.md → Attack patterns](docs/security.md#attack-patterns): which attack
-   it addresses, and why the measure is built that way.
+   it addresses, and why the measure is built that way. A user-visible change also adds a short
+   bullet for users under the next release in README → "Versions" (the next minor version after
+   the last tag, created at the top if missing); chores, tests and refactors get none.
 
 ## Conventions
 
