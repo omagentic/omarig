@@ -80,6 +80,9 @@ A fixed value of a documented interface is fine when its source is cited next to
 - Users configure once: a manual step the docs ask for that omarig could do itself is a finding
   (AGENTS.md, Conventions), within the hard rules: no root for agents, no change to host state
   without asking, credentials only over SSH stdin.
+- Updates keep installations running (AGENTS.md, Hard rules). Try the change with a `config.env`
+  and a rendered `.state/<vm>.yaml` from the last release (until a release tag exists: from `main`
+  before the change). A change that goes against that rule is a finding.
 
 ## 5. Definition of Done and docs
 
