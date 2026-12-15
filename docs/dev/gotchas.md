@@ -170,4 +170,7 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
   directory even with an allow rule. Rules can't fix that; the setting is not omarig's to change.
 - **`rig seat set-permissions --rules` replaces the seat's recorded rules**, so omarig sends the seat's own
   rules with the shared ones. Rules edited by hand on the seat are lost when the list changes.
+- **`rig seat set-permissions` needs `--operator <address>` outside a managed seat** (OpenRig 0.7.13):
+  without a seat session the daemon refuses with "Sender identity is required" (`daemon/dist/routes/seat.js`,
+  `setPermissionsHandler`). omarig passes `--operator omarig`.
 - **A rig's `rig seat set-permissions` applies at the next launch or resume**, never to the running process.

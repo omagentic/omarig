@@ -1356,11 +1356,13 @@ rm -rf "$WORK/home/rigs"
 [ ! -e "$WORK/rigs.keep" ] || mv "$WORK/rigs.keep" "$WORK/home/rigs"
 
 echo "shared_dirs (OMARIG-17)"
-# A rig stub that also reports team-a as stopped (TEAM_STOPPED=1) and fails set-permissions (SP_FAIL=1).
+# A rig stub that also reports team-a as stopped (TEAM_STOPPED=1) or running (TEAM_RUNNING=1) and fails
+# set-permissions (SP_FAIL=1). Like OpenRig 0.7.13 outside a seat, set-permissions needs --operator.
 stub rig "echo \"rig \$*\" >> '$CALLS'
 case \"\$1 \$2\" in
-  'ps --json') if [ -n \"\${TEAM_STOPPED:-}\" ]; then echo '[{\"name\":\"kernel\",\"status\":\"running\"},{\"name\":\"team-a\",\"status\":\"stopped\"}]'; else echo '[{\"name\":\"kernel\",\"status\":\"running\"}]'; fi ;;
-  'seat set-permissions') [ -z \"\${SP_FAIL:-}\" ] || exit 1 ;;
+  'ps --json') if [ -n \"\${TEAM_STOPPED:-}\" ]; then echo '[{\"name\":\"kernel\",\"status\":\"running\"},{\"name\":\"team-a\",\"status\":\"stopped\"}]'; elif [ -n \"\${TEAM_RUNNING:-}\" ]; then echo '[{\"name\":\"kernel\",\"status\":\"running\"},{\"name\":\"team-a\",\"status\":\"running\"}]'; else echo '[{\"name\":\"kernel\",\"status\":\"running\"}]'; fi ;;
+  'seat set-permissions') [ -z \"\${SP_FAIL:-}\" ] || exit 1
+    case \" \$* \" in *' --operator omarig '*) ;; *) echo 'Sender identity is required; pass --operator <address> when running outside a managed seat.' >&2; exit 1 ;; esac ;;
 esac
 exit 0"
 # expect_lit <name> <fixed text> [file]: passes if the text occurs (no regex).
@@ -1386,6 +1388,10 @@ shared_rigs() {
   old_cwds
   printf 'version: 1\n%s\nrigs:\n  - name: team-a\n    spec: rigs/example-team/rig.yaml\n' "$1" >"$WORK/home/rigs/rigs.yaml"
   rm -rf "$WORK/home/.local/state/omarig"
+}
+# shared_rigs_keep <shared_dirs yaml>: a new list for the same team; the state and the staged copy stay.
+shared_rigs_keep() {
+  printf 'version: 1\n%s\nrigs:\n  - name: team-a\n    spec: rigs/example-team/rig.yaml\n' "$1" >"$WORK/home/rigs/rigs.yaml"
 }
 mkdir -p "$WORK/home/work/specs" "$WORK/home/work/reviews"
 
@@ -1683,6 +1689,16 @@ expect "existing rig, staged spec behind a symlink: the notes refresh refuses" \
 expect "existing rig, staged spec behind a symlink: no note written there" '^ok$' \
   <((cd "$WORK/elsewhere-dir" && find . -printf '%p %s\n' | sort) | cmp -s - "$WORK/elsewhere-dir-before" && echo ok)
 expect_not "existing rig, staged spec behind a symlink: not restored" '^rig up team-a' "$CALLS"
+# Without a record, launched_state reads the staged spec first; the notes refresh's check still stops the run
+# before any call or state (OMARIG-81 next to OMARIG-83).
+notes_rig && rm -f "$WORK/home/.local/state/omarig/shared-dirs/team-a.json"
+rmdir "$WORK/elsewhere-dir" && mv "$NOTES_DIR" "$WORK/elsewhere-dir" && ln -s "$WORK/elsewhere-dir" "$NOTES_DIR"
+notes_rig_changed
+expect "no record, staged spec behind a symlink: refused" \
+  'rig team-a: its spec rigs/example-team/rig\.yaml is reached through a symbolic link'
+expect_not "no record, staged spec behind a symlink: no set-permissions call" '^rig seat set-permissions' "$CALLS"
+expect "no record, staged spec behind a symlink: no record written" '^ok$' \
+  <([ ! -e "$WORK/home/.local/state/omarig/shared-dirs/team-a.json" ] && echo ok)
 notes_rig && rm -rf "$NOTES_DIR/shared-dirs" && ln -s "$WORK/elsewhere-dir" "$NOTES_DIR/shared-dirs"
 notes_rig_changed
 expect "existing rig, the staged notes folder a symlink: refused" \
@@ -1896,6 +1912,72 @@ export TEAM_STOPPED=1
 h rigs-up
 expect "a removed directory (empty list): the rules are revoked" 'rig seat set-permissions spec-req@team-a --rules ' "$CALLS"
 unset TEAM_STOPPED
+
+echo "  running rigs: the state is written at launch, and nothing is called without a change (OMARIG-81)"
+STATE_A="$WORK/home/.local/state/omarig/shared-dirs/team-a.json"
+shared_rigs "shared_dirs:
+  - path: ~/work/specs
+    access: read-write"
+h rigs-up
+expect "launch: the rig starts from its staged spec" 'rig up .*team-a' "$CALLS"
+expect "launch: the seats get the state of their directories (AC1)" '"dev-impl@team-a": \["claude"' "$STATE_A"
+expect "launch: the state holds the directory" '/work/specs/\*\*' "$STATE_A"
+expect_not "launch: no seat call, the spec carries the rules" 'seat set-permissions' "$CALLS"
+export TEAM_RUNNING=1
+h rigs-up
+expect "running, unchanged: skipped" 'team-a: already running, skipped'
+expect_not "running, unchanged: no seat call (AC2)" 'seat set-permissions' "$CALLS"
+expect_not "running, unchanged: no warning (AC2)" 'WARNING|not applied|not fully started'
+expect "running, unchanged: all rigs are running" 'All rigs from rigs.yaml are running'
+shared_rigs_keep "shared_dirs:
+  - path: ~/work/specs
+    access: read-write
+  - path: ~/work/reviews"
+h rigs-up
+expect "running, changed: the seats get their rules, with --operator (AC3)" 'rig seat set-permissions dev-impl@team-a --rules .* --operator omarig' "$CALLS"
+expect "running, changed: the message says when it applies (AC3)" 'shared_dirs changed for team-a: the permissions apply at its next launch'
+expect_not "running, changed: no warning" 'WARNING|not applied|not fully started'
+expect "running, changed: exit 0" '^exit=0$'
+expect "running, changed: the state has the new directory" '/work/reviews/\*\*' "$STATE_A"
+h rigs-up
+expect_not "running, after the change: nothing called again" 'seat set-permissions' "$CALLS"
+shared_rigs_keep "shared_dirs:
+  - path: ~/work/specs"
+SP_FAIL=1 h rigs-up
+expect "a failing call: the message names shared_dirs (AC4)" 'shared_dirs not applied: team-a'
+expect_not "a failing call: the rig is not called unstarted (AC4)" 'not fully started'
+unset SP_FAIL
+h rigs-up
+expect "after the failure: the next run applies it" 'shared_dirs changed for team-a'
+expect_not "after the failure: no warning" 'WARNING|not applied'
+
+echo "  running rigs without a state file: the staged spec is the baseline (OMARIG-75, AC5)"
+unset TEAM_RUNNING
+shared_rigs "shared_dirs:
+  - path: ~/work/specs
+    access: read-write
+  - path: ~/work/reviews"
+h rigs-up
+rm -f "$STATE_A"
+export TEAM_RUNNING=1
+h rigs-up
+expect_not "no state file, unchanged: no seat call" 'seat set-permissions' "$CALLS"
+expect_not "no state file, unchanged: no warning" 'WARNING|not applied|shared_dirs changed'
+expect "no state file, unchanged: the baseline is recorded" '"spec-req@team-a": \["claude"' "$STATE_A"
+rm -f "$STATE_A"
+shared_rigs_keep "shared_dirs:
+  - path: ~/work/specs
+    access: read-write"
+h rigs-up
+expect "no state file, changed: the changed seats are called" 'rig seat set-permissions spec-req@team-a --rules .* --operator omarig' "$CALLS"
+expect_not "no state file, changed: no warning" 'WARNING|not applied'
+expect_not "no state file, changed: the state no longer has the removed directory" '/work/reviews/' "$STATE_A"
+unset TEAM_RUNNING
+shared_rigs ""
+mkdir -p "$(dirname "$STATE_A")" && echo '{"old@team-a": ["claude", {}]}' >"$STATE_A"
+h rigs-up
+if [ ! -e "$STATE_A" ]; then PASS=$((PASS + 1)); echo "  ok    launch without a list: an old state file is removed"
+else FAIL=$((FAIL + 1)); echo "  FAIL  launch without a list: an old state file is removed"; fi
 
 echo "  existing rigs: nothing restaged without a list, and bad files stop with one message"
 # No shared_dirs and no state: an existing rig is left alone (its staged folder keeps its files).
