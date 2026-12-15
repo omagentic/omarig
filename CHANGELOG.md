@@ -55,6 +55,9 @@ its date, and the tag carries its text.
   web UI's port is free.
 - Troubleshooting explains a daemon that runs but is reported as not running ("Daemon not
   running" after OpenRig's start missed its deadline), and how to clear the start lock safely.
+- `omarig self-update` on a release-tag checkout (detached HEAD) switches to `main` and updates
+  from there; before, its `git pull` stopped. With local changes it stops before it changes
+  anything and names the fix.
 
 ### Security
 

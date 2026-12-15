@@ -1,6 +1,42 @@
 # shellcheck shell=bash
 # omarig self-update.
 
+# Puts a clean checkout of an exact release tag on main, so that the pull
+# after it updates omarig; any other checkout is left as it is.
+# Globals:
+#   REPO_ROOT (read)
+# Arguments:
+#   none
+# Outputs:
+#   One line when it switches; the error it stops with to stderr.
+# Returns:
+#   0 when HEAD is on a branch or has been switched to main.
+self_update::to_main() {
+  if git -C "${REPO_ROOT}" symbolic-ref -q HEAD >/dev/null; then
+    return 0
+  fi
+  if ! git -C "${REPO_ROOT}" describe --tags --exact-match --match 'v[0-9]*' \
+    HEAD >/dev/null 2>&1; then
+    return 0
+  fi
+  if [[ -n "$(git -C "${REPO_ROOT}" status --porcelain \
+    --untracked-files=no)" ]]; then
+    die \
+      "${REPO_ROOT} is on a release tag with local changes; commit or stash" \
+      "them, then run omarig self-update again"
+  fi
+  info "Switching ${REPO_ROOT} from its release tag to main"
+  if git -C "${REPO_ROOT}" show-ref --verify --quiet refs/heads/main; then
+    git -C "${REPO_ROOT}" checkout --quiet main
+  else
+    git -C "${REPO_ROOT}" fetch --quiet origin \
+      '+refs/heads/main:refs/remotes/origin/main' \
+      && git -C "${REPO_ROOT}" checkout --quiet -b main origin/main
+  fi || die \
+    "could not switch ${REPO_ROOT} to main (git's message is above); fix" \
+    "that, then run omarig self-update again"
+}
+
 # Prints self-update's entry in omarig --help (help::usage puts it under its
 # group's heading).
 # Outputs:
@@ -9,9 +45,11 @@ self_update::help() {
   local text
   IFS= read -r -d '' text <<'EOF' || true
   self-update [--yes]
-                     Update omarig (git pull --ff-only in its repo), then run setup
-                     for this VM: host tools, VM provisioning and the Claude Code
-                     skill. Names the checkout's other VMs, to set up one by one.
+                     Update omarig (on a release tag, switch to main first;
+                     then git pull --ff-only in its repo), then run setup for
+                     this VM: host tools, VM provisioning and the Claude Code
+                     skill. Names the checkout's other VMs, to set up one by
+                     one.
 EOF
   printf '%s' "${text}"
 }
@@ -32,6 +70,7 @@ self_update::main() {
       "it, then run omarig setup"
   local before after
   before=$(git -C "${REPO_ROOT}" rev-parse HEAD)
+  self_update::to_main
   info "Updating omarig in ${REPO_ROOT} (git pull --ff-only)"
   git -C "${REPO_ROOT}" pull --ff-only \
     || die \

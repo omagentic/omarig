@@ -28,8 +28,9 @@ Where a command's code lives and what it calls: `docs/dev/architecture.md`.
 
 `host/install.sh` also installs or refreshes the Claude Code skill (`skills/omarig` → copy in
 `~/.claude/skills/omarig` with `.omarig-skill`: version and a hash of the installed files). It
-replaces the copy silently only if it still matches that hash. `omarig self-update` = `git pull
---ff-only` + `exec` of the new `bin/omarig setup`.
+replaces the copy silently only if it still matches that hash. `omarig self-update` =
+(after switching a release-tag checkout to `main`) `git pull --ff-only` + `exec` of the
+new `bin/omarig setup`.
 
 `vm_ssh` runs as `agent` (normal path); `vm_admin` runs as Lima's default user with sudo and is
 only for provisioning and checks that need root.
