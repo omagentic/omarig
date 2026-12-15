@@ -1,0 +1,89 @@
+# Changelog
+
+What each omarig release brought for users, newest first. `omarig version` shows which one you
+have; `omarig self-update` brings the newest. Changes that no release has yet are under
+`## Unreleased`.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). A version lists only
+the groups it uses, in this order: `### Added` (new user-facing behaviour), `### Changed` (a changed
+behaviour or default, breaking ones included), `### Fixed` and `### Security` (a fix for an attack
+pattern in `docs/security.md`). Every pull request that changes something users see adds a short
+bullet under the matching group of `## Unreleased`, and adds the group if it is not there yet.
+Chores, tests and refactorings add none. At a release, the section is renamed to the version and
+its date, and the tag carries its text.
+
+## Unreleased
+
+### Added
+
+- `omarig version` shows the installed version; every release is tagged (`v0.3.0`), and the
+  earlier ones are tagged too (`v0.1.0`, `v0.2.0`).
+- `omarig uninstall` removes what omarig put on your computer, after a list and a typed word.
+- The installer and `omarig setup` end with the next step for your own team: the sentence to
+  give Claude Code (`Create my first omarig team rigs repo`).
+- `omarig rigs up` names rigs running in the VM that your `rigs.yaml` doesn't list.
+
+### Changed
+
+- The web UI is an opt-in add-on: a new install no longer forwards its port to your computer
+  until you turn it on (`omarig addon enable web-ui`). An existing install keeps it.
+  `omarig addon list` shows the add-ons and what each one forwards.
+- `omarig git-setup gitlab` gives the agents' git the token over HTTPS by default (answer `n`
+  to keep the VM's SSH key), asks one yes/no question, names one list of token rights, and
+  works without naming a project.
+- The Claude Code skill reads only the parts of the docs a question needs, so its answers
+  come from the right section, not from the whole README.
+
+### Fixed
+
+- `omarig rigs up` with running rigs no longer warns `shared_dirs not applied` on every run, and a
+  changed `shared_dirs` list now reaches running rigs (at their next launch).
+- `omarig setup` no longer prints the VM's SSH key. It is still there on request
+  (`omarig shell cat .ssh/id_ed25519.pub`) and where git over SSH needs it.
+- `omarig rigs pull` no longer fails with a 403 after `omarig git-token`: for each host, git in
+  the VM uses the access you set up last. GitHub and GitLab have one path, the token
+  (`omarig git-setup github|gitlab`, or `forge-login` with your own token, which now sets git up
+  too), and `omarig doctor` shows which path each host uses.
+- `omarig shell` with several words passes each word on unchanged, so `omarig shell bash -lc
+  'echo eins; echo zwei'` runs both echoes. A change if you wrote several words so that the VM's
+  shell would split them: `omarig shell ls '~/work'` now lists a folder named `~/work` (no `~`
+  expansion); write one quoted command line instead, `omarig shell 'ls ~/work'`. A single
+  argument is unchanged. `omarig shell --admin 'ls ~/work'` also runs one command line now,
+  since Lima passes each word on quoted. Piped input reaches the VM without a terminal.
+- macOS: names resolve in the VM (DNS on vz); `omarig setup` gives an existing VM the firewall
+  rule it needs. `omarig setup` and `omarig doctor` no longer stop without a message when the
+  web UI's port is free.
+- Troubleshooting explains a daemon that runs but is reported as not running ("Daemon not
+  running" after OpenRig's start missed its deadline), and how to clear the start lock safely.
+
+### Security
+
+- `omarig rigs up` stops when your team repo's rules (`team-home/AGENTS.md`) lead out of the
+  repo through a symbolic link, or a rig's spec is reached through one, so no file from
+  elsewhere in the VM, such as a secret, ends up in your seats' rules, and nothing is written
+  outside omarig's staging folder.
+- `omarig self-destroy`, `omarig vm remove` and `omarig uninstall` show the list of repos with
+  unsaved work without control characters from the VM, and warn when the VM's list can't be
+  read in full, with the command to check by hand.
+
+## 0.2.0 – 2026-12-05
+
+### Added
+
+- `omarig open <rig> --panes` builds its tabs from the team's `layout.yaml`: which seats share
+  a tab, and how it is split.
+
+## 0.1.0 – 2026-12-03
+
+### Added
+
+- OpenRig agent teams in an isolated Lima VM, run from the host with one `omarig` command:
+  `setup`, `login`, `rigs pull`/`rigs up`, `doctor`.
+- Seats as tabs in herdr-app (`omarig open`), also from the web UI's buttons; a keyboard menu
+  with a hotkey and a bar icon on Omarchy.
+- The agents' own git account: `omarig git-setup github|gitlab` (guided) or `forge-login` (own
+  token).
+- Secrets for the agents (`omarig secret`), private networks blocked in the VM with exceptions,
+  shared directories and a folder per seat under a team home.
+- Several VMs (`--vm`, `omarig vm add|list|remove`), `omarig config` for settings, `omarig resume`
+  for a seat whose Claude was quit, and seats compacted at a set context size.

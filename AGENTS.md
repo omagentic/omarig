@@ -38,6 +38,7 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | `tests/cli.sh` | `bin/omarig` from a repo copy against stubbed ssh/limactl/herdr-app: argument pass-through, setup checks, tab names and reuse |
 | `config.example.env` | All settings with defaults; the user's copy `config.env` is git-ignored |
 | `versions.env` | Pinned versions of what runs in the VM (OpenRig, Node, mise, gh, glab, task, Herdr); `config.env` may override |
+| `CHANGELOG.md` | What users see changing, release by release (Keep a Changelog): `## Unreleased` gets a bullet per user-visible change, and the release renames it to the version |
 | `CONTRIBUTING.md` | For human contributors: setup, short DoD, where help is needed; keep it in line with this file |
 | `REVIEW.md` | What a code reviewer checks; keep it in line with the hard rules and the DoD here |
 
@@ -217,10 +218,12 @@ that says what ran, where (OS, real or stubbed) and the result; anything not run
    `docs/security.md` where relevant, `skills/omarig/`, `docs/decisions.md` for new technology.
    A security change updates its row in `docs/security.md` → "Attack patterns" (attack pattern,
    measure and why, where, how checked, status), and the code names the row's ID in a comment.
-   A user-visible change adds a short bullet for users to the next release in README → "Versions"
-   (e.g. `- **0.4**` once v0.3.0 is tagged, newest first; created at the top if missing, as the
-   next minor version after the last tag). Chores, tests and refactors get none; nothing is left
-   for the release.
+   A user-visible change adds a short bullet for users under `## Unreleased` in `CHANGELOG.md`,
+   in the group for its kind: `feat` → Added; a changed behaviour or default, breaking ones
+   included → Changed; `fix` → Fixed; a fix for an attack pattern in `docs/security.md` →
+   Security (not Fixed). A group that is not there yet is added. The release renames the
+   section to the version. Chores, tests and refactors get none; nothing is left for the
+   release.
 7. **Hard rules untouched:** isolation checks in `omarig doctor` still green.
 
 ## Before you change…
