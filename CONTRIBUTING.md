@@ -112,8 +112,11 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
 
 ## What won't be merged
 
-- Anything that weakens the isolation: mounts, agent or X11 forwarding, extra port forwards, a host
-  socket in the VM, sudo for the `agent` user. The reasons are in [docs/security.md](docs/security.md).
+- Anything that weakens the isolation: mounts, agent or X11 forwarding, extra port forwards, except
+  an explicit opt-in add-on (off until the user turns it on; one TCP port each, bound to the host's
+  `127.0.0.1`; each one listed in `omarig addon list` and with its own row in `docs/security.md`), a
+  host socket in the VM, sudo for the `agent` user. The reasons are in
+  [docs/security.md](docs/security.md).
 - Secrets or personal data in the repo, including in examples and tests, and commits with a private
   e-mail address (see [commit checks](#commit-checks)).
 - Anything from your own machine or setup: IP addresses, host names, user names, home paths, your

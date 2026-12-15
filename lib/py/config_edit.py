@@ -4,6 +4,7 @@ later sources.
 
 Arguments:
   names                  the known setting names, one per line
+  addons                 the add-ons (OMARIG-66), one per line: `<name> <setting> <description>`
   check NAME VALUE       exit 0 and the next-step word (rigs, restart, setup, new or host), or
                          `error: <what is wrong and the fix>` and exit 1
   write FILE NAME VALUE  checks as check does, rewrites FILE and prints `<added|changed|unchanged>
@@ -72,6 +73,14 @@ SETTINGS = [
     ("OPEN_PANES_PER_TAB", NUM, "host", "a whole number from 1 to 999"),
 ]
 RULES = {name: (rule, word, hint) for name, rule, word, hint in SETTINGS}
+# Add-ons omarig addon lists and switches (OMARIG-66): name, the setting it maps to, and a one-line
+# description for `addon list`. Each one is the hard rules' only exception to "no extra port
+# forwards" (A5): off until the user turns it on, one TCP port, bound to the host's 127.0.0.1, with
+# its own row in docs/security.md. A new add-on adds its row here; nothing else about the command
+# changes.
+ADDONS = [
+    ("web-ui", "UI_PORT_FORWARD", "OpenRig web UI (one port, 127.0.0.1, to the host)"),
+]
 
 
 def valid(rule, value):
@@ -168,12 +177,15 @@ def main(argv):
     if argv == ["names"]:
         print("\n".join(name for name, _, _, _ in SETTINGS))
         return 0
+    if argv == ["addons"]:
+        print("\n".join("%s %s %s" % a for a in ADDONS))
+        return 0
     if len(argv) == 3 and argv[0] == "check":
         cmd, name, value = argv
     elif len(argv) == 4 and argv[0] == "write":
         cmd, path, name, value = argv
     else:
-        print("usage: config_edit.py names | check NAME VALUE | write FILE NAME VALUE",
+        print("usage: config_edit.py names | addons | check NAME VALUE | write FILE NAME VALUE",
               file=sys.stderr)
         return 2
     try:

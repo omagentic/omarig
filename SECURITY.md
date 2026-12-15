@@ -26,7 +26,9 @@ we promise no fixed response time.
 Of interest, because the design says they must not happen:
 
 - a path from the VM to the host: a mount, a forwarded socket or agent, an extra port forward, a
-  way to make `omarig` on the host run something the VM chose
+  way to make `omarig` on the host run something the VM chose. An add-on you turned on (`omarig
+  addon list`; today the web UI, one port on the host's `127.0.0.1`) forwards its port by design;
+  a forward without one, or one that is there while its add-on is off, counts
 - the host trusting data it reads from the VM: `omarig bridge`, `omarig open`, `omarig status`,
   `doctor`, `logs` and everything else listed in
   [docs/security.md → Attack patterns](docs/security.md#attack-patterns)

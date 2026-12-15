@@ -372,4 +372,4 @@ team's `CLAUDE.md`, "Security and legal reviews").
 | Terms of use for unattended, parallel runs on one account (M9) | – | Third-party services |
 | B3–B6 a launcher or runner package that omarig documents or installs | Dependencies; Data from the VM (if omarig reads its output) | Dependencies and downloads; Copied material (if code is copied from OpenRig's examples) |
 | Host side: a skill or config written to the host for the harness | Host changes | – |
-| A harness with its own local server or web UI (OpenCode's shared background server, `opencode pair`) | Exposure (omarig forwards no port for it; the hard rules forbid extra port forwards) | – |
+| A harness with its own local server or web UI (OpenCode's shared background server, `opencode pair`) | Exposure (omarig forwards no port for it; the hard rules forbid extra port forwards, except an explicit opt-in add-on in `omarig addon list`) | – |
