@@ -67,7 +67,8 @@ step by step for GitHub and GitLab.
 **Which access git uses depends on the URL** in `RIGS_REPO_URL` and `rigs.yaml`. On GitHub and
 GitLab, `git-setup github` and `git-setup gitlab` set git up with the token, and `git@<host>:…`
 URLs then go over HTTPS with it: no SSH key is needed. Without that setup, an SSH URL (`git@<host>:…`,
-`ssh://`) needs the VM's SSH key on the agents' account, and an HTTPS URL needs `omarig git-token <host>`.
+`ssh://`) needs the VM's SSH key on the agents' account (print it with `omarig shell cat
+.ssh/id_ed25519.pub`), and an HTTPS URL needs `omarig git-token <host>`.
 `forge-login` signs in only the API (`gh`, `glab`). When `rigs pull` or `rigs up` can't clone, its first line says which one is missing.
 
 ---
@@ -140,8 +141,9 @@ token from step 4.
 
 ### 3. Add the VM's SSH key
 
-`omarig setup` prints the VM's public SSH key at the end. You can print it again with
-`omarig shell cat .ssh/id_ed25519.pub`.
+Print the VM's public SSH key with `omarig shell cat .ssh/id_ed25519.pub`. When `omarig rigs pull`
+or `rigs up` can't reach a `git@` URL because the key is missing on the account, it shows the key
+as well.
 
 While logged in as the machine account: *Settings → SSH and GPG keys → New SSH key*, type
 *Authentication Key*. Give it a title that names the VM, e.g. `omarig@<team>-laptop`.
