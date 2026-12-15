@@ -1073,13 +1073,20 @@ vm_ssh() {
   ssh -F "${SSH_CONF}" "${SSH_ALIAS}" "$@"
 }
 
-# Like vm_ssh, with a terminal (interactive commands).
+# Like vm_ssh, for interactive commands. A terminal is requested only when stdin
+# is one, so piped input passes through without an ssh warning. One argument is
+# a command line the VM's shell evaluates; several are sent as the words they
+# are.
 # Globals:
 #   SSH_ALIAS, SSH_CONF (read)
 # Arguments:
-#   $@: all arguments
+#   $@: the command (optional; none starts the login shell)
 vm_ssh_t() {
-  ssh -t -F "${SSH_CONF}" "${SSH_ALIAS}" "$@"
+  local tty=-T
+
+  if [[ -t 0 ]]; then tty=-t; fi
+  if [[ $# -gt 1 ]]; then set -- "$(vm_command "$@")"; fi
+  ssh "${tty}" -F "${SSH_CONF}" "${SSH_ALIAS}" "$@"
 }
 
 # As Lima's default user (sudo), for provisioning only. vm_ssh is the agent

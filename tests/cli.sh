@@ -3619,6 +3619,31 @@ printf 'no\n' | ou uninstall
 expect "another checkout's path is named" 'belongs to the omarig checkout /elsewhere/'
 check "an escape sequence in another checkout's entry never reaches the list" noesc
 
+# omarig shell (OMARIG-79): several words reach the VM as the words they are, one
+# argument stays a command line for the VM's shell, and piped stdin gets no TTY.
+# The last logged VM command line, split by bash the way the VM's shell splits it.
+vm_words() {
+  local rest
+  rest=$(sed -n 's/.* lima-omarig //p' "$GH_STATE/ssh_argv" | tail -1)
+  bash -c "set -- ${rest}; printf '%s|' \"\$@\""
+}
+: >"$GH_STATE/ssh_argv"
+o shell bash -lc 'echo eins; echo zwei' '' '*' '$HOME'
+check "several words: the VM's shell gets the same words back" \
+  [ "$(vm_words)" = "$(printf '%s|' bash -lc 'echo eins; echo zwei' '' '*' '$HOME')" ]
+: >"$GH_STATE/ssh_argv"
+o shell 'ls ~/work'
+expect "one argument: a command line for the VM's shell" 'lima-omarig ls ~/work$' "$GH_STATE/ssh_argv"
+o shell --admin 'ls ~/work'
+expect "admin, one argument: a command line too (Lima quotes each word)" 'limactl shell omarig bash -lc ls ~/work$'
+: >"$GH_STATE/ssh_argv"
+printf 'echo skript\n' >"$WORK/skript.sh"
+o shell bash -s <"$WORK/skript.sh"
+expect "piped stdin: no TTY requested" '^-T -F ' "$GH_STATE/ssh_argv"
+expect_not "piped stdin: no pseudo-terminal warning" 'Pseudo-terminal'
+o --help
+expect "help: several words are passed on word for word" 'several are passed on word for word'
+
 echo
 echo "cli: $PASS ok, $FAIL failed"
 [ "$FAIL" = 0 ]
