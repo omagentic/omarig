@@ -1605,6 +1605,10 @@ What each release brought for users, newest first. `omarig version` shows which 
     the VM uses the access you set up last. GitHub and GitLab have one path, the token
     (`omarig git-setup github|gitlab`, or `forge-login` with your own token, which now sets git up
     too), and `omarig doctor` shows which path each host uses.
+  - `omarig rigs up` stops when your team repo's rules (`team-home/AGENTS.md`) lead out of the
+    repo through a symbolic link, or a rig's spec is reached through one, so no file from
+    elsewhere in the VM, such as a secret, ends up in your seats' rules, and nothing is written
+    outside omarig's staging folder.
 - **0.2**
   - `omarig open <rig> --panes` builds its tabs from the team's `layout.yaml`: which seats share
     a tab, and how it is split.

@@ -1661,6 +1661,42 @@ YAML
 h rigs-up
 expect "existing rig, list emptied: the note says the seat has no shared directories any more" 'omarig gives dev-impl no shared directories any more' "$NOTES_DIR/shared-dirs/dev-impl.md"
 unset TEAM_STOPPED
+echo "  existing rigs: the notes are never written through a symlink in the staged copy (A27)"
+# notes_rig: team-a launched with ~/work/specs (so its seats have notes), then the list gains ~/work/reviews.
+notes_rig() {
+  shared_rigs "shared_dirs:
+  - path: ~/work/specs
+    access: read-write"
+  h rigs-up
+  rm -rf "$WORK/elsewhere-dir" && mkdir -p "$WORK/elsewhere-dir"
+}
+# notes_rig_changed: the list with ~/work/reviews added, for the existing (stopped) rig.
+notes_rig_changed() {
+  printf 'version: 1\nshared_dirs:\n  - path: ~/work/specs\n    access: read-write\n  - path: ~/work/reviews\nrigs:\n  - name: team-a\n    spec: rigs/example-team/rig.yaml\n' >"$WORK/home/rigs/rigs.yaml"
+  TEAM_STOPPED=1 h rigs-up
+}
+notes_rig && rmdir "$WORK/elsewhere-dir" && mv "$NOTES_DIR" "$WORK/elsewhere-dir" && ln -s "$WORK/elsewhere-dir" "$NOTES_DIR"
+(cd "$WORK/elsewhere-dir" && find . -printf '%p %s\n' | sort) >"$WORK/elsewhere-dir-before"
+notes_rig_changed
+expect "existing rig, staged spec behind a symlink: the notes refresh refuses" \
+  'rig team-a: its spec rigs/example-team/rig\.yaml is reached through a symbolic link'
+expect "existing rig, staged spec behind a symlink: no note written there" '^ok$' \
+  <((cd "$WORK/elsewhere-dir" && find . -printf '%p %s\n' | sort) | cmp -s - "$WORK/elsewhere-dir-before" && echo ok)
+expect_not "existing rig, staged spec behind a symlink: not restored" '^rig up team-a' "$CALLS"
+notes_rig && rm -rf "$NOTES_DIR/shared-dirs" && ln -s "$WORK/elsewhere-dir" "$NOTES_DIR/shared-dirs"
+notes_rig_changed
+expect "existing rig, the staged notes folder a symlink: refused" \
+  'rig team-a: there is a symbolic link named shared-dirs beside its staged spec.*`omarig rig down team-a --delete` first'
+expect "existing rig, the staged notes folder a symlink: nothing written through it" '^ok$' \
+  <([ -z "$(ls -A "$WORK/elsewhere-dir")" ] && echo ok)
+notes_rig && rm "$NOTES_DIR/shared-dirs/dev-impl.md" && ln -s "$WORK/elsewhere-dir/note.md" "$NOTES_DIR/shared-dirs/dev-impl.md"
+notes_rig_changed
+# shellcheck disable=SC2088 # the ~ is text in the note, not a path
+expect "existing rig, a seat's staged note a symlink: replaced by the new note" '^ok$' \
+  <(f="$NOTES_DIR/shared-dirs/dev-impl.md" && [ -f "$f" ] && [ ! -L "$f" ] && grep -q '~/work/reviews (read only' "$f" && echo ok)
+expect "existing rig, a seat's staged note a symlink: nothing written through it" '^ok$' \
+  <([ -z "$(ls -A "$WORK/elsewhere-dir")" ] && echo ok)
+rm -rf "$WORK/elsewhere-dir" "$WORK/elsewhere-dir-before"
 # A seat launched before its directories were set has no entry: it is named, and gets no note.
 shared_rigs ""
 h rigs-up
@@ -2151,6 +2187,89 @@ h rigs-up
 expect "a team repo without team-home/AGENTS.md: no startup file added" '^None$' <(rig_startup)
 expect "a team repo without team-home/AGENTS.md: the rig still starts" 'rig up .*--name example-team --yes' "$CALLS"
 expect "a team repo without team-home/AGENTS.md: said, with the fix" 'Note: team_home is set, but the team repo has no team-home/AGENTS\.md: the seats get no team rules\. Add the file'
+echo "  symlinks in the team repo: no secret in the rules, nothing written outside the staging folder (A27)"
+STAGE_ROOT="$WORK/home/.local/state/omarig/rigs"
+th_team && rm -rf "$WORK/elsewhere-dir" && mkdir -p "$WORK/elsewhere-dir"
+echo 'OMARIG83-SECRET-VALUE' >"$WORK/elsewhere-dir/TOKEN"
+ln -sf "$WORK/elsewhere-dir/TOKEN" "$WORK/home/rigs/team-home/AGENTS.md"
+h rigs-up
+expect "team-home/AGENTS.md, a symlink out of the repo: refused, naming the file" \
+  'team repo.s team-home/AGENTS\.md leads out of the repo \(a symbolic link\?\) or is not a regular file'
+expect_not "team-home/AGENTS.md out of the repo: its text is nowhere in the staging folder" 'OMARIG83-SECRET' \
+  <(grep -rs OMARIG83-SECRET "$WORK/home/.local/state/omarig" || true)
+expect_not "team-home/AGENTS.md out of the repo: nothing started" '^rig up' "$CALLS"
+expect_not "team-home/AGENTS.md out of the repo: no team home folder made" '^ok$' <([ -e "$WORK/home/work/seats" ] && echo ok)
+th_team && h rigs-up && cp "$RULES_STAGED" "$WORK/rules-before"
+ln -sf "$WORK/elsewhere-dir/TOKEN" "$WORK/home/rigs/team-home/AGENTS.md"
+EXAMPLE_RUNNING=1 h rigs-up
+expect "existing rig, team-home/AGENTS.md out of the repo: refused" 'team-home/AGENTS\.md leads out of the repo'
+expect "existing rig, team-home/AGENTS.md out of the repo: the staged rules unchanged" '^ok$' \
+  <(cmp -s "$WORK/rules-before" "$RULES_STAGED" && echo ok)
+th_team && rm "$WORK/home/rigs/team-home/AGENTS.md" && mkdir "$WORK/home/rigs/team-home/AGENTS.md"
+h rigs-up
+expect "team-home/AGENTS.md, a folder: refused" 'team-home/AGENTS\.md leads out of the repo \(a symbolic link\?\) or is not a regular file'
+th_team && mv "$WORK/home/rigs/team-home/AGENTS.md" "$WORK/home/rigs/team-home/rules.md"
+ln -s rules.md "$WORK/home/rigs/team-home/AGENTS.md"
+h rigs-up
+expect "team-home/AGENTS.md, a symlink inside the repo: its text is the rules" '^ok$' \
+  <(cmp -s "$WORK/home/rigs/team-home/rules.md" "$RULES_STAGED" && echo ok)
+th_team && rm -rf "$WORK/elsewhere-dir" && mv "$WORK/home/rigs/rigs/example-team" "$WORK/elsewhere-dir"
+ln -s "$WORK/elsewhere-dir" "$WORK/home/rigs/rigs/example-team"
+(cd "$WORK/elsewhere-dir" && find . -printf '%p %s\n' | sort) >"$WORK/elsewhere-dir-before"
+h rigs-up
+expect "rigs/<rig>, a symlinked folder out of the repo: refused, naming the spec and the link" \
+  'rig example-team: its spec rigs/example-team/rig\.yaml is reached through a symbolic link \(rigs/example-team\); omarig writes beside the spec, so use the file and its folders themselves'
+expect "rigs/<rig> out of the repo: nothing written there" '^ok$' \
+  <((cd "$WORK/elsewhere-dir" && find . -printf '%p %s\n' | sort) | cmp -s - "$WORK/elsewhere-dir-before" && echo ok)
+expect_not "rigs/<rig> out of the repo: nothing started" '^rig up' "$CALLS"
+th_team && mkdir -p "$WORK/elsewhere-dir" && cp "$WORK/home/rigs/rigs/example-team/rig.yaml" "$WORK/elsewhere-dir/victim.yaml"
+ln -sf "$WORK/elsewhere-dir/victim.yaml" "$WORK/home/rigs/rigs/example-team/rig.yaml"
+h rigs-up
+expect "the spec, a symlink out of the repo: refused" 'rig example-team: its spec rigs/example-team/rig\.yaml is reached through a symbolic link \(rigs/example-team/rig\.yaml\)'
+expect "the spec out of the repo: its target unchanged" '^ok$' \
+  <(cmp -s "$REPO_ROOT/templates/team-rigs/rigs/example-team/rig.yaml" "$WORK/elsewhere-dir/victim.yaml" && echo ok)
+th_team && mv "$WORK/home/rigs/rigs/example-team/rig.yaml" "$WORK/home/rigs/rigs/example-team/team.yaml"
+ln -s team.yaml "$WORK/home/rigs/rigs/example-team/rig.yaml"
+h rigs-up
+expect "the spec, a symlink inside the repo: refused" 'rig example-team: its spec rigs/example-team/rig\.yaml is reached through a symbolic link \(rigs/example-team/rig\.yaml\)'
+expect "the spec, a symlink inside the repo: nothing staged" '^ok$' <([ ! -e "$STAGE_ROOT/example-team" ] && echo ok)
+th_team && mv "$WORK/home/rigs/rigs/example-team" "$WORK/home/rigs/rigs/real-team"
+ln -s "$WORK/home/rigs/rigs/real-team" "$WORK/home/rigs/rigs/example-team"
+h rigs-up
+expect "rigs/<rig>, an absolute symlink back into the repo: refused" 'rig example-team: its spec rigs/example-team/rig\.yaml is reached through a symbolic link \(rigs/example-team\)'
+expect "rigs/<rig> back into the repo: the team repo's spec unchanged" '^ok$' \
+  <(cmp -s "$REPO_ROOT/templates/team-rigs/rigs/example-team/rig.yaml" "$WORK/home/rigs/rigs/real-team/rig.yaml" && echo ok)
+expect "rigs/<rig> back into the repo: no rules written into the team repo" '^ok$' \
+  <([ ! -e "$WORK/home/rigs/rigs/real-team/omarig-team-rules.md" ] && echo ok)
+th_team && mkdir -p "$WORK/home/rigs/rigs/second" && ln -s ../example-team/rig.yaml "$WORK/home/rigs/rigs/second/rig.yaml"
+set_manifest 'data["rigs"].append({"name": "second-team", "spec": "rigs/second/rig.yaml"})'
+h rigs-up
+expect "two rigs, the second's spec a symlink: refused" 'rig second-team: its spec rigs/second/rig\.yaml is reached through a symbolic link'
+expect_not "two rigs, the second's spec a symlink: the first isn't started either" '^rig up' "$CALLS"
+expect "two rigs, the second's spec a symlink: nothing staged, no team home made" '^ok$' \
+  <([ ! -e "$STAGE_ROOT" ] && [ ! -e "$WORK/home/work/seats" ] && echo ok)
+th_team && h rigs-up && rm -rf "$WORK/elsewhere-dir" && mv "$(dirname "$SPEC_STAGED")" "$WORK/elsewhere-dir"
+ln -s "$WORK/elsewhere-dir" "$(dirname "$SPEC_STAGED")"
+(cd "$WORK/elsewhere-dir" && find . -printf '%p %s\n' | sort) >"$WORK/elsewhere-dir-before"
+printf '\n6. One more rule.\n' >>"$WORK/home/rigs/team-home/AGENTS.md"
+EXAMPLE_RUNNING=1 h rigs-up
+expect "existing rig, its staged spec behind a symlink: refused" 'rig example-team: its spec rigs/example-team/rig\.yaml is reached through a symbolic link'
+expect "existing rig, staged spec behind a symlink: nothing written there" '^ok$' \
+  <((cd "$WORK/elsewhere-dir" && find . -printf '%p %s\n' | sort) | cmp -s - "$WORK/elsewhere-dir-before" && echo ok)
+th_team && rm -rf "$WORK/elsewhere-dir" && mkdir -p "$WORK/elsewhere-dir"
+ln -s "$WORK/elsewhere-dir" "$WORK/home/rigs/rigs/example-team/shared-dirs"
+h rigs-up
+expect "a symlink at the notes' name beside the spec: refused" \
+  'rig example-team: there is a symbolic link named shared-dirs beside its staged spec, copied from the team repo; .*Rename it'
+expect "a symlink at the notes' name: nothing written through it" '^ok$' <([ -z "$(ls -A "$WORK/elsewhere-dir")" ] && echo ok)
+expect "a symlink at the notes' name: refused before the rules are copied" '^ok$' <([ ! -e "$RULES_STAGED" ] && echo ok)
+th_team && mkdir "$WORK/home/rigs/rigs/example-team/shared-dirs"
+ln -s "$WORK/elsewhere-dir/note.md" "$WORK/home/rigs/rigs/example-team/shared-dirs/dev-impl.md"
+h rigs-up
+expect "a symlink at a seat note's name: replaced by the note" '^ok$' \
+  <(f="$(dirname "$SPEC_STAGED")/shared-dirs/dev-impl.md" && [ -f "$f" ] && [ ! -L "$f" ] && grep -q 'Setup note for dev-impl' "$f" && echo ok)
+expect "a symlink at a seat note's name: nothing written through it" '^ok$' <([ -z "$(ls -A "$WORK/elsewhere-dir")" ] && echo ok)
+rm -rf "$WORK/elsewhere-dir"
 echo "  project_dirs: the team's own folders"
 th_team
 set_manifest 'data["project_dirs"] = ["drafts", "notes"]; [r.pop("seat_shared_dirs") for r in data["rigs"]]'
