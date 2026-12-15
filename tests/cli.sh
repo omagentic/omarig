@@ -77,7 +77,10 @@ else exec env PATH=/usr/bin:/bin ps "$@"; fi'
 stub ssh '[ -z "${SSH_HANG:-}" ] || exec sleep 30
 printf "%s\n" "$*" >>"$GH_STATE/ssh_argv"
 # UNSAVED_OUT=<lines>: the unsaved-work check in a running VM prints them (uninstall, OMARIG-60).
-case "$*" in *"NOT SAVED"*) printf "%b" "${UNSAVED_OUT:-}"; exit 0 ;; esac
+# UNSAVED_EXIT=<status>: ssh then fails with an error line, after UNSAVED_OUT if set (OMARIG-65).
+case "$*" in *"NOT SAVED"*) printf "%b" "${UNSAVED_OUT:-}"
+  [ -z "${UNSAVED_EXIT:-}" ] || { echo "ssh: connect to host: Connection refused" >&2; exit "$UNSAVED_EXIT"; }
+  exit 0 ;; esac
 for a in "$@"; do [ "$a" = -G ] && { echo "hostname 127.0.0.1"; exit 0; }; done
 while [ $# -gt 0 ]; do case $1 in -t) shift ;; -F) shift 2 ;; -O) [ "${2:-}" != check ] || [ -z "${MASTER_HANG:-}" ] || exec sleep 30; [ "${2:-}" != check ] || [ -z "${MASTER_PID:-}" ] || echo "Master running (pid=$MASTER_PID)" >&2; exit 0 ;; lima-*) shift; break ;; *) shift ;; esac; done
 # SSH_FAIL_MOUNTS=1: the mounts check in doctor fails in the VM (exit 255), with no output.
@@ -1288,7 +1291,20 @@ expect "vm with --vm work: refused" 'omarig vm is for all VMs of this checkout: 
 echo "$VREPO" >"$VMS/lab"
 mkdir -p "$WORK/home/.config/omarig/ssh" && : >"$WORK/home/.config/omarig/ssh/lab.conf"
 : >"$GH_STATE/limactl_argv"
+# A11 (OMARIG-65): the unsaved-work list comes from the VM; an ESC in a directory name never
+# reaches the terminal, and the rest of the name stays readable.
+ESC=$(printf '\033')
+export UNSAVED_OUT='  NOT SAVED: /home/agent/work/x\033[2J\033[H\033]0;t\007y\n'
 printf 'x\n' | LIMA_NONE='' va vm remove lab
+unset UNSAVED_OUT
+expect "vm remove, ESC in a directory name: the line, readable" '^  NOT SAVED: /home/agent/work/x\[2J\[H\]0;ty$'
+expect_not "vm remove, ESC in a directory name: no ESC on the terminal" "$ESC"
+expect "vm remove, ESC in a directory name: the question follows" 'Type the VM name to confirm \(lab\)'
+# ssh fails on the check: a warning instead of an empty list, which would read as "nothing unsaved".
+printf 'x\n' | UNSAVED_EXIT=255 LIMA_NONE='' va vm remove lab
+expect "vm remove, the list can't be read: one warning with the hand check" "^WARNING: The VM's unsaved work couldn't be read \(ssh exit 255\); anything unsaved goes with the VM\. Check each REPO in the VM's ~/work by hand: omarig --vm lab shell git -C work/REPO status$"
+expect_not "vm remove, the list can't be read: ssh's own error stays dropped" 'Connection refused'
+expect "vm remove, the list can't be read: the question follows" 'Type the VM name to confirm \(lab\)'
 expect "vm remove, wrong name: aborted" 'Aborted'
 check "vm remove, wrong name: the file stays" [ -f "$VMC/lab.env" ]
 check "vm remove, wrong name: the entry stays" [ -f "$VMS/lab" ]
@@ -1497,6 +1513,36 @@ check_kept "wrong name"
 o --vm work self-destroy </dev/null
 expect "no answer: aborted" 'Aborted'
 check_kept "no answer"
+# A11 (OMARIG-65): an ESC in a directory name from the VM never reaches the terminal.
+export UNSAVED_OUT='  NOT SAVED: /home/agent/work/x\033[2J\033[H\033]0;t\007y\n  NOT SAVED: /home/agent/rigs\n'
+printf 'nope\n' | o --vm work self-destroy
+unset UNSAVED_OUT
+expect "self-destroy, ESC in a directory name: the line, readable" '^  NOT SAVED: /home/agent/work/x\[2J\[H\]0;ty$'
+expect "self-destroy, ESC in a directory name: the next line stays" '^  NOT SAVED: /home/agent/rigs$'
+expect_not "self-destroy, ESC in a directory name: no ESC on the terminal" "$(printf '\033')"
+expect "self-destroy, ESC in a directory name: the list, then the question" 'Type the VM name to confirm \(work\)'
+check_kept "ESC in a directory name, wrong name"
+printf 'nope\n' | UNSAVED_EXIT=255 o --vm work self-destroy
+expect "self-destroy, the list can't be read: one warning with the hand check" "^WARNING: The VM's unsaved work couldn't be read \(ssh exit 255\); anything unsaved goes with the VM\. Check each REPO in the VM's ~/work by hand: omarig --vm work shell git -C work/REPO status$"
+expect_not "self-destroy, the list can't be read: ssh's own error stays dropped" 'Connection refused'
+expect "self-destroy, the list can't be read: the question follows" 'Type the VM name to confirm \(work\)'
+check_kept "the list can't be read, wrong name"
+printf 'nope\n' | o --vm work self-destroy
+expect_not "self-destroy, nothing unsaved: no warning" "couldn't be read|may be incomplete"
+# ssh breaks off after part of the list: the part, and a warning that it may be incomplete.
+printf 'nope\n' | UNSAVED_OUT='  NOT SAVED: /home/agent/work/a\n' UNSAVED_EXIT=255 o --vm work self-destroy
+expect "self-destroy, ssh broke off the list: the part read" '^  NOT SAVED: /home/agent/work/a$'
+expect "self-destroy, ssh broke off the list: a warning that it may be incomplete" "^WARNING: The VM's list of unsaved work may be incomplete \(ssh exit 255\); what isn't listed goes with the VM too\. Check each REPO in the VM's ~/work by hand: omarig --vm work shell git -C work/REPO status$"
+expect_not "self-destroy, ssh broke off the list: not also the empty-list warning" "couldn't be read"
+expect "self-destroy, ssh broke off the list: the question follows" 'Type the VM name to confirm \(work\)'
+check_kept "ssh broke off the list, wrong name"
+# More than SECRET_LIST_MAX (1000) lines: the first 1000 and a note.
+UNSAVED_OUT=$(i=0; while [ $i -lt 1002 ]; do i=$((i + 1)); printf '  NOT SAVED: /w/%s\\n' "$i"; done)
+export UNSAVED_OUT
+printf 'nope\n' | o --vm work self-destroy
+unset UNSAVED_OUT
+check "self-destroy, a list of 1002 lines: 1000 shown" [ "$(grep -c '^  NOT SAVED: ' "$OUT")" = 1000 ]
+expect "self-destroy, a list of 1002 lines: says it was cut" 'the VM listed more than 1000 lines or 262144 bytes; only these are shown'
 # A command link of an older setup is setup's to remove, not self-destroy's.
 ln -sfn "$REPO/bin/omarig" "$LB/omarig-work"
 printf 'work\n' | o --vm work self-destroy
@@ -3071,6 +3117,17 @@ export UNSAVED_OUT='  NOT SAVED: /home/agent/work/app\n'
 printf 'no\n' | o uninstall
 unset UNSAVED_OUT
 expect "unsaved work of a running VM is listed first" 'VM omarig: NOT SAVED: /home/agent/work/app'
+expect_not "a list read in full: no entry that it couldn't be read" "couldn't be read in full"
+
+# OMARIG-65: a running VM whose list ssh couldn't read, or only in part, gets an entry in the plan.
+un_prepare
+printf 'no\n' | UNSAVED_EXIT=255 o uninstall
+expect "uninstall, the list can't be read: an entry in the plan" "^  VM omarig: its unsaved work couldn't be read in full \(ssh failed\), so what isn't listed here goes with it unchecked$"
+expect "uninstall, the list can't be read: the warning with the hand check" "^WARNING: The VM's unsaved work couldn't be read \(ssh exit 255\).*omarig shell git -C work/REPO status$"
+un_prepare
+printf 'no\n' | UNSAVED_OUT='  NOT SAVED: /home/agent/work/app\n' UNSAVED_EXIT=255 o uninstall
+expect "uninstall, ssh broke off the list: the part read" 'VM omarig: NOT SAVED: /home/agent/work/app'
+expect "uninstall, ssh broke off the list: an entry in the plan" "VM omarig: its unsaved work couldn't be read in full"
 
 un_prepare
 printf 'Host other\n' >"$UH/.ssh/config"

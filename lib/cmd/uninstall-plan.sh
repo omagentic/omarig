@@ -190,16 +190,18 @@ uninstall::plan_vm() {
 }
 
 # Plans the unsaved work of a running VM, listed first. A stopped VM's is not
-# checked, and the list says so. The VM's output is untrusted (A11): it is cut,
-# and its control characters are dropped, before it reaches the list.
+# checked, and the list says so; nor is one whose list ssh couldn't read in
+# full (OMARIG-65). The VM's output is untrusted (A11): it is cut, and its
+# control characters are dropped, before it reaches the list.
 # Globals:
 #   SECRET_BYTES_MAX, SECRET_LIST_MAX (read); un_acts (changed)
 # Arguments:
 #   $1: the VM name
 #   $2: the VM's status: Running, Stopped or empty
 uninstall::plan_unsaved() {
-  local vm=$1 status=$2 line
+  local vm=$1 status=$2 line list read_ok=1
   if [[ "${status}" = Running ]]; then
+    list=$(self_destroy::unsaved) || read_ok=0
     while IFS= read -r line; do
       case ${line} in
         *"NOT SAVED: "*)
@@ -207,8 +209,11 @@ uninstall::plan_unsaved() {
             "VM ${vm}: NOT SAVED: ${line#*NOT SAVED: }"
           ;;
       esac
-    done <<<"$(self_destroy::unsaved | head -c "${SECRET_BYTES_MAX}" \
+    done <<<"$(printf '%s\n' "${list}" | head -c "${SECRET_BYTES_MAX}" \
       | strip_ctl | head -n "${SECRET_LIST_MAX}")"
+    [[ "${read_ok}" = 1 ]] || uninstall::add unsaved "${vm}" \
+      "VM ${vm}: its unsaved work couldn't be read in full (ssh failed), so" \
+      "what isn't listed here goes with it unchecked"
   elif [[ -n "${status}" ]]; then
     uninstall::add unsaved "${vm}" \
       "VM ${vm}: stopped, so its unsaved work is not checked"
