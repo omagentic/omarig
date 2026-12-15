@@ -42,7 +42,7 @@ command in the table. Read the smaller source first.
 | Which commands and options exist | `omarig --help`; then only the "Commands (cheatsheet)" section: `sed -n '/^## Commands (cheatsheet)/,/^## /p' "$OMARIG_ROOT/README.md"` |
 | Which omarig version is installed, what each version brought | `omarig version`; then only the "Versions" section: `sed -n '/^## Versions/,/^## /p' "$OMARIG_ROOT/README.md"` |
 | Security model, why something isn't allowed | only the matching section of `$OMARIG_ROOT/docs/security.md`: `sed -n '/^## Principles/,/^## /p' "$OMARIG_ROOT/docs/security.md"`, or `sed -n '/^## Known limits/,/^## /p' "$OMARIG_ROOT/docs/security.md"`, or `sed -n '/^## Threat model/,/^## /p' "$OMARIG_ROOT/docs/security.md"`; one attack pattern by its ID, e.g. `grep '^. A26 ' "$OMARIG_ROOT/docs/security.md"` (one row) |
-| Something doesn't work (DNS on macOS, SSH hangs, sign-in, no access to the team repo) | only the "Troubleshooting" section: `sed -n '/^## Troubleshooting/,/^## /p' "$OMARIG_ROOT/README.md"` |
+| Something doesn't work (DNS on macOS, SSH hangs, sign-in, no access to the team repo, daemon reported as not running) | only the "Troubleshooting" section: `sed -n '/^## Troubleshooting/,/^## /p' "$OMARIG_ROOT/README.md"` |
 | Team rigs repo format | `$OMARIG_ROOT/templates/team-rigs/README.md` first, then only the "Team rigs repo" section: `sed -n '/^## Team rigs repo/,/^## /p' "$OMARIG_ROOT/README.md"`; the template is `$OMARIG_ROOT/templates/team-rigs/` |
 
 ## Running commands: show, then run

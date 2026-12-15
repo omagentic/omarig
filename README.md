@@ -1106,6 +1106,39 @@ and how many sessions are in use, and says when the open connection still has th
 `omarig shell systemctl --user status openrig-daemon`, `omarig logs --journal`,
 `omarig rig crash-cart`. Then `omarig shell systemctl --user restart openrig-daemon`.
 
+**`omarig doctor` says `daemon is not running`, or `omarig rigs up` says `Daemon not running`, but the
+daemon runs:** OpenRig's start missed its readiness deadline (20 seconds) and kept a start lock. The
+daemon is up but never registered, and the unit shows `active (exited)`. Check all three:
+- `omarig logs --journal` has `Daemon startup is pending after the readiness deadline (child PID <childPid>)`;
+- in the VM, `curl -s http://127.0.0.1:<port>/healthz` answers `"status":"ok"` with the same PID;
+- `~/.openrig/daemon-start.lock` names `launcherPid` and `childPid`, and the launcher is gone.
+
+Repair, in the VM as `agent`. Save these steps as `fix.sh` on your computer, with the numbers from
+the lock file in place of `<childPid>` and `<launcherPid>`:
+
+```bash
+kill <childPid>
+for _ in $(seq 30); do kill -0 <childPid> 2>/dev/null || break; sleep 1; done
+if kill -0 <childPid> 2>/dev/null || kill -0 <launcherPid> 2>/dev/null; then
+  echo "a process is still running; the lock stays" >&2; exit 1
+fi
+mv ~/.openrig/daemon-start.lock ~/.openrig/daemon-start.lock.stale-$(date +%Y%m%d%H%M%S)
+```
+
+Then run it in the VM, restart the daemon and bring the rigs up:
+
+```bash
+omarig shell bash -s < fix.sh
+omarig shell systemctl --user restart openrig-daemon
+omarig rigs up
+```
+
+The restart runs `rig start --last`, which brings back the rigs that were running. If seats were
+running before, look at `omarig rig ps` first.
+
+**Do not** remove the lock while either process still runs: two daemons would then use the same
+database.
+
 **`omarig rigs pull` or `rigs up` fails: no access:** the first line names the cause and the
 command that fixes it, git's own lines follow. On GitHub and GitLab, run
 `omarig git-setup github <owner>/<repo>` or `omarig git-setup gitlab` (with your own token:
@@ -1658,6 +1691,8 @@ What each release brought for users, newest first. `omarig version` shows which 
   - macOS: names resolve in the VM (DNS on vz); `omarig setup` gives an existing VM the firewall
     rule it needs. `omarig setup` and `omarig doctor` no longer stop without a message when the
     web UI's port is free.
+  - Troubleshooting explains a daemon that runs but is reported as not running ("Daemon not
+    running" after OpenRig's start missed its deadline), and how to clear the start lock safely.
 - **0.2**
   - `omarig open <rig> --panes` builds its tabs from the team's `layout.yaml`: which seats share
     a tab, and how it is split.
