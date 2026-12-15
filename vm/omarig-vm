@@ -102,6 +102,11 @@ EXCLUDE_DIR_RE = re.compile(r"[A-Za-z0-9._/-]{1,200}")   # what a CLAUDE.md line
 # team_home path (OpenRig wants a cwd for every member; it would resolve this one in the rig root).
 SEAT_CWD = "@seat"
 SHARED_STATE = os.path.join(HOME, ".local", "state", "omarig", "shared-dirs")
+# Who `rig seat set-permissions` records as the operator: outside a seat OpenRig 0.7.13 requires one
+# (`rig seat set-permissions --help`: "--operator <address>", recorded on the audit event when no session
+# identity is present). OpenRig's daemon/dist/routes/seat.js (setPermissionsHandler) takes the sender's
+# session first, else any non-empty --operator; it is not checked against the seats.
+OPERATOR = "omarig"
 # Folder beside a staged spec with one note per seat, sent to the seat at its start (see add_seat_note).
 NOTE_DIR = "shared-dirs"
 # How a seat without a note gets one (the maintainer decided: only by creating the rig again).
@@ -538,6 +543,10 @@ def load_manifest(root):
             die("rigs.yaml: `kernel` is created by `rig start` itself and does not belong in the team repo.")
         if os.path.isabs(spec) or ".." in spec.split("/"):
             die(f"rigs.yaml: `spec` must be a relative path inside the repo: {spec}")
+        link = spec_link(root, spec)
+        if link:
+            die(f"rigs.yaml: rig {name}: its spec {spec} is reached through a symbolic link ({link}); omarig "
+                "writes beside the spec, so use the file and its folders themselves.")
         if not os.path.isfile(os.path.join(root, spec)):
             die(f"rigs.yaml: spec not found: {spec}")
         pol = r.get("permission_policy")
@@ -551,6 +560,23 @@ def load_manifest(root):
     derived = team_home_shared(team_home, repos, project_dirs) if team_home else []
     shared = manifest_shared(data, root, rigs, derived, team_home)
     return repos, rigs, [str(t) for t in tools], secrets, shared, team_home, project_dirs
+
+
+def spec_link(root, spec):
+    """The first part of a spec's path in the team repo that is a symbolic link, None if no part is one (A27):
+    staging writes beside the spec, so a link would have it write outside the staging folder, and refusing
+    it here stops the run before any rig is started."""
+    parts = [p for p in spec.split("/") if p not in ("", ".")]
+    for i in range(1, len(parts) + 1):
+        if os.path.islink(os.path.join(root, *parts[:i])):
+            return "/".join(parts[:i])
+    return None
+
+
+def in_tree(path, top):
+    """True if the real path of path is top's real path or lies below it (A27): every symlink resolved."""
+    real, top = os.path.realpath(path), os.path.realpath(top)
+    return os.path.commonpath([real, top]) == top
 
 
 def manifest_team_home(data):
@@ -960,9 +986,12 @@ def refresh_seat_notes(rig, root, rig_entry, team, restrictions):
     next fresh start delivers the current list. Returns (seats whose note changed, seats that have no note
     in their staged spec but have directories now). The staged copy is the one the rig was launched from;
     the team repo is not written, and a rig that was never staged has nothing to rewrite."""
-    staged = os.path.join(STAGING, rig, rig_entry["spec"])
+    if not os.path.lexists(os.path.join(STAGING, rig, rig_entry["spec"])):
+        return [], []
+    staged = staged_spec(rig, rig_entry["spec"])
     if not os.path.isfile(staged):
         return [], []
+    note_dir = seat_notes_dir(rig, staged)
     data = load_spec(staged)
     had = set()
     for pod in data.get("pods") or []:
@@ -974,16 +1003,13 @@ def refresh_seat_notes(rig, root, rig_entry, team, restrictions):
                 had.add(seat)
     notes = {}
     apply_shared(data, os.path.dirname(staged), team, restrictions or {}, (), notes)
-    note_dir = os.path.join(os.path.dirname(staged), NOTE_DIR)
     changed, missing = [], []
     for seat in sorted(had):
         text = notes.get(seat) or neutral_note(seat)
         path = os.path.join(note_dir, f"{seat}.md")
-        before = open(path).read() if os.path.isfile(path) else None
+        before = open(path).read() if os.path.isfile(path) and not os.path.islink(path) else None
         if before != text:
-            os.makedirs(note_dir, exist_ok=True)
-            with open(path, "w") as fh:
-                fh.write(text)
+            write_seat_note(note_dir, path, text)
             changed.append(seat)
     missing = sorted(seat for seat in notes if seat not in had)
     return changed, missing
@@ -999,16 +1025,17 @@ def apply_existing(rig, root, rig_entry, team, restrictions):
     sent with the shared ones; a seat that lost its directories gets its own rules back.
     """
     state_path = os.path.join(SHARED_STATE, rig + ".json")
-    old = load_state(state_path)
+    recorded = os.path.isfile(state_path)
+    old = load_state(state_path) if recorded else launched_state(rig, rig_entry)
     if not team and not old:
         return True
     keep = {k.split("@", 1)[0] for k in old}
     spec_path = os.path.join(root, rig_entry["spec"])
     data = load_spec(spec_path)
     plan = apply_shared(data, os.path.dirname(spec_path), team, restrictions or {}, keep)
-    now = {f"{p['seat']}@{rig}": [p["runtime"], p["value"]] for p in plan}
+    now = plan_state(plan, rig)
     for k, v in old.items():
-        if k not in now and isinstance(v, list) and v and v[0] == "codex":
+        if recorded and k not in now and isinstance(v, list) and v and v[0] == "codex":
             say(f"Note: {k} has no shared directories any more; its Codex sandbox stays until you run "
                 f"`rig seat set-permissions {k} --mode inherit` (omarig doesn't do that)")
     note_changed, note_missing = refresh_seat_notes(rig, root, rig_entry, team, restrictions)
@@ -1020,6 +1047,8 @@ def apply_existing(rig, root, rig_entry, team, restrictions):
             f"{ROUTE_TEXT}. See Shared directories in the README.")
     changed = [k for k in now if old.get(k) != now[k]]
     if not changed:
+        if not recorded:
+            write_state(rig, now)
         return True
     ok = True
     tmp = tempfile.mkdtemp(prefix="shared-dirs-")
@@ -1030,21 +1059,66 @@ def apply_existing(rig, root, rig_entry, team, restrictions):
             with open(path, "w") as fh:
                 json.dump(value, fh)
             flag = "--rules" if runtime == "claude" else "--codex-permissions"
-            res = run(["rig", "seat", "set-permissions", k, flag, path, "--reason", "omarig shared_dirs"],
-                      check=False)
+            res = run(["rig", "seat", "set-permissions", k, flag, path, "--reason", "omarig shared_dirs",
+                       "--operator", OPERATOR], check=False)
             if res.returncode != 0:
                 say(f"WARNING: rig seat set-permissions failed for {k}; the other seats are still applied")
                 ok = False
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if ok:
-        os.makedirs(SHARED_STATE, exist_ok=True)
-        with open(state_path, "w") as fh:
-            json.dump(now, fh, sort_keys=True)
+        write_state(rig, now)
         names = ", ".join(d["path"] for d in team) or "none (the list is empty now)"
         say(f"shared_dirs changed for {rig}: the permissions apply at its next launch "
             f"(omarig rig down {rig}, then omarig rigs up; conversations are kept). Directories: {names}")
     return ok
+
+
+def plan_state(plan, rig):
+    """The state record of a shared-directory plan (see apply_shared): {"<seat>@<rig>": [runtime, value]}."""
+    return {f"{p['seat']}@{rig}": [p["runtime"], p["value"]] for p in plan}
+
+
+def write_state(rig, state):
+    """Records the shared directories a rig's seats have now; an empty record removes the file."""
+    path = os.path.join(SHARED_STATE, rig + ".json")
+    if not state:
+        if os.path.isfile(path):
+            os.remove(path)
+        return
+    os.makedirs(SHARED_STATE, exist_ok=True)
+    with open(path, "w") as fh:
+        json.dump(state, fh, sort_keys=True)
+
+
+def launched_state(rig, rig_entry):
+    """The shared directories a rig without a state file was launched with, from its staged spec (A26).
+
+    Rigs launched before omarig recorded the state at launch (OMARIG-75, OMARIG-81) have no file; taking
+    "nothing" as their baseline would call set-permissions for every seat on every run. A seat whose staged
+    spec has its shared-directory note had directories at launch, and its staged Claude rules or Codex
+    envelope are what it runs with. {} when the rig was never staged.
+    """
+    staged = os.path.join(STAGING, rig, rig_entry["spec"])
+    if not os.path.isfile(staged):
+        return {}
+    data = load_spec(staged)
+    state = {}
+    for pod in data.get("pods") or []:
+        for m in pod.get("members") or []:
+            seat = f"{pod.get('id')}-{m.get('id')}"
+            startup = m.get("startup") if isinstance(m.get("startup"), dict) else {}
+            if not any(isinstance(f, dict) and f.get("path") == f"{NOTE_DIR}/{seat}.md"
+                       for f in startup.get("files") or []):
+                continue
+            runtime = member_runtime(m, os.path.dirname(staged))
+            if runtime == "claude-code":
+                own = m.get("claude_permissions") or {}
+                state[f"{seat}@{rig}"] = ["claude", {"allow": list(own.get("allow") or []),
+                                                     "deny": list(own.get("deny") or [])}]
+            elif runtime == "codex" and isinstance(m.get("codex_permissions"), dict):
+                state[f"{seat}@{rig}"] = ["codex", m["codex_permissions"]]
+    return state
 
 
 def report_missing_secrets(names):
@@ -1370,7 +1444,8 @@ def stage(root, rig, team=(), restrictions=None, keep=(), team_home=None):
     if os.path.isdir(dest):
         shutil.rmtree(dest)
     shutil.copytree(root, dest, ignore=shutil.ignore_patterns(".git"), symlinks=True)
-    spec = os.path.join(dest, rig["spec"])
+    spec = staged_spec(rig["name"], rig["spec"])
+    note_dir = seat_notes_dir(rig["name"], spec)
     pol = rig.get("permission_policy")
     if not pol and not team and not team_home:
         return spec, []
@@ -1380,11 +1455,8 @@ def stage(root, rig, team=(), restrictions=None, keep=(), team_home=None):
     moved = set_seat_cwds(data, team_home, rig["name"]) if team_home else False
     rules = add_team_rules(data, root, os.path.dirname(spec)) if team_home else False
     if notes:
-        note_dir = os.path.join(os.path.dirname(spec), NOTE_DIR)
-        os.makedirs(note_dir, exist_ok=True)
         for seat, text in notes.items():
-            with open(os.path.join(note_dir, f"{seat}.md"), "w") as fh:
-                fh.write(text)
+            write_seat_note(note_dir, os.path.join(note_dir, f"{seat}.md"), text)
     if pol or plan or notes or moved or rules:
         if pol:
             data["permission_policy"] = pol
@@ -1393,13 +1465,61 @@ def stage(root, rig, team=(), restrictions=None, keep=(), team_home=None):
     return spec, plan
 
 
+def staged_spec(rig, rel):
+    """The path of a rig's staged spec, checked before anything is written beside it or into it (A27): the
+    spec is no symlink and its real folder lies in the rig's staging folder. A symlink copied from the team
+    repo (a folder on the spec's path, or the spec itself) would have omarig write outside it."""
+    dest = os.path.join(STAGING, rig)
+    spec = os.path.join(dest, rel)
+    if os.path.islink(spec) or not in_tree(os.path.dirname(spec), dest):
+        die(f"rig {rig}: its spec {rel} is reached through a symbolic link in the team repo, so omarig would "
+            "write outside its staging folder. Replace the link with the file or folder itself, then run "
+            "`omarig rigs up` again.")
+    return spec
+
+
+def seat_notes_dir(rig, spec):
+    """The seats' notes folder beside a staged spec. A symbolic link at that name, copied from the team repo,
+    stops the run before anything is written beside the spec (A27): the notes would go through it."""
+    note_dir = os.path.join(os.path.dirname(spec), NOTE_DIR)
+    if os.path.islink(note_dir):
+        die(f"rig {rig}: there is a symbolic link named {NOTE_DIR} beside its staged spec, copied from the "
+            "team repo; omarig needs that name for the seats' notes and never writes through a link. Rename "
+            f"it in the team repo, then run `omarig rigs up` again (a rig that exists already: "
+            f"`omarig rig down {rig} --delete` first).")
+    return note_dir
+
+
+def write_seat_note(note_dir, path, text):
+    """Writes a seat's note into the checked notes folder; a symbolic link at its name is replaced, never
+    written through (A27)."""
+    os.makedirs(note_dir, exist_ok=True)
+    if os.path.islink(path):
+        os.unlink(path)
+    with open(path, "w") as fh:
+        fh.write(text)
+
+
+def team_rules_src(root):
+    """The team rules' path in the team repo (RULES_SRC), None if it has none. A file whose real path is
+    outside the repo, or that isn't a regular file, stops the run (A27): a symlink out of the repo could put
+    a secret into every seat's rules, and from there into transcripts and the model provider's prompts."""
+    src = os.path.join(root, RULES_SRC)
+    if not os.path.lexists(src):
+        return None
+    if not in_tree(src, root) or not os.path.isfile(src):
+        die(f"the team repo's {RULES_SRC} leads out of the repo (a symbolic link?) or is not a regular file. "
+            "Put the team rules into that file itself, then run `omarig rigs up` again.")
+    return src
+
+
 def add_team_rules(data, root, spec_dir):
     """Gives every seat of a staged spec the team rules (team-home/AGENTS.md of the team repo): copied beside
     the spec and added as a rig startup file. OpenRig delivers it like the rig's culture file, to Claude Code
     as a block in the CLAUDE.md of the seat's folder and to Codex as launch instructions or a block in its
     AGENTS.md, at a fresh start and at a restore. Returns True if the spec has it now."""
-    src = os.path.join(root, RULES_SRC)
-    if not os.path.isfile(src):
+    src = team_rules_src(root)
+    if not src:
         return False
     copy_rules(src, os.path.join(spec_dir, RULES_FILE))
     startup = data.get("startup") if isinstance(data.get("startup"), dict) else {}
@@ -1435,9 +1555,11 @@ def refresh_team_rules(rig, root, rig_entry):
     """Keeps the team rules of an existing rig current: rewrites the copy beside the staged spec it was
     launched from, which OpenRig delivers again at the next fresh start or restore. A rig launched without
     them is named, at every run, with the way to get them; the team repo is not written."""
-    src = os.path.join(root, RULES_SRC)
-    staged = os.path.join(STAGING, rig, rig_entry["spec"])
-    if not os.path.isfile(src) or not os.path.isfile(staged):
+    src = team_rules_src(root)
+    if not src or not os.path.lexists(os.path.join(STAGING, rig, rig_entry["spec"])):
+        return
+    staged = staged_spec(rig, rig_entry["spec"])
+    if not os.path.isfile(staged):
         return
     startup = load_spec(staged).get("startup")
     files = startup.get("files") or [] if isinstance(startup, dict) else []
@@ -1488,7 +1610,7 @@ def cmd_rigs_up(args=()):
     if not team_home:
         refuse_seat_cwd(rigs, root)
     report_missing_secrets(secrets)
-    if team_home and not os.path.isfile(os.path.join(root, RULES_SRC)):
+    if team_home and not team_rules_src(root):
         say(f"Note: team_home is set, but the team repo has no {RULES_SRC}: the seats get no team rules. "
             "Add the file (the template has one), then run `omarig rigs up` again.")
     if team_home:
@@ -1500,7 +1622,7 @@ def cmd_rigs_up(args=()):
     states = rig_states()
     if "kernel" not in states:
         say("Note: kernel rig not found. Is the daemon running? (`omarig doctor`)")
-    failed = []
+    failed, unapplied = [], []
     for rig in rigs:
         name = rig["name"]
         if team_home:
@@ -1512,7 +1634,7 @@ def cmd_rigs_up(args=()):
                 old_cwd_note(name, root, rig, team_home)
                 refresh_team_rules(name, root, rig)
             if not apply_existing(name, root, rig, team, restrictions.get(name)):
-                failed.append(name)
+                unapplied.append(name)
             continue
         if st:
             say(f"==> {name}: exists (status {st.get('status')}), restoring with conversations")
@@ -1520,23 +1642,30 @@ def cmd_rigs_up(args=()):
                 old_cwd_note(name, root, rig, team_home)
                 refresh_team_rules(name, root, rig)
             if not apply_existing(name, root, rig, team, restrictions.get(name)):
-                failed.append(name)
+                unapplied.append(name)
             res = run(["rig", "up", name, "--existing", "--yes"], check=False)
         else:
             say(f"==> {name}: launching from {rig['spec']}")
-            spec, _ = stage(root, rig, team, restrictions.get(name), team_home=team_home)
+            spec, plan = stage(root, rig, team, restrictions.get(name), team_home=team_home)
             run(["rig", "spec", "validate", spec])
             run(["rig", "requirements", spec])
             run(["rig", "up", spec, "--name", name, "--plan", "--yes"])
             res = run(["rig", "up", spec, "--name", name, "--yes"], check=False)
+            if res.returncode == 0:
+                write_state(name, plan_state(plan, name))   # the seats got their directories from the spec
         if res.returncode != 0:
             failed.append(name)
     for name in [] if args else unmanaged_rigs(states):
         say(f"Note: rig {name}: omarig doesn't manage it. To move it into your team repo, ask Claude Code "
             f'on your computer (omarig skill): "Move the rig {name} from my VM into my team rigs repo"')
+    problems = []
     if failed:
-        die(f"not fully started, or shared_dirs not applied: {', '.join(dict.fromkeys(failed))}. "
-            "Details: rig ps --nodes --rig <name>")
+        problems.append(f"not fully started: {', '.join(failed)} (details: rig ps --nodes --rig <name>)")
+    if unapplied:
+        problems.append(f"shared_dirs not applied: {', '.join(unapplied)} (see the WARNING lines above; "
+                        "the next omarig rigs up tries again)")
+    if problems:
+        die("; ".join(problems))
     say("==> All rigs from rigs.yaml are running.")
 
 

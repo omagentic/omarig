@@ -325,8 +325,14 @@ table inet omarig {
 NFT
 # nft_table <sed script>: a variant of that table in $WORK/nft-variant, for NFT_TABLE.
 nft_table() { sed "$1" "$WORK/nft-table" >"$WORK/nft-variant"; }
-# xdg-open: logs the URL instead of opening your browser.
+# xdg-open (Linux) and open (macOS): log the URL instead of opening your browser.
 stub xdg-open 'echo "$1" >>"$GH_STATE/opened"'
+stub open 'echo "$1" >>"$GH_STATE/opened"'
+# Stops the run if either name would reach the real browser: dozens of tabs open faster than you can stop it.
+for b in open xdg-open; do
+  [ "$(PATH="$WORK/bin:/usr/bin:/bin" command -v "$b")" = "$WORK/bin/$b" ] \
+    || { echo "cli: $b is not stubbed, stopping before a browser opens" >&2; exit 1; }
+done
 export GH_STATE="$WORK/gh"
 mkdir -p "$GH_STATE"
 # raw-query.py <query>: what a VM that passes everything on would answer, the way the Python

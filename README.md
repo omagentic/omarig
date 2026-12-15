@@ -935,7 +935,10 @@ shared_dirs:
   anything and says what to change.
 - **Running seats need a restart** after a change: `omarig rigs up` applies the new rules to the existing rigs
   (`rig seat set-permissions`) and prints the restart note (`omarig rig down <rig>`, then `omarig rigs up`;
-  conversations are kept). A second run with an unchanged list does nothing.
+  conversations are kept). A second run with an unchanged list does nothing and prints no warning; a rig
+  started before you updated omarig counts as unchanged as long as the list is the one it started with. For
+  such a rig, removing a Codex seat's directory shows no note that its sandbox stays until
+  `rig seat set-permissions <seat> --mode inherit`.
 - **The seats are told about it:** omarig sends a short note to each Claude Code and Codex seat with directories when it
   starts (which ones, read or read-write, and to use them instead of asking for a path), so no role file needs editing.
   A new rig gets the note at its first start. For a rig that already exists, `rigs up` updates the note of each seat that
@@ -1300,6 +1303,11 @@ conveniences, and the others are [planned](#next-steps).
   connection without ssh messages from `doctor`, `status` and `logs`; not yet run for real:
   `open` with 20 or more tabs, `omarig doctor` on macOS (`ps -axww`)
 
+**Tested with stubs on Linux (Ubuntu x86_64, no real seats), 2026-12-15: `shared_dirs` on running rigs (OMARIG-81):**
+- `tests/vm-helper.sh`, with a `rig` stub that refuses `set-permissions` without `--operator` like OpenRig 0.7.13: the state is written when a rig is launched; a second `rigs up` of a running rig calls nothing and warns nothing; a changed list calls `set-permissions` with `--operator omarig`, says it applies at the next launch and exits 0; a failed call is named as `shared_dirs not applied`, not as a rig that didn't start; a running rig without a state file takes its staged spec as the baseline (no call while unchanged, the changed seats only after a change); a launch without a list removes an old state file
+- `--operator`: checked in OpenRig 0.7.13's `rig seat set-permissions --help` and `daemon/dist/routes/seat.js` (any non-empty address when no seat session sends the call)
+- Not yet run for real: a second `omarig rigs up` with running rigs and an unchanged list, and a changed list on a running rig, against a real OpenRig
+
 **Tested with stubs on Linux (Ubuntu 24.04, x86_64, no real VM, no real seats), 2026-11-28: shared directories (`shared_dirs`):**
 - `tests/vm-helper.sh`: every refused entry (relative, `..`, `/`, `/etc`, the home directory itself, dot directories, a symlink into one, the team repo, spaces, `)`, `*`, a newline, an ESC, 201 characters, an unknown `access` or key, a duplicate, 17 entries, a string entry): refused before anything starts, the entry named by its number, no value echoed
 - seat notes: each Claude and Codex seat with directories gets its note (with the access per directory) in its startup, a pi seat none; `seat_shared_dirs` restricts a seat's note; the note is gone from the next staged copy after the list is emptied; an existing rig's team repo is not written into
@@ -1603,6 +1611,8 @@ What each release brought for users, newest first. `omarig version` shows which 
 `omarig self-update` brings the newest.
 
 - **0.3**
+  - `omarig rigs up` with running rigs no longer warns `shared_dirs not applied` on every run, and a
+    changed `shared_dirs` list now reaches running rigs (at their next launch).
   - `omarig version` shows the installed version; every release is tagged (`v0.3.0`), and the
     earlier ones are tagged too (`v0.1.0`, `v0.2.0`).
   - `omarig uninstall` removes what omarig put on your computer, after a list and a typed word.
@@ -1626,6 +1636,10 @@ What each release brought for users, newest first. `omarig version` shows which 
     the VM uses the access you set up last. GitHub and GitLab have one path, the token
     (`omarig git-setup github|gitlab`, or `forge-login` with your own token, which now sets git up
     too), and `omarig doctor` shows which path each host uses.
+  - `omarig rigs up` stops when your team repo's rules (`team-home/AGENTS.md`) lead out of the
+    repo through a symbolic link, or a rig's spec is reached through one, so no file from
+    elsewhere in the VM, such as a secret, ends up in your seats' rules, and nothing is written
+    outside omarig's staging folder.
   - macOS: names resolve in the VM (DNS on vz); `omarig setup` gives an existing VM the firewall
     rule it needs. `omarig setup` and `omarig doctor` no longer stop without a message when the
     web UI's port is free.
