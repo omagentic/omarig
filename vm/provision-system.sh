@@ -168,9 +168,22 @@ el4="# @@ALLOW4@@"
 [[ -z "${allow4}" ]] || el4="elements = { ${allow4} }"
 el6="# @@ALLOW6@@"
 [[ -z "${allow6}" ]] || el6="elements = { ${allow6} }"
+# DNS on vz (A3): the lines marked @@VZ@@ only for VM_TYPE vz, where the VM's
+# resolver asks 192.168.5.2 directly. On QEMU they are dropped, so the file is
+# the same as before the rule existed. VM_TYPE comes from the host (vm.env).
+case "${VM_TYPE:-}" in
+  vz) vz='s|^\( *\)# @@VZ@@ |\1|' ;;
+  qemu) vz='/^ *# @@VZ@@ /d' ;;
+  *)
+    echo "VM_TYPE in vm.env is neither vz nor qemu. The firewall was left" \
+      "unchanged; run omarig setup again." >&2
+    exit 1
+    ;;
+esac
 fw_new=$(mktemp)
 sed -e "s|^\( *\)# @@ALLOW4@@\$|\1${el4}|" -e \
-  "s|^\( *\)# @@ALLOW6@@\$|\1${el6}|" "${here}/omarig-firewall.nft" >"${fw_new}"
+  "s|^\( *\)# @@ALLOW6@@\$|\1${el6}|" -e "${vz}" \
+  "${here}/omarig-firewall.nft" >"${fw_new}"
 if ! fw_err=$(nft -c -f "${fw_new}" 2>&1); then
   rm -f "${fw_new}"
   echo "nft refused the firewall rules with the exceptions '${exc}'. The" \

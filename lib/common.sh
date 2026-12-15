@@ -981,7 +981,9 @@ port_forwards_json() {
   fi
 }
 
-# Prints Lima's VM type for this host: vz on macOS, qemu on Linux.
+# Prints Lima's VM type for this host: vz on macOS, qemu on Linux. The VM's
+# firewall trusts it (VM_TYPE in vm.env, A3's DNS rule for vz): if vmType ever
+# becomes selectable, take it from Lima (limactl list) instead.
 # Outputs:
 #   Its result to stdout.
 vm_type() {
@@ -1153,7 +1155,8 @@ AWK
 #   $1: port
 host_port_owner() {
   if [[ "$(host_os)" = macos ]]; then
-    lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR == 2 {print $1}'
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null \
+      | awk 'NR == 2 {print $1}' || true
   else
     ss -ltnpH "sport = :$1" 2>/dev/null \
       | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -n 1
@@ -1166,7 +1169,7 @@ host_port_owner() {
 #   Its result to stdout.
 host_listen_ports() {
   if [[ "$(host_os)" = macos ]]; then
-    lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 {print $9}'
+    lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 {print $9}' || true
   else
     ss -ltnH 2>/dev/null | awk '{print $4}'
   fi | sed -nE 's/.*:([0-9]{1,5})$/\1/p' | sort -un || true

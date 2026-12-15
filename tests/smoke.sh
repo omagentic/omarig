@@ -187,27 +187,33 @@ SH
 long=$(printf 'x%.0s' $(seq 1 88))
 # google_variant <name> <sed script>: a copy of good.sh changed by the sed script.
 google_variant() { sed "$2" "$lintdir/good.sh" >"$lintdir/$1.sh"; }
-google_variant long "3a # $long"
-google_variant long-ok "3a # long-line: a message that can't be split\\
+google_variant long "3a\\
 # $long"
-google_variant long-empty "3a # long-line:\\
+google_variant long-ok "3a\\
+# long-line: a message that can't be split\\
+# $long"
+google_variant long-empty "3a\\
+# long-line:\\
 # $long"
 # A reason covers the whole command after it: a continuation line and a string that spans lines.
-google_variant long-command "3a # long-line: one quoted string\\
+google_variant long-command "3a\\
+# long-line: one quoted string\\
 echo x \\\\\\
-  \"$long\" '\\
+\\  \"$long\" '\\
 $long'"
 # main-first: the same functions with main moved to the top (lines 25-32 of good.sh before line 5).
 { sed -n '1,4p;' "$lintdir/good.sh"; sed -n '25,32p' "$lintdir/good.sh"; sed -n '5,24p;33p' "$lintdir/good.sh"; } \
   >"$lintdir/main-first.sh"
-google_variant main-call '$a echo done'
+google_variant main-call '$a\
+echo done'
 google_variant camel 's/greet/Greet/g'
 google_variant colon 's/greet/greet:x/g'
 google_variant mutable 's/^readonly GREETING/GREETING/'
 google_variant no-arguments '6,7d'
 google_variant no-returns '10,11d'
 google_variant no-header '2d'
-google_variant out-of-order '8,9d; 11a # Outputs:\
+google_variant out-of-order '8,9d; 11a\
+# Outputs:\
 #   The greeting, on stdout.'
 # Succeeds if the Google mode passes the file.
 google_passes() { python3 -I "$REPO_ROOT/tests/lint-scripts.py" --google "$1" >/dev/null; }
@@ -241,10 +247,12 @@ check "--google sees a function after one that ends in '; }'" google_catches 'pa
 # The early review's cases: the function keyword, a script without main, a read constant, return "$rc".
 google_variant keyword 's/^greet() {$/function Greet {/; s/greet "\$@"/Greet "$@"/'
 sed -n '1,23p' "$lintdir/good.sh" >"$lintdir/no-main.sh"
-google_variant read-constant "3a read -r -d '' SNIPPET <<'TXT' || true\\
+google_variant read-constant "3a\\
+read -r -d '' SNIPPET <<'TXT' || true\\
 x\\
 TXT"
-google_variant read-readonly "3a read -r -d '' SNIPPET <<'TXT' || true\\
+google_variant read-readonly "3a\\
+read -r -d '' SNIPPET <<'TXT' || true\\
 x\\
 TXT\\
 readonly SNIPPET"
@@ -294,21 +302,29 @@ fi
 
 # ── Firewall rules (text only: loading them needs root in the VM) ────────────
 echo "Firewall rules"
-# fw_rules <check>: one check on vm/omarig-firewall.nft (A3, A4); exit status 0 if it holds.
+# fw_rules <check> [vz|qemu]: one check on vm/omarig-firewall.nft (A3, A4) as rendered for that VM
+# type (default qemu: the lines marked @@VZ@@ dropped; vz: kept without the marker, as
+# provision-system.sh does; tests/vm-helper.sh runs the real rendering); exit status 0 if it holds.
 fw_rules() {
-  python3 -I - "$REPO_ROOT/vm/omarig-firewall.nft" "$1" <<'PY'
+  python3 -I - "$REPO_ROOT/vm/omarig-firewall.nft" "$1" "${2:-qemu}" <<'PY'
 import re, sys
-text = open(sys.argv[1]).read()
+source = open(sys.argv[1]).read()
+vz = sys.argv[3] == "vz"
+marked = [l for l in source.split("\n") if re.match(r" *# @@VZ@@ ", l)]
+text = "\n".join(re.sub(r"^( *)# @@VZ@@ ", r"\1", l) if vz else l
+                 for l in source.split("\n") if vz or l not in marked)
 lines = [l.strip() for l in text.split("\n") if l.strip() and not l.strip().startswith("#")]
 chain = text[text.index("chain output {"):]
 rules = [l.strip() for l in chain.split("\n")[1:] if l.strip() and not l.strip().startswith("#")]
 A4 = 'counter reject comment "private networks (A4)"'
+DNS = "ip daddr 192.168.5.2 meta l4proto { udp, tcp } th dport 53 accept"
 v4 = "ip daddr { 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10 } " + A4
 v6 = "ip6 daddr { fc00::/7, fe80::/10, fec0::/10 } " + A4
 order = [
     "ct state established,related accept",
     'oifname "lo" accept',
     "ct original ip daddr 192.168.5.3 accept",
+    DNS,
     'ip daddr 192.168.5.2 ct state new counter reject comment "host loopback (host.lima.internal)"',
     'ip6 daddr fec0::2 ct state new counter reject comment "host loopback (host.lima.internal)"',
     "icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept",
@@ -317,13 +333,19 @@ order = [
     v4,
     v6,
 ]
+if not vz:
+    order.remove(DNS)
 check = sys.argv[2]
 if check == "ranges":
     ok = v4 in rules and v6 in rules
 elif check == "order":
     ok = all(r in rules for r in order) and [rules.index(r) for r in order] == sorted(rules.index(r) for r in order)
 elif check == "a3":
-    ok = order[3] in rules and order[4] in rules
+    ok = all(r in rules for r in order if "host loopback" in r)
+elif check == "dns-only":
+    ok = [r for r in rules if r.startswith("ip daddr 192.168.5.2") and r.endswith("accept")] == ([DNS] if vz else [])
+elif check == "vz-lines":
+    ok = [l.strip() for l in marked if not l.strip().startswith("# @@VZ@@ #")] == ["# @@VZ@@ " + DNS]
 elif check == "no-ct-new":
     ok = not any("ct state new" in r for r in rules if "(A4)" in r)
 elif check == "placeholders":
@@ -338,8 +360,13 @@ sys.exit(0 if ok else 1)
 PY
 }
 check "A4: rejects the private, link-local and site-local ranges, IPv4 and IPv6" fw_rules ranges
-check "rule order: established, lo, DNS, A3, ND, exceptions, A4 rejects" fw_rules order
-check "A3: reject for the host loopback, IPv4 (192.168.5.2) and IPv6 (fec0::2)" fw_rules a3
+check "rule order, QEMU: established, lo, DNS redirect, A3, ND, exceptions, A4 rejects" fw_rules order qemu
+check "rule order, vz: the same, with port 53 of 192.168.5.2 between the DNS redirect and A3" fw_rules order vz
+check "A3, QEMU: reject for the host loopback, IPv4 (192.168.5.2) and IPv6 (fec0::2)" fw_rules a3 qemu
+check "A3, vz: reject for the host loopback, IPv4 (192.168.5.2) and IPv6 (fec0::2)" fw_rules a3 vz
+check "A3, QEMU: no accept for 192.168.5.2 (the host's 127.0.0.1:53 stays closed)" fw_rules dns-only qemu
+check "A3, vz: the only accept for 192.168.5.2 is DNS (port 53)" fw_rules dns-only vz
+check "A3: the only vz-only rule is that DNS accept; the rest are comments" fw_rules vz-lines
 check "A4: no ct state new on the private-range rejects" fw_rules no-ct-new
 check "exception sets with their placeholder lines" fw_rules placeholders
 check "one table, replaced atomically; output hook with established first" fw_rules table

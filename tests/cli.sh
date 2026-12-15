@@ -2411,6 +2411,7 @@ vme() {
 set_cfg PRIVATE_NET_ALLOW '" 10.1.2.3,,192.0.2.0/24 ,  2001:db8::/32 "'
 vme
 expect "vm.env: PRIVATE_NET_ALLOW normalized to single spaces" "^PRIVATE_NET_ALLOW='10\.1\.2\.3 192\.0\.2\.0/24 2001:db8::/32'$"
+expect "vm.env: VM_TYPE for the firewall's DNS rule (A3; qemu on Linux)" "^VM_TYPE='qemu'$"
 mkdir -p "$WORK/vmside" && cp "$REPO/vm/omarig-vm" "$WORK/vmside/" && cp "$OUT" "$WORK/vmside/vm.env"
 python3 -I "$WORK/vmside/omarig-vm" firewall-allow >"$OUT" 2>&1
 expect "vm.env: the VM reads the same exceptions (IPv4)" '^allow4 10\.1\.2\.3, 192\.0\.2\.0/24$'
@@ -2824,6 +2825,27 @@ expect "doctor: stops with the failed command's status" '^exit=255$'
 o status extra
 expect "status: usage errors keep their message and status" 'Usage: omarig status \[--short\]'
 expect "status: usage error exits 1" 'exit=1'
+
+echo "host_port_owner on macOS (lsof, stubbed uname and lsof)"
+# Own stub folder, so no later case sees Darwin. lsof ends with 1 when nothing listens; under
+# set -euo pipefail that must give an empty owner, not end the caller (setup, doctor).
+mkdir -p "$WORK/macbin"
+printf '#!/usr/bin/env bash\necho Darwin\n' >"$WORK/macbin/uname"
+# port_owner [<lsof output>]: host_port_owner 17433 with lsof printing that and ending 1 if empty.
+port_owner() {
+  printf '#!/usr/bin/env bash\nprintf %%b "%s"\n[ -n "%s" ]\n' "$1" "$1" >"$WORK/macbin/lsof"
+  chmod +x "$WORK/macbin/uname" "$WORK/macbin/lsof"
+  (cd "$REPO" && PATH="$WORK/macbin:$WORK/bin:/usr/bin:/bin" REPO_ROOT="$REPO" bash -c \
+    'set -euo pipefail; . lib/common.sh; owner=$(host_port_owner 17433); echo "owner=[$owner]"') >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+}
+port_owner ""
+expect "free port: lsof ends with 1, the owner is empty" '^owner=\[\]$'
+expect "free port: the caller goes on (status 0)" '^exit=0$'
+port_owner 'COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\\nlimactl 4242 user 12u IPv4 0x0 0t0 TCP 127.0.0.1:17433 (LISTEN)\\n'
+expect "port in use: the owner is the listening command" '^owner=\[limactl\]$'
+expect "port in use: status 0" '^exit=0$'
+rm -rf "$WORK/macbin"
 
 echo "modules (lib/cmd)"
 mv "$REPO/lib/cmd" "$WORK/cmd.away"

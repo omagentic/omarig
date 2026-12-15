@@ -35,6 +35,11 @@ table inet omarig {
     # DNS: Lima redirects 192.168.5.3:53 via NAT to its resolver on the host's
     # loopback (192.168.5.2). Allow exactly that redirected traffic.
     ct original ip daddr 192.168.5.3 accept
+    # @@VZ@@ # vz (macOS) only: no DNAT, the VM's resolver asks 192.168.5.2
+    # @@VZ@@ # directly. Allow only port 53 there; every other port stays refused
+    # @@VZ@@ # (A3). provision-system.sh renders these lines for VM_TYPE vz only;
+    # @@VZ@@ # on QEMU, 192.168.5.2:53 would be the host's own 127.0.0.1:53.
+    # @@VZ@@ ip daddr 192.168.5.2 meta l4proto { udp, tcp } th dport 53 accept
     # New connections from the VM to the host's loopback are refused. Above the
     # exceptions, so none of them (e.g. 192.168.0.0/16) can open it (A3).
     ip daddr 192.168.5.2 ct state new counter reject comment "host loopback (host.lima.internal)"

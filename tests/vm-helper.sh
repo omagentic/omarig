@@ -422,7 +422,8 @@ expect "template's secrets example is valid" '^Note: secret [A-Z_]+ is not set'
 
 echo "Firewall exceptions (A4)"
 # allow <value>: vm.env with PRIVATE_NET_ALLOW=<value> next to the helper, as setup writes it.
-allow() { printf "PRIVATE_NET_ALLOW='%s'\n" "$1" >"$WORK/opt/vm.env"; }
+# allow <value> [<vm type>]: vm.env with PRIVATE_NET_ALLOW and VM_TYPE (default qemu, "" for none).
+allow() { printf "PRIVATE_NET_ALLOW='%s'\nVM_TYPE='%s'\n" "$1" "${2-qemu}" >"$WORK/opt/vm.env"; }
 allow ""
 h firewall-allow
 expect "empty: both sets empty" '^allow4$'
@@ -510,7 +511,12 @@ expect "no exceptions: installed" '^exit=0$'
 expect "no exceptions: the message names none" 'private networks$'
 expect "no exceptions: nft checked the rendered file first" '^nft -c -f ' "$CALLS"
 expect "no exceptions: the unit is (re)started" '^systemctl restart omarig-firewall\.service$' "$CALLS"
-same "no exceptions: the file is the repo's, placeholders kept as comments" "$WORK/opt/omarig-firewall.nft" "$FW/etc/omarig/firewall.nft"
+same "no exceptions, QEMU: the repo's file without the vz lines, placeholders kept as comments" \
+  <(grep -v '^ *# @@VZ@@ ' "$WORK/opt/omarig-firewall.nft") "$FW/etc/omarig/firewall.nft"
+expect_not "QEMU: no accept for 192.168.5.2, so the host's 127.0.0.1:53 stays closed (A3)" \
+  '^ *ip daddr 192\.168\.5\.2 .*accept' "$FW/etc/omarig/firewall.nft"
+expect_not "QEMU: no vz marker left" '@@VZ@@' "$FW/etc/omarig/firewall.nft"
+cp "$FW/etc/omarig/firewall.nft" "$FW/qemu.nft"
 p
 expect "second run: no restart (idempotent)" '^exit=0$'
 expect_not "second run: no restart (idempotent)" 'restart' "$CALLS"
@@ -537,6 +543,42 @@ expect "nft refuses the file: says so, with nft's error" 'nft refused the firewa
 expect "nft refuses the file: names the validated exceptions" "nft refused the firewall rules with the exceptions '192\\.0\\.2\\.99'"
 expect_not "nft refuses the file: no reload" 'restart' "$CALLS"
 same "nft refuses the file: installed file unchanged" "$FW/before" "$FW/etc/omarig/firewall.nft"
+echo "  DNS to 192.168.5.2 on vz only (A3)"
+rm -rf "$FW/etc/omarig" "$FW/active"
+allow "" qemu && p
+cp "$FW/etc/omarig/firewall.nft" "$FW/qemu.nft"
+allow "" vz
+p
+expect "vz, on an install rendered for QEMU: installed" '^exit=0$'
+expect "vz: the rule is rendered once, uncommented" '^1$' \
+  <(grep -cxF '    ip daddr 192.168.5.2 meta l4proto { udp, tcp } th dport 53 accept' "$FW/etc/omarig/firewall.nft")
+expect "vz: the only accept for 192.168.5.2 is port 53" '^1$' <(grep -c 'ip daddr 192\.168\.5\.2 .*accept' "$FW/etc/omarig/firewall.nft")
+expect "vz: after Lima's DNS redirect, before the host loopback reject" '^ok$' <(awk '
+  /ct original ip daddr 192\.168\.5\.3 accept/ {a = NR} / th dport 53 accept$/ {b = NR}
+  /ip daddr 192\.168\.5\.2 ct state new counter reject/ {c = NR}
+  END {if (a && b && c && a < b && b < c) print "ok"}' "$FW/etc/omarig/firewall.nft")
+expect "vz: only the rule and its comment differ from QEMU's file" '^5 5$' \
+  <({ diff "$FW/qemu.nft" "$FW/etc/omarig/firewall.nft" | grep -c '^[<>]'
+       diff "$FW/qemu.nft" "$FW/etc/omarig/firewall.nft" | grep -c '^>     #\|^>     ip daddr 192\.168\.5\.2 meta'; } | paste -sd' ')
+expect_not "vz: no vz marker left" '@@VZ@@' "$FW/etc/omarig/firewall.nft"
+expect "vz: nft checked the rendered file" '^nft -c -f ' "$CALLS"
+same "vz: nft checked exactly the installed file" "$FW/checked" "$FW/etc/omarig/firewall.nft"
+expect "vz, an existing install: setup reloads the rules itself" '^systemctl restart omarig-firewall\.service$' "$CALLS"
+p
+expect_not "vz, second run: no restart (idempotent)" 'restart' "$CALLS"
+allow "192.0.2.10" vz && p
+expect "vz with exceptions: the set filled and the DNS rule kept" '^2$' \
+  <(grep -cxF -e '    elements = { 192.0.2.10 }' -e '    ip daddr 192.168.5.2 meta l4proto { udp, tcp } th dport 53 accept' "$FW/etc/omarig/firewall.nft")
+allow "" qemu && p
+same "back to QEMU: the rule is gone again" "$FW/qemu.nft" "$FW/etc/omarig/firewall.nft"
+cp "$FW/etc/omarig/firewall.nft" "$FW/before"
+for bad in "" "vz qemu" "kvm"; do
+  allow "" "$bad" && p
+  expect "VM_TYPE '$bad': stops" '^exit=1$'
+  expect "VM_TYPE '$bad': names it and the fix" 'VM_TYPE in vm\.env is neither vz nor qemu\. The firewall was left unchanged; run omarig setup again\.'
+  expect_not "VM_TYPE '$bad': nft and systemctl not called" 'nft|systemctl' "$CALLS"
+  same "VM_TYPE '$bad': installed file unchanged" "$FW/before" "$FW/etc/omarig/firewall.nft"
+done
 rm -f "$WORK/opt/vm.env"
 
 echo "SSH server provisioning (vm/provision-system.sh, stubbed sshd and systemctl)"
