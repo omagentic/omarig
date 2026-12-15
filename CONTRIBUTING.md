@@ -78,6 +78,7 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
    it addresses, and why the measure is built that way. A user-visible change also adds a short
    bullet for users under the next release in README → "Versions" (the next minor version after
    the last tag, created at the top if missing); chores, tests and refactors get none.
+6. Updates keep installations running: see the rule in [AGENTS.md → Hard rules](AGENTS.md#hard-rules).
 
 ## Conventions
 

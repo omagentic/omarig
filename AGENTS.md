@@ -93,6 +93,12 @@ smoke test. There is no build step.
   the source next to them, e.g. Lima's user-mode network, where the host is `192.168.5.2` on
   every machine ([Lima docs](https://lima-vm.io/docs/config/network/user/)). Something you
   measured on your machine goes in as a result ("the LAN gateway answered"), not as an address.
+- **Updates keep installations running.** A new setting keeps the behavior from before it when its line is
+  missing from `config.env`. A changed default applies to new installs only (`config.example.env`),
+  and the README says so. `omarig setup` carries existing configuration over or migrates it, and a
+  second run changes nothing. A change to the rendered Lima file (`.state/<vm>.yaml`), a systemd
+  unit or the firewall needs no manual step, or `setup` names the exact command. The rule covers
+  updates of existing installs, not a return to an older omarig.
 
 ## Conventions
 
