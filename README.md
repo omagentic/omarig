@@ -43,7 +43,8 @@ permissions it gets.
 > omarig is **not an official Omarchy project** and is not affiliated with Omarchy or its authors.
 
 Supported: **Linux and macOS**. Which distributions are tested and which only by design:
-[platforms](#platforms). macOS has had a first, partial real run (Apple Silicon, 2026-12-15).
+[platforms](#platforms). On macOS, a contributor reported a first, partial real run (Apple
+Silicon, 2026-12-15); the team hasn't run omarig on macOS yet.
 Windows is not supported yet ([what it would take](#windows)).
 
 ![How omarig is built: your computer, the Lima VM with the agents as the boundary, and the git host and Claude API outside](docs/images/architecture.svg)
@@ -257,7 +258,7 @@ that ask for input (`login`, `git-setup`, `forge-login`, `git-token`, `secret se
 
 > **Test status:** tested for real on Linux (Arch/Omarchy, x86_64, Lima 2.3.0/QEMU, OpenRig
 > 0.7.13), except for the commands listed as untested under [test status](#test-status). macOS is
-> untested.
+> untested by the team; a contributor's partial run is listed there.
 
 Everything runs through the `omarig` command, from top to bottom in the order you'll need it: set
 up omarig, sign in, start teams, work with them. Each table shows the command, then what it's for
@@ -1076,6 +1077,11 @@ and needs macOS 13.5 or newer. Rosetta isn't used. If you need x86 binaries in t
 `vmOpts.vz.rosetta.enabled: true`. If the installation hangs, `softwareupdate --install-rosetta`
 helps.
 
+**macOS: names don't resolve in the VM** (`omarig rigs pull` or a `git clone` in the VM fails
+with "Could not resolve host"): check with `omarig shell getent hosts github.com`, which prints
+nothing when DNS fails. Run `omarig setup`: it gives a vz VM its firewall rule for DNS and
+reloads the firewall. The VM on Linux (QEMU) doesn't need that rule.
+
 **Seats keep asking for approval to read or write a directory:** list it under `shared_dirs` in the
 team repo's `rigs.yaml`, then `omarig rigs push` and `omarig rigs up`, and restart the seats
 ([Shared directories](#shared-directories-for-the-agents)).
@@ -1130,7 +1136,7 @@ If the pin is still the old one, enter the latest `release-YYYYMMDD` folder and 
 | Fedora, RHEL and rebuilds (dnf) | untested; installer package names verified |
 | openSUSE (zypper) | untested; installer package names not verified |
 | Linux on aarch64 (any distribution) | untested |
-| macOS on Apple Silicon | partly tested (2026-12-15), checklist below |
+| macOS on Apple Silicon | partly tested by a contributor (2026-12-15), not by the team; checklist below |
 | macOS on Intel | untested; herdr-app is not available there |
 | Windows | not supported ([what it would take](#windows)) |
 | other Linux distributions (Alpine, NixOS, Gentoo, Void, …) | not supported by the installer: install the host dependencies yourself ([SETUP.md](SETUP.md#supported-linux-distributions)) |
@@ -1453,16 +1459,18 @@ conveniences, and the others are [planned](#next-steps).
 - `tests/smoke.sh`: 186 ok, 0 failed; `tests/cli.sh`: 1301 ok, 0 failed; `tests/py.sh`: 330 ok, 0 failed; `tests/vm-helper.sh`: 902 ok, 0 failed
 - Not yet run for real: the `config` commands on Omarchy (`path`, `list`, `set VM_CPUS 6` with a diff, a refused `set`, `--vm work`, and `git-setup`'s identity step)
 
-**Tested on macOS (26.7, Apple Silicon, Lima 2.3.1 with vz, OpenRig 0.7.13), real VM, 2026-12-15: DNS on vz, `setup`'s port check, `tests/smoke.sh` on macOS:**
+**Reported by a contributor, not run by the team: macOS (26.7, Apple Silicon, Lima 2.3.1 with vz, OpenRig 0.7.13), real VM, 2026-12-15: DNS on vz, `setup`'s port check, `tests/smoke.sh` on macOS:**
+- omarig pins Lima 2.3.0; Lima 2.3.0's source sets the same resolver on vz (`docs/dev/gotchas.md`)
 - DNS on vz: the VM's resolver asks `192.168.5.2` directly (no redirect from `192.168.5.3` as
   with QEMU). With only port 53 allowed there, names resolve in the VM and a connection to
-  `192.168.5.2:22` is refused; `omarig doctor` green, including both host-loopback checks
+  `192.168.5.2:22` is refused; `omarig doctor` green, including both host-loopback checks. This
+  ran with the rule in every VM; that it is now rendered for vz only hasn't run on a real VM
 - `omarig setup`'s check of `UI_HOST_PORT` no longer stops without a message when the port is
-  free (`lsof` ends with 1 when nothing listens); a free port gives no owner, the UI port
-  `limactl`
+  free (`lsof` ends with 1 when nothing listens); a free port gives no owner, and the forwarded
+  UI port gives `limactl`
 - `tests/smoke.sh` runs through with BSD sed (its lint fixtures are byte-identical to GNU sed's)
-- Not run: `omarig setup` twice on this VM (two teams were running; the firewall file in the VM
-  matched the repo's), `tests/smoke.sh --herdr --restart`, Omarchy. `tests/smoke.sh` on macOS:
+- Not run: `omarig setup` twice on this VM (the firewall file in the VM matched the repo's),
+  `tests/smoke.sh --herdr --restart`, Omarchy. `tests/smoke.sh` on macOS:
   189 ok, 6 failed, all in suites with their own macOS gaps (`tests/cli.sh`, `tests/py.sh`,
   `tests/desktop.sh`, `tests/hooks.sh`) and the example team not running
 
@@ -1502,7 +1510,7 @@ conveniences, and the others are [planned](#next-steps).
 - `setup` on a new install (no VM, `UI_PORT_FORWARD=off`) without a terminal, with `OMARIG_YES=1` and with `--yes` only names `omarig addon enable web-ui` and leaves the web UI off; an install with a VM, with `on`, or without the line is not asked and keeps its value; `vm add` writes `UI_PORT_FORWARD="off"`; `omarig ui` with the web UI off names the command (`tests/cli.sh`)
 - not run for real yet: the setup question answered `y` and `n` on a fresh install on Omarchy and on macOS, `omarig addon enable web-ui` then `omarig setup` (the VM restart) and `omarig doctor` with the add-on on and off
 
-**Untested: macOS.** Checklist for the first run:
+**Untested by the team: macOS.** Checklist for the first run:
 - [ ] `host/install.sh` on Apple Silicon and Intel: Homebrew present, `brew install lima`, note about `~/.local/bin` in PATH
 - [ ] `host/install.sh --dev`: shellcheck, shfmt and gitleaks from the darwin releases (aarch64/arm64 and x86_64/amd64)
 - [ ] `.githooks/pre-commit` on bash 3.2 (`git commit` with a private and a noreply address, a secret in the staged changes)
@@ -1515,7 +1523,7 @@ conveniences, and the others are [planned](#next-steps).
 - [ ] ControlPath length (`~/.ssh/omarig-cm-%C`) below the macOS limit of 104 characters
 - [ ] `--vm`: a second VM from one checkout, its settings file, and `setup` removing old command links (bash 3.2, BSD tools)
 - [ ] `omarig vm add`, `vm list`, `vm remove`: the free port from `lsof`, the host's size from `sysctl`
-- [x] `omarig doctor`: isolation checks (`/Users` absent in the VM, no virtiofs mounts), 2026-12-15
+- [x] `omarig doctor`: isolation checks (`/Users` absent in the VM, no virtiofs mounts), 2026-12-15, a contributor's run
 - [ ] `omarig rigs push` from a host clone
 - [ ] `omarig resume <seat@rig>` after `/exit` in a seat: one line, Claude back in the same conversation
 - [ ] `tests/smoke.sh` green
@@ -1618,6 +1626,9 @@ What each release brought for users, newest first. `omarig version` shows which 
     the VM uses the access you set up last. GitHub and GitLab have one path, the token
     (`omarig git-setup github|gitlab`, or `forge-login` with your own token, which now sets git up
     too), and `omarig doctor` shows which path each host uses.
+  - macOS: names resolve in the VM (DNS on vz); `omarig setup` gives an existing VM the firewall
+    rule it needs. `omarig setup` and `omarig doctor` no longer stop without a message when the
+    web UI's port is free.
 - **0.2**
   - `omarig open <rig> --panes` builds its tabs from the team's `layout.yaml`: which seats share
     a tab, and how it is split.

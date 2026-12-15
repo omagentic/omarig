@@ -174,6 +174,15 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
   `# shellcheck (for tests)` or `# shellcheck_sha256 …`. It fails with SC1073 and hides every
   other finding in that file (and SC1094 in the files that source it). Start such comments
   differently (`# ShellCheck …`).
+- **macOS `lsof` ends with status 1 when nothing listens on the port.** Under
+  `set -euo pipefail`, `owner=$(lsof … | awk …)` then ends the script without a message, in the
+  common case of a free port (`setup`'s check of `UI_HOST_PORT`, `doctor`). End such a pipeline
+  in `|| true`, as `host_port_owner` does; `tests/cli.sh` covers it with stubbed `uname` and
+  `lsof`. Linux's `ss` ends with 0 either way.
+- **BSD sed (macOS) has no one-line append.** `3a text` is a GNU extension; BSD sed stops with
+  `command a expects \ followed by text`. Use `a\`, a newline, then the text, and escape a
+  leading blank (`\ `), which BSD sed would strip otherwise (POSIX `sed`; `tests/smoke.sh`'s lint
+  fixtures).
 - **pacman on an outdated system fails with 404s** (Omarchy's single mirror skips after a few
   errors). Detect it before installing: `pacman -Sp --needed <pkgs>` prints the URLs, a HEAD
   request shows 404 (`pacman_check` in `host/install.sh`).
