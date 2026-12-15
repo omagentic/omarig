@@ -2405,6 +2405,7 @@ vme() {
 set_cfg PRIVATE_NET_ALLOW '" 10.1.2.3,,192.0.2.0/24 ,  2001:db8::/32 "'
 vme
 expect "vm.env: PRIVATE_NET_ALLOW normalized to single spaces" "^PRIVATE_NET_ALLOW='10\.1\.2\.3 192\.0\.2\.0/24 2001:db8::/32'$"
+expect "vm.env: VM_TYPE for the firewall's DNS rule (A3; qemu on Linux)" "^VM_TYPE='qemu'$"
 mkdir -p "$WORK/vmside" && cp "$REPO/vm/omarig-vm" "$WORK/vmside/" && cp "$OUT" "$WORK/vmside/vm.env"
 python3 -I "$WORK/vmside/omarig-vm" firewall-allow >"$OUT" 2>&1
 expect "vm.env: the VM reads the same exceptions (IPv4)" '^allow4 10\.1\.2\.3, 192\.0\.2\.0/24$'

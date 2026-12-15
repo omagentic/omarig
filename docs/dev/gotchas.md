@@ -8,7 +8,7 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
   Inbound SSH and port forwards also arrive from `192.168.5.2`, and Lima DNATs the DNS address
   `192.168.5.3:53` to `192.168.5.2`. The firewall therefore needs, in this order:
   `ct state established,related accept`, `oifname "lo" accept`,
-  `ct original ip daddr 192.168.5.3 accept`, port 53 (UDP and TCP) of `192.168.5.2` (vz, below),
+  `ct original ip daddr 192.168.5.3 accept`, port 53 (UDP and TCP) of `192.168.5.2` (vz only, below),
   the reject for new connections to `192.168.5.2`,
   the ICMPv6 neighbour discovery accept, the exception sets, then the private-range rejects.
   Without the first rule SSH replies are dropped and `setup` hangs; without `lo`, traffic to the
@@ -16,11 +16,20 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
   breaks; the host loopback reject sits above the exceptions so `192.168.0.0/16` as an exception
   can't open it; without neighbour discovery (`fe80::` destinations) IPv6 fails at random.
   `tests/smoke.sh` checks this order.
-- **On vz (macOS), DNS goes straight to `192.168.5.2`.** There is no DNAT from `192.168.5.3`:
-  `resolvectl dns` in the VM names `192.168.5.2`, so the `192.168.5.3` rule never matches and,
-  without the port 53 accept, every name lookup is refused by the host loopback reject. Only port
-  53 is opened; any other port of `192.168.5.2` stays refused (`tests/smoke.sh` checks that DNS
-  is the only accept for that address).
+- **On vz (macOS), DNS goes straight to `192.168.5.2`; on QEMU it doesn't.** Lima picks the VM's
+  resolver by VM type (v2.3.0, our pin, `pkg/cidata/cidata.go`): on vz without a usernet network
+  it is the gateway `192.168.5.2`, otherwise `192.168.5.3`, and `boot.Linux/09-host-dns-setup.sh`
+  adds the DNAT `192.168.5.3:53` → `192.168.5.2` only for QEMU's host resolver. So on vz there is
+  no DNAT, `resolvectl dns` in the VM names `192.168.5.2`, the `192.168.5.3` rule never matches,
+  and without a port 53 accept every name lookup hits the host loopback reject. On vz, port 53 of
+  `192.168.5.2` is answered by the network stack itself (gvisor-tap-vsock v0.9.0,
+  `pkg/virtualnetwork/services.go`, DNS on the gateway; read in the source, not run). On QEMU,
+  `192.168.5.2:53` is the host's own `127.0.0.1:53` (dnsmasq, unbound, …), so the accept would
+  open a host service there. `vm/omarig-firewall.nft` therefore marks the rule `# @@VZ@@`, and
+  `provision-system.sh` keeps those lines for `VM_TYPE=vz` (from `vm_type`, written to `vm.env`
+  by `setup`) and drops them for QEMU, whose file stays exactly as it was before the rule.
+  `tests/vm-helper.sh` renders both; `tests/smoke.sh` checks the order for both and that port 53
+  is the only accept for `192.168.5.2` on vz and there is none on QEMU.
 - **The host's loopback has an IPv6 address too: `fec0::2`.** QEMU's user-mode network gives the
   VM IPv6 in `fec0::/64` (an RA, default route via `fe80::2`), and slirp sends `fec0::2` to the
   host's `::1`, like `192.168.5.2` to `127.0.0.1`. An IPv4-only rule leaves it open; on a real host
