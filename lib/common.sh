@@ -1131,7 +1131,8 @@ AWK
 #   $1: port
 host_port_owner() {
   if [[ "$(host_os)" = macos ]]; then
-    lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null | awk 'NR == 2 {print $1}'
+    lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null \
+      | awk 'NR == 2 {print $1}' || true
   else
     ss -ltnpH "sport = :$1" 2>/dev/null \
       | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -n 1
@@ -1144,7 +1145,7 @@ host_port_owner() {
 #   Its result to stdout.
 host_listen_ports() {
   if [[ "$(host_os)" = macos ]]; then
-    lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 {print $9}'
+    lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null | awk 'NR > 1 {print $9}' || true
   else
     ss -ltnH 2>/dev/null | awk '{print $4}'
   fi | sed -nE 's/.*:([0-9]{1,5})$/\1/p' | sort -un || true
