@@ -107,7 +107,10 @@ runs `setup` itself.
 
 Raise both numbers in the commit that changes the output format of one of these queries
 (`rig-count`, `rig-list`, `seat-names`, `rig-status`); `tests/vm-helper.sh` keeps them equal and
-pins each format. The other subcommands (`rigs-up`, `secret-check`, …) take no number.
+pins each format. The other subcommands (`rigs-up`, `secret-check`, …) take no number. A command that needs
+a newer subcommand asks for it first: `require_git_access` (`lib/common.sh`) runs
+`omarig-vm git-access --check` before `git-setup`, `git-token` or `forge-login` asks for a token, and an
+old helper's exit 2 becomes "Run omarig setup first".
 
 ## Adding a command
 

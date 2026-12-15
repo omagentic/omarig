@@ -1188,6 +1188,24 @@ require_running() {
       "omarig up"
 }
 
+# Stops with one message when the VM's helper is older than omarig on this
+# computer and has no git-access yet (omarig updated, omarig setup not run;
+# OMARIG-75). An old helper answers an unknown command with its usage and exit
+# 2, a VM without the helper with 127. Run before asking for a token.
+# Outputs:
+#   The error it stops with to stderr.
+require_git_access() {
+  local rc=0
+  vm_ssh 'omarig-vm git-access --check' </dev/null >/dev/null 2>&1 || rc=$?
+  case ${rc} in
+    2 | 127)
+      die "The VM's helper is older than omarig on this computer. Run" \
+        "$(omarig_cmd) setup first, then this command again."
+      ;;
+    *) ;;
+  esac
+}
+
 # Runs a command with its stdout and stderr through strip_ctl (A11) and returns
 # the command's status (awk's, if the command succeeded and the filter failed).
 # Arguments:

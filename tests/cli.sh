@@ -138,6 +138,13 @@ omarig-vm() {
       return "${RESUME_EXIT:-0}" ;;
     # FORGE_STATUS (printf %b) replaces the answer of forge-status.
     forge-status) printf "%b" "${FORGE_STATUS-}"; return ;;
+    # git-access: the real helper, against the git config of the VM in $WORK/home (OMARIG-78); its arguments
+    # also go to $GH_STATE/log. GIT_STATUS (printf %b) replaces the answer of git-status, GIT_STATUS_FAIL fails it.
+    # VM_OLD_HELPER: a helper from before git-access answers with its usage and exit 2 (review F2).
+    git-access) if [ -n "${VM_OLD_HELPER:-}" ]; then echo "Usage: omarig-vm <command>" >&2; return 2; fi
+      [ "$2" = --check ] && { python3 -I "'"$REPO"'/vm/omarig-vm" git-access --check; return; }
+      echo "vm: git-access $2 $3" >>"$GH_STATE/log"; [ -z "${VM_GITCONF_FAIL:-}" ] || return 1; python3 -I "'"$REPO"'/vm/omarig-vm" git-access "$2" "$3"; return ;;
+    git-status) printf "%b" "${GIT_STATUS-}"; [ -z "${GIT_STATUS_FAIL:-}" ] || return 1; return ;;
     # The real helper merges the value from stdin; FW_ALLOW replaces its answer, FW_ALLOW_FAIL fails it.
     firewall-allow) if [ -n "${FW_ALLOW_FAIL:-}" ]; then return 1; elif [ -n "${FW_ALLOW+x}" ]; then printf "%b" "$FW_ALLOW"; return; fi
       python3 -I "'"$REPO"'/vm/omarig-vm" firewall-allow "$2"; return ;;
@@ -149,7 +156,7 @@ omarig-vm() {
   printf "omarig-vm:"; printf " <%s>" "$@"; echo
 }
 # git ls-remote stands for reaching GitHub from the VM (VM_NOREAD: it cannot); VM_GITCONF_FAIL:
-# git config in the VM fails.
+# git config in the VM fails (omarig-vm git-access too, above).
 git() { if [ "$1" = ls-remote ]; then [ -z "${VM_NOREAD:-}" ]
   elif [ "$1" = config ] && [ -n "${VM_GITCONF_FAIL:-}" ]; then return 1
   else command git "$@"; fi; }
@@ -1175,8 +1182,8 @@ expect "vm add lab: the web UI off, as for a new install (OMARIG-66)" '^UI_PORT_
 check "vm add lab: exactly the seven keys" [ "$(grep -c '^[A-Z_]*=' "$f")" = 7 ]
 expect "vm add lab: setup for lab as a child, with OMARIG_VM_ADD" '^setup-call: --vm lab setup VM_ADD=1$' "$WORK/setup-calls"
 expect "vm add lab: without --rigs-repo the steps start with the setting" "no team rigs repo yet: omarig --vm lab config set RIGS_REPO_URL <url>, then run the steps below"
-check "vm add lab: steps in order login, git-token or forge-login, rigs pull" [ "$(grep -E '^  [123]\. ' "$OUT" | sed 's/^  \(.\)\. omarig --vm lab \([a-z-]*\).*/\1\2/' | tr '\n' ' ')" = "1login 2git-token 3rigs " ]
-expect "vm add lab: step 2 names forge-login" '^  2\. omarig --vm lab git-token +or +omarig --vm lab forge-login github\|gitlab$'
+check "vm add lab: steps in order login, git-setup or forge-login, rigs pull" [ "$(grep -E '^  [123]\. ' "$OUT" | sed 's/^  \(.\)\. omarig --vm lab \([a-z-]*\).*/\1\2/' | tr '\n' ' ')" = "1login 2git-setup 3rigs " ]
+expect "vm add lab: step 2 names git-setup, then forge-login, git-token only for other hosts (OMARIG-78)" '^  2\. omarig --vm lab git-setup github\|gitlab <org>/<repo> +or +omarig --vm lab forge-login github\|gitlab +\(other hosts: omarig --vm lab git-token <host>\)$'
 expect "vm add lab: the values it chose" 'UI_HOST_PORT=17436, VM_MEMORY=8GiB, VM_CPUS=4'
 check "vm add lab: one limactl call" [ "$(wc -l <"$GH_STATE/limactl_argv")" = 1 ]
 expect_not "vm add lab: no ssh" '.' "$GH_STATE/ssh_argv"
@@ -1711,7 +1718,8 @@ expect "a member gets write access to the repo directly" 'api -X PUT repos/my-or
 expect_not "a member gets no second invitation to the repo" 'my-org/my-repo/invitations' "$GH_STATE/opened"
 expect "token reaches the VM on stdin" "^$T\$" "$GH_STATE/token"
 expect_not "token never in the output" 'token-0123456789'
-expect "git in the VM uses gh for github.com" 'vm: auth setup-git --hostname github.com' "$GH_STATE/log"
+expect "git in the VM uses gh for github.com" 'vm: git-access github github.com' "$GH_STATE/log"
+check "github.com: the helper is the empty value, then gh's (OMARIG-78)" [ "$(git config --file "$WORK/home/.gitconfig" --get-all credential.https://github.com.helper)" = "$(printf '\n!cd / && gh auth git-credential')" ]
 expect "git@github.com URLs go over HTTPS" 'insteadOf = git@github.com:' "$WORK/home/.gitconfig"
 git config --file "$WORK/home/.gitconfig" --add url.https://github.com/.insteadOf gh:
 expect "the VM can read and push" 'my-org/my-repo: the agents can read and push'
@@ -1721,6 +1729,10 @@ expect "ruleset: no force-push" '"type": "non_fast_forward"' "$GH_STATE/ruleset.
 expect "ruleset: an approved pull request" '"type": "pull_request".*' "$GH_STATE/ruleset.json"
 expect "ruleset: approved by someone else than the last pusher" '"require_last_push_approval": true' "$GH_STATE/ruleset.json"
 expect "ends with exit 0" 'exit=0'
+expect_not "one owner: no note on several owners" 'also belong to'
+GIT_STATUS='repo github.com my-org/rigs\nrepo github.com Other-Org/x\nrepo github.com $(id)/x\nrepo github.com third/y\n' g "agents-bot\n\n\n\n\n\n$T\n" my-org/my-repo
+expect "team repos of other owners: one sentence with the link (OMARIG-78)" "^==> The team's GitHub repos also belong to other-org third: the token of my-org reaches only my-org's repos \\(docs/agent-identity\\.md#repos-of-several-owners\\)\\.$"
+expect_not "team repos: a line of another shape isn't shown" 'id\)'
 
 TOKEN_LOGIN=someone-else g "agents-bot\n\n\n\n\n$T\n" my-org/my-repo
 expect "token of another account: stops and says whose" "belongs to 'someone-else', not agents-bot"
@@ -1882,8 +1894,8 @@ sleep 0.5
 expect "key: the VM's key is printed" "^  $KEY\$"
 expect "key: step 2 names the click path" 'Edit profile > Access > SSH keys > Add new key, title omarig@omarig'
 expect "key: step 2 opens the host" '^https://gitlab\.com$' "$GH_STATE/opened"
-expect "key: SSH URLs need the key" "SSH \(git@gitlab\.com:…\) +this key on the agents' account"
-expect "key: HTTPS URLs need git-token" 'HTTPS +omarig git-token gitlab\.com$'
+expect "key: git@ URLs use the key" "git in the VM uses this key for git@gitlab\.com:… URLs: use that form in rigs\.yaml and RIGS_REPO_URL\."
+expect_not "key: no git-token for GitLab (OMARIG-78)" 'git-token'
 expect_not "key: no note about bot users" 'bot user'
 expect_not "key: no leftover line about the token" 'The token of step 3 is for glab'
 expect "key: read over SSH" 'git ls-remote -q git@gitlab\.com:grp/proj\.git HEAD' "$GH_STATE/ssh_argv"
@@ -1969,6 +1981,45 @@ expect "--help: git-setup gitlab, guided" 'git-setup gitlab \[--host <host>\]'
 expect "--help: git-setup gitlab, projects optional" 'git-setup gitlab \[--host <host>\] \[<group>/<project>…\]'
 expect "--help: the token or the key by choice" 'token \(as forge-login'
 expect "--help: forge-login, own token" 'Own token: sign in gh/glab'
+
+echo "git-token: per host, the way set up last (OMARIG-78)"
+: >"$GH_STATE/log"
+printf 'agents-bot\nsecret-0123456789\n' | o git-token git.example.com
+expect "git-token: the host's way becomes the stored token" 'vm: git-access store git\.example\.com' "$GH_STATE/log"
+check "git-token: the empty value, then store, for that host" [ "$(git config --file "$WORK/home/.gitconfig" --get-all credential.https://git.example.com.helper)" = "$(printf '\nstore')" ]
+expect "git-token: the token in the VM's store" '^https://agents-bot:secret-0123456789@git\.example\.com$' "$WORK/home/.git-credentials"
+expect_not "git-token: the token never in the output" 'secret-0123456789'
+expect_not "git-token: no forge note for another host" 'git-setup'
+expect "git-token: says git uses it from now on" 'git uses it for git\.example\.com from now on'
+check "git-token: no global helper" [ -z "$(git config --file "$WORK/home/.gitconfig" --get-all credential.helper)" ]
+# The VM's host pattern on the host, before the token is typed (sec-itsec N1, A23).
+for bad in -x .x 'a b' 'x;id'; do
+  : >"$GH_STATE/log"
+  printf 'agents-bot\nsecret-0123456789\n' | o git-token "$bad"
+  expect "git-token '$bad': one line naming the host's form" '^omarig: invalid host: letters, digits, dots and dashes, starting with a letter or digit \(e\.g\. git\.example\.com\)$'
+  expect_not "git-token '$bad': no token asked" 'Token|Username'
+  expect_not "git-token '$bad': nothing set up in the VM" 'vm: git-access' "$GH_STATE/log"
+done
+printf 'agents-bot\nsecret-0123456789\n' | o git-token github.com
+expect "git-token on github.com: names git-setup github" 'WARNING: For github\.com use omarig git-setup github <owner>/<repo> \(one token for git and gh\)\. git-token replaces it for git on github\.com\.'
+printf 'agents-bot\nsecret-0123456789\n' | o git-token gitlab.com
+expect "git-token on gitlab.com: names git-setup gitlab" 'WARNING: For gitlab\.com use omarig git-setup gitlab'
+check "git-token after git-setup github: the stored token wins on github.com" [ "$(git config --file "$WORK/home/.gitconfig" --get-all credential.https://github.com.helper)" = "$(printf '\nstore')" ]
+rm -f "$WORK/home/.git-credentials"
+
+echo "an old VM helper without git-access: omarig setup first, before a token (review F2)"
+for c in 'git-setup github my-org/my-repo' 'git-setup gitlab grp/proj' 'git-token git.example.com' 'forge-login gitlab'; do
+  : >"$GH_STATE/log"
+  # shellcheck disable=SC2086 # word splitting on purpose: $c is the command and its arguments
+  printf 'agents-bot\n%s\n' "$T" | VM_OLD_HELPER=1 OMARIG_YES=1 o $c
+  expect "$c: one line that names omarig setup" "The VM's helper is older than omarig on this computer\. Run omarig setup first, then this command again\."
+  expect_not "$c: no token asked" 'Token|Username'
+  expect_not "$c: no step" '1/5'
+  expect_not "$c: the VM's usage text not shown" 'Usage: omarig-vm'
+  expect_not "$c: nothing set up" 'vm: git-access' "$GH_STATE/log"
+done
+VM_OLD_HELPER=1 o --vm work git-token git.example.com </dev/null
+expect "another VM: the setup command names it" 'Run omarig --vm work setup first'
 
 echo "forge-login: the GitLab token hint (OMARIG-41)"
 printf 'x\n' | o forge-login gitlab
@@ -2995,6 +3046,38 @@ expect "git account: one failure counted" '^fails=1$'
 pre 'vm_answer "omarig-vm forge-status" 0 ""'
 dc doctor::check_git_account
 expect "git account: none yet names both ways for both hosts" '^  note  no forge login yet \(guided: omarig git-setup github\|gitlab <org>/<repo>; own token: omarig forge-login github\|gitlab; other hosts: docs/agent-identity\.md\)$'
+# git's access per host (OMARIG-78): the VM's git-status lines, checked again on the host (A12).
+gs_pre() { pre "vm_ssh() { case \$1 in 'omarig-vm git-status') printf '%b' '$1'; return ${2:-0} ;; esac; }"; }
+gs_pre 'git github.com github github https\ngit gitlab.com gitlab gitlab https\ngit gl.example.com gitlab none ssh\ngit bb.example.org - store ssh\ngit git.example.com - none ssh\nrepo github.com my-org/a\n'
+dc doctor::check_git_access
+dc_ok "git access"
+expect "git access: GitHub's token, git@ URLs too" '^  ok    git github\.com: the token of gh, git@ URLs too$'
+expect "git access: GitLab's token" '^  ok    git gitlab\.com: the token of glab, git@ URLs too$'
+expect "git access: GitLab's key by choice is fine" "^  ok    git gl\\.example\\.com: the VM's SSH key \\(git-setup gitlab, n\\)$"
+expect "git access: another host's git-token is fine" '^  ok    git bb\.example\.org: the token of git-token$'
+expect "git access: another host without a token, a note" "^  note  git git\\.example\\.com: no token; git@ URLs use the VM's SSH key$"
+expect_not "git access: one owner, no warning" '^  warn'
+gs_pre 'git github.com github store https\ngit gitlab.com gitlab store https\ngit gitlab.example.com gitlab other https\ngit ghe.example.com github none ssh\nrepo github.com My-Org/a\nrepo github.com other/b\nrepo github.com my-org/c\n'
+dc doctor::check_git_access
+dc_ok "git access, not the token"
+expect "git access: git-token on github.com warns with git-setup and the first owner's repos" '^  warn  git github\.com: the token of git-token\. Recommended, one token for git and gh: omarig git-setup github My-Org/a my-org/c$'
+expect "git access: git-token on gitlab.com warns with git-setup gitlab" '^  warn  git gitlab\.com: the token of git-token\. Recommended, one token for git and glab: omarig git-setup gitlab$'
+expect "git access: another helper on a GitLab server warns with --host" '^  warn  git gitlab\.example\.com: another credential helper\. Recommended, one token for git and glab: omarig git-setup gitlab --host gitlab\.example\.com$'
+expect "git access: the SSH key on a GitHub server warns with forge-login" "^  warn  git ghe\\.example\\.com: no token; git@ URLs use the VM's SSH key\\. Recommended, one token for git and gh: omarig forge-login github ghe\\.example\\.com$"
+expect "git access: several owners, one sentence with the link" "^  warn  the team's GitHub repos belong to more than one owner \\(my-org other\\); one token reaches one owner's repos: docs/agent-identity\\.md#repos-of-several-owners$"
+gs_pre 'git github.com github none ssh\n'
+dc doctor::check_git_access
+expect "git access: no team repo known, a placeholder" '^  warn  .*omarig git-setup github <owner>/<repo>$'
+gs_pre 'git x;id - none ssh\ngit \e[31mevil.example - store ssh\ngit github.com github store https extra\nrepo github.com a/b c\nrepo gitlab.com a/b\ngit -x github none ssh\ngit .x gitlab store ssh\n'
+dc doctor::check_git_access
+dc_ok "git access, hostile lines"
+expect "git access: lines of another shape skipped and counted" "^  note  7 line\\(s\\) from the VM's git-status skipped$"
+expect_not "git access: no hostile text shown" 'id|evil|extra|\[31m'
+expect_not "git access: a host starting with - or . never reaches a command (review N1)" ' -x|\.x'
+gs_pre '' 1
+dc doctor::check_git_access
+dc_ok "git access, no answer"
+expect "git access: no answer, a note naming setup" "^  note  git's access per host unknown: the VM's helper didn't answer \\(omarig setup brings it up to date\\)$"
 dc setup::report
 expect "setup report: the guided way for both hosts" '^     guided: +omarig git-setup github\|gitlab <org>/<repo>$'
 expect "setup report: the own-token way for both hosts" '^     own token: +omarig forge-login github\|gitlab +\(you create the token yourself\)$'
