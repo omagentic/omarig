@@ -71,6 +71,10 @@ main() {
       exit 0
       ;;
     self-update) self_update::main "$@" ;;
+    version)
+      version::main
+      exit 0
+      ;;
     update | destroy) die "'omarig ${cmd}' is now 'omarig self-${cmd}'" ;;
   esac
   load_config

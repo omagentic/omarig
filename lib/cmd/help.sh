@@ -30,8 +30,8 @@ help::usage() {
   help::group "Team rigs" rigs::help
   help::group "Seats in herdr-app" open::help bridge::help
   help::group "Checks" doctor::help help::ssh_config
-  help::group "omarig itself" self_update::help self_destroy::help \
-    uninstall::help
+  help::group "omarig itself" version::help self_update::help \
+    self_destroy::help uninstall::help
   printf '\n%s\n' "See README.md (cheatsheet) and SETUP.md."
 }
 

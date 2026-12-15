@@ -1013,6 +1013,41 @@ rm -f "$WORK/bin/omarchy-launch-tui"
 printf '1q' | o --vm work menu
 expect "work's menu: its own page" 'omarig · VM work · running$'
 
+# omarig version (OMARIG-69): the nearest tag, between releases, no tag, not a checkout; git stubbed.
+vx '' 'git() { case "$3 $4" in "rev-parse --git-dir") ;; "describe --tags") echo v0.3.0 ;; *) echo "git $*" ;; esac; }
+  version::main'
+expect "version on a release tag: the tag" '^omarig v0\.3\.0$'
+vx '' 'git() { case "$3 $4" in "rev-parse --git-dir") ;; "describe --tags") echo v0.2.0-3-gabc1234 ;; *) echo "git $*" ;; esac; }
+  version::main'
+expect "version between releases: the tag, the count and the commit" '^omarig v0\.2\.0-3-gabc1234$'
+vx '' 'git() { case "$3 $4" in "rev-parse --git-dir") ;; "describe --tags") echo "fatal: No names found" >&2; return 128 ;;
+  "rev-parse --short") echo abc1234 ;; *) echo "git $*" ;; esac; }
+  version::main'
+expect "version without a tag: says so, with the commit" '^omarig \(no release tag; commit abc1234\)$'
+expect_not "version without a tag: git's error not shown" 'fatal'
+expect "version without a tag: exit 0" '^exit=0$'
+# Real git: only release tags (vX.Y.Z) count, a nearer other tag doesn't.
+VR="$WORK/version-repo"
+git init -q "$VR"
+# vc <message>: an empty commit in the version test repo.
+vc() { git -C "$VR" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m "$1"; }
+vc a; git -C "$VR" tag v0.2.0; vc b
+git -C "$VR" tag nightly; git -C "$VR" tag v0.3.0-rc1; git -C "$VR" tag v1.x; vc c
+vx '' 'REPO_ROOT='"$VR"'; version::main'
+expect "version with nearer non-release tags: the release tag" '^omarig v0\.2\.0-2-g[0-9a-f]+$'
+git -C "$VR" -c user.name=t -c user.email=t@example.invalid tag -a v0.3.0 -m r
+vx '' 'REPO_ROOT='"$VR"'; version::main'
+expect "version on an annotated release tag beside others: the tag" '^omarig v0\.3\.0$'
+vx '' 'git() { return 128; }; version::main'
+expect "version outside a git checkout: one line that says so" 'is not a git checkout, so its version is unknown$'
+expect "version outside a git checkout: exit 1" '^exit=1$'
+o version extra
+# The test's repo copy has no .git: the dispatch reaches version::main without a VM, extra words ignored.
+expect "omarig version through the CLI: reaches version, no VM needed" 'repo is not a git checkout, so its version is unknown$'
+expect_not "omarig version through the CLI: no limactl or ssh" 'limactl|lima-'
+o --help
+expect "--help: version under omarig itself" '^  version +Show the installed omarig version'
+
 # self-update with two VMs (AK 6): one pull, setup for the selected VM, the others named.
 mkdir -p "$WORK/sufake/bin"
 printf '#!/bin/sh\necho "omarig $* SELF_UPDATE=${OMARIG_SELF_UPDATE:-unset}"\n' >"$WORK/sufake/bin/omarig"

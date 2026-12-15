@@ -57,7 +57,9 @@ main() {
       || fail "${dir} is a git repository but not omarig. Set OMARIG_DIR to" \
         "another path."
     say "Updating omarig in ${dir}"
-    git -C "${dir}" fetch --quiet origin "${ref}"
+    # With a refspec, fetch follows no tags: --tags brings release tags set
+    # after the clone; --force lets origin's tags win over stale local ones.
+    git -C "${dir}" fetch --quiet --tags --force origin "${ref}"
     git -C "${dir}" checkout --quiet "${ref}"
     git -C "${dir}" merge --quiet --ff-only FETCH_HEAD \
       || fail \

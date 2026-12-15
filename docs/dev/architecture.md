@@ -52,6 +52,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `doctor` | `doctor.sh`, `doctor-isolation.sh`, `doctor-net.sh`, `doctor-ssh.sh`, `doctor-openrig.sh`, `doctor-seats.sh` | `omarig-vm rig-status`, `secret-check`, `compact-check` (with its `pane` lines), `firewall-allow`, `auth-check`, `forge-status` |
 | `ssh-config` | (`bin/omarig` prints it; its help entry is in `help.sh`) | |
 | `self-update` | `self-update.sh` | `git` on the host, then `setup` for the chosen VM, which names the checkout's other VMs |
+| `version` | `version.sh` | `git describe --tags` in the checkout, release tags (vX.Y.Z) only, nothing else |
 | `self-destroy` | `self-destroy.sh` | |
 | `uninstall` | `uninstall.sh`, `uninstall-plan.sh`, `uninstall-plan-host.sh` | `vm_status`, `self_destroy::unsaved` (the unsaved-work check), `bridge::stop`, `limactl delete --force`, `host/desktop.sh hotkey\|bar-icon remove`; dispatched in `bin/omarig` before `load_config`, so a broken settings file does not stop it |
 | `config` | `config.sh` | `lib/py/config_edit.py` (`config set` checks and rewrites the line, A34); `write_setting` and `config::check_value` in `lib/common.sh`; no `ssh` or `limactl`, and it runs before `load_config` |

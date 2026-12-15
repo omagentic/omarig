@@ -202,6 +202,23 @@ inst noclaude
 expect "without Claude Code: only the template" out "^  2\. For your own team, start from the template $WORK/inst-noclaude/omarig/templates/team-rigs\$"
 expect_not "without Claude Code: no skill command" out 'skill-declined'
 
+echo "install.sh: an update brings release tags (OMARIG-69)"
+# A tag set upstream on a commit the clone already has: a fetch with a refspec doesn't follow tags,
+# so the update fetches them explicitly; omarig version reads them.
+git -C "$UP" -c user.name=test -c user.email=test@example.invalid tag -a v0.1.0 -m "omarig v0.1.0" HEAD
+inst skill .claude/skills/omarig
+expect "update: installed again" out '^exit=0$'
+expect "update: took the update path" out 'Updating omarig in'
+git -C "$CASE_DIR/omarig" tag -l >"$CASE_DIR/tags"
+expect "update: the backfilled tag arrived" tags '^v0\.1\.0$'
+git -C "$UP" -c user.name=test -c user.email=test@example.invalid commit -q --allow-empty -m later
+git -C "$UP" -c user.name=test -c user.email=test@example.invalid tag -f -a v0.1.0 -m moved HEAD >/dev/null
+inst skill .claude/skills/omarig
+expect "a tag moved upstream: the update still finishes" out '^exit=0$'
+check_tag=$(git -C "$CASE_DIR/omarig" rev-parse 'v0.1.0^{commit}')
+[ "$check_tag" = "$(git -C "$UP" rev-parse HEAD)" ] && echo moved >"$CASE_DIR/moved"
+expect "a tag moved upstream: origin's tag wins" moved '^moved$'
+
 # host/install.sh checks /dev/kvm for real; without it only the cases above run.
 if ! { [ -r /dev/kvm ] && [ -w /dev/kvm ]; }; then
   echo "installer: $PASS ok, $FAIL failed (host/install.sh cases skipped: /dev/kvm not usable)"

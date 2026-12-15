@@ -209,6 +209,10 @@ that says what ran, where (OS, real or stubbed) and the result; anything not run
    `docs/security.md` where relevant, `skills/omarig/`, `docs/decisions.md` for new technology.
    A security change updates its row in `docs/security.md` → "Attack patterns" (attack pattern,
    measure and why, where, how checked, status), and the code names the row's ID in a comment.
+   A user-visible change adds a short bullet for users to the next release in README → "Versions"
+   (e.g. `- **0.4**` once v0.3.0 is tagged, newest first; created at the top if missing, as the
+   next minor version after the last tag). Chores, tests and refactors get none; nothing is left
+   for the release.
 7. **Hard rules untouched:** isolation checks in `omarig doctor` still green.
 
 ## Before you change…

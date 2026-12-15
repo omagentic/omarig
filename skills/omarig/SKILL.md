@@ -38,6 +38,7 @@ Sources of truth, read them instead of answering from memory:
 | Which settings exist, defaults, meaning | `$OMARIG_ROOT/config.example.env` (commented) and the "Configuration" table in `$OMARIG_ROOT/README.md` |
 | The user's current settings | `$OMARIG_ROOT/config.env` (git-ignored, may not exist yet) |
 | Which commands and options exist | `omarig --help`, the "Cheatsheet" in `README.md` |
+| Which omarig version is installed, what each version brought | `omarig version`; "Versions" in `README.md` |
 | Security model, why something isn't allowed | `$OMARIG_ROOT/docs/security.md` |
 | Team rigs repo format | "Team rigs repo" in `README.md`, template `$OMARIG_ROOT/templates/team-rigs/` |
 
