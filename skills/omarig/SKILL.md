@@ -71,7 +71,7 @@ guessing.
 
 | Changed | Apply with |
 |---|---|
-| `VM_CPUS`, `VM_MEMORY`, `UI_PORT_FORWARD`, `UI_HOST_PORT` | `omarig setup` (asks before restarting the VM: interactive, the user runs it) |
+| `VM_CPUS`, `VM_MEMORY`, `UI_PORT_FORWARD`, `UI_HOST_PORT` | `omarig setup` (asks before restarting the VM: interactive, the user runs it). `UI_PORT_FORWARD` is the web-ui add-on: `omarig addon enable\|disable web-ui` changes it (off for a new install; turn an add-on on only when the user asks for it), then the same `omarig setup` |
 | versions, `VM_EXTRA_PACKAGES`, `GIT_USER_*`, `OPEN_IN` | `omarig setup` |
 | `OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB` | nothing to run: the next `omarig open <rig> --panes` uses it; an open `all` tab keeps its layout until it is closed |
 | `PRIVATE_NET_ALLOW` (IP addresses or CIDR networks, no host names) | `omarig setup` (no VM restart: re-provisions and reloads the firewall); `omarig doctor` lists the loaded exceptions |
@@ -84,7 +84,10 @@ guessing.
 | `VM_DISK`, `VM_NAME` | only for a new VM; explain and don't apply silently. A second VM: `omarig vm add <vm>` (the user runs it; it calls `setup`), or by hand a settings file `~/.config/omarig/vm-config/<vm>.env` (a full copy of `config.example.env` with its own `VM_NAME` and `UI_HOST_PORT`), then `omarig --vm <vm> setup` (README, "A second VM") |
 
 Settings that would weaken isolation (mounts, more port forwards, agent forwarding) don't exist on
-purpose. Explain why from `docs/security.md` instead of working around it.
+purpose; no extra port forwards, except an explicit opt-in add-on (off until the user turns it on;
+one TCP port each, bound to the host's `127.0.0.1`; each one listed in `omarig addon list` and with
+its own row in `docs/security.md`). Explain why from `docs/security.md` instead of working around
+it.
 
 ## Reaching a private address from the VM
 

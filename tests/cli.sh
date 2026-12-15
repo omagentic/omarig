@@ -28,6 +28,9 @@ REPO="$WORK/repo"
 mkdir -p "$REPO"
 (cd "$REPO_ROOT" && tar --exclude=.git --exclude=.state --exclude=config.env --exclude=.claude --exclude=.openrig -cf - .) | tar -C "$REPO" -xf -
 cp "$REPO/config.example.env" "$REPO/config.env"
+# Most cases are an install with the web UI on, as every install before OMARIG-66; the web-ui
+# add-on cases set it off themselves.
+sed -i.bak 's/^UI_PORT_FORWARD=.*/UI_PORT_FORWARD=on/' "$REPO/config.env"
 # setup's checks must stop before the installer; if one doesn't, this shows it.
 printf '#!/bin/sh\necho "INSTALLER RAN"\nexit 1\n' >"$REPO/host/install.sh"
 
@@ -452,6 +455,49 @@ expect_not "image gone: installs nothing" 'INSTALLER RAN'
 stub curl 'echo 000; exit 6'
 LIMA_NONE=1 o setup
 expect "no network: stops with a hint" 'cloud-images\.ubuntu\.com is not reachable'
+# The web-ui add-on (OMARIG-66, A5): offered only while there is no VM and UI_PORT_FORWARD is off.
+# These runs have no terminal, so setup only names the command; curl stays stubbed, so setup stops
+# at the image check. A person typing y has no case here (it needs a terminal).
+webui_hint='^==> The OpenRig web UI is off \(an add-on\)\. To turn it on: omarig addon enable web-ui$'
+set_cfg UI_PORT_FORWARD off
+LIMA_NONE=1 o setup
+expect "web-ui, new install without a terminal: names the command" "$webui_hint"
+expect_not "web-ui, new install without a terminal: no question" '\[y/N\]'
+expect "web-ui, new install without a terminal: stays off" '^UI_PORT_FORWARD=off$' "$REPO/config.env"
+LIMA_NONE=1 OMARIG_YES=1 o setup
+expect "web-ui, OMARIG_YES=1: names the command" "$webui_hint"
+expect "web-ui, OMARIG_YES=1: stays off (not confirm(), which says yes)" '^UI_PORT_FORWARD=off$' "$REPO/config.env"
+LIMA_NONE=1 o setup --yes
+expect "web-ui, --yes: stays off" '^UI_PORT_FORWARD=off$' "$REPO/config.env"
+o setup
+expect_not "web-ui, off with a VM: not offered" 'web UI is off'
+mkdir -p "$WORK/home/.local/bin"
+printf '#!/bin/sh\necho Stopped\n' >"$WORK/home/.local/bin/limactl" && chmod +x "$WORK/home/.local/bin/limactl"
+LIMA_NONE=1 o setup
+expect_not "web-ui, a VM found by ~/.local/bin/limactl (not on PATH yet): not offered" 'web UI is off'
+rm -f "$WORK/home/.local/bin/limactl"
+# The question itself needs a terminal: util-linux script(1) gives setup one (skipped without it).
+if script --version 2>/dev/null | grep -q util-linux; then
+  pty_setup="env HOME=$(printf %q "$WORK/home") XDG_STATE_HOME=$(printf %q "$WORK/state") XDG_CONFIG_HOME=$(printf %q "$WORK/home/.config") PATH=$(printf %q "$WORK/bin:/usr/bin:/bin") LIMA_NONE=1 bash $(printf %q "$REPO/bin/omarig") setup"
+  printf '\n' | script -qec "$pty_setup" /dev/null >"$OUT" 2>&1
+  expect "web-ui, at a terminal: the port line" 'it forwards one port to this'
+  expect "web-ui, at a terminal: the question, default no" 'Turn the web UI on\? \[y/N\]'
+  expect "web-ui, at a terminal, Enter: stays off" '^UI_PORT_FORWARD=off$' "$REPO/config.env"
+  printf 'y\n' | script -qec "$pty_setup" /dev/null >"$OUT" 2>&1
+  expect "web-ui, at a terminal, y: says so" 'The web UI is on; omarig addon disable web-ui turns it off\.'
+  expect "web-ui, at a terminal, y: written through the checked writer" '^UI_PORT_FORWARD="on"$' "$REPO/config.env"
+else
+  echo "  skip  web-ui at a terminal: no util-linux script(1)"
+fi
+set_cfg UI_PORT_FORWARD on
+LIMA_NONE=1 o setup
+expect_not "web-ui, an install with it on: not offered" 'web UI is off'
+expect "web-ui, an install with it on: stays on" '^UI_PORT_FORWARD=on$' "$REPO/config.env"
+sed -i.bak '/^UI_PORT_FORWARD=/d' "$REPO/config.env"
+LIMA_NONE=1 o setup
+expect_not "web-ui, an older install without the line (on by default): not offered" 'web UI is off'
+check "web-ui, an older install without the line: no line written" sh -c '! grep -q "^UI_PORT_FORWARD" "$1"' _ "$REPO/config.env"
+echo "UI_PORT_FORWARD=on" >>"$REPO/config.env"
 rm -f "$WORK/bin/curl"
 
 echo "herdr-app tabs"
@@ -880,7 +926,7 @@ VMS="$WORK/home/.config/omarig/vms"
 VMC="$WORK/home/.config/omarig/vm-config"
 mkdir -p "$VMS" "$VMC"
 sed -e 's/^VM_NAME=.*/VM_NAME=work/' -e 's/^UI_HOST_PORT=.*/UI_HOST_PORT=17434/' \
-  "$REPO/config.example.env" >"$VMC/work.env"
+  -e 's/^UI_PORT_FORWARD=.*/UI_PORT_FORWARD=on/' "$REPO/config.example.env" >"$VMC/work.env"
 # vx <vm> <code>: sources the library and the modules, selects <vm> as bin/omarig's --vm does
 # (empty: the default VM), runs load_config, then the code. Output in $OUT.
 vx() {
@@ -1125,7 +1171,8 @@ expect "vm add lab: the default size, it fits (32 - 2 - 12 GiB)" '^VM_MEMORY="8G
 expect "vm add lab: the default CPUs" '^VM_CPUS="4"$' "$f"
 expect "vm add lab: no rigs repo" '^RIGS_REPO_URL=""$' "$f"
 expect "vm add lab: the ref main" '^RIGS_REPO_REF="main"$' "$f"
-check "vm add lab: exactly the six keys" [ "$(grep -c '^[A-Z_]*=' "$f")" = 6 ]
+expect "vm add lab: the web UI off, as for a new install (OMARIG-66)" '^UI_PORT_FORWARD="off"$' "$f"
+check "vm add lab: exactly the seven keys" [ "$(grep -c '^[A-Z_]*=' "$f")" = 7 ]
 expect "vm add lab: setup for lab as a child, with OMARIG_VM_ADD" '^setup-call: --vm lab setup VM_ADD=1$' "$WORK/setup-calls"
 expect "vm add lab: without --rigs-repo the steps start with the setting" "no team rigs repo yet: omarig --vm lab config set RIGS_REPO_URL <url>, then run the steps below"
 check "vm add lab: steps in order login, git-token or forge-login, rigs pull" [ "$(grep -E '^  [123]\. ' "$OUT" | sed 's/^  \(.\)\. omarig --vm lab \([a-z-]*\).*/\1\2/' | tr '\n' ' ')" = "1login 2git-token 3rigs " ]
@@ -2763,8 +2810,53 @@ for m in "$REPO"/lib/cmd/*.sh; do
 done
 expect "help: each module's entry is in omarig --help as one block" '^$' <(printf '%s\n' "${bad# }")
 
+echo "addon: list, enable, disable (OMARIG-66, A5, A34)"
+cp "$REPO/config.example.env" "$REPO/config.env"
+rm -f "$GH_STATE/limactl_argv" "$GH_STATE/ssh_argv"
+o addon list
+expect "addon list: web-ui, off on a new install, with its description" '^web-ui +off +OpenRig web UI \(one port, 127\.0\.0\.1, to the host\)$'
+check "addon list: one line per add-on" [ "$(grep -vc '^exit=' "$OUT")" = 1 ]
+o addon enable web-ui
+expect "addon enable web-ui: says what changed" "^UI_PORT_FORWARD is now on in $REPO/config\.env\.$"
+expect "addon enable web-ui: names the next step" '^Next: omarig setup \(it restarts the VM; it asks first\)$'
+expect "addon enable web-ui: the setting in the file" '^UI_PORT_FORWARD="on"$' "$REPO/config.env"
+o addon list
+expect "addon list: web-ui now on" '^web-ui +on +OpenRig'
+o addon enable web-ui
+expect "addon enable web-ui again: nothing changed" '^UI_PORT_FORWARD is already on in .*; nothing changed\.$'
+o addon disable web-ui
+expect "addon disable web-ui: the setting in the file" '^UI_PORT_FORWARD="off"$' "$REPO/config.env"
+expect "addon disable web-ui: names the next step" '^Next: omarig setup \(it restarts the VM; it asks first\)$'
+check "addon: no limactl or ssh call" [ ! -s "$GH_STATE/limactl_argv" -a ! -s "$GH_STATE/ssh_argv" ]
+cp "$REPO/config.env" "$WORK/config.keep"
+o addon enable 'no$(id)pe'
+expect "addon enable an unknown name: one line with the known names" '^omarig: unknown add-on; known: web-ui \(omarig addon list\)$'
+expect "addon enable an unknown name: exit 1" '^exit=1$'
+expect_not "addon enable an unknown name: the name is not echoed" 'no\$|uid='
+check "addon enable an unknown name: the file is unchanged" cmp -s "$WORK/config.keep" "$REPO/config.env"
+for args in "" "list extra" "on web-ui" "enable" "enable web-ui extra" "toggle web-ui"; do
+  # shellcheck disable=SC2086 # unquoted on purpose: the words are the arguments
+  o addon $args
+  expect "addon ${args:-without arguments}: the usage line" '^omarig: Usage: omarig \[--vm <vm>\] addon list \| enable <name> \| disable <name>$'
+  check "addon ${args:-without arguments}: the file is unchanged" cmp -s "$WORK/config.keep" "$REPO/config.env"
+done
+rm -f "$VMC/cfgvm.env" && printf 'VM_NAME=cfgvm\nUI_HOST_PORT=17434\n' >"$VMC/cfgvm.env"
+o --vm cfgvm addon list
+expect "addon list --vm cfgvm: no line in its file reads as on (older install)" '^web-ui +on +OpenRig'
+o --vm cfgvm addon disable web-ui
+expect "addon disable --vm cfgvm: writes the VM's own file" '^UI_PORT_FORWARD="off"$' "$VMC/cfgvm.env"
+expect "addon disable --vm cfgvm: the next step names --vm cfgvm" '^Next: omarig --vm cfgvm setup \(it restarts'
+check "addon disable --vm cfgvm: the default VM's file is unchanged" cmp -s "$WORK/config.keep" "$REPO/config.env"
+rm -f "$VMC/cfgvm.env"
+o --help
+expect "help: addon is in the Setup group" '^  addon list\|enable\|disable <name>$'
+o ui
+expect "ui with the web UI off: names the add-on command" '^omarig: The web UI is off \(an add-on\)\. Turn it on: omarig addon enable web-ui; or without it: ssh -L 17433:127\.0\.0\.1:7433 '
+expect "ui with the web UI off: exit 1" '^exit=1$'
+
 echo "doctor checks, each called alone (OMARIG-21)"
 cp "$REPO/config.example.env" "$REPO/config.env"
+set_cfg UI_PORT_FORWARD on
 # dc <call> [VAR=value…]: sources the library and the modules, runs load_config and $WORK/dc-pre
 # (the case's overrides), then the call alone, with errexit as under `filtered`, no doctor::main.
 # vm_ssh answers from VM_ANS (lines "<glob>|<status>|<output>", added by vm_answer) and passes
@@ -2856,6 +2948,15 @@ pre ':'
 dc doctor::isolation_ports
 expect "isolation, ports: no catch-all rules is a failure" '^  FAIL  unexpected port rules: '
 expect "isolation, ports: one failure counted" '^fails=1$'
+# The web UI off, a new install's default (OMARIG-66, A5): only the two catch-all rules.
+pre 'UI_PORT_FORWARD=off; limactl() { case "$*" in *PortForwards*) echo "[{\"ignore\":true},{\"ignore\":true}]" ;; *) command limactl "$@" ;; esac; }'
+dc doctor::isolation_ports
+dc_ok "isolation, ports, web UI off"
+expect "isolation, ports, web UI off: no port forwarding" '^  ok    no port forwarding$'
+pre 'UI_PORT_FORWARD=off; limactl() { case "$*" in *PortForwards*) echo "[{\"guestPort\":7433,\"hostPort\":17433},{\"ignore\":true},{\"ignore\":true}]" ;; *) command limactl "$@" ;; esac; }'
+dc doctor::isolation_ports
+expect "isolation, ports, web UI off: a UI forward left behind is a failure" '^  FAIL  unexpected port rules: .*"guestPort":7433'
+expect "isolation, ports, web UI off: one failure counted" '^fails=1$'
 openrig_ok='vm_answer "command -v rig*" 0; vm_answer "rig --version" 0 "rig 0.7.13"
 vm_answer "systemctl --user is-enabled*" 0; vm_answer "rig ps --json >/dev/null 2>&1" 0
 vm_answer "command -v gh*" 0; vm_answer "systemctl --user is-active*" 0; vm_answer "head -c 20*" 0
@@ -2865,6 +2966,11 @@ dc 'doctor::check_openrig; echo "daemon=$doctor_daemon"'
 dc_ok "openrig"
 expect "openrig: the daemon runs, for the Rigs section" '^daemon=1$'
 expect "openrig: the web UI answers" '^  ok    web UI http://127\.0\.0\.1:17433$'
+pre "$openrig_ok"'
+UI_PORT_FORWARD=off; host_port_owner() { echo "owner asked" >&2; }; curl() { echo "curl called" >&2; return 1; }'
+dc doctor::check_openrig
+dc_ok "openrig, web UI off"
+expect_not "openrig, web UI off: neither the host port nor the URL is checked" 'owner asked|curl called|host port 17433|web UI http'
 # The first matching answer counts: the failing one goes first.
 pre 'vm_answer "systemctl --user is-enabled*" 1'"
 $openrig_ok"

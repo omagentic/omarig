@@ -66,9 +66,11 @@ smoke test. There is no build step.
 
 ## Hard rules
 
-- **Never weaken isolation:** no mounts, no `base:` template, no agent/X11 forwarding, no extra
-  port forwards, no host socket forwarded into the VM (`ssh -R`). Everything between host and VM
-  goes over host-initiated SSH (git, tar stream, stdin). Rationale: `docs/security.md`.
+- **Never weaken isolation:** no mounts, no `base:` template, no agent/X11 forwarding, no extra port
+  forwards, except an explicit opt-in add-on (off until the user turns it on; one TCP port each,
+  bound to the host's `127.0.0.1`; each one listed in `omarig addon list` and with its own row in
+  `docs/security.md`), no host socket forwarded into the VM (`ssh -R`). Everything between host and
+  VM goes over host-initiated SSH (git, tar stream, stdin). Rationale: `docs/security.md`.
 - **Anything the host reads from the VM is untrusted.** Validate strictly, never pass it to a
   shell (see `bridge::run` in `lib/cmd/bridge.sh`). Every such path has a row in `docs/security.md` →
   "Attack patterns".

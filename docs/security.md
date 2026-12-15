@@ -42,7 +42,7 @@ Changing or removing a measure means updating its row in the same commit ([AGENT
 | A2 | Use your SSH keys through a forwarded agent, or log in with your public keys | `forwardAgent: false`, `loadDotSSHPubKeys: false`, and `ForwardAgent no` before Lima's own SSH config, because ssh takes the first value ([2.](#2-your-own-credentials-stay-on-the-host)) | template, `write_ssh_conf` | `doctor` (SSH agent), `tests/smoke.sh` | in place |
 | A3 | Reach services on the host's localhost (`192.168.5.2` over IPv4 and `fec0::2` over IPv6 in Lima's network) | nftables rules in the VM for both addresses, loaded before the network as root, so agents can't drop them ([4.](#4-no-path-back-to-the-host-or-its-networks)) | `vm/omarig-firewall.nft` | `doctor` (both rules, a real connection attempt over IPv4 and one over IPv6), `tests/smoke.sh` (rule text and order), `tests/cli.sh` (doctor) | in place; the IPv6 rule not yet run on a real VM ([known limit 1](#known-limits)) |
 | A4 | Reach the host's LAN, VPNs or link-local addresses (router, NAS, cloud metadata) | nftables rules in the same root-owned file as A3 refuse every connection to `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10` and `fec0::/10` that isn't a reply. Exceptions (`PRIVATE_NET_ALLOW`) go into two named sets, so the rule logic stays fixed and testable and only data varies; they come after the A3 rule, so no exception reopens the host's loopback. IP addresses and CIDR networks only, because nftables doesn't resolve host names. The host validates the value, the VM validates it again (`ipaddress`, no host bits) because a root script must not trust the host's input, and `nft -c` checks the rendered file before it replaces the working one ([4.](#4-no-path-back-to-the-host-or-its-networks)) | `vm/omarig-firewall.nft`, `vm/provision-system.sh`, `firewall-allow` in `vm/omarig-vm`, `PRIVATE_NET_ALLOW` in `config.env` (`check_private_net_allow` in `lib/common.sh`) | `doctor` (rules, the loaded exceptions compared with `PRIVATE_NET_ALLOW`, a real connection attempt to `169.254.169.254`), `tests/smoke.sh` (rule text and order), `tests/cli.sh` (validation, doctor), `tests/vm-helper.sh` (VM validation, rendering, failed checks) | in place; not yet run on a real VM; [known limit 2](#known-limits) |
-| A5 | Offer a service to the host or its network, or get one forwarded | Lima's forwards switched off with two `ignore` rules; only the web UI, on the host's `127.0.0.1` ([3.](#3-one-port-bound-to-localhost-switchable)) | `port_forwards_json` | `doctor` (port rules, port owner), `tests/smoke.sh` | in place |
+| A5 | Offer a service to the host or its network, or get one forwarded | Lima's forwards switched off with two `ignore` rules; no extra port forwards, except an explicit opt-in add-on (off until the user turns it on; one TCP port each, bound to the host's `127.0.0.1`; each one listed in `omarig addon list` and with its own row in `docs/security.md`); today's only one is the web UI ([3.](#3-one-port-bound-to-localhost-switchable)), off for a new install | `port_forwards_json`, `addon::switch`, `setup::ask_webui` | `doctor` (port rules, port owner), `tests/smoke.sh`, `tests/cli.sh` (addon, the setup question) | in place |
 | A6 | Become root and switch the controls off (firewall, provisioning) | Seats run as `agent` without sudo or admin groups ([5.](#5-agents-run-without-root)) | `vm/provision-system.sh` | `doctor` (agent user) | in place; a kernel exploit is out of reach of this ([known limit 4](#known-limits)) |
 | A7 | Change the provisioning scripts so the next `omarig setup` runs them as root | Scripts live root-owned under `/opt/omarig`, replaced from the host on every setup | `setup::provision` in `lib/cmd/setup.sh` | – | in place |
 | A8 | Make the host run commands through the web UI's open buttons (a seat name with shell syntax in the request file) | The bridge accepts only `<member>@<rig> rw\|ro`, only seats `rig ps` lists, never passes them to a shell ([known limit 5](#known-limits)) | `bridge::run` and `bridge::handle` in `lib/cmd/bridge.sh`; the seat check in `lib/py/seat_known.py` (the VM's node list on stdin, only compared; exit 0 only for a listed seat) | `tests/cli.sh` (`bridge::handle`: a listed seat opens, read-only with `--read-only`; an unlisted seat, shell syntax and a line over 200 characters are ignored and never reach `omarig open`), `tests/smoke.sh --herdr` (valid path), `tests/py.sh` (`seat_known.py`: listed, unlisted, hostile and broken node lists, against the snippet it replaced) | in place |
@@ -84,7 +84,7 @@ Changing or removing a measure means updating its row in the same commit ([AGENT
  your home, SSH keys, browser       │            │  agents (user 'agent', no sudo),
  omarig, herdr-app, editor ── SSH ──┼──────────▶ │  OpenRig, ~/work, ~/rigs,  ───────▶ Claude API,
                                     │            │  SSH key, tokens                    git hosts,
- 127.0.0.1:17433 ◀─ one port ───────┼─────────── │  OpenRig web UI                     registries
+ 127.0.0.1:17433 ◀─ opt-in port ────┼─────────── │  OpenRig web UI                     registries
 ```
 
 Everything inside the VM is treated as **readable and changeable by any agent**. That includes the
@@ -151,9 +151,14 @@ over SSH stdin ([1.](#1-no-file-sharing-without-exceptions)). Yours never do:
 
 - Lima forwards every localhost port of the VM by default. omarig adds two `ignore` rules for
   127.0.0.1 and for all other addresses, TCP and UDP.
-- The only exception is the OpenRig web UI (port 7433 in the VM) on host `127.0.0.1:17433`
-  (`UI_HOST_PORT`). omarig switches OpenRig's own `ui.enabled` on or off to match.
-- `UI_PORT_FORWARD=off` removes that exception too.
+- No extra port forwards, except an explicit opt-in add-on (off until the user turns it on; one TCP
+  port each, bound to the host's `127.0.0.1`; each one listed in `omarig addon list` and with its
+  own row in `docs/security.md`). Today's only add-on is the OpenRig web UI (port 7433 in the VM) on
+  host `127.0.0.1:17433` (`UI_HOST_PORT`; `omarig addon enable|disable web-ui`). omarig switches OpenRig's
+  own `ui.enabled` on or off to match.
+- A new install starts with it off; `omarig setup` asks once, before it creates the VM, and the
+  default answer is no. An existing install keeps its setting after an update.
+- `UI_PORT_FORWARD=off` (`omarig addon disable web-ui`) removes the exception entirely.
 - Whatever an agent starts in the VM (dev servers, databases, debug ports) is not reachable from
   the host or the network.
 
@@ -342,8 +347,10 @@ These are real and not solved yet. Read them before you give an agent team broad
 
 ## Rules for contributors
 
-- Never add a mount, a `base:` template, agent forwarding or another port forward. Not optional,
-  not "dev only".
+- Never add a mount, a `base:` template, agent forwarding or another port forward, except an
+  explicit opt-in add-on (off until the user turns it on; one TCP port each, bound to the host's
+  `127.0.0.1`; each one listed in `omarig addon list` and with its own row in `docs/security.md`).
+  Not optional, not "dev only".
 - Never forward a host socket into the VM (`ssh -R`, e.g. for herdr-app or cmux). Whoever reaches
   such a socket from the VM controls programs on the host.
 - Anything the host reads from the VM is untrusted input: validate it strictly, as `omarig bridge`

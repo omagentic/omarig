@@ -19,8 +19,10 @@ The attack patterns omarig handles, and why each measure is built the way it is,
 
 Isolation rules:
 
-- No mount, no `base:` template, no agent or X11 forwarding, no extra port forward, no host socket
-  in the VM (`ssh -R`). Everything between host and VM goes over host-initiated SSH.
+- No mount, no `base:` template, no agent or X11 forwarding, no extra port forwards, except an
+  explicit opt-in add-on (off until the user turns it on; one TCP port each, bound to the host's
+  `127.0.0.1`; each one listed in `omarig addon list` and with its own row in `docs/security.md`),
+  no host socket in the VM (`ssh -R`). Everything between host and VM goes over host-initiated SSH.
 - Everything the host reads from the VM (command output, files, seat and rig names) is untrusted:
   validated strictly before use, never passed to a shell, never expanded unquoted, and bounded in
   size where the VM controls it.

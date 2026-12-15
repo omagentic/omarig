@@ -48,8 +48,8 @@ Windows is not supported yet ([what it would take](#windows)).
 
 ![How omarig is built: your computer, the Lima VM with the agents as the boundary, and the git host and Claude API outside](docs/images/architecture.svg)
 
-*The VM is the boundary: your computer reaches in over SSH, one port comes back for the web UI,
-the agents reach their own git account and the internet.*
+*The VM is the boundary: your computer reaches in over SSH, one opt-in port comes back for the web
+UI, the agents reach their own git account and the internet.*
 
 Open a team in herdr-app from your terminal:
 
@@ -88,15 +88,16 @@ next to it.*
 7. [Technology under the hood](#technology-under-the-hood)
 8. [What the setup provides, and why it matters for autonomous teams](#what-the-setup-provides)
 9. [Configuration](#configuration)
-10. [Signing in to Claude Code](#signing-in-to-claude-code)
-11. [Team rigs repo: versioning and checkout](#team-rigs-repo)
-12. [Troubleshooting](#troubleshooting)
-13. [Test status](#test-status)
-14. [Next steps](#next-steps)
-15. [Versions](#versions)
-16. [Currently not supported](#currently-not-supported)
-17. [Contributing](#contributing)
-18. [License](#license)
+10. [Add-ons](#add-ons)
+11. [Signing in to Claude Code](#signing-in-to-claude-code)
+12. [Team rigs repo: versioning and checkout](#team-rigs-repo)
+13. [Troubleshooting](#troubleshooting)
+14. [Test status](#test-status)
+15. [Next steps](#next-steps)
+16. [Versions](#versions)
+17. [Currently not supported](#currently-not-supported)
+18. [Contributing](#contributing)
+19. [License](#license)
 
 Further documents:
 - [docs/decisions.md](docs/decisions.md): why each technology was chosen, and what it was chosen over
@@ -266,6 +267,7 @@ and what it does, including what runs underneath.
 | Command | Purpose / description |
 |---|---|
 | `omarig config path\|get\|set\|list` | **Find, read or change a VM's settings**<br>`path` prints the settings file (`config.env`, or `~/.config/omarig/vm-config/<vm>.env` for another VM). `get <NAME>` prints a value as omarig uses it, `list` all of them, marked `# file` or `# default`. `set <NAME> <value>` checks the value first (the rule for that setting, as at load), changes only that line, and says what to do next: `setup`, `setup` with a VM restart, `rigs pull`, or nothing until the next command. A pin, `VM_NAME` or an unknown name is refused. Nothing is started; the file holds no secrets |
+| `omarig addon list\|enable\|disable <name>` | **Turn an add-on on or off**<br>Optional features that forward a port to this computer; none is on for a new install. `list` shows each one as `on` or `off`. Details: [Add-ons](#add-ons). `enable`/`disable` change the settings file; `omarig setup` applies it (it restarts the VM and asks first) |
 | `omarig setup` | **Set up or re-provision**<br>Installs missing host tools (asks first where it needs sudo), creates the VM or brings an existing one in line with `config.env`, copies the provisioning scripts into the VM and runs them. Steps that are already done are skipped, so you can run it any time |
 | `omarig doctor` | **Check everything**<br>Runs every check: host tools, isolation (mounts, SSH agent, firewall, ports), daemon, Claude sign-in, the agents' git account, secrets, seat context (compaction, seats whose Claude was quit) and rigs. Prints one `ok` or `FAIL` line per check; each `FAIL` names the fix |
 | `omarig self-update` | **Update omarig**<br>`git pull --ff-only` in the omarig repo, then `omarig setup` (also refreshes the Claude Code skill; starts the VM if it's stopped) |
@@ -361,7 +363,7 @@ what the team needs, with the shortest practical expiry. A worked example:
 |---|---|
 | `omarig dashboard` | **Dashboard in this terminal**<br>Attaches to the kernel seat `operator-human@kernel`, which runs OpenRig's shared dashboard |
 | `omarig rig tui` | **Dashboard as a separate process** |
-| `omarig ui` | **Web UI**<br>Opens http://127.0.0.1:17433 in the browser |
+| `omarig ui` | **Web UI**<br>Opens http://127.0.0.1:17433 in the browser. With the web-ui add-on off, it names `omarig addon enable web-ui` instead |
 
 **Talk to a seat**
 
@@ -532,7 +534,7 @@ settings that are easy to miss. omarig sets them, and `omarig doctor` checks the
 
 | What | OpenRig by itself | With omarig |
 |---|---|---|
-| Web UI | ships disabled (`ui.enabled`); you only learn that when the URL answers 404 | enabled, forwarded to the host on a port that doesn't clash with an OpenRig daemon on the host (`UI_HOST_PORT`), checked by `doctor` |
+| Web UI | ships disabled (`ui.enabled`); you only learn that when the URL answers 404 | an opt-in add-on: off for a new install (`setup` asks once; `omarig addon enable web-ui` turns it on); turned on, the UI is enabled in OpenRig and forwarded to the host on a port that doesn't clash with an OpenRig daemon on the host (`UI_HOST_PORT`), checked by `doctor` |
 | Surviving restarts | `rig daemon` has no service unit; after a reboot nothing runs until someone starts it | systemd user unit with linger runs `rig start --last` at boot and restores the last running rigs with their conversations |
 | Start order | the kernel boots right away and its seats wait at a login prompt if Claude isn't signed in | the daemon starts after `omarig login` |
 | Token for seats | a token in a rig spec's `env:` ends up in the database, snapshots and exports | the token goes into a 0600 file loaded by the daemon unit, plus OpenRig's `provider_auth_env_allowlist`, the path OpenRig intends |
@@ -772,7 +774,7 @@ with `omarig config set <NAME> <value>`; `omarig config list` shows them all.
 | `VM_EXTRA_PACKAGES` | empty | Extra apt packages for the VM. Agents run without sudo and can't install them themselves |
 | `GIT_USER_NAME` / `GIT_USER_EMAIL` | – | Identity for commits made inside the VM: the machine account, never you |
 | `OPENRIG_VERSION` / `NODE_VERSION` / `MISE_VERSION` / `GH_VERSION` / `GLAB_VERSION` / `HERDR_VERSION` / `TASK_VERSION` | pinned in [`versions.env`](versions.env) | Versions inside the VM. They come with omarig, so `omarig self-update` brings new ones. A line in `config.env` overrides a pin (e.g. to try a release); `setup` then names the override |
-| `UI_PORT_FORWARD` | `on` | `on` = OpenRig web UI enabled and reachable on the host; `off` = UI disabled, no port forwarding at all |
+| `UI_PORT_FORWARD` | `off` (a new install; an existing install keeps its value, and a missing line means `on`) | The web-ui add-on (`omarig addon enable\|disable web-ui`). `on` = OpenRig web UI enabled and reachable on the host; `off` = UI disabled, no port forwarding at all. The first `omarig setup` of a new install asks once (default no) |
 | `UI_HOST_PORT` | `17433` | Host port for the web UI. Not 7433, so it doesn't clash with an OpenRig daemon running on the host |
 | `PRIVATE_NET_ALLOW` | empty | Private addresses the agents may reach anyway, e.g. an internal git server or mirror: IPv4 or IPv6 addresses or CIDR networks, separated by spaces or commas (`192.0.2.10 198.51.100.0/24 2001:db8::/32`). Everything else in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10` and `fec0::/10` stays blocked. Each exception is open to every agent; the host's loopback stays blocked even if an exception covers it. No host names. Apply with `omarig setup` |
 | `SEAT_COMPACT_PERCENT` | `40` | Claude seats compact themselves at this share of their context window: OpenRig's automatic compaction, for every rig in the VM, once a seat is idle. `omarig setup` replaces a value you set by hand with `rig config set`; `0` leaves OpenRig's setting alone, so set `0` to keep your own. Going back to `0` doesn't switch the compaction off again (`omarig shell rig config set policies.claude_compaction.enabled false` does). Codex seats compact by themselves. Apply with `omarig setup` |
@@ -782,6 +784,27 @@ with `omarig config set <NAME> <value>`; `omarig config list` shows them all.
 | `OPEN_PANES_PER_TAB` | `6` | Panes per tab for `omarig open <rig> --panes`; more seats go into the tabs `all-2`, `all-3`, … |
 
 `omarig setup` applies changes to CPUs, memory or ports and asks before restarting the VM.
+
+---
+
+## Add-ons
+
+An add-on is an optional feature. It is off on a new install, because each one forwards a port from
+the VM to this computer, which loosens the isolation on purpose. Turn one on only when you need it;
+with it off, the VM forwards no port. [docs/security.md](docs/security.md) describes what each one opens.
+
+```bash
+omarig addon list              # each add-on, and whether it is on
+omarig addon enable web-ui     # turn one on
+omarig addon disable web-ui    # turn one off
+omarig setup                   # apply the change (restarts the VM, asks first)
+```
+
+| Add-on | What it gives you | Port | Setting |
+|---|---|---|---|
+| `web-ui` | the OpenRig web UI in your browser; `omarig ui` opens it | `UI_HOST_PORT` (default `17433`), on `127.0.0.1` only | `UI_PORT_FORWARD` |
+
+`web-ui` is the only add-on so far.
 
 ---
 
@@ -1451,6 +1474,11 @@ conveniences, and the others are [planned](#next-steps).
 - kept and named, not touched: a link to another checkout, a changed skill copy, an SSH config without omarig's line, a VM of another checkout, a Lima VM that omarig does not own, an SSH config of another checkout (the include line stays for it); Lima, QEMU, herdr-app, the `--dev` tools and the PATH line are listed with their manual removal
 - not run for real yet: `omarig uninstall` on Omarchy (the hotkey and bar icon removal, the real `limactl delete`) and on macOS
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-12: `omarig addon`, the web UI as an opt-in add-on (OMARIG-66):**
+- `addon list` shows `web-ui` with its state; `addon enable|disable web-ui` writes `UI_PORT_FORWARD` through `config set`'s checked writer and names the next step, also with `--vm`; an unknown name is refused with the valid names and not echoed; wrong arguments give the usage line and change nothing (`tests/cli.sh`, `tests/py.sh`)
+- `setup` on a new install (no VM, `UI_PORT_FORWARD=off`) without a terminal, with `OMARIG_YES=1` and with `--yes` only names `omarig addon enable web-ui` and leaves the web UI off; an install with a VM, with `on`, or without the line is not asked and keeps its value; `vm add` writes `UI_PORT_FORWARD="off"`; `omarig ui` with the web UI off names the command (`tests/cli.sh`)
+- not run for real yet: the setup question answered `y` and `n` on a fresh install on Omarchy and on macOS, `omarig addon enable web-ui` then `omarig setup` (the VM restart) and `omarig doctor` with the add-on on and off
+
 **Untested: macOS.** Checklist for the first run:
 - [ ] `host/install.sh` on Apple Silicon and Intel: Homebrew present, `brew install lima`, note about `~/.local/bin` in PATH
 - [ ] `host/install.sh --dev`: shellcheck, shfmt and gitleaks from the darwin releases (aarch64/arm64 and x86_64/amd64)
@@ -1560,6 +1588,9 @@ What each release brought for users, newest first. `omarig version` shows which 
   - `omarig self-destroy`, `omarig vm remove` and `omarig uninstall` show the list of repos with
     unsaved work without control characters from the VM, and warn when the VM's list can't be
     read in full, with the command to check by hand.
+  - The web UI is an opt-in add-on: a new install no longer forwards its port to your computer
+    until you turn it on (`omarig addon enable web-ui`). An existing install keeps it.
+    `omarig addon list` shows the add-ons and what each one forwards.
 - **0.2**
   - `omarig open <rig> --panes` builds its tabs from the team's `layout.yaml`: which seats share
     a tab, and how it is split.

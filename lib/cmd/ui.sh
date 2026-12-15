@@ -21,7 +21,8 @@ EOF
 ui::main() {
   require_running
   [[ "${UI_PORT_FORWARD}" = on ]] \
-    || die "UI_PORT_FORWARD=off. Alternative: ssh -L" \
+    || die "The web UI is off (an add-on). Turn it on:" \
+      "$(omarig_cmd) addon enable web-ui; or without it: ssh -L" \
       "${UI_HOST_PORT}:127.0.0.1:${UI_PORT} ${SSH_ALIAS}"
   local url="http://127.0.0.1:${UI_HOST_PORT}"
   curl -fsS -o /dev/null --max-time 5 "${url}" \

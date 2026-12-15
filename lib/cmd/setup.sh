@@ -37,6 +37,7 @@ setup::check() {
   # Everything that can stop setup is checked before host/install.sh installs
   # anything.
   load_config
+  setup::ask_webui
   check_vm_size
   claim_vm_name
   check_ui_port
@@ -151,6 +152,46 @@ setup::other_vms() {
     [[ "${vm}" != "${DEFAULT_VM}" ]] || c=omarig
     printf '  %-28s apply the update to VM %s\n' "${c} setup" "${vm}"
   done
+}
+
+# Offers the web-ui add-on (OMARIG-66, A5) while there is no VM yet and
+# UI_PORT_FORWARD is off: a new install. An install with a VM, or with the
+# setting on or missing (an older install), is never asked. Not confirm():
+# --yes and OMARIG_YES=1 must leave it off, so they and a run without a
+# terminal only name the command. Default no.
+# Globals:
+#   HOME, OMARIG_YES, UI_HOST_PORT (read)
+#   UI_PORT_FORWARD (changed, and written through write_setting, A34)
+# Outputs:
+#   The question or a hint to stdout; the error it stops with to stderr.
+# Returns:
+#   0; the answer only changes the setting.
+setup::ask_webui() {
+  local a c
+  [[ "${UI_PORT_FORWARD}" = off ]] || return 0
+  # Lima may be in ~/.local/bin, which is not yet on PATH here.
+  [[ -z "$(PATH="${HOME}/.local/bin:${PATH}" vm_status)" ]] || return 0
+  c=$(omarig_cmd)
+  if [[ "${OMARIG_YES:-0}" = 1 ]] || [[ ! -t 0 ]]; then
+    info "The OpenRig web UI is off (an add-on). To turn it on:" \
+      "${c} addon enable web-ui"
+    return 0
+  fi
+  printf '%s\n%s\n' \
+    "The OpenRig web UI is an add-on. On, it forwards one port to this" \
+    "computer, 127.0.0.1:${UI_HOST_PORT}; off, the VM forwards none."
+  printf 'Turn the web UI on? [y/N] '
+  read -r a || a=""
+  case ${a} in
+    y | Y | yes | Yes | YES) ;;
+    *)
+      info "The web UI stays off; later: ${c} addon enable web-ui"
+      return 0
+      ;;
+  esac
+  write_setting UI_PORT_FORWARD on >/dev/null
+  UI_PORT_FORWARD=on
+  info "The web UI is on; ${c} addon disable web-ui turns it off."
 }
 
 # check_image: before a VM is created, the pinned Ubuntu image is still on

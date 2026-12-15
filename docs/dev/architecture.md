@@ -28,7 +28,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 
 | Command | Module (`lib/cmd/`) | What it uses besides `lib/common.sh` |
 |---|---|---|
-| `setup` | `setup.sh` | `host/install.sh`, `host/desktop.sh`, `bridge::start`; copies `vm/` into the VM and runs `vm/provision-*.sh` |
+| `setup` | `setup.sh` | `host/install.sh`, `host/desktop.sh`, `bridge::start`, `write_setting` (the web-ui question of a new install); copies `vm/` into the VM and runs `vm/provision-*.sh` |
 | `hotkey`, `bar-icon`, `desktop` | `desktop.sh` | `host/desktop.sh` |
 | `menu` | `menu.sh`, `menu-view.sh`, `menu-pick.sh`, `menu-actions.sh`, `menu-vms.sh` | `omarig-vm rig-list`, `seat-names` (pickers only); one `limactl list` (no ssh) and `lib/py/other_vms.py` for the first page; runs the other commands through `bin/omarig --vm <vm>`, another VM's menu through `bin/omarig --vm <name>` (an old second checkout's through its own `bin/omarig`) |
 | `up` | `up.sh` | `bridge::start` |
@@ -56,6 +56,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `self-destroy` | `self-destroy.sh` | |
 | `uninstall` | `uninstall.sh`, `uninstall-plan.sh`, `uninstall-plan-host.sh` | `vm_status`, `self_destroy::unsaved` (the unsaved-work check), `bridge::stop`, `limactl delete --force`, `host/desktop.sh hotkey\|bar-icon remove`; dispatched in `bin/omarig` before `load_config`, so a broken settings file does not stop it |
 | `config` | `config.sh` | `lib/py/config_edit.py` (`config set` checks and rewrites the line, A34); `write_setting` and `config::check_value` in `lib/common.sh`; no `ssh` or `limactl`, and it runs before `load_config` |
+| `addon` | `addon.sh` | `lib/py/config_edit.py` (`addons`, the add-on table); `config::get` and `config::set` (A34, A5); no `ssh` or `limactl`, and it runs before `load_config` |
 | `vm` | `vm.sh`, `vm-add.sh`, `vm-list.sh`, `vm-remove.sh` | `lib/py/vm_defaults.py` (`vm add`), `lib/py/vm_list.py` (`vm list`), one `limactl list`; `vm add` runs `bin/omarig --vm <name> setup` as a child, `vm remove` runs `self_destroy::run` |
 
 `tests/smoke.sh` checks that every command in `omarig --help` has a row here.
