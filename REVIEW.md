@@ -96,9 +96,9 @@ A fixed value of a documented interface is fine when its source is cited next to
   commands, columns Command | Purpose / description; configuration, test status), `SETUP.md`, `docs/security.md`, `skills/omarig/`,
   `docs/decisions.md` for new technology. Docs that contradict the code are a finding, and so are
   notes about the docs themselves (why a section comes first) instead of help for the reader.
-- A user-visible change without its bullet under the next release in README → "Versions" is a
-  finding (the next minor after the last tag, created at the top if missing); chores, tests and
-  refactors need none.
+- A user-visible change without its bullet under `## Unreleased` in `CHANGELOG.md`, in the group
+  for its kind (Added, Changed, Fixed, Security), is a finding; chores, tests and refactors need
+  none.
 - Git hosts: a change that works for only one git host (GitHub, GitLab, …) without taking the host
   as an argument, without saying so in help and docs, or without the README's "Git hosts" table
   saying it, is a finding. Plain git must keep working for every host.
