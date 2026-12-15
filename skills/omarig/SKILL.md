@@ -31,16 +31,18 @@ too). A VM whose entry in `~/.config/omarig/vms` names another checkout is that 
 one before reading or changing anything. The user sees
 all of them in `omarig menu` (section "Other VMs", key `V` opens another VM's menu).
 
-Sources of truth, read them instead of answering from memory:
+Sources of truth, read them instead of answering from memory. Never read `README.md` or
+`docs/security.md` as a whole: read only the section or the line the question needs, with the
+command in the table. Read the smaller source first.
 
 | Question | Read |
 |---|---|
-| Which settings exist, defaults, meaning | `$OMARIG_ROOT/config.example.env` (commented) and the "Configuration" table in `$OMARIG_ROOT/README.md` |
+| Which settings exist, defaults, meaning | `$OMARIG_ROOT/config.example.env` (commented); then only the "Configuration" section: `sed -n '/^## Configuration/,/^## /p' "$OMARIG_ROOT/README.md"` |
 | The user's current settings | `$OMARIG_ROOT/config.env` (git-ignored, may not exist yet) |
-| Which commands and options exist | `omarig --help`, the "Cheatsheet" in `README.md` |
-| Which omarig version is installed, what each version brought | `omarig version`; "Versions" in `README.md` |
-| Security model, why something isn't allowed | `$OMARIG_ROOT/docs/security.md` |
-| Team rigs repo format | "Team rigs repo" in `README.md`, template `$OMARIG_ROOT/templates/team-rigs/` |
+| Which commands and options exist | `omarig --help`; then only the "Commands (cheatsheet)" section: `sed -n '/^## Commands (cheatsheet)/,/^## /p' "$OMARIG_ROOT/README.md"` |
+| Which omarig version is installed, what each version brought | `omarig version`; then only the "Versions" section: `sed -n '/^## Versions/,/^## /p' "$OMARIG_ROOT/README.md"` |
+| Security model, why something isn't allowed | only the matching section of `$OMARIG_ROOT/docs/security.md`: `sed -n '/^## Principles/,/^## /p' "$OMARIG_ROOT/docs/security.md"`, or `sed -n '/^## Known limits/,/^## /p' "$OMARIG_ROOT/docs/security.md"`, or `sed -n '/^## Threat model/,/^## /p' "$OMARIG_ROOT/docs/security.md"`; one attack pattern by its ID, e.g. `grep '^. A26 ' "$OMARIG_ROOT/docs/security.md"` (one row) |
+| Team rigs repo format | `$OMARIG_ROOT/templates/team-rigs/README.md` first, then only the "Team rigs repo" section: `sed -n '/^## Team rigs repo/,/^## /p' "$OMARIG_ROOT/README.md"`; the template is `$OMARIG_ROOT/templates/team-rigs/` |
 
 ## Running commands: show, then run
 
