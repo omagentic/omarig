@@ -102,6 +102,11 @@ EXCLUDE_DIR_RE = re.compile(r"[A-Za-z0-9._/-]{1,200}")   # what a CLAUDE.md line
 # team_home path (OpenRig wants a cwd for every member; it would resolve this one in the rig root).
 SEAT_CWD = "@seat"
 SHARED_STATE = os.path.join(HOME, ".local", "state", "omarig", "shared-dirs")
+# Who `rig seat set-permissions` records as the operator: outside a seat OpenRig 0.7.13 requires one
+# (`rig seat set-permissions --help`: "--operator <address>", recorded on the audit event when no session
+# identity is present). OpenRig's daemon/dist/routes/seat.js (setPermissionsHandler) takes the sender's
+# session first, else any non-empty --operator; it is not checked against the seats.
+OPERATOR = "omarig"
 # Folder beside a staged spec with one note per seat, sent to the seat at its start (see add_seat_note).
 NOTE_DIR = "shared-dirs"
 # How a seat without a note gets one (the maintainer decided: only by creating the rig again).
@@ -1020,16 +1025,17 @@ def apply_existing(rig, root, rig_entry, team, restrictions):
     sent with the shared ones; a seat that lost its directories gets its own rules back.
     """
     state_path = os.path.join(SHARED_STATE, rig + ".json")
-    old = load_state(state_path)
+    recorded = os.path.isfile(state_path)
+    old = load_state(state_path) if recorded else launched_state(rig, rig_entry)
     if not team and not old:
         return True
     keep = {k.split("@", 1)[0] for k in old}
     spec_path = os.path.join(root, rig_entry["spec"])
     data = load_spec(spec_path)
     plan = apply_shared(data, os.path.dirname(spec_path), team, restrictions or {}, keep)
-    now = {f"{p['seat']}@{rig}": [p["runtime"], p["value"]] for p in plan}
+    now = plan_state(plan, rig)
     for k, v in old.items():
-        if k not in now and isinstance(v, list) and v and v[0] == "codex":
+        if recorded and k not in now and isinstance(v, list) and v and v[0] == "codex":
             say(f"Note: {k} has no shared directories any more; its Codex sandbox stays until you run "
                 f"`rig seat set-permissions {k} --mode inherit` (omarig doesn't do that)")
     note_changed, note_missing = refresh_seat_notes(rig, root, rig_entry, team, restrictions)
@@ -1041,6 +1047,8 @@ def apply_existing(rig, root, rig_entry, team, restrictions):
             f"{ROUTE_TEXT}. See Shared directories in the README.")
     changed = [k for k in now if old.get(k) != now[k]]
     if not changed:
+        if not recorded:
+            write_state(rig, now)
         return True
     ok = True
     tmp = tempfile.mkdtemp(prefix="shared-dirs-")
@@ -1051,21 +1059,66 @@ def apply_existing(rig, root, rig_entry, team, restrictions):
             with open(path, "w") as fh:
                 json.dump(value, fh)
             flag = "--rules" if runtime == "claude" else "--codex-permissions"
-            res = run(["rig", "seat", "set-permissions", k, flag, path, "--reason", "omarig shared_dirs"],
-                      check=False)
+            res = run(["rig", "seat", "set-permissions", k, flag, path, "--reason", "omarig shared_dirs",
+                       "--operator", OPERATOR], check=False)
             if res.returncode != 0:
                 say(f"WARNING: rig seat set-permissions failed for {k}; the other seats are still applied")
                 ok = False
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     if ok:
-        os.makedirs(SHARED_STATE, exist_ok=True)
-        with open(state_path, "w") as fh:
-            json.dump(now, fh, sort_keys=True)
+        write_state(rig, now)
         names = ", ".join(d["path"] for d in team) or "none (the list is empty now)"
         say(f"shared_dirs changed for {rig}: the permissions apply at its next launch "
             f"(omarig rig down {rig}, then omarig rigs up; conversations are kept). Directories: {names}")
     return ok
+
+
+def plan_state(plan, rig):
+    """The state record of a shared-directory plan (see apply_shared): {"<seat>@<rig>": [runtime, value]}."""
+    return {f"{p['seat']}@{rig}": [p["runtime"], p["value"]] for p in plan}
+
+
+def write_state(rig, state):
+    """Records the shared directories a rig's seats have now; an empty record removes the file."""
+    path = os.path.join(SHARED_STATE, rig + ".json")
+    if not state:
+        if os.path.isfile(path):
+            os.remove(path)
+        return
+    os.makedirs(SHARED_STATE, exist_ok=True)
+    with open(path, "w") as fh:
+        json.dump(state, fh, sort_keys=True)
+
+
+def launched_state(rig, rig_entry):
+    """The shared directories a rig without a state file was launched with, from its staged spec (A26).
+
+    Rigs launched before omarig recorded the state at launch (OMARIG-75, OMARIG-81) have no file; taking
+    "nothing" as their baseline would call set-permissions for every seat on every run. A seat whose staged
+    spec has its shared-directory note had directories at launch, and its staged Claude rules or Codex
+    envelope are what it runs with. {} when the rig was never staged.
+    """
+    staged = os.path.join(STAGING, rig, rig_entry["spec"])
+    if not os.path.isfile(staged):
+        return {}
+    data = load_spec(staged)
+    state = {}
+    for pod in data.get("pods") or []:
+        for m in pod.get("members") or []:
+            seat = f"{pod.get('id')}-{m.get('id')}"
+            startup = m.get("startup") if isinstance(m.get("startup"), dict) else {}
+            if not any(isinstance(f, dict) and f.get("path") == f"{NOTE_DIR}/{seat}.md"
+                       for f in startup.get("files") or []):
+                continue
+            runtime = member_runtime(m, os.path.dirname(staged))
+            if runtime == "claude-code":
+                own = m.get("claude_permissions") or {}
+                state[f"{seat}@{rig}"] = ["claude", {"allow": list(own.get("allow") or []),
+                                                     "deny": list(own.get("deny") or [])}]
+            elif runtime == "codex" and isinstance(m.get("codex_permissions"), dict):
+                state[f"{seat}@{rig}"] = ["codex", m["codex_permissions"]]
+    return state
 
 
 def report_missing_secrets(names):
@@ -1569,7 +1622,7 @@ def cmd_rigs_up(args=()):
     states = rig_states()
     if "kernel" not in states:
         say("Note: kernel rig not found. Is the daemon running? (`omarig doctor`)")
-    failed = []
+    failed, unapplied = [], []
     for rig in rigs:
         name = rig["name"]
         if team_home:
@@ -1581,7 +1634,7 @@ def cmd_rigs_up(args=()):
                 old_cwd_note(name, root, rig, team_home)
                 refresh_team_rules(name, root, rig)
             if not apply_existing(name, root, rig, team, restrictions.get(name)):
-                failed.append(name)
+                unapplied.append(name)
             continue
         if st:
             say(f"==> {name}: exists (status {st.get('status')}), restoring with conversations")
@@ -1589,23 +1642,30 @@ def cmd_rigs_up(args=()):
                 old_cwd_note(name, root, rig, team_home)
                 refresh_team_rules(name, root, rig)
             if not apply_existing(name, root, rig, team, restrictions.get(name)):
-                failed.append(name)
+                unapplied.append(name)
             res = run(["rig", "up", name, "--existing", "--yes"], check=False)
         else:
             say(f"==> {name}: launching from {rig['spec']}")
-            spec, _ = stage(root, rig, team, restrictions.get(name), team_home=team_home)
+            spec, plan = stage(root, rig, team, restrictions.get(name), team_home=team_home)
             run(["rig", "spec", "validate", spec])
             run(["rig", "requirements", spec])
             run(["rig", "up", spec, "--name", name, "--plan", "--yes"])
             res = run(["rig", "up", spec, "--name", name, "--yes"], check=False)
+            if res.returncode == 0:
+                write_state(name, plan_state(plan, name))   # the seats got their directories from the spec
         if res.returncode != 0:
             failed.append(name)
     for name in [] if args else unmanaged_rigs(states):
         say(f"Note: rig {name}: omarig doesn't manage it. To move it into your team repo, ask Claude Code "
             f'on your computer (omarig skill): "Move the rig {name} from my VM into my team rigs repo"')
+    problems = []
     if failed:
-        die(f"not fully started, or shared_dirs not applied: {', '.join(dict.fromkeys(failed))}. "
-            "Details: rig ps --nodes --rig <name>")
+        problems.append(f"not fully started: {', '.join(failed)} (details: rig ps --nodes --rig <name>)")
+    if unapplied:
+        problems.append(f"shared_dirs not applied: {', '.join(unapplied)} (see the WARNING lines above; "
+                        "the next omarig rigs up tries again)")
+    if problems:
+        die("; ".join(problems))
     say("==> All rigs from rigs.yaml are running.")
 
 
