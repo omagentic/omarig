@@ -66,7 +66,8 @@ guessing.
    value and changes that one line; `omarig config list` shows the current values). The allowed
    values are the checks in `lib/py/config_edit.py`, or `config.example.env`.
 3. Never write secrets into `config.env` (tokens go in through `omarig login --token`,
-   `git-setup`, `forge-login`, `git-token`, and any other token with `secret set <NAME>`).
+   `git-setup`, `forge-login`, `git-token` (hosts other than GitHub and GitLab), and any other
+   token with `secret set <NAME>`).
 4. Apply it, and show the command:
 
 | Changed | Apply with |
@@ -182,6 +183,11 @@ fields that must be rewritten for the VM. It also applies when a rig runs in the
 - Running `omarig setup` or `self-destroy` through your own shell when it needs a prompt answered: the
   prompt can't be answered there. Hand interactive commands to the user with `!`.
 - Editing `config.example.env` instead of `config.env`.
+- Sending a GitHub or GitLab user to `git-token`. Their agents' git access is
+  `! omarig git-setup github <owner>/<repo>` or
+  `! omarig git-setup gitlab [--host <host>] [<group>/<project> …]` (with a token they created
+  themselves: `! omarig forge-login github|gitlab`); `git-token <host>` is for other hosts only.
+  For each host, git uses the access set up last; `omarig doctor` shows which.
 - Changing a version in `versions.env` for one user: that file is omarig's. To try another version,
   set the same variable in `config.env` (and remove it later, or `setup` keeps warning).
 - Copying `~/.openrig` (database, transcripts, accounts, secrets) into the VM or a repo. Only specs,

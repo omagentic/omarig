@@ -234,6 +234,8 @@ git_setup::main() {
   shift
   local me bot own=0
   git_setup::preflight "$@"
+  require_git_access
+  git_setup::owners_note "$1"
   echo
   info "1/5 The agents' GitHub account"
   bot=$(git_setup::account "${me}") || exit 1

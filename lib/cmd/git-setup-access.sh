@@ -1,6 +1,33 @@
 # shellcheck shell=bash
 # omarig git-setup: the token, git over HTTPS and branch protection.
 
+# Says in one sentence when the team's GitHub repos (RIGS_REPO_URL, rigs.yaml)
+# belong to other owners than the repos given: one fine-grained token reaches
+# one owner's repos (OMARIG-78). The VM's lines are untrusted: only owner names
+# of GitHub's form are taken (A23).
+# Arguments:
+#   $1: the first repo, <owner>/<repo>
+# Outputs:
+#   The note to stdout.
+git_setup::owners_note() {
+  local own l owner others=""
+  local re='^repo github\.com ([A-Za-z0-9-]{1,39})/[A-Za-z0-9._-]{1,100}$'
+  own=$(git_setup::lower "${1%%/*}")
+  vm_lines 'omarig-vm git-status' </dev/null || VM_LINES=""
+  while IFS= read -r l; do
+    [[ "${l}" =~ ${re} ]] || continue
+    owner=$(git_setup::lower "${BASH_REMATCH[1]}")
+    case " ${own} ${others} " in
+      *" ${owner} "*) ;;
+      *) others+=" ${owner}" ;;
+    esac
+  done <<<"${VM_LINES}"
+  [[ -z "${others}" ]] \
+    || info "The team's GitHub repos also belong to${others}: the token of" \
+      "${own} reaches only ${own}'s repos" \
+      "(docs/agent-identity.md#repos-of-several-owners)."
+}
+
 # Shows how to create the agents' token, reads it hidden and signs gh and git in
 # the VM in with it.
 # Globals:
@@ -21,8 +48,7 @@ git_setup::token() {
     && [[ -z "${GIT_SETUP_INVITES}" ]] \
     && ! confirm \
       "  gh in the VM is already signed in as ${bot}. Replace its token?" n; then
-    git_setup::https github.com \
-      "gh auth setup-git --hostname github.com || exit 1"
+    git_setup::https github github.com
     return
   fi
   for inv in ${GIT_SETUP_INVITES}; do
@@ -44,22 +70,16 @@ git_setup::vm_gh_login() {
 }
 
 # Sets git in the VM up for HTTPS on a host, also for git@<host> URLs, with the
-# token of the host's CLI. The host is checked by the caller (A23).
+# token of the forge's CLI, and takes out the way set up before for the host
+# (OMARIG-78: the way set up last wins). The caller checks the host (A23).
 # Arguments:
-#   $1: the host
-#   $2: the VM's shell commands that set the credential helper, each ending with
-#     || exit 1
+#   $1: the forge, github or gitlab
+#   $2: the host
 # Outputs:
 #   Progress lines to stdout; the error it stops with to stderr.
 git_setup::https() {
-  local host=$1 setup=$2
-  # Adds only what's missing and leaves other insteadOf rules of the VM's git
-  # alone.
-  vm_ssh "${setup}
-    for v in git@${host}: ssh://git@${host}/; do
-      git config --global --get-all url.https://${host}/.insteadOf 2>/dev/null | grep -qxF \"\$v\" ||
-        git config --global --add url.https://${host}/.insteadOf \"\$v\" || exit 1
-    done" </dev/null \
+  local forge=$1 host=$2
+  vm_ssh "omarig-vm git-access ${forge} ${host}" </dev/null \
     || die "git in the VM couldn't be set up for ${host}"
   info "  git in the VM uses the token for ${host} (also for" \
     "git@${host} URLs)"
@@ -141,8 +161,7 @@ git_setup::token_enter() {
     || die "The token belongs to '${who:-an unknown account}', not ${bot}." \
       "Create it while signed in as ${bot}."
   info "  gh in the VM signed in as ${bot}"
-  git_setup::https github.com \
-    "gh auth setup-git --hostname github.com || exit 1"
+  git_setup::https github github.com
 }
 
 # Checks from the VM that the agents can read and push to a repo.

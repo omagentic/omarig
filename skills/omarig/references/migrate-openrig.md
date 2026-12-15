@@ -103,6 +103,7 @@ Project repos are cloned with the agents' git access: their **machine account** 
 them (`docs/agent-identity.md`). A clone failure in `rigs up` usually means it hasn't. A team that
 pushes branches and opens pull/merge requests needs write access (GitHub: Write; GitLab: Developer)
 and `! omarig git-setup github|gitlab <org>/<repo>` (guided) or `! omarig forge-login github|gitlab` (own token), not only read access.
+Both set git up with the token, for `git@` and HTTPS URLs; `git-token` is only for other hosts.
 
 There is no reliable check on the host: `rig spec validate` can't resolve the VM paths. Validation
 happens in the VM during `omarig rigs push` / `rigs up`; read their output.

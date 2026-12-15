@@ -58,18 +58,20 @@ step by step for GitHub and GitLab.
 
 | Credential | Lives in | What the agents can do with it | Set up with |
 |---|---|---|---|
-| Machine account token (fine-grained) | VM only (gh/glab config, mode 0600) | In the repos selected in the token, within its permissions and until it expires: clone, fetch and push over HTTPS (GitHub and GitLab, after `git-setup github\|gitlab`), open and comment on pull/merge requests, read and write issues. Merging into the default branch only where no branch rule stops it. Nothing in other repos, no settings, no workflows | `omarig git-setup github\|gitlab`, `omarig forge-login github\|gitlab` |
-| The VM's SSH key (`~/.ssh/id_ed25519` in the VM) | VM only | Only git: clone, fetch and push, in **every** repo of the account you add it to, with no expiry. No pull requests, no API. On GitHub, after `git-setup github`, not needed when the token above is set up, because git uses the token. On GitLab, git uses this key only if you choose it in `git-setup gitlab` (for a dedicated machine account; [GitLab](#gitlab)). For other git servers that offer nothing but SSH, add it as a deploy key for one repo, not to an account | the machine account's SSH keys, or a repo's deploy keys |
+| Machine account token (fine-grained) | VM only (gh/glab config, mode 0600) | In the repos selected in the token, within its permissions and until it expires: clone, fetch and push over HTTPS, also for `git@` URLs (GitHub and GitLab, after `git-setup github\|gitlab` or `forge-login github\|gitlab`), open and comment on pull/merge requests, read and write issues. Merging into the default branch only where no branch rule stops it. Nothing in other repos, no settings, no workflows | `omarig git-setup github\|gitlab`, `omarig forge-login github\|gitlab` |
+| The VM's SSH key (`~/.ssh/id_ed25519` in the VM) | VM only | Only git: clone, fetch and push, in **every** repo of the account you add it to, with no expiry. No pull requests, no API. On GitHub not needed: git uses the token above. On GitLab, git uses this key only if you choose it in `git-setup gitlab` (for a dedicated machine account; [GitLab](#gitlab)). For other git servers that offer nothing but SSH, add it as a deploy key for one repo, not to an account | the machine account's SSH keys, or a repo's deploy keys |
 | Machine account password, 2FA | your password manager | nothing: they never enter the VM | – |
 | Your personal account | your laptop only | nothing: you review and merge the agents' pull requests with it | – |
 | Your own account's token (only if you choose it in `git-setup`) | VM only | everything you can do in the selected repos, including merging, and branch rules don't stop it, because your bypass is theirs too | `omarig git-setup github`, after a warning |
 
-**Which access git uses depends on the URL** in `RIGS_REPO_URL` and `rigs.yaml`. On GitHub and
-GitLab, `git-setup github` and `git-setup gitlab` set git up with the token, and `git@<host>:…`
-URLs then go over HTTPS with it: no SSH key is needed. Without that setup, an SSH URL (`git@<host>:…`,
-`ssh://`) needs the VM's SSH key on the agents' account (print it with `omarig shell cat
-.ssh/id_ed25519.pub`), and an HTTPS URL needs `omarig git-token <host>`.
-`forge-login` signs in only the API (`gh`, `glab`). When `rigs pull` or `rigs up` can't clone, its first line says which one is missing.
+**Which access git uses depends on the host and the URL** in `RIGS_REPO_URL` and `rigs.yaml`. On
+GitHub and GitLab, `git-setup github|gitlab` and `forge-login github|gitlab` set git up with the
+token, and both forms, `git@<host>:<owner>/<repo>.git` and `https://<host>/<owner>/<repo>.git`,
+go over HTTPS with it: no SSH key and no `git-token` needed. On other hosts, an HTTPS URL needs
+`omarig git-token <host>`, and an SSH URL (`git@<host>:…`, `ssh://`) the VM's SSH key (print it
+with `omarig shell cat .ssh/id_ed25519.pub`). For each host, git in the VM uses the access you set
+up last, for `rigs pull`, `rigs up` and every other git command; `omarig doctor` shows which one.
+When `rigs pull` or `rigs up` can't clone, its first line says what to run.
 
 ---
 
@@ -102,7 +104,7 @@ that before it changes anything, then:
    token; `git-setup` shows the link
 5. signs `gh` and git in the VM in with it (git over HTTPS, also for `git@github.com:` URLs)
 6. checks from the VM that the agents can read and push, and offers a ruleset on the default
-   branch (step 6 below) in which only you may bypass; with your own account it offers none,
+   branch (step 5 below) in which only you may bypass; with your own account it offers none,
    because your bypass would be the agents' too
 
 You need both accounts in your browser: add the machine account under your profile picture →
@@ -133,22 +135,14 @@ by hand.
   permission to *No permission* if members shouldn't see every repo.
 - **In a personal repo:** a fine-grained token only reaches repos of its resource owner, so the
   machine account's token can't reach repos of your personal account. Move them into an
-  organization, or use a classic token (broader: it reaches every repo the account can see).
+  organization, or use a classic token (broader: it reaches every repo the account can see;
+  [repos of several owners](#repos-of-several-owners)).
 
 The organization must allow fine-grained personal access tokens for its repos (*Organization
 settings → Personal access tokens*). If token approval is required, an org owner has to approve the
-token from step 4.
+token from step 3.
 
-### 3. Add the VM's SSH key
-
-Print the VM's public SSH key with `omarig shell cat .ssh/id_ed25519.pub`. When `omarig rigs pull`
-or `rigs up` can't reach a `git@` URL because the key is missing on the account, it shows the key
-as well.
-
-While logged in as the machine account: *Settings → SSH and GPG keys → New SSH key*, type
-*Authentication Key*. Give it a title that names the VM, e.g. `omarig@<team>-laptop`.
-
-### 4. Create a fine-grained token
+### 3. Create a fine-grained token
 
 While logged in as the machine account: *Settings → Developer settings → Personal access tokens →
 Fine-grained tokens → Generate new token*.
@@ -167,7 +161,7 @@ Fine-grained tokens → Generate new token*.
 Leaving out *Workflows* means agents can't change CI pipelines (`.github/workflows/`). That's
 intentional: CI often has access to deployment secrets.
 
-### 5. Sign in the VM
+### 4. Sign in the VM
 
 ```bash
 omarig forge-login github                 # github.com
@@ -176,8 +170,10 @@ omarig forge-login github github.example.com   # GitHub Enterprise Server
 
 Paste the token when prompted. The input is hidden, and the token travels over SSH stdin into the
 VM. omarig then shows which account `gh` is signed in as. That must be the machine account.
+Like `git-setup github`, it also sets git in the VM up over HTTPS with the token, for
+`git@github.com:` and `ssh://git@github.com/` URLs too, so the VM needs no SSH key.
 
-### 6. Protect the default branch
+### 5. Protect the default branch
 
 In each repo (or org-wide via *rulesets*), for `main`:
 - require a pull request before merging, with at least one approval
@@ -187,6 +183,18 @@ In each repo (or org-wide via *rulesets*), for `main`:
 - require review from code owners (with a `CODEOWNERS` file naming humans)
 - block force pushes and deletion
 - don't add the machine account to any bypass list
+
+### Repos of several owners
+
+A fine-grained token covers the repos of one resource owner: one user or one organization, and
+omarig keeps one token per host. If the team's GitHub repos (those you give `git-setup github`,
+`RIGS_REPO_URL` and the repos in `rigs.yaml`) belong to more than one owner, the agents reach only
+the token owner's repos; for the others git and `gh` fail with a 403 or "not found".
+`git-setup github` and `omarig doctor` tell you when that's the case. Either:
+
+- move the repos into one organization (a free one is enough), or
+- use a classic token and sign the VM in with it: `omarig forge-login github`. It is broader: it
+  reaches every repo the machine account can see.
 
 ---
 
@@ -225,10 +233,10 @@ Which URLs git in the VM uses depends on the choice in step 2:
 | Choice | `git@<host>:…` and HTTPS URLs |
 |---|---|
 | Token (default) | both go over HTTPS with the token; `git-setup gitlab` sets this up, no key and no `git-token` |
-| SSH key (`n`) | `git@<host>:…` goes over SSH with the VM's key on the agents' account; HTTPS needs `omarig git-token <host>` |
+| SSH key (`n`) | `git@<host>:…` goes over SSH with the VM's key on the agents' account; use `git@` URLs then |
 
-`forge-login` signs in only `glab` (merge requests). It doesn't set git up: use `git-setup gitlab`
-for the token path, or `omarig git-token <host>`.
+With a token you create yourself, `omarig forge-login gitlab [host]` signs `glab` in and sets git
+up over HTTPS with the token, the same as the token choice.
 
 ### Setup
 
@@ -253,7 +261,7 @@ for the token path, or `omarig git-token <host>`.
      | User | Read, on the *User* tab | `GET /user`, the check after sign-in |
      | Project | Read | `glab` looks the project up first |
      | Merge Request | Create, Read, Update | open, read, comment and edit merge requests |
-     | Code | Download, Push | Git over HTTPS, the default (`git-setup gitlab`, or `git-token`) |
+     | Code | Download, Push | Git over HTTPS, the default (`git-setup gitlab` or `forge-login gitlab`) |
 
    - Fine-grained tokens are personal access tokens and need GitLab 19.2 or later. Older
      self-managed instances use the classic scopes.
@@ -261,7 +269,7 @@ for the token path, or `omarig git-token <host>`.
    - With GitLab Duo (Ultimate), *Add permissions with Duo* on the same page opens the
      [Permissions Assistant](https://docs.gitlab.com/auth/tokens/permissions_assistant/): paste the
      list, and it selects the permissions. Check them before you generate the token.
-   - *Code* is needed for Git over HTTPS (the default of `git-setup gitlab`, or `git-token`); with the SSH key of step 2 it is not.
+   - *Code* is needed for Git over HTTPS (the default of `git-setup gitlab`, and `forge-login gitlab`); with the SSH key of step 2 it is not.
    - GitLab's docs: [classic tokens](https://docs.gitlab.com/user/profile/personal_access_tokens/),
      [fine-grained tokens](https://docs.gitlab.com/auth/tokens/fine_grained_access_tokens/),
      [fine-grained REST](https://docs.gitlab.com/auth/tokens/fine_grained_access_tokens_rest/),
@@ -311,6 +319,7 @@ can read it, so it should not be your personal Claude account if you can avoid i
 | Task | Command |
 |---|---|
 | Which account the VM uses | `omarig doctor` (section *Machine account*) or `omarig shell omarig-vm forge-status` |
+| Which access git uses | `omarig doctor` shows it for each host. On GitHub or GitLab without the token of `git-setup` or `forge-login` (e.g. `git-token`, or the VM's SSH key), it warns and names the command to switch; it also says when the GitHub repos belong to [several owners](#repos-of-several-owners) |
 | Renew the token | `omarig git-setup github\|gitlab …` and say yes to replacing the token; otherwise create a new token and run `omarig forge-login …`; then revoke the old token |
 | Try it out | `omarig shell gh pr list --repo <org>/<repo>` or `glab mr list --repo <group>/<project>` |
 | Revoke access | remove the SSH key and revoke the token at the machine account; for a full reset rebuild the VM |

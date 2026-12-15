@@ -147,6 +147,108 @@ printf 'gltest-0123456789abcdefghij\n' | h forge-login gitlab gitlab.com
 expect "gitlab: signed in, names the own-account consequence" 'With your own account.s token the agents act as you, merging included\.'
 expect_not "gitlab: the old rule is gone" 'must be the agents. own git account'
 
+echo "git access per host: the way set up last wins (OMARIG-78)"
+# gh and glab answer git's credential requests with their own token; anything else as before.
+cat >"$WORK/bin/glab" <<'SH'
+#!/bin/sh
+case "$1 $2 $3" in "auth git-credential get") cat >/dev/null; printf 'username=oauth2\npassword=GLAB_TOKEN\n'; exit 0 ;; esac
+case "$1" in api) echo '{"username": "machine-user"}' ;; esac
+cat >/dev/null
+SH
+cat >"$WORK/bin/gh" <<SH
+#!/bin/sh
+case "\$1 \$2 \$3" in "auth git-credential get") cat >/dev/null; printf 'username=x-access-token\npassword=GH_TOKEN\n'; exit 0 ;; esac
+echo "gh \$*" >> '$CALLS'; echo machine-user
+SH
+chmod +x "$WORK/bin/glab" "$WORK/bin/gh"
+# vg <git args>: git as in the VM, without the system config and without prompting.
+vg() { HOME="$WORK/home" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 PATH="$WORK/bin:/usr/bin:/bin" git "$@"; }
+# token <host>: the password git takes for host.
+token() { printf 'protocol=https\nhost=%s\n\n' "$1" | vg credential fill 2>/dev/null | sed -n 's/^password=//p'; }
+rm -f "$WORK/home/.gitconfig"
+printf 'https://agents-bot:%s@%s\n' STORE_GL gitlab.com STORE_GH github.com STORE_BB bb.example.org >"$WORK/home/.git-credentials"
+# An install from before: git-token set the global helper store.
+vg config --global credential.helper store
+expect "before: the stored token for every host" '^STORE_GL$' <(token gitlab.com)
+h git-access gitlab gitlab.com
+expect "git-token, then git-setup gitlab: glab's token" '^GLAB_TOKEN$' <(token gitlab.com)
+h git-access store gitlab.com
+expect "git-setup gitlab, then git-token: the stored token (the 403 of OMARIG-78)" '^STORE_GL$' <(token gitlab.com)
+h git-access gitlab gitlab.com
+expect "and back: glab's token again" '^GLAB_TOKEN$' <(token gitlab.com)
+expect "the host's helper entries not doubled" '^2$' <(vg config --global --get-all credential.https://gitlab.com.helper | wc -l | tr -d ' ')
+h git-access store github.com
+expect "github.com, git-token first: the stored token" '^STORE_GH$' <(token github.com)
+h git-access github github.com
+expect "github.com, then git-setup github: gh's token" '^GH_TOKEN$' <(token github.com)
+expect "gh's helper starts in /" '^!cd / && gh auth git-credential$' <(vg config --global --get-all credential.https://github.com.helper)
+h git-access store github.com
+expect "github.com, then git-token again: the stored token" '^STORE_GH$' <(token github.com)
+expect "another host keeps the global store (AC8)" '^STORE_BB$' <(token bb.example.org)
+# Both URL forms (AC4): git@ and ssh:// go over HTTPS after git-setup; the stored token keeps the rewrites.
+h git-access gitlab gitlab.com
+for url in git@gitlab.com:grp/proj.git ssh://git@gitlab.com/grp/proj.git https://gitlab.com/grp/proj.git; do
+  expect "token: $url goes over HTTPS" '^https://gitlab\.com/grp/proj\.git$' <(vg ls-remote --get-url "$url")
+done
+h git-access store gitlab.com
+expect "git-token after git-setup: git@ URLs still over HTTPS, with the stored token" '^https://gitlab\.com/grp/proj\.git$' <(vg ls-remote --get-url git@gitlab.com:grp/proj.git)
+expect "the rewrites not doubled" '^2$' <(vg config --global --get-all url.https://gitlab.com/.insteadOf | wc -l | tr -d ' ')
+expect "another host's git@ URL keeps SSH (AC8)" '^git@bb\.example\.org:o/r\.git$' <(vg ls-remote --get-url git@bb.example.org:o/r.git)
+h git-access ssh gitlab.com
+expect "the VM's key (git-setup gitlab, n): git@ URLs over SSH" '^git@gitlab\.com:grp/proj\.git$' <(vg ls-remote --get-url git@gitlab.com:grp/proj.git)
+expect "the VM's key: no helper of the host left" '^0$' <(vg config --global --get-all credential.https://gitlab.com.helper | wc -l | tr -d ' ')
+h git-access github gitlab.example.com:8443
+expect "a host with a port: its helper" 'gh auth git-credential$' <(vg config --global --get-all credential.https://gitlab.example.com:8443.helper)
+expect "a host with a port: no rewrite" '^0$' <(vg config --global --list | grep -c 'gitlab\.example\.com:8443/\.insteadof')
+cp "$WORK/home/.gitconfig" "$WORK/gitconfig.keep"
+# -x, .x: the host starts with a letter or digit (A23); a port is 1-65535 (sec-itsec N2).
+for args in 'store x;id' 'store' 'token gitlab.com' 'store -h' "store $(printf 'a.com\nb')" 'store -x' 'store .x' \
+  'store x:99999' 'store x:0'; do
+  # shellcheck disable=SC2086 # split on purpose
+  h git-access $args
+  expect "git-access '$args': the usage line" 'usage: omarig-vm git-access <github\|gitlab\|store\|ssh> <host>'
+  expect_not "git-access '$args': no traceback" Traceback
+  expect "git-access '$args': the config unchanged" '^same$' <(cmp -s "$WORK/home/.gitconfig" "$WORK/gitconfig.keep" && echo same)
+done
+h git-access --check
+expect "git-access --check: exit 0, nothing else (the host's probe, review F2)" '^exit=0$'
+if [ "$(wc -l <"$OUT")" = 1 ] && cmp -s "$WORK/home/.gitconfig" "$WORK/gitconfig.keep"; then
+  PASS=$((PASS + 1)); echo "  ok    git-access --check: no output, the config unchanged"
+else FAIL=$((FAIL + 1)); echo "  FAIL  git-access --check: no output, the config unchanged"; fi
+h git-access --check github.com
+expect "git-access --check with more: the usage line" 'usage: omarig-vm git-access'
+# git-status: the hosts of the forge logins, the stored tokens, the helpers and the team's URLs.
+printf 'RIGS_REPO_URL=git@github.com:my-org/rigs.git\n' >"$WORK/opt/vm.env"
+mkdir -p "$WORK/home/rigs"
+printf 'repos:\n  - name: a\n    url: https://github.com/Other-Org/a.git\n  - name: b\n    url: git@gitlab.com:grp/b.git\n  - url: git@git.example.net:x/y.git\n  - bad\n' >"$WORK/home/rigs/rigs.yaml"
+h git-status
+expect "git-status: github.com, the stored token, git@ over HTTPS" '^git github\.com github store https$'
+expect "git-status: gitlab.com, the key for git@ URLs, HTTPS with the global stored token" '^git gitlab\.com gitlab store ssh$'
+expect "git-status: another host's stored token" '^git bb\.example\.org - store ssh$'
+expect "git-status: a team URL's host without access" '^git git\.example\.net - none ssh$'
+expect "git-status: a GitHub server known by its helper" '^git gitlab\.example\.com:8443 github github ssh$'
+expect "git-status: the team's GitHub repos" '^repo github\.com my-org/rigs$'
+expect "git-status: the team's GitHub repos, rigs.yaml" '^repo github\.com Other-Org/a$'
+expect "git-status: only lines of the two shapes" '^0$' <(grep -vcE '^(git [^ ]+ [a-z-]+ [a-z]+ (https|ssh)|repo github\.com [^ ]+|exit=0)$' "$OUT")
+printf 'repos: [\n' >"$WORK/home/rigs/rigs.yaml"
+h git-status
+expect "git-status: a broken rigs.yaml, no traceback" '^exit=0$'
+rm -rf "$WORK/home/rigs" "$WORK/opt/vm.env" "$WORK/home/.git-credentials"
+# forge-login sets git up too (AC2), over HTTPS.
+rm -f "$WORK/home/.gitconfig"
+printf 'gltest-0123456789abcdefghij\n' | h forge-login gitlab gitlab.com
+expect "forge-login gitlab: says git uses the token" '==> git in the VM uses this token for gitlab\.com \(also for git@gitlab\.com URLs\)'
+expect "forge-login gitlab: glab with the HTTPS protocol" 'glab auth login --hostname gitlab\.com --git-protocol https --stdin'
+expect "forge-login gitlab: git takes glab's token" '^GLAB_TOKEN$' <(token gitlab.com)
+expect "forge-login gitlab: git@ URLs over HTTPS" '^https://gitlab\.com/g/p\.git$' <(vg ls-remote --get-url git@gitlab.com:g/p.git)
+printf 'ghp_0123456789abcdefghij\n' | h forge-login github github.com
+expect "forge-login github: gh with the HTTPS protocol" 'gh auth login --hostname github\.com --git-protocol https --with-token' "$CALLS"
+expect "forge-login github: git takes gh's token" '^GH_TOKEN$' <(token github.com)
+expect "forge-login github: ssh:// URLs over HTTPS" '^https://github\.com/o/r\.git$' <(vg ls-remote --get-url ssh://git@github.com/o/r.git)
+rm -f "$WORK/home/.gitconfig" "$WORK/gitconfig.keep"
+stub gh "echo \"gh \$*\" >> '$CALLS'; echo machine-user"
+stub glab "case \"\$1\" in api) echo '{\"username\": \"machine-user\"}';; esac; cat >/dev/null"
+
 echo "project-access is gone (OMARIG-62)"
 stub glab "echo \"glab \$*\" >> '$CALLS'"
 h project-access gitlab.com grp/proj
@@ -2323,23 +2425,47 @@ for call in clone fetch up; do
 done
 gf clone git@gl.example.com:org/repo.git "$SSH_ERR"
 expect "key: the VM's key once, on its own line" '^1$' <(grep -c "^$KEY\$" "$OUT")
-expect "key: points to git-setup" '^omarig git-setup github\|gitlab walks you through it\.$'
+expect_not "key on another host: no git-setup line (OMARIG-78)" 'git-setup'
 expect "key: no ~ path to type" '^0$' <(grep -c '~' "$OUT")
 gf clone git@gl.example.com:org/repo.git 'ERROR: Repository not found.\nfatal: Could not read from remote repository.\n'
 expect "key: by repository not found" "SSH key isn't on the agents' account at gl\\.example\\.com"
 gf clone git@gitlab.com:org/repo.git "remote: The project you were looking for could not be found or you don't have permission to view it.\nfatal: Could not read from remote repository.\n"
-expect "key: by GitLab's wording" "SSH key isn't on the agents' account at gitlab\\.com"
+# GitLab keeps the VM's key as a choice (git-setup gitlab, n): an SSH failure gets the key steps and names the
+# token as the other way, never git-token (review F1).
+expect "gitlab.com, key refused: the key line, the token as the other way" "^omarig-vm: team rigs repo: The VM's SSH key isn't on the agents' account at gitlab\\.com\\. Add it, or use a token instead: omarig git-setup gitlab org/repo\\.\$" <(first)
+expect "gitlab.com, key refused: the VM's key once" '^1$' <(grep -c "^$KEY\$" "$OUT")
+expect_not "gitlab.com, key refused: no git-token" 'git-token'
+gf clone git@gitlab.com:org/repo.git 'Host key verification failed.\nfatal: Could not read from remote repository.\n'
+expect "gitlab.com, host key unknown: the one-time step, the token as the other way" "^omarig-vm: team rigs repo: gitlab\\.com's host key isn't known to the VM yet\\. Once: omarig shell ssh -T git@gitlab\\.com \\(answer yes\\), then run omarig rigs pull again\\. Or use a token instead: omarig git-setup gitlab org/repo\\.\$" <(first)
+expect_not "gitlab.com, host key unknown: no git-token" 'git-token'
+gf clone https://gitlab.com/org/repo.git "fatal: Authentication failed for 'https://gitlab.com/org/repo.git/'\n"
+expect "gitlab.com, https without a token: git-setup gitlab" '^omarig-vm: team rigs repo: git in the VM has no token for gitlab\.com: omarig git-setup gitlab org/repo\.$' <(first)
+expect_not "gitlab.com, https: neither the VM's key nor git-token (AC5)" "SSH key|git-token|ssh-ed25519"
+# GitHub and GitLab have one way, the token (OMARIG-78, AC5): for git@ and HTTPS URLs alike the hint is
+# git-setup, never the VM's key or git-token.
+for url in git@github.com:my-org/repo.git ssh://git@github.com/my-org/repo.git https://github.com/my-org/repo.git; do
+  case $url in https*) err="fatal: Authentication failed for 'https://github.com/my-org/repo.git/'\n" ;; *) err=$SSH_ERR ;; esac
+  for call in clone up; do
+    gf "$call" "$url" "$err"
+    expect "github.com $call $url: git-setup github with the repo" 'git in the VM has no token for github\.com: omarig git-setup github my-org/repo\.$' <(first)
+    expect_not "github.com $call $url: neither the VM's key nor git-token" "SSH key|git-token|ssh-ed25519"
+  done
+done
+gf clone 'git@github.com:my-org/a$(id).git' "$SSH_ERR"
+expect "github.com, a repo path of another form: the placeholder, not the path (A35)" 'omarig git-setup github <owner>/<repo>\.$' <(first)
+gf clone git@gitlab.com:grp/sub/proj.git "$SSH_ERR"
+expect "gitlab.com: a subgroup's project in the hint" 'omarig git-setup gitlab grp/sub/proj\.$' <(first)
 # The token path (git-setup gitlab): git@ URLs go over HTTPS with glab's token. A refused token or a missing project
-# names forge-login, not git-token (glab answers first, so the stored entry is never asked).
+# names git-setup (glab answers first, so a stored entry is never asked).
 export GIT_CONFIG_GLOBAL="$WORK/gl-gitconfig"
 printf '[url "https://gl.example.com/"]\n\tinsteadOf = git@gl.example.com:\n[credential "https://gl.example.com"]\n\thelper =\n\thelper = !cd / && glab auth git-credential\n' >"$GIT_CONFIG_GLOBAL"
-GLAB_LINE="The token of the agents' account on gl\\.example\\.com is refused or can't read this project \\(expired, or its rights or project access are missing\\): omarig forge-login gitlab gl\\.example\\.com\\."
+GLAB_LINE="The token for gl\\.example\\.com is refused or can't read this project \\(expired, or its rights or project access are missing\\): omarig git-setup gitlab --host gl\\.example\\.com org/repo\\."
 gf clone git@gl.example.com:org/repo.git "$HTTPS_ERR"
-expect "token path: a git@ URL refused over HTTPS names forge-login" "^omarig-vm: team rigs repo: $GLAB_LINE\$" <(first)
+expect "token path: a git@ URL refused over HTTPS names git-setup gitlab --host" "^omarig-vm: team rigs repo: $GLAB_LINE\$" <(first)
 gf clone https://gl.example.com/org/repo.git "$HTTPS_ERR"
-expect "token path: an https URL refused names forge-login too" "^omarig-vm: team rigs repo: $GLAB_LINE\$" <(first)
+expect "token path: an https URL refused names git-setup too" "^omarig-vm: team rigs repo: $GLAB_LINE\$" <(first)
 gf clone git@gl.example.com:org/repo.git "fatal: repository 'https://gl.example.com/org/repo.git/' not found\n"
-expect "token path: a git@ URL not found names forge-login" "^omarig-vm: team rigs repo: $GLAB_LINE\$" <(first)
+expect "token path: a git@ URL not found names git-setup" "^omarig-vm: team rigs repo: $GLAB_LINE\$" <(first)
 printf '[credential "https://gl.example.com"]\n\thelper = !/usr/local/bin/git-token-helper\n' >"$GIT_CONFIG_GLOBAL"
 gf clone https://gl.example.com/org/repo.git "$HTTPS_ERR"
 expect "no glab helper: an https URL refused keeps the git-token line" 'No git access for gl\.example\.com: omarig git-token gl\.example\.com\.$' <(first)
@@ -2348,7 +2474,7 @@ expect "key path (no rewrite): a git@ URL keeps the key line" "SSH key isn't on 
 # GitHub's token path (git-setup github): gh's helper, as gh setup-git writes it, names forge-login github, not git-token.
 printf '[url "https://gh.example.com/"]\n\tinsteadOf = git@gh.example.com:\n[credential "https://gh.example.com"]\n\thelper =\n\thelper = !/usr/bin/gh auth git-credential\n' >"$GIT_CONFIG_GLOBAL"
 gf clone git@gh.example.com:org/repo.git "$HTTPS_ERR"
-expect "github token path: a git@ URL refused over HTTPS names forge-login github" "^omarig-vm: team rigs repo: The token of the agents' account on gh\\.example\\.com is refused .*omarig forge-login github gh\\.example\\.com\\.\$" <(first)
+expect "github token path: a git@ URL refused over HTTPS names forge-login github" "^omarig-vm: team rigs repo: The token for gh\\.example\\.com is refused .*omarig forge-login github gh\\.example\\.com\\.\$" <(first)
 expect_not "github token path: no git-token line" 'git-token'
 gf clone https://gh.example.com/org/repo.git "$HTTPS_ERR"
 expect "github token path: an https URL refused names forge-login github" 'omarig forge-login github gh\.example\.com\.$' <(first)

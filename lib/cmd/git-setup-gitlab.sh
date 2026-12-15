@@ -20,6 +20,7 @@ git_setup::gitlab() {
   fi
   git_setup::gitlab_parse "${host}" "$@"
   require_running
+  require_git_access
   echo
   info "1/5 The agents' account on the projects"
   info "  A dedicated machine account: invite it as Developer to every" \
@@ -121,18 +122,14 @@ git_setup::gitlab_way() {
 
 # Step 2, key path: takes out what the token path adds for the host (the two
 # URL rewrites and the helper entries), so SSH is used and no helper answers
-# first. Each entry is removed only if it is there.
+# first.
 # Arguments:
 #   $1: the host
 # Outputs:
 #   Progress lines to stdout; the error it stops with to stderr.
 git_setup::gitlab_ssh_git() {
   local host=$1
-  vm_ssh "for v in git@${host}: ssh://git@${host}/; do
-      git config --global --unset-all --fixed-value url.https://${host}/.insteadOf \"\$v\" || [ \$? = 5 ] || exit 1
-    done
-    git config --global --unset-all credential.https://${host}.helper '^\$' || [ \$? = 5 ] || exit 1
-    git config --global --unset-all credential.https://${host}.helper '^!cd / && glab auth git-credential\$' || [ \$? = 5 ] || exit 1" </dev/null \
+  vm_ssh "omarig-vm git-access ssh ${host}" </dev/null \
     || die "git in the VM couldn't be set back to SSH for ${host}"
   info "  git in the VM uses SSH for ${host}"
 }
@@ -153,9 +150,8 @@ git_setup::gitlab_key() {
   what="add the key above: Edit profile > Access > SSH keys > Add new key"
   git_setup::browser_step "the agents' account" \
     "${what}, title omarig@${VM_NAME}" "https://${host}"
-  info "  git in the VM, by the URLs in rigs.yaml and RIGS_REPO_URL:"
-  info "    SSH (git@${host}:…)  this key on the agents' account"
-  info "    HTTPS                ${c} git-token ${host}"
+  info "  git in the VM uses this key for git@${host}:… URLs: use that" \
+    "form in rigs.yaml and RIGS_REPO_URL."
   [[ "${host}" = gitlab.com ]] \
     || info "  Check ${host}'s host key fingerprint at" \
       "https://${host}/help/instance_configuration#ssh-host-keys-fingerprints" \
@@ -179,22 +175,15 @@ git_setup::gitlab_token() {
 }
 
 # Step 3, token path: git in the VM uses glab's token for the host, and the
-# host's git@ and ssh:// URLs go over HTTPS. The empty helper value stops the
-# other helpers (an old git-token entry, say). The helper starts with cd /:
-# git runs it in the repo's folder, and mise's shim would read that folder's
-# mise.toml (trust check, a [tools] glab pin). Also runs when the sign-in is
-# kept.
+# host's git@ and ssh:// URLs go over HTTPS (omarig-vm git-access: the empty
+# helper value stops the other helpers, an old git-token entry, say). Also runs
+# when the sign-in is kept.
 # Arguments:
 #   $1: the host
 # Outputs:
 #   Progress lines to stdout; the error it stops with to stderr.
 git_setup::gitlab_token_git() {
-  local host=$1 helper="credential.https://${1}.helper"
-  local glab_helper='!cd / && glab auth git-credential'
-  git_setup::https "${host}" \
-    "git config --global --unset-all ${helper} || [ \$? = 5 ] || exit 1
-    git config --global --add ${helper} '' || exit 1
-    git config --global --add ${helper} '${glab_helper}' || exit 1"
+  git_setup::https gitlab "$1"
 }
 
 # Step 4: checks from the VM that the agents can read a project over the way

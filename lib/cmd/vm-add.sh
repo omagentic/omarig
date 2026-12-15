@@ -156,6 +156,7 @@ vm::add_steps() {
       "${c}" "then run the steps below"
   fi
   printf '  1. %s\n' "${c} login"
-  printf '  2. %s\n' "${c} git-token   or   ${c} forge-login github|gitlab"
+  printf '  2. %s   or   %s\n' "${c} git-setup github|gitlab <org>/<repo>" \
+    "${c} forge-login github|gitlab   (other hosts: ${c} git-token <host>)"
   printf '  3. %s\n' "${c} rigs pull"
 }
