@@ -317,6 +317,7 @@ order = [
     "ct state established,related accept",
     'oifname "lo" accept',
     "ct original ip daddr 192.168.5.3 accept",
+    "ip daddr 192.168.5.2 meta l4proto { udp, tcp } th dport 53 accept",
     'ip daddr 192.168.5.2 ct state new counter reject comment "host loopback (host.lima.internal)"',
     'ip6 daddr fec0::2 ct state new counter reject comment "host loopback (host.lima.internal)"',
     "icmpv6 type { nd-router-solicit, nd-router-advert, nd-neighbor-solicit, nd-neighbor-advert } accept",
@@ -331,7 +332,9 @@ if check == "ranges":
 elif check == "order":
     ok = all(r in rules for r in order) and [rules.index(r) for r in order] == sorted(rules.index(r) for r in order)
 elif check == "a3":
-    ok = order[3] in rules and order[4] in rules
+    ok = order[4] in rules and order[5] in rules
+elif check == "dns-only":
+    ok = [r for r in rules if r.startswith("ip daddr 192.168.5.2") and r.endswith("accept")] == [order[3]]
 elif check == "no-ct-new":
     ok = not any("ct state new" in r for r in rules if "(A4)" in r)
 elif check == "placeholders":
@@ -348,6 +351,7 @@ PY
 check "A4: rejects the private, link-local and site-local ranges, IPv4 and IPv6" fw_rules ranges
 check "rule order: established, lo, DNS, A3, ND, exceptions, A4 rejects" fw_rules order
 check "A3: reject for the host loopback, IPv4 (192.168.5.2) and IPv6 (fec0::2)" fw_rules a3
+check "A3: the only accept for 192.168.5.2 is DNS (port 53, vz)" fw_rules dns-only
 check "A4: no ct state new on the private-range rejects" fw_rules no-ct-new
 check "exception sets with their placeholder lines" fw_rules placeholders
 check "one table, replaced atomically; output hook with established first" fw_rules table

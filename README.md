@@ -43,7 +43,7 @@ permissions it gets.
 > omarig is **not an official Omarchy project** and is not affiliated with Omarchy or its authors.
 
 Supported: **Linux and macOS**. Which distributions are tested and which only by design:
-[platforms](#platforms). macOS hasn't had a real test run yet.
+[platforms](#platforms). macOS has had a first, partial real run (Apple Silicon, 2026-12-15).
 Windows is not supported yet ([what it would take](#windows)).
 
 ![How omarig is built: your computer, the Lima VM with the agents as the boundary, and the git host and Claude API outside](docs/images/architecture.svg)
@@ -1096,7 +1096,7 @@ If the pin is still the old one, enter the latest `release-YYYYMMDD` folder and 
 | Fedora, RHEL and rebuilds (dnf) | untested; installer package names verified |
 | openSUSE (zypper) | untested; installer package names not verified |
 | Linux on aarch64 (any distribution) | untested |
-| macOS on Apple Silicon | untested, checklist below |
+| macOS on Apple Silicon | partly tested (2026-12-15), checklist below |
 | macOS on Intel | untested; herdr-app is not available there |
 | Windows | not supported ([what it would take](#windows)) |
 | other Linux distributions (Alpine, NixOS, Gentoo, Void, …) | not supported by the installer: install the host dependencies yourself ([SETUP.md](SETUP.md#supported-linux-distributions)) |
@@ -1401,6 +1401,19 @@ conveniences, and the others are [planned](#next-steps).
 - `tests/smoke.sh`: 186 ok, 0 failed; `tests/cli.sh`: 1301 ok, 0 failed; `tests/py.sh`: 330 ok, 0 failed; `tests/vm-helper.sh`: 902 ok, 0 failed
 - Not yet run for real: the `config` commands on Omarchy (`path`, `list`, `set VM_CPUS 6` with a diff, a refused `set`, `--vm work`, and `git-setup`'s identity step)
 
+**Tested on macOS (26.7, Apple Silicon, Lima 2.3.1 with vz, OpenRig 0.7.13), real VM, 2026-12-15: DNS on vz, `setup`'s port check, `tests/smoke.sh` on macOS:**
+- DNS on vz: the VM's resolver asks `192.168.5.2` directly (no redirect from `192.168.5.3` as
+  with QEMU). With only port 53 allowed there, names resolve in the VM and a connection to
+  `192.168.5.2:22` is refused; `omarig doctor` green, including both host-loopback checks
+- `omarig setup`'s check of `UI_HOST_PORT` no longer stops without a message when the port is
+  free (`lsof` ends with 1 when nothing listens); a free port gives no owner, the UI port
+  `limactl`
+- `tests/smoke.sh` runs through with BSD sed (its lint fixtures are byte-identical to GNU sed's)
+- Not run: `omarig setup` twice on this VM (two teams were running; the firewall file in the VM
+  matched the repo's), `tests/smoke.sh --herdr --restart`, Omarchy. `tests/smoke.sh` on macOS:
+  189 ok, 6 failed, all in suites with their own macOS gaps (`tests/cli.sh`, `tests/py.sh`,
+  `tests/desktop.sh`, `tests/hooks.sh`) and the example team not running
+
 **Untested on Linux:**
 - `omarig open <rig> --panes` as a grid (`OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB`, tabs `all-2` …) in a real herdr-app on Omarchy and on macOS, until the maintainer's run (OMARIG-37)
 - `omarig open <rig> --panes` with a `layout.yaml` (tabs, nested halvings, a skipped seat, a bad file) in a real herdr-app on Omarchy and on macOS; as of 2026-12-05 only against a stubbed herdr-app and the real `omarig-vm layout` (`tests/cli.sh`, `tests/vm-helper.sh`), until the maintainer's run (OMARIG-51)
@@ -1439,7 +1452,7 @@ conveniences, and the others are [planned](#next-steps).
 - [ ] ControlPath length (`~/.ssh/omarig-cm-%C`) below the macOS limit of 104 characters
 - [ ] `--vm`: a second VM from one checkout, its settings file, and `setup` removing old command links (bash 3.2, BSD tools)
 - [ ] `omarig vm add`, `vm list`, `vm remove`: the free port from `lsof`, the host's size from `sysctl`
-- [ ] `omarig doctor`: isolation checks (`/Users` absent in the VM, no virtiofs mounts)
+- [x] `omarig doctor`: isolation checks (`/Users` absent in the VM, no virtiofs mounts), 2026-12-15
 - [ ] `omarig rigs push` from a host clone
 - [ ] `omarig resume <seat@rig>` after `/exit` in a seat: one line, Claude back in the same conversation
 - [ ] `tests/smoke.sh` green
