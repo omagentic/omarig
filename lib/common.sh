@@ -981,7 +981,9 @@ port_forwards_json() {
   fi
 }
 
-# Prints Lima's VM type for this host: vz on macOS, qemu on Linux.
+# Prints Lima's VM type for this host: vz on macOS, qemu on Linux. The VM's
+# firewall trusts it (VM_TYPE in vm.env, A3's DNS rule for vz): if vmType ever
+# becomes selectable, take it from Lima (limactl list) instead.
 # Outputs:
 #   Its result to stdout.
 vm_type() {

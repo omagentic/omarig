@@ -1472,7 +1472,9 @@ conveniences, and the others are [planned](#next-steps).
 - DNS on vz: the VM's resolver asks `192.168.5.2` directly (no redirect from `192.168.5.3` as
   with QEMU). With only port 53 allowed there, names resolve in the VM and a connection to
   `192.168.5.2:22` is refused; `omarig doctor` green, including both host-loopback checks. This
-  ran with the rule in every VM; that it is now rendered for vz only hasn't run on a real VM
+  ran with the rule in every VM; that it is now rendered for vz only hasn't run on a real VM.
+  That a DNS server on the Mac's `127.0.0.1:53` stays out of reach on vz is checked against the
+  Lima and gvisor-tap-vsock source only, until a test on a Mac
 - `omarig setup`'s check of `UI_HOST_PORT` no longer stops without a message when the port is
   free (`lsof` ends with 1 when nothing listens); a free port gives no owner, and the forwarded
   UI port gives `limactl`
