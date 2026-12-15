@@ -459,7 +459,8 @@ that should leave the VM must be committed.**
 | `omarig down` | **Stop**<br>Stops the VM and with it all seats; work in files stays |
 | `omarig shell` | **Shell**<br>Login shell as the agent user (no sudo), over `ssh lima-omarig` |
 | `omarig shell 'ls ~/work'` | **One command line**<br>Runs the command line in the VM's shell (pipes and `~` are evaluated there) |
-| `omarig shell --admin` | **Admin shell**<br>Lima's default user with sudo (`limactl shell omarig`), for maintenance only |
+| `omarig shell bash -lc 'echo eins; echo zwei'` | **Several words**<br>Each word reaches the VM unchanged, quotes, `;` and `$` included. Piped input goes to the VM as it is: `omarig shell bash -s < script.sh` |
+| `omarig shell --admin` | **Admin shell**<br>Lima's default user with sudo (`limactl shell omarig`), for maintenance only; one argument is a command line, as for `omarig shell` |
 | `omarig editor [dir]` | **VS Code**<br>Opens `~/work` (or `~/work/<dir>`) via Remote-SSH; needs the Remote - SSH extension and the `code` command |
 | `omarig editor zed [dir]` | **Zed**<br>Opens the directory via `zed ssh://lima-omarig/…` |
 
@@ -1619,6 +1620,12 @@ What each release brought for users, newest first. `omarig version` shows which 
     repo through a symbolic link, or a rig's spec is reached through one, so no file from
     elsewhere in the VM, such as a secret, ends up in your seats' rules, and nothing is written
     outside omarig's staging folder.
+  - `omarig shell` with several words passes each word on unchanged, so `omarig shell bash -lc
+    'echo eins; echo zwei'` runs both echoes. A change if you wrote several words so that the VM's
+    shell would split them: `omarig shell ls '~/work'` now lists a folder named `~/work` (no `~`
+    expansion); write one quoted command line instead, `omarig shell 'ls ~/work'`. A single
+    argument is unchanged. `omarig shell --admin 'ls ~/work'` also runs one command line now,
+    since Lima passes each word on quoted. Piped input reaches the VM without a terminal.
 - **0.2**
   - `omarig open <rig> --panes` builds its tabs from the team's `layout.yaml`: which seats share
     a tab, and how it is split.
