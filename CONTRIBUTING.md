@@ -75,7 +75,10 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
    test status), `SETUP.md`, `docs/security.md` where relevant, the Claude Code skill in
    `skills/omarig/`, and `docs/decisions.md` for a new technology. A security change also updates
    its row in [docs/security.md → Attack patterns](docs/security.md#attack-patterns): which attack
-   it addresses, and why the measure is built that way.
+   it addresses, and why the measure is built that way. A user-visible change also adds a short
+   bullet for users under the next release in README → "Versions" (the next minor version after
+   the last tag, created at the top if missing); chores, tests and refactors get none.
+6. Updates keep installations running: see the rule in [AGENTS.md → Hard rules](AGENTS.md#hard-rules).
 
 ## Conventions
 
@@ -109,8 +112,11 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
 
 ## What won't be merged
 
-- Anything that weakens the isolation: mounts, agent or X11 forwarding, extra port forwards, a host
-  socket in the VM, sudo for the `agent` user. The reasons are in [docs/security.md](docs/security.md).
+- Anything that weakens the isolation: mounts, agent or X11 forwarding, extra port forwards, except
+  an explicit opt-in add-on (off until the user turns it on; one TCP port each, bound to the host's
+  `127.0.0.1`; each one listed in `omarig addon list` and with its own row in `docs/security.md`), a
+  host socket in the VM, sudo for the `agent` user. The reasons are in
+  [docs/security.md](docs/security.md).
 - Secrets or personal data in the repo, including in examples and tests, and commits with a private
   e-mail address (see [commit checks](#commit-checks)).
 - Anything from your own machine or setup: IP addresses, host names, user names, home paths, your

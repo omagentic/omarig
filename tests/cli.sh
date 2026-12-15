@@ -22,10 +22,15 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home" "$WORK/bin" "$WORK/state"
 # A copy of the repo, so config.env and .state stay out of the real checkout.
+# .claude and .openrig are ignored by the user's own git ignore, not the repo's:
+# the copy must not depend on it (uninstall runs with its own HOME).
 REPO="$WORK/repo"
 mkdir -p "$REPO"
-(cd "$REPO_ROOT" && tar --exclude=.git --exclude=.state --exclude=config.env -cf - .) | tar -C "$REPO" -xf -
+(cd "$REPO_ROOT" && tar --exclude=.git --exclude=.state --exclude=config.env --exclude=.claude --exclude=.openrig -cf - .) | tar -C "$REPO" -xf -
 cp "$REPO/config.example.env" "$REPO/config.env"
+# Most cases are an install with the web UI on, as every install before OMARIG-66; the web-ui
+# add-on cases set it off themselves.
+sed -i.bak 's/^UI_PORT_FORWARD=.*/UI_PORT_FORWARD=on/' "$REPO/config.env"
 # setup's checks must stop before the installer; if one doesn't, this shows it.
 printf '#!/bin/sh\necho "INSTALLER RAN"\nexit 1\n' >"$REPO/host/install.sh"
 
@@ -40,6 +45,7 @@ stub() { rm -f "$WORK/bin/$1"; printf '#!/usr/bin/env bash\n%s\n' "$2" >"$WORK/b
 stub limactl 'case "$1" in
   --version) echo "limactl version 2.3.0" ;;
   list) printf "%s\n" "$*" >>"$GH_STATE/limactl_argv"
+    [ -z "${LIMA_FAIL:-}" ] || exit 1
     case "$*" in *"{{.Name}} {{.Status}}"*)
       [ -n "${LIMA_NONE:-}" ] || echo "omarig ${LIMA_STATUS:-Running}"
       printf "%b" "${LIMA_VMS:-}"; exit 0 ;; esac
@@ -73,6 +79,11 @@ else exec env PATH=/usr/bin:/bin ps "$@"; fi'
 # SSH_EXIT=<status>: ssh itself fails with it (255: the VM unreachable), for calls into the VM.
 stub ssh '[ -z "${SSH_HANG:-}" ] || exec sleep 30
 printf "%s\n" "$*" >>"$GH_STATE/ssh_argv"
+# UNSAVED_OUT=<lines>: the unsaved-work check in a running VM prints them (uninstall, OMARIG-60).
+# UNSAVED_EXIT=<status>: ssh then fails with an error line, after UNSAVED_OUT if set (OMARIG-65).
+case "$*" in *"NOT SAVED"*) printf "%b" "${UNSAVED_OUT:-}"
+  [ -z "${UNSAVED_EXIT:-}" ] || { echo "ssh: connect to host: Connection refused" >&2; exit "$UNSAVED_EXIT"; }
+  exit 0 ;; esac
 for a in "$@"; do [ "$a" = -G ] && { echo "hostname 127.0.0.1"; exit 0; }; done
 while [ $# -gt 0 ]; do case $1 in -t) shift ;; -F) shift 2 ;; -O) [ "${2:-}" != check ] || [ -z "${MASTER_HANG:-}" ] || exec sleep 30; [ "${2:-}" != check ] || [ -z "${MASTER_PID:-}" ] || echo "Master running (pid=$MASTER_PID)" >&2; exit 0 ;; lima-*) shift; break ;; *) shift ;; esac; done
 # SSH_FAIL_MOUNTS=1: the mounts check in doctor fails in the VM (exit 255), with no output.
@@ -125,9 +136,15 @@ omarig-vm() {
     # RESUME_ANSWER (printf %b) and RESUME_EXIT replace its answer and status.
     resume-seat) printf "%s\n" "$#" "$@" >"$GH_STATE/resume_argv"; printf "%b" "${RESUME_ANSWER-resumed-bound\n}"
       return "${RESUME_EXIT:-0}" ;;
-    # FORGE_STATUS and PROJECT_LEVEL (printf %b) replace the answers of forge-status and project-access.
+    # FORGE_STATUS (printf %b) replaces the answer of forge-status.
     forge-status) printf "%b" "${FORGE_STATUS-}"; return ;;
-    project-access) printf "%b" "${PROJECT_LEVEL-30\n}"; return ;;
+    # git-access: the real helper, against the git config of the VM in $WORK/home (OMARIG-78); its arguments
+    # also go to $GH_STATE/log. GIT_STATUS (printf %b) replaces the answer of git-status, GIT_STATUS_FAIL fails it.
+    # VM_OLD_HELPER: a helper from before git-access answers with its usage and exit 2 (review F2).
+    git-access) if [ -n "${VM_OLD_HELPER:-}" ]; then echo "Usage: omarig-vm <command>" >&2; return 2; fi
+      [ "$2" = --check ] && { python3 -I "'"$REPO"'/vm/omarig-vm" git-access --check; return; }
+      echo "vm: git-access $2 $3" >>"$GH_STATE/log"; [ -z "${VM_GITCONF_FAIL:-}" ] || return 1; python3 -I "'"$REPO"'/vm/omarig-vm" git-access "$2" "$3"; return ;;
+    git-status) printf "%b" "${GIT_STATUS-}"; [ -z "${GIT_STATUS_FAIL:-}" ] || return 1; return ;;
     # The real helper merges the value from stdin; FW_ALLOW replaces its answer, FW_ALLOW_FAIL fails it.
     firewall-allow) if [ -n "${FW_ALLOW_FAIL:-}" ]; then return 1; elif [ -n "${FW_ALLOW+x}" ]; then printf "%b" "$FW_ALLOW"; return; fi
       python3 -I "'"$REPO"'/vm/omarig-vm" firewall-allow "$2"; return ;;
@@ -139,7 +156,7 @@ omarig-vm() {
   printf "omarig-vm:"; printf " <%s>" "$@"; echo
 }
 # git ls-remote stands for reaching GitHub from the VM (VM_NOREAD: it cannot); VM_GITCONF_FAIL:
-# git config in the VM fails.
+# git config in the VM fails (omarig-vm git-access too, above).
 git() { if [ "$1" = ls-remote ]; then [ -z "${VM_NOREAD:-}" ]
   elif [ "$1" = config ] && [ -n "${VM_GITCONF_FAIL:-}" ]; then return 1
   else command git "$@"; fi; }
@@ -445,6 +462,49 @@ expect_not "image gone: installs nothing" 'INSTALLER RAN'
 stub curl 'echo 000; exit 6'
 LIMA_NONE=1 o setup
 expect "no network: stops with a hint" 'cloud-images\.ubuntu\.com is not reachable'
+# The web-ui add-on (OMARIG-66, A5): offered only while there is no VM and UI_PORT_FORWARD is off.
+# These runs have no terminal, so setup only names the command; curl stays stubbed, so setup stops
+# at the image check. A person typing y has no case here (it needs a terminal).
+webui_hint='^==> The OpenRig web UI is off \(an add-on\)\. To turn it on: omarig addon enable web-ui$'
+set_cfg UI_PORT_FORWARD off
+LIMA_NONE=1 o setup
+expect "web-ui, new install without a terminal: names the command" "$webui_hint"
+expect_not "web-ui, new install without a terminal: no question" '\[y/N\]'
+expect "web-ui, new install without a terminal: stays off" '^UI_PORT_FORWARD=off$' "$REPO/config.env"
+LIMA_NONE=1 OMARIG_YES=1 o setup
+expect "web-ui, OMARIG_YES=1: names the command" "$webui_hint"
+expect "web-ui, OMARIG_YES=1: stays off (not confirm(), which says yes)" '^UI_PORT_FORWARD=off$' "$REPO/config.env"
+LIMA_NONE=1 o setup --yes
+expect "web-ui, --yes: stays off" '^UI_PORT_FORWARD=off$' "$REPO/config.env"
+o setup
+expect_not "web-ui, off with a VM: not offered" 'web UI is off'
+mkdir -p "$WORK/home/.local/bin"
+printf '#!/bin/sh\necho Stopped\n' >"$WORK/home/.local/bin/limactl" && chmod +x "$WORK/home/.local/bin/limactl"
+LIMA_NONE=1 o setup
+expect_not "web-ui, a VM found by ~/.local/bin/limactl (not on PATH yet): not offered" 'web UI is off'
+rm -f "$WORK/home/.local/bin/limactl"
+# The question itself needs a terminal: util-linux script(1) gives setup one (skipped without it).
+if script --version 2>/dev/null | grep -q util-linux; then
+  pty_setup="env HOME=$(printf %q "$WORK/home") XDG_STATE_HOME=$(printf %q "$WORK/state") XDG_CONFIG_HOME=$(printf %q "$WORK/home/.config") PATH=$(printf %q "$WORK/bin:/usr/bin:/bin") LIMA_NONE=1 bash $(printf %q "$REPO/bin/omarig") setup"
+  printf '\n' | script -qec "$pty_setup" /dev/null >"$OUT" 2>&1
+  expect "web-ui, at a terminal: the port line" 'it forwards one port to this'
+  expect "web-ui, at a terminal: the question, default no" 'Turn the web UI on\? \[y/N\]'
+  expect "web-ui, at a terminal, Enter: stays off" '^UI_PORT_FORWARD=off$' "$REPO/config.env"
+  printf 'y\n' | script -qec "$pty_setup" /dev/null >"$OUT" 2>&1
+  expect "web-ui, at a terminal, y: says so" 'The web UI is on; omarig addon disable web-ui turns it off\.'
+  expect "web-ui, at a terminal, y: written through the checked writer" '^UI_PORT_FORWARD="on"$' "$REPO/config.env"
+else
+  echo "  skip  web-ui at a terminal: no util-linux script(1)"
+fi
+set_cfg UI_PORT_FORWARD on
+LIMA_NONE=1 o setup
+expect_not "web-ui, an install with it on: not offered" 'web UI is off'
+expect "web-ui, an install with it on: stays on" '^UI_PORT_FORWARD=on$' "$REPO/config.env"
+sed -i.bak '/^UI_PORT_FORWARD=/d' "$REPO/config.env"
+LIMA_NONE=1 o setup
+expect_not "web-ui, an older install without the line (on by default): not offered" 'web UI is off'
+check "web-ui, an older install without the line: no line written" sh -c '! grep -q "^UI_PORT_FORWARD" "$1"' _ "$REPO/config.env"
+echo "UI_PORT_FORWARD=on" >>"$REPO/config.env"
 rm -f "$WORK/bin/curl"
 
 echo "herdr-app tabs"
@@ -873,7 +933,7 @@ VMS="$WORK/home/.config/omarig/vms"
 VMC="$WORK/home/.config/omarig/vm-config"
 mkdir -p "$VMS" "$VMC"
 sed -e 's/^VM_NAME=.*/VM_NAME=work/' -e 's/^UI_HOST_PORT=.*/UI_HOST_PORT=17434/' \
-  "$REPO/config.example.env" >"$VMC/work.env"
+  -e 's/^UI_PORT_FORWARD=.*/UI_PORT_FORWARD=on/' "$REPO/config.example.env" >"$VMC/work.env"
 # vx <vm> <code>: sources the library and the modules, selects <vm> as bin/omarig's --vm does
 # (empty: the default VM), runs load_config, then the code. Output in $OUT.
 vx() {
@@ -1009,6 +1069,41 @@ rm -f "$WORK/bin/omarchy-launch-tui"
 printf '1q' | o --vm work menu
 expect "work's menu: its own page" 'omarig · VM work · running$'
 
+# omarig version (OMARIG-69): the nearest tag, between releases, no tag, not a checkout; git stubbed.
+vx '' 'git() { case "$3 $4" in "rev-parse --git-dir") ;; "describe --tags") echo v0.3.0 ;; *) echo "git $*" ;; esac; }
+  version::main'
+expect "version on a release tag: the tag" '^omarig v0\.3\.0$'
+vx '' 'git() { case "$3 $4" in "rev-parse --git-dir") ;; "describe --tags") echo v0.2.0-3-gabc1234 ;; *) echo "git $*" ;; esac; }
+  version::main'
+expect "version between releases: the tag, the count and the commit" '^omarig v0\.2\.0-3-gabc1234$'
+vx '' 'git() { case "$3 $4" in "rev-parse --git-dir") ;; "describe --tags") echo "fatal: No names found" >&2; return 128 ;;
+  "rev-parse --short") echo abc1234 ;; *) echo "git $*" ;; esac; }
+  version::main'
+expect "version without a tag: says so, with the commit" '^omarig \(no release tag; commit abc1234\)$'
+expect_not "version without a tag: git's error not shown" 'fatal'
+expect "version without a tag: exit 0" '^exit=0$'
+# Real git: only release tags (vX.Y.Z) count, a nearer other tag doesn't.
+VR="$WORK/version-repo"
+git init -q "$VR"
+# vc <message>: an empty commit in the version test repo.
+vc() { git -C "$VR" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m "$1"; }
+vc a; git -C "$VR" tag v0.2.0; vc b
+git -C "$VR" tag nightly; git -C "$VR" tag v0.3.0-rc1; git -C "$VR" tag v1.x; vc c
+vx '' 'REPO_ROOT='"$VR"'; version::main'
+expect "version with nearer non-release tags: the release tag" '^omarig v0\.2\.0-2-g[0-9a-f]+$'
+git -C "$VR" -c user.name=t -c user.email=t@example.invalid tag -a v0.3.0 -m r
+vx '' 'REPO_ROOT='"$VR"'; version::main'
+expect "version on an annotated release tag beside others: the tag" '^omarig v0\.3\.0$'
+vx '' 'git() { return 128; }; version::main'
+expect "version outside a git checkout: one line that says so" 'is not a git checkout, so its version is unknown$'
+expect "version outside a git checkout: exit 1" '^exit=1$'
+o version extra
+# The test's repo copy has no .git: the dispatch reaches version::main without a VM, extra words ignored.
+expect "omarig version through the CLI: reaches version, no VM needed" 'repo is not a git checkout, so its version is unknown$'
+expect_not "omarig version through the CLI: no limactl or ssh" 'limactl|lima-'
+o --help
+expect "--help: version under omarig itself" '^  version +Show the installed omarig version'
+
 # self-update with two VMs (AK 6): one pull, setup for the selected VM, the others named.
 mkdir -p "$WORK/sufake/bin"
 printf '#!/bin/sh\necho "omarig $* SELF_UPDATE=${OMARIG_SELF_UPDATE:-unset}"\n' >"$WORK/sufake/bin/omarig"
@@ -1083,11 +1178,12 @@ expect "vm add lab: the default size, it fits (32 - 2 - 12 GiB)" '^VM_MEMORY="8G
 expect "vm add lab: the default CPUs" '^VM_CPUS="4"$' "$f"
 expect "vm add lab: no rigs repo" '^RIGS_REPO_URL=""$' "$f"
 expect "vm add lab: the ref main" '^RIGS_REPO_REF="main"$' "$f"
-check "vm add lab: exactly the six keys" [ "$(grep -c '^[A-Z_]*=' "$f")" = 6 ]
+expect "vm add lab: the web UI off, as for a new install (OMARIG-66)" '^UI_PORT_FORWARD="off"$' "$f"
+check "vm add lab: exactly the seven keys" [ "$(grep -c '^[A-Z_]*=' "$f")" = 7 ]
 expect "vm add lab: setup for lab as a child, with OMARIG_VM_ADD" '^setup-call: --vm lab setup VM_ADD=1$' "$WORK/setup-calls"
 expect "vm add lab: without --rigs-repo the steps start with the setting" "no team rigs repo yet: omarig --vm lab config set RIGS_REPO_URL <url>, then run the steps below"
-check "vm add lab: steps in order login, git-token or forge-login, rigs pull" [ "$(grep -E '^  [123]\. ' "$OUT" | sed 's/^  \(.\)\. omarig --vm lab \([a-z-]*\).*/\1\2/' | tr '\n' ' ')" = "1login 2git-token 3rigs " ]
-expect "vm add lab: step 2 names forge-login" '^  2\. omarig --vm lab git-token +or +omarig --vm lab forge-login github\|gitlab$'
+check "vm add lab: steps in order login, git-setup or forge-login, rigs pull" [ "$(grep -E '^  [123]\. ' "$OUT" | sed 's/^  \(.\)\. omarig --vm lab \([a-z-]*\).*/\1\2/' | tr '\n' ' ')" = "1login 2git-setup 3rigs " ]
+expect "vm add lab: step 2 names git-setup, then forge-login, git-token only for other hosts (OMARIG-78)" '^  2\. omarig --vm lab git-setup github\|gitlab <org>/<repo> +or +omarig --vm lab forge-login github\|gitlab +\(other hosts: omarig --vm lab git-token <host>\)$'
 expect "vm add lab: the values it chose" 'UI_HOST_PORT=17436, VM_MEMORY=8GiB, VM_CPUS=4'
 check "vm add lab: one limactl call" [ "$(wc -l <"$GH_STATE/limactl_argv")" = 1 ]
 expect_not "vm add lab: no ssh" '.' "$GH_STATE/ssh_argv"
@@ -1249,7 +1345,20 @@ expect "vm with --vm work: refused" 'omarig vm is for all VMs of this checkout: 
 echo "$VREPO" >"$VMS/lab"
 mkdir -p "$WORK/home/.config/omarig/ssh" && : >"$WORK/home/.config/omarig/ssh/lab.conf"
 : >"$GH_STATE/limactl_argv"
+# A11 (OMARIG-65): the unsaved-work list comes from the VM; an ESC in a directory name never
+# reaches the terminal, and the rest of the name stays readable.
+ESC=$(printf '\033')
+export UNSAVED_OUT='  NOT SAVED: /home/agent/work/x\033[2J\033[H\033]0;t\007y\n'
 printf 'x\n' | LIMA_NONE='' va vm remove lab
+unset UNSAVED_OUT
+expect "vm remove, ESC in a directory name: the line, readable" '^  NOT SAVED: /home/agent/work/x\[2J\[H\]0;ty$'
+expect_not "vm remove, ESC in a directory name: no ESC on the terminal" "$ESC"
+expect "vm remove, ESC in a directory name: the question follows" 'Type the VM name to confirm \(lab\)'
+# ssh fails on the check: a warning instead of an empty list, which would read as "nothing unsaved".
+printf 'x\n' | UNSAVED_EXIT=255 LIMA_NONE='' va vm remove lab
+expect "vm remove, the list can't be read: one warning with the hand check" "^WARNING: The VM's unsaved work couldn't be read \(ssh exit 255\); anything unsaved goes with the VM\. Check each REPO in the VM's ~/work by hand: omarig --vm lab shell git -C work/REPO status$"
+expect_not "vm remove, the list can't be read: ssh's own error stays dropped" 'Connection refused'
+expect "vm remove, the list can't be read: the question follows" 'Type the VM name to confirm \(lab\)'
 expect "vm remove, wrong name: aborted" 'Aborted'
 check "vm remove, wrong name: the file stays" [ -f "$VMC/lab.env" ]
 check "vm remove, wrong name: the entry stays" [ -f "$VMS/lab" ]
@@ -1458,6 +1567,36 @@ check_kept "wrong name"
 o --vm work self-destroy </dev/null
 expect "no answer: aborted" 'Aborted'
 check_kept "no answer"
+# A11 (OMARIG-65): an ESC in a directory name from the VM never reaches the terminal.
+export UNSAVED_OUT='  NOT SAVED: /home/agent/work/x\033[2J\033[H\033]0;t\007y\n  NOT SAVED: /home/agent/rigs\n'
+printf 'nope\n' | o --vm work self-destroy
+unset UNSAVED_OUT
+expect "self-destroy, ESC in a directory name: the line, readable" '^  NOT SAVED: /home/agent/work/x\[2J\[H\]0;ty$'
+expect "self-destroy, ESC in a directory name: the next line stays" '^  NOT SAVED: /home/agent/rigs$'
+expect_not "self-destroy, ESC in a directory name: no ESC on the terminal" "$(printf '\033')"
+expect "self-destroy, ESC in a directory name: the list, then the question" 'Type the VM name to confirm \(work\)'
+check_kept "ESC in a directory name, wrong name"
+printf 'nope\n' | UNSAVED_EXIT=255 o --vm work self-destroy
+expect "self-destroy, the list can't be read: one warning with the hand check" "^WARNING: The VM's unsaved work couldn't be read \(ssh exit 255\); anything unsaved goes with the VM\. Check each REPO in the VM's ~/work by hand: omarig --vm work shell git -C work/REPO status$"
+expect_not "self-destroy, the list can't be read: ssh's own error stays dropped" 'Connection refused'
+expect "self-destroy, the list can't be read: the question follows" 'Type the VM name to confirm \(work\)'
+check_kept "the list can't be read, wrong name"
+printf 'nope\n' | o --vm work self-destroy
+expect_not "self-destroy, nothing unsaved: no warning" "couldn't be read|may be incomplete"
+# ssh breaks off after part of the list: the part, and a warning that it may be incomplete.
+printf 'nope\n' | UNSAVED_OUT='  NOT SAVED: /home/agent/work/a\n' UNSAVED_EXIT=255 o --vm work self-destroy
+expect "self-destroy, ssh broke off the list: the part read" '^  NOT SAVED: /home/agent/work/a$'
+expect "self-destroy, ssh broke off the list: a warning that it may be incomplete" "^WARNING: The VM's list of unsaved work may be incomplete \(ssh exit 255\); what isn't listed goes with the VM too\. Check each REPO in the VM's ~/work by hand: omarig --vm work shell git -C work/REPO status$"
+expect_not "self-destroy, ssh broke off the list: not also the empty-list warning" "couldn't be read"
+expect "self-destroy, ssh broke off the list: the question follows" 'Type the VM name to confirm \(work\)'
+check_kept "ssh broke off the list, wrong name"
+# More than SECRET_LIST_MAX (1000) lines: the first 1000 and a note.
+UNSAVED_OUT=$(i=0; while [ $i -lt 1002 ]; do i=$((i + 1)); printf '  NOT SAVED: /w/%s\\n' "$i"; done)
+export UNSAVED_OUT
+printf 'nope\n' | o --vm work self-destroy
+unset UNSAVED_OUT
+check "self-destroy, a list of 1002 lines: 1000 shown" [ "$(grep -c '^  NOT SAVED: ' "$OUT")" = 1000 ]
+expect "self-destroy, a list of 1002 lines: says it was cut" 'the VM listed more than 1000 lines or 262144 bytes; only these are shown'
 # A command link of an older setup is setup's to remove, not self-destroy's.
 ln -sfn "$REPO/bin/omarig" "$LB/omarig-work"
 printf 'work\n' | o --vm work self-destroy
@@ -1579,7 +1718,8 @@ expect "a member gets write access to the repo directly" 'api -X PUT repos/my-or
 expect_not "a member gets no second invitation to the repo" 'my-org/my-repo/invitations' "$GH_STATE/opened"
 expect "token reaches the VM on stdin" "^$T\$" "$GH_STATE/token"
 expect_not "token never in the output" 'token-0123456789'
-expect "git in the VM uses gh for github.com" 'vm: auth setup-git --hostname github.com' "$GH_STATE/log"
+expect "git in the VM uses gh for github.com" 'vm: git-access github github.com' "$GH_STATE/log"
+check "github.com: the helper is the empty value, then gh's (OMARIG-78)" [ "$(git config --file "$WORK/home/.gitconfig" --get-all credential.https://github.com.helper)" = "$(printf '\n!cd / && gh auth git-credential')" ]
 expect "git@github.com URLs go over HTTPS" 'insteadOf = git@github.com:' "$WORK/home/.gitconfig"
 git config --file "$WORK/home/.gitconfig" --add url.https://github.com/.insteadOf gh:
 expect "the VM can read and push" 'my-org/my-repo: the agents can read and push'
@@ -1589,6 +1729,10 @@ expect "ruleset: no force-push" '"type": "non_fast_forward"' "$GH_STATE/ruleset.
 expect "ruleset: an approved pull request" '"type": "pull_request".*' "$GH_STATE/ruleset.json"
 expect "ruleset: approved by someone else than the last pusher" '"require_last_push_approval": true' "$GH_STATE/ruleset.json"
 expect "ends with exit 0" 'exit=0'
+expect_not "one owner: no note on several owners" 'also belong to'
+GIT_STATUS='repo github.com my-org/rigs\nrepo github.com Other-Org/x\nrepo github.com $(id)/x\nrepo github.com third/y\n' g "agents-bot\n\n\n\n\n\n$T\n" my-org/my-repo
+expect "team repos of other owners: one sentence with the link (OMARIG-78)" "^==> The team's GitHub repos also belong to other-org third: the token of my-org reaches only my-org's repos \\(docs/agent-identity\\.md#repos-of-several-owners\\)\\.$"
+expect_not "team repos: a line of another shape isn't shown" 'id\)'
 
 TOKEN_LOGIN=someone-else g "agents-bot\n\n\n\n\n$T\n" my-org/my-repo
 expect "token of another account: stops and says whose" "belongs to 'someone-else', not agents-bot"
@@ -1662,10 +1806,10 @@ expect "your own account: ends with exit 0" 'exit=0'
 sed -i.bak '/^GIT_USER_NAME=/d; /^GIT_USER_EMAIL=/d' "$REPO/config.env"
 printf 'GIT_USER_NAME="omarig VM"\nGIT_USER_EMAIL=omarig@example.invalid\n' >>"$REPO/config.env"
 
-echo "git-setup gitlab (OMARIG-43, OMARIG-55)"
+echo "git-setup gitlab (OMARIG-43, OMARIG-55, OMARIG-62)"
 # gl <input lines> <args…>: git-setup gitlab with these lines typed, yes to every question.
-# Lines in order: one Enter per project (step 1), the choice (Enter: the token, k: the key), for the
-# key one Enter (step 2), then the token.
+# Lines in order: the token question (Enter: the token, n: the key), for the key one Enter (step 2),
+# then the token.
 gl() { : >"$GH_STATE/ssh_argv"; rm -f "$GH_STATE/opened" "$GH_STATE/token"; printf '%b' "$1" | OMARIG_YES=1 o git-setup gitlab "${@:2}"; }
 GL_CONF="$WORK/home/.gitconfig"
 mkdir -p "$WORK/home/.ssh"
@@ -1673,12 +1817,12 @@ KEY="ssh-ed25519 $(printf 'A%.0s' $(seq 68)) omarig@test"
 echo "$KEY" >"$WORK/home/.ssh/id_ed25519.pub"
 LIMA_STATUS=Stopped o git-setup gitlab my-group/my-project
 expect "VM stopped: says so" 'is not running.*omarig up'
-for args in 'grp/x;id' 'grp/a b' "$(printf 'grp/a\n;id')" grp '' '--host' '--host x;id grp/proj' \
-  '--host gitlab.example.com:2222 grp/proj' '--host gitlab.example.com' 'grp/proj --host h'; do
+for args in 'grp/x;id' 'grp/a b' "$(printf 'grp/a\n;id')" grp '--host' '--host x;id grp/proj' \
+  '--host gitlab.example.com:2222 grp/proj' 'grp/proj --host h' 'grp/proj <empty>'; do
   : >"$GH_STATE/ssh_argv"
   # shellcheck disable=SC2086 # split on purpose, except for the path with a line break
-  case $args in *$'\n'*) o git-setup gitlab "$args" ;; *) o git-setup gitlab $args ;; esac
-  expect "refused with the usage line: '$args'" '^omarig: Usage: omarig git-setup gitlab \[--host <host>\] <group>/<project> \[<group>/<project> …\]$'
+  case $args in *$'\n'*) o git-setup gitlab "$args" ;; *'<empty>') o git-setup gitlab grp/proj '' ;; *) o git-setup gitlab $args ;; esac
+  expect "refused with the usage line: '$args'" '^omarig: Usage: omarig git-setup gitlab \[--host <host>\] \[<group>/<project> …\]$'
   expect "refused in one line: '$args'" '^1$' <(grep -vc '^exit=' "$OUT")
   expect_not "refused before ssh: '$args'" lima- "$GH_STATE/ssh_argv"
 done
@@ -1687,27 +1831,29 @@ o git-setup gitlab --host "$(printf 'a.com\n;id')" grp/proj
 expect "a host with a line break: refused with the usage line" '^omarig: Usage: omarig git-setup gitlab \['
 expect_not "a host with a line break: refused before ssh" lima- "$GH_STATE/ssh_argv"
 
-# The token, by default: Enter at the choice.
-gl "\n\n$T\n" grp/proj
-sleep 0.5   # open_url starts the browser in the background
+# The token, by default: Enter at the question.
+gl "\n$T\n" grp/proj
+sleep 0.5   # open_url would start the browser in the background
 check "gitlab.com: the five steps in order" [ "$(grep -o '^==> [1-5]/5' "$OUT" | tr -d '=> ' | tr '\n' ' ')" = "1/5 2/5 3/5 4/5 5/5 " ]
-expect "gitlab.com: step 1 opens the project" '^https://gitlab\.com/grp/proj$' "$GH_STATE/opened"
-expect "gitlab.com: step 1 names the role and the click path" 'invite the agents.* account as Developer: Manage > Members > Invite members'
-expect "step 1: your own account or a project or group token: nothing to invite, press Enter; where the token is made" 'Your own account or a project or group access token: nothing to invite, press Enter \(Settings > Access tokens, role Developer\)\.'
-expect_not "step 1: the access token is named once" 'Or an access token of the project'
-expect "step 2: the token is the default" 'Token \[Enter\], the default: git over HTTPS with the token of step 3'
-expect "step 2: the key only for a dedicated machine account" 'SSH key \[k\]: only with a dedicated machine account, never with your own account'
+check "step 1: only a hint, no page opened" [ ! -e "$GH_STATE/opened" ]
+expect "step 1: invite a dedicated machine account, easier once to the group" 'A dedicated machine account: invite it as Developer to every project the agents work on, easier once to the group \(Manage > Members\)\. With your own account there is nothing to do\.'
+expect_not "step 1: no Enter per project" 'Press Enter to open'
+expect "step 2: a yes/no question, the token the default" 'Use a token for git \(recommended\)\? \[Y/n\]'
+expect "step 2: the key only for a dedicated machine account" 'SSH key \(answer n\): only with a dedicated machine account, never with your own account'
 expect "step 2: your own account's consequences" "Your own account instead of the agents': they reach every repo you reach"
 expect_not "token: no key printed" 'ssh-ed25519'
 expect_not "token: the VM's key is not read" 'id_ed25519' "$GH_STATE/ssh_argv"
 expect "token: git in the VM uses the token for the host" 'git in the VM uses the token for gitlab\.com \(also for git@gitlab\.com URLs\)'
-expect "gitlab.com: OMARIG-41's hint once" '^1$' <(grep -c '^Create the token:' "$OUT")
+expect "gitlab.com: the token hint once" '^1$' <(grep -c '^Create the token at$' "$OUT")
+expect "gitlab.com: the token page" '^https://gitlab\.com/-/user_settings/personal_access_tokens$'
+expect "gitlab.com: the list of rights" '^  Merge Request: Create, Read, Update$'
 expect "gitlab.com: the token goes to forge-login gitlab" 'omarig-vm forge-login gitlab gitlab\.com' "$GH_STATE/ssh_argv"
 expect "gitlab.com: the token only on stdin" "^$T\$" "$GH_STATE/token"
 expect_not "gitlab.com: the token not in an argument" "$T" "$GH_STATE/ssh_argv"
 expect_not "gitlab.com: the token never in the output" "$T"
 expect "gitlab.com: read over HTTPS with the token" 'git ls-remote -q https://gitlab\.com/grp/proj\.git HEAD' "$GH_STATE/ssh_argv"
-expect "readable and Developer: the VM reads it, role Developer" 'grp/proj: the VM can read it; the role is Developer or higher'
+expect "readable: the VM reads it" 'grp/proj: the VM can read it$'
+expect_not "no role check from the VM" 'project-access' "$GH_STATE/ssh_argv"
 expect "step 5: the branch rules, not set" 'grp/proj: https://gitlab\.com/grp/proj > Settings > Repository > Branch rules'
 expect "step 5: the approvals click path" 'Settings > Merge requests > Approvals: prevent approval by the author'
 expect "gitlab.com: ends with exit 0" 'exit=0'
@@ -1722,32 +1868,34 @@ printf '[tools]\nglab = "9.9.9"\n' >"$PROBE/repo/mise.toml"
 HELPER=$(git config --file "$GL_CONF" --get-all credential.https://gitlab.com.helper | tail -n 1)
 check "token: the helper runs glab from / (a repo's mise.toml is not read)" [ "$(cd "$PROBE/repo" && PATH="$PROBE/bin:$PATH" sh -c "${HELPER#!}")" = / ]
 check "token: the two rewrites for gitlab.com" [ "$(git config --file "$GL_CONF" --get-all url.https://gitlab.com/.insteadOf | sort)" = "$(printf 'git@gitlab.com:\nssh://git@gitlab.com/' | sort)" ]
-gl "\n\n$T\n" grp/proj
+gl "\n$T\n" grp/proj
 check "token, again: the helper entries are not doubled" [ "$(git config --file "$GL_CONF" --get-all credential.https://gitlab.com.helper | wc -l | tr -d ' ')" = 2 ]
 check "token, again: the rewrites are not doubled" [ "$(git config --file "$GL_CONF" --get-all url.https://gitlab.com/.insteadOf | wc -l | tr -d ' ')" = 2 ]
-# The choice: only k and K pick the key; any other answer, a typo included, is the token.
-for ans in y x; do
-  gl "\n$ans\n$T\n" grp/proj
-  expect "choice '$ans': the token" 'git in the VM uses the token for gitlab\.com'
-  expect_not "choice '$ans': no key printed" 'ssh-ed25519'
+# The question: only n and no pick the key; any other answer, a typo or the old k included, is the token.
+for ans in y Y yes x k; do
+  gl "$ans\n$T\n" grp/proj
+  expect "answer '$ans': the token" 'git in the VM uses the token for gitlab\.com'
+  expect_not "answer '$ans': no key printed" 'ssh-ed25519'
 done
-gl "\nK\n\n$T\n" grp/proj
-expect "choice K: the key, as k" 'git in the VM uses SSH for gitlab\.com'
+for ans in N no; do
+  gl "$ans\n\n$T\n" grp/proj
+  expect "answer '$ans': the key, as n" 'git in the VM uses SSH for gitlab\.com'
+done
 # A rejected token stops before the check.
-FORGE_LOGIN_FAIL=1 gl "\n\n$T\n" grp/proj
+FORGE_LOGIN_FAIL=1 gl "\n$T\n" grp/proj
 expect "a rejected token: the VM's line" 'glab auth login failed: 401 Unauthorized'
 expect_not "a rejected token: stops before the check" '4/5'
 expect_not "a rejected token: no Done" 'Done\.'
 expect "a rejected token: exit 1" 'exit=1'
 
-# The VM's SSH key, by choice (k): the token path's git entries for the host go.
-gl "\nk\n\n$T\n" grp/proj
+# The VM's SSH key, by choice (n): the token path's git entries for the host go.
+gl "n\n\n$T\n" grp/proj
 sleep 0.5
 expect "key: the VM's key is printed" "^  $KEY\$"
 expect "key: step 2 names the click path" 'Edit profile > Access > SSH keys > Add new key, title omarig@omarig'
 expect "key: step 2 opens the host" '^https://gitlab\.com$' "$GH_STATE/opened"
-expect "key: SSH URLs need the key" "SSH \(git@gitlab\.com:…\) +this key on the agents' account"
-expect "key: HTTPS URLs need git-token" 'HTTPS +omarig git-token gitlab\.com$'
+expect "key: git@ URLs use the key" "git in the VM uses this key for git@gitlab\.com:… URLs: use that form in rigs\.yaml and RIGS_REPO_URL\."
+expect_not "key: no git-token for GitLab (OMARIG-78)" 'git-token'
 expect_not "key: no note about bot users" 'bot user'
 expect_not "key: no leftover line about the token" 'The token of step 3 is for glab'
 expect "key: read over SSH" 'git ls-remote -q git@gitlab\.com:grp/proj\.git HEAD' "$GH_STATE/ssh_argv"
@@ -1756,87 +1904,142 @@ check "key: the token's rewrites and helper entries for gitlab.com are gone" [ -
 expect "key: ends with exit 0" 'exit=0'
 
 # A kept glab sign-in: the choice still sets git up for the token.
-printf '\n\n\n' | FORGE_STATUS='glab gitlab.com: agents-bot\n' o git-setup gitlab grp/proj
+printf '\n\n' | FORGE_STATUS='glab gitlab.com: agents-bot\n' o git-setup gitlab grp/proj
 expect_not "signed in already, no: no token step" 'Token for gitlab\.com'
-expect "signed in already, no: the check still runs" 'grp/proj: the VM can read it; the role is Developer or higher'
+expect "signed in already, no: the check still runs" 'grp/proj: the VM can read it$'
 check "signed in already, no: the git setup still runs" [ "$(git config --file "$GL_CONF" --get-all credential.https://gitlab.com.helper | wc -l | tr -d ' ')" = 2 ]
 
 # --host: the same for another host; the other host's entries stay.
-gl "\n\n\n$T\n" --host gitlab.example.com grp/sub/proj grp/other
-sleep 0.5
-expect "--host: step 1 per project" '^https://gitlab\.example\.com/grp/other$' "$GH_STATE/opened"
+gl "\n$T\n" --host gitlab.example.com grp/sub/proj grp/other
+expect "--host: the token page on that host" '^https://gitlab\.example\.com/-/user_settings/personal_access_tokens$'
 expect "--host: the token goes to that host" 'omarig-vm forge-login gitlab gitlab\.example\.com' "$GH_STATE/ssh_argv"
-expect "--host: the role level of a subgroup's project" 'omarig-vm project-access gitlab\.example\.com grp/sub/proj' "$GH_STATE/ssh_argv"
+expect "--host: a subgroup's project read once" 'git ls-remote -q https://gitlab\.example\.com/grp/sub/proj\.git HEAD' "$GH_STATE/ssh_argv"
+expect "--host: step 5 per project" 'grp/other: https://gitlab\.example\.com/grp/other > Settings > Repository > Branch rules'
+expect "--host: Done names the projects" 'Done\. The agents clone, push branches and open merge requests in grp/sub/proj grp/other on gitlab\.example\.com\.'
+
 expect "--host: git in the VM uses the token for that host" 'git in the VM uses the token for gitlab\.example\.com'
 expect_not "--host: no host key step with the token" 'ssh-host-keys-fingerprints'
 expect "--host: ends with exit 0" 'exit=0'
 check "--host: the helper entries for that host" [ "$(git config --file "$GL_CONF" --get-all credential.https://gitlab.example.com.helper | wc -l | tr -d ' ')" = 2 ]
-gl "\nk\n\n$T\n" grp/proj
+gl "n\n\n$T\n" grp/proj
 check "key on gitlab.com: the other host's entries stay" [ "$(git config --file "$GL_CONF" --get-all credential.https://gitlab.example.com.helper | wc -l | tr -d ' ')" = 2 ]
-gl "\n\nk\n\n$T\n" --host gitlab.example.com grp/sub/proj grp/other
+gl "n\n\n$T\n" --host gitlab.example.com grp/sub/proj grp/other
 expect "--host key: names the host key step" 'gitlab\.example\.com/help/instance_configuration#ssh-host-keys-fingerprints.*omarig shell ssh -T git@gitlab\.example\.com'
 expect "--host key: the token goes to that host" 'omarig-vm forge-login gitlab gitlab\.example\.com' "$GH_STATE/ssh_argv"
 check "--host key: the host's entries are gone" [ -z "$(git config --file "$GL_CONF" --get-all url.https://gitlab.example.com/.insteadOf)$(git config --file "$GL_CONF" --get-all credential.https://gitlab.example.com.helper)" ]
 expect "--host key: ends with exit 0" 'exit=0'
 
 # A sign-in already there: asked whether to replace it.
-FORGE_STATUS='glab gitlab.com: agents-bot\n' gl "\n\n$T\n" grp/proj
+FORGE_STATUS='glab gitlab.com: agents-bot\n' gl "\n$T\n" grp/proj
 expect "signed in already, yes: the token is replaced" 'omarig-vm forge-login gitlab' "$GH_STATE/ssh_argv"
-printf '\n\n' | FORGE_STATUS='glab gitlab.example.com: agents-bot\n' o git-setup gitlab grp/proj
+printf '\n' | FORGE_STATUS='glab gitlab.example.com: agents-bot\n' o git-setup gitlab grp/proj
 expect "a login on another host doesn't count" 'Token for gitlab\.com'
 
-# Checks per path: the token's and the key's warning, and the level.
-VM_NOREAD=1 gl "\n\n$T\n" grp/proj
-expect "token, can't read: names the token's rights and the steps" "grp/proj: the VM can't read it yet \(step 3: the token's rights, write_repository or Code \(Download, Push\), project access; step 1: not a member\?; new token: .*forge-login gitlab gitlab\.com\)"
-VM_NOREAD=1 gl "\nk\n\n$T\n" grp/proj
+# Checks per path: the token's and the key's warning.
+VM_NOREAD=1 gl "\n$T\n" grp/proj
+expect "token, can't read: names the token's projects and rights and the steps" "grp/proj: the VM can't read it yet \(step 3: the project not chosen for the token, or its rights; step 1: not a member\?; new token: .*forge-login gitlab gitlab\.com\)"
+VM_NOREAD=1 gl "n\n\n$T\n" grp/proj
 expect "key, can't read: names the steps" "grp/proj: the VM can't read it yet \(step 2: key not on the agents' account or host key not accepted; step 1: not a member\?\)"
-for lvl in '20\n' '' '30;id\n' '30\n30\n' '\e[31m30\n'; do
-  PROJECT_LEVEL=$lvl gl "\n\n$T\n" grp/proj
-  expect "level '$lvl': not writable, names the step" 'grp/proj: readable, but not writable yet \(step 1: the role Developer\)'
-  expect_not "level '$lvl': nothing raw on the screen" $'\e|;id'
-done
+# Without a project (OMARIG-62): no check, step 5 in general.
+gl "\n$T\n"
+check "no project: the five steps in order" [ "$(grep -o '^==> [1-5]/5' "$OUT" | tr -d '=> ' | tr '\n' ' ')" = "1/5 2/5 3/5 4/5 5/5 " ]
+expect "no project: the token is signed in" 'omarig-vm forge-login gitlab gitlab\.com' "$GH_STATE/ssh_argv"
+expect_not "no project: nothing read" 'ls-remote' "$GH_STATE/ssh_argv"
+expect "no project: says how to check one later" 'No project named, so nothing to read\. To check one later: omarig git-setup gitlab <group>/<project>$'
+expect "no project: step 5 in general" 'On each project: https://gitlab\.com/<group>/<project> > Settings > Repository > Branch rules'
+expect "no project: Done in general" 'Done\. The agents clone, push branches and open merge requests in their projects on gitlab\.com\.'
+expect "no project: ends with exit 0" 'exit=0'
+gl "\n$T\n" --host gitlab.example.com
+expect "no project, --host: the later check names the host" 'To check one later: omarig git-setup gitlab --host gitlab\.example\.com <group>/<project>$'
+expect "no project, --host: ends with exit 0" 'exit=0'
 printf '%s\x1b[31m\n' "$KEY" >"$WORK/home/.ssh/id_ed25519.pub"
-gl "\nk\n\n$T\n" grp/proj
+gl "n\n\n$T\n" grp/proj
 expect "a key with an escape sequence: stops" 'the VM returned no valid SSH public key'
 expect_not "a key with an escape sequence: not printed" $'\e'
 printf '%s\n$(id)\n' "$KEY" >"$WORK/home/.ssh/id_ed25519.pub"
-gl "\nk\n\n$T\n" grp/proj
+gl "n\n\n$T\n" grp/proj
 expect "a key with a second line: stops" 'the VM returned no valid SSH public key'
 expect_not "a key with a second line: not printed" 'ssh-ed25519'
 echo "$KEY" >"$WORK/home/.ssh/id_ed25519.pub"
 for who in 'bad\e[31mname' 'a\rb'; do
   # Without OMARIG_YES the question answers no: a login taken would skip the token step.
-  printf '\n\n%s\n' "$T" | FORGE_STATUS="glab gitlab.com: $who\n" o git-setup gitlab grp/proj
+  printf '\n%s\n' "$T" | FORGE_STATUS="glab gitlab.com: $who\n" o git-setup gitlab grp/proj
   expect "a login with control characters ('$who'): ignored, the token step runs" 'Token for gitlab\.com'
   expect_not "a login with control characters ('$who'): never shown" $'\e|\r'
 done
 
 # AC 5: a failing git setup or removal in the VM stops with one line, before step 4.
-VM_GITCONF_FAIL=1 gl "\n\n$T\n" grp/proj
+VM_GITCONF_FAIL=1 gl "\n$T\n" grp/proj
 expect "git setup fails in the VM: one line that names the host" "git in the VM couldn't be set up for gitlab\.com"
 expect_not "git setup fails: no check" '4/5'
 expect_not "git setup fails: no Done" 'Done\.'
-VM_GITCONF_FAIL=1 gl "\nk\n\n$T\n" grp/proj
+VM_GITCONF_FAIL=1 gl "n\n\n$T\n" grp/proj
 expect "removal fails: one line that names the host" "git in the VM couldn't be set back to SSH for gitlab\.com"
 expect_not "removal fails: no check" '4/5'
 o --help
 expect "--help: git-setup gitlab, guided" 'git-setup gitlab \[--host <host>\]'
+expect "--help: git-setup gitlab, projects optional" 'git-setup gitlab \[--host <host>\] \[<group>/<project>…\]'
 expect "--help: the token or the key by choice" 'token \(as forge-login'
 expect "--help: forge-login, own token" 'Own token: sign in gh/glab'
+
+echo "git-token: per host, the way set up last (OMARIG-78)"
+: >"$GH_STATE/log"
+printf 'agents-bot\nsecret-0123456789\n' | o git-token git.example.com
+expect "git-token: the host's way becomes the stored token" 'vm: git-access store git\.example\.com' "$GH_STATE/log"
+check "git-token: the empty value, then store, for that host" [ "$(git config --file "$WORK/home/.gitconfig" --get-all credential.https://git.example.com.helper)" = "$(printf '\nstore')" ]
+expect "git-token: the token in the VM's store" '^https://agents-bot:secret-0123456789@git\.example\.com$' "$WORK/home/.git-credentials"
+expect_not "git-token: the token never in the output" 'secret-0123456789'
+expect_not "git-token: no forge note for another host" 'git-setup'
+expect "git-token: says git uses it from now on" 'git uses it for git\.example\.com from now on'
+check "git-token: no global helper" [ -z "$(git config --file "$WORK/home/.gitconfig" --get-all credential.helper)" ]
+# The VM's host pattern on the host, before the token is typed (sec-itsec N1, A23).
+for bad in -x .x 'a b' 'x;id'; do
+  : >"$GH_STATE/log"
+  printf 'agents-bot\nsecret-0123456789\n' | o git-token "$bad"
+  expect "git-token '$bad': one line naming the host's form" '^omarig: invalid host: letters, digits, dots and dashes, starting with a letter or digit \(e\.g\. git\.example\.com\)$'
+  expect_not "git-token '$bad': no token asked" 'Token|Username'
+  expect_not "git-token '$bad': nothing set up in the VM" 'vm: git-access' "$GH_STATE/log"
+done
+printf 'agents-bot\nsecret-0123456789\n' | o git-token github.com
+expect "git-token on github.com: names git-setup github" 'WARNING: For github\.com use omarig git-setup github <owner>/<repo> \(one token for git and gh\)\. git-token replaces it for git on github\.com\.'
+printf 'agents-bot\nsecret-0123456789\n' | o git-token gitlab.com
+expect "git-token on gitlab.com: names git-setup gitlab" 'WARNING: For gitlab\.com use omarig git-setup gitlab'
+check "git-token after git-setup github: the stored token wins on github.com" [ "$(git config --file "$WORK/home/.gitconfig" --get-all credential.https://github.com.helper)" = "$(printf '\nstore')" ]
+rm -f "$WORK/home/.git-credentials"
+
+echo "an old VM helper without git-access: omarig setup first, before a token (review F2)"
+for c in 'git-setup github my-org/my-repo' 'git-setup gitlab grp/proj' 'git-token git.example.com' 'forge-login gitlab'; do
+  : >"$GH_STATE/log"
+  # shellcheck disable=SC2086 # word splitting on purpose: $c is the command and its arguments
+  printf 'agents-bot\n%s\n' "$T" | VM_OLD_HELPER=1 OMARIG_YES=1 o $c
+  expect "$c: one line that names omarig setup" "The VM's helper is older than omarig on this computer\. Run omarig setup first, then this command again\."
+  expect_not "$c: no token asked" 'Token|Username'
+  expect_not "$c: no step" '1/5'
+  expect_not "$c: the VM's usage text not shown" 'Usage: omarig-vm'
+  expect_not "$c: nothing set up" 'vm: git-access' "$GH_STATE/log"
+done
+VM_OLD_HELPER=1 o --vm work git-token git.example.com </dev/null
+expect "another VM: the setup command names it" 'Run omarig --vm work setup first'
 
 echo "forge-login: the GitLab token hint (OMARIG-41)"
 printf 'x\n' | o forge-login gitlab
 expect "forge-login: the own-account consequence, not the old rule" "With your own account's token the agents act as you, merging included \(docs/agent-identity\.md\)\." "$OUT"
-sed -n '/^Create the token:/,/^Details:/p' "$OUT" >"$WORK/hint"
-expect "gitlab: the hint says where the token is created" 'Create the token: Edit profile > Access > Personal access tokens\.'
-expect "gitlab: the hint names the classic scopes" 'Classic: scopes api and write_repository\.'
-expect "gitlab: the hint names the fine-grained rights" 'Fine-grained, on the team.s projects: User \(Read\), Project \(Read\)'
+sed -n '/^Create the token at$/,/^Details:/p' "$OUT" >"$WORK/hint"
+expect "gitlab: only the token page, on gitlab.com, the URL alone on its line" '^https://gitlab\.com/-/user_settings/personal_access_tokens$'
+expect "gitlab: the click path to a fine-grained token" '^Generate token > Fine-grained token\. Choose the agents. projects there,$'
+# The one list (OMARIG-62), GitLab's names: git over HTTPS, merge requests, glab's project lookup and GET /user.
+check "gitlab: the list, one block to copy" [ "$(sed -n '/^  Code:/,/^  User:/p' "$WORK/hint")" = "$(printf '  Code: Download, Push\n  Merge Request: Create, Read, Update\n  Project: Read\n  User: Read            (on the User tab)')" ]
+expect_not "gitlab: no merge, no approve" 'Merge\b[^ ]|Approve' <(sed -n '/^  Code:/,/^  User:/p' "$WORK/hint")
+expect "gitlab: the GitLab Duo hint" 'With GitLab Duo \(Ultimate\): Add permissions with Duo on that page, then'
+expect "gitlab: older GitLab, the legacy scopes" 'token with the scopes api and write_repository\.'
+expect "gitlab: set an expiry date" '^Set an expiry date; to renew the token, make a new one and run this\.$'
 expect "gitlab: the hint ends with the docs pointer" '^Details: docs/agent-identity.md#gitlab$'
-expect "gitlab: the hint is five lines" '^5$' <(wc -l <"$WORK/hint" | tr -d ' ')
 expect_not "gitlab: no hint line over 80 columns" . <(awk 'length > 80' "$WORK/hint")
 check "gitlab: the hint comes before the token prompt" [ "$(grep -n '^Details:' "$OUT" | cut -d: -f1)" -lt "$(grep -n '^Token for gitlab.com' "$OUT" | cut -d: -f1)" ]
+printf 'x\n' | o forge-login gitlab gitlab.example.com
+expect "gitlab --host: the token page on that host" '^https://gitlab\.example\.com/-/user_settings/personal_access_tokens$'
 printf 'x\n' | o forge-login github
-expect_not "github: no hint" 'Create the token:'
+expect_not "github: no hint" 'Create the token'
 
 echo "config: path, get, list, set (OMARIG-44, A34)"
 cp "$REPO/config.example.env" "$REPO/config.env"
@@ -1957,7 +2160,8 @@ o rigs push
 expect "rigs push without a path: names config set RIGS_LOCAL_PATH" 'or: omarig config set RIGS_LOCAL_PATH <path>\)'
 rm -f "$REPO/config.env"
 o setup
-expect "setup on a first run: names config set RIGS_REPO_URL" 'later: omarig config set RIGS_REPO_URL <url>'
+expect "setup on a first run: names the sentence for Claude Code (OMARIG-61)" 'your own team later: ask Claude Code "Create my first omarig team rigs repo" \(omarig skill\)'
+expect_not "setup on a first run: no identity or key step" 'git identity|SSH key'
 cp "$REPO/config.example.env" "$REPO/config.env"
 o --help
 expect "help: config is in the Setup group" '^  config path\|get\|set\|list$'
@@ -2657,8 +2861,53 @@ for m in "$REPO"/lib/cmd/*.sh; do
 done
 expect "help: each module's entry is in omarig --help as one block" '^$' <(printf '%s\n' "${bad# }")
 
+echo "addon: list, enable, disable (OMARIG-66, A5, A34)"
+cp "$REPO/config.example.env" "$REPO/config.env"
+rm -f "$GH_STATE/limactl_argv" "$GH_STATE/ssh_argv"
+o addon list
+expect "addon list: web-ui, off on a new install, with its description" '^web-ui +off +OpenRig web UI \(one port, 127\.0\.0\.1, to the host\)$'
+check "addon list: one line per add-on" [ "$(grep -vc '^exit=' "$OUT")" = 1 ]
+o addon enable web-ui
+expect "addon enable web-ui: says what changed" "^UI_PORT_FORWARD is now on in $REPO/config\.env\.$"
+expect "addon enable web-ui: names the next step" '^Next: omarig setup \(it restarts the VM; it asks first\)$'
+expect "addon enable web-ui: the setting in the file" '^UI_PORT_FORWARD="on"$' "$REPO/config.env"
+o addon list
+expect "addon list: web-ui now on" '^web-ui +on +OpenRig'
+o addon enable web-ui
+expect "addon enable web-ui again: nothing changed" '^UI_PORT_FORWARD is already on in .*; nothing changed\.$'
+o addon disable web-ui
+expect "addon disable web-ui: the setting in the file" '^UI_PORT_FORWARD="off"$' "$REPO/config.env"
+expect "addon disable web-ui: names the next step" '^Next: omarig setup \(it restarts the VM; it asks first\)$'
+check "addon: no limactl or ssh call" [ ! -s "$GH_STATE/limactl_argv" -a ! -s "$GH_STATE/ssh_argv" ]
+cp "$REPO/config.env" "$WORK/config.keep"
+o addon enable 'no$(id)pe'
+expect "addon enable an unknown name: one line with the known names" '^omarig: unknown add-on; known: web-ui \(omarig addon list\)$'
+expect "addon enable an unknown name: exit 1" '^exit=1$'
+expect_not "addon enable an unknown name: the name is not echoed" 'no\$|uid='
+check "addon enable an unknown name: the file is unchanged" cmp -s "$WORK/config.keep" "$REPO/config.env"
+for args in "" "list extra" "on web-ui" "enable" "enable web-ui extra" "toggle web-ui"; do
+  # shellcheck disable=SC2086 # unquoted on purpose: the words are the arguments
+  o addon $args
+  expect "addon ${args:-without arguments}: the usage line" '^omarig: Usage: omarig \[--vm <vm>\] addon list \| enable <name> \| disable <name>$'
+  check "addon ${args:-without arguments}: the file is unchanged" cmp -s "$WORK/config.keep" "$REPO/config.env"
+done
+rm -f "$VMC/cfgvm.env" && printf 'VM_NAME=cfgvm\nUI_HOST_PORT=17434\n' >"$VMC/cfgvm.env"
+o --vm cfgvm addon list
+expect "addon list --vm cfgvm: no line in its file reads as on (older install)" '^web-ui +on +OpenRig'
+o --vm cfgvm addon disable web-ui
+expect "addon disable --vm cfgvm: writes the VM's own file" '^UI_PORT_FORWARD="off"$' "$VMC/cfgvm.env"
+expect "addon disable --vm cfgvm: the next step names --vm cfgvm" '^Next: omarig --vm cfgvm setup \(it restarts'
+check "addon disable --vm cfgvm: the default VM's file is unchanged" cmp -s "$WORK/config.keep" "$REPO/config.env"
+rm -f "$VMC/cfgvm.env"
+o --help
+expect "help: addon is in the Setup group" '^  addon list\|enable\|disable <name>$'
+o ui
+expect "ui with the web UI off: names the add-on command" '^omarig: The web UI is off \(an add-on\)\. Turn it on: omarig addon enable web-ui; or without it: ssh -L 17433:127\.0\.0\.1:7433 '
+expect "ui with the web UI off: exit 1" '^exit=1$'
+
 echo "doctor checks, each called alone (OMARIG-21)"
 cp "$REPO/config.example.env" "$REPO/config.env"
+set_cfg UI_PORT_FORWARD on
 # dc <call> [VAR=value…]: sources the library and the modules, runs load_config and $WORK/dc-pre
 # (the case's overrides), then the call alone, with errexit as under `filtered`, no doctor::main.
 # vm_ssh answers from VM_ANS (lines "<glob>|<status>|<output>", added by vm_answer) and passes
@@ -2750,6 +2999,15 @@ pre ':'
 dc doctor::isolation_ports
 expect "isolation, ports: no catch-all rules is a failure" '^  FAIL  unexpected port rules: '
 expect "isolation, ports: one failure counted" '^fails=1$'
+# The web UI off, a new install's default (OMARIG-66, A5): only the two catch-all rules.
+pre 'UI_PORT_FORWARD=off; limactl() { case "$*" in *PortForwards*) echo "[{\"ignore\":true},{\"ignore\":true}]" ;; *) command limactl "$@" ;; esac; }'
+dc doctor::isolation_ports
+dc_ok "isolation, ports, web UI off"
+expect "isolation, ports, web UI off: no port forwarding" '^  ok    no port forwarding$'
+pre 'UI_PORT_FORWARD=off; limactl() { case "$*" in *PortForwards*) echo "[{\"guestPort\":7433,\"hostPort\":17433},{\"ignore\":true},{\"ignore\":true}]" ;; *) command limactl "$@" ;; esac; }'
+dc doctor::isolation_ports
+expect "isolation, ports, web UI off: a UI forward left behind is a failure" '^  FAIL  unexpected port rules: .*"guestPort":7433'
+expect "isolation, ports, web UI off: one failure counted" '^fails=1$'
 openrig_ok='vm_answer "command -v rig*" 0; vm_answer "rig --version" 0 "rig 0.7.13"
 vm_answer "systemctl --user is-enabled*" 0; vm_answer "rig ps --json >/dev/null 2>&1" 0
 vm_answer "command -v gh*" 0; vm_answer "systemctl --user is-active*" 0; vm_answer "head -c 20*" 0
@@ -2759,6 +3017,11 @@ dc 'doctor::check_openrig; echo "daemon=$doctor_daemon"'
 dc_ok "openrig"
 expect "openrig: the daemon runs, for the Rigs section" '^daemon=1$'
 expect "openrig: the web UI answers" '^  ok    web UI http://127\.0\.0\.1:17433$'
+pre "$openrig_ok"'
+UI_PORT_FORWARD=off; host_port_owner() { echo "owner asked" >&2; }; curl() { echo "curl called" >&2; return 1; }'
+dc doctor::check_openrig
+dc_ok "openrig, web UI off"
+expect_not "openrig, web UI off: neither the host port nor the URL is checked" 'owner asked|curl called|host port 17433|web UI http'
 # The first matching answer counts: the failing one goes first.
 pre 'vm_answer "systemctl --user is-enabled*" 1'"
 $openrig_ok"
@@ -2783,9 +3046,68 @@ expect "git account: one failure counted" '^fails=1$'
 pre 'vm_answer "omarig-vm forge-status" 0 ""'
 dc doctor::check_git_account
 expect "git account: none yet names both ways for both hosts" '^  note  no forge login yet \(guided: omarig git-setup github\|gitlab <org>/<repo>; own token: omarig forge-login github\|gitlab; other hosts: docs/agent-identity\.md\)$'
+# git's access per host (OMARIG-78): the VM's git-status lines, checked again on the host (A12).
+gs_pre() { pre "vm_ssh() { case \$1 in 'omarig-vm git-status') printf '%b' '$1'; return ${2:-0} ;; esac; }"; }
+gs_pre 'git github.com github github https\ngit gitlab.com gitlab gitlab https\ngit gl.example.com gitlab none ssh\ngit bb.example.org - store ssh\ngit git.example.com - none ssh\nrepo github.com my-org/a\n'
+dc doctor::check_git_access
+dc_ok "git access"
+expect "git access: GitHub's token, git@ URLs too" '^  ok    git github\.com: the token of gh, git@ URLs too$'
+expect "git access: GitLab's token" '^  ok    git gitlab\.com: the token of glab, git@ URLs too$'
+expect "git access: GitLab's key by choice is fine" "^  ok    git gl\\.example\\.com: the VM's SSH key \\(git-setup gitlab, n\\)$"
+expect "git access: another host's git-token is fine" '^  ok    git bb\.example\.org: the token of git-token$'
+expect "git access: another host without a token, a note" "^  note  git git\\.example\\.com: no token; git@ URLs use the VM's SSH key$"
+expect_not "git access: one owner, no warning" '^  warn'
+gs_pre 'git github.com github store https\ngit gitlab.com gitlab store https\ngit gitlab.example.com gitlab other https\ngit ghe.example.com github none ssh\nrepo github.com My-Org/a\nrepo github.com other/b\nrepo github.com my-org/c\n'
+dc doctor::check_git_access
+dc_ok "git access, not the token"
+expect "git access: git-token on github.com warns with git-setup and the first owner's repos" '^  warn  git github\.com: the token of git-token\. Recommended, one token for git and gh: omarig git-setup github My-Org/a my-org/c$'
+expect "git access: git-token on gitlab.com warns with git-setup gitlab" '^  warn  git gitlab\.com: the token of git-token\. Recommended, one token for git and glab: omarig git-setup gitlab$'
+expect "git access: another helper on a GitLab server warns with --host" '^  warn  git gitlab\.example\.com: another credential helper\. Recommended, one token for git and glab: omarig git-setup gitlab --host gitlab\.example\.com$'
+expect "git access: the SSH key on a GitHub server warns with forge-login" "^  warn  git ghe\\.example\\.com: no token; git@ URLs use the VM's SSH key\\. Recommended, one token for git and gh: omarig forge-login github ghe\\.example\\.com$"
+expect "git access: several owners, one sentence with the link" "^  warn  the team's GitHub repos belong to more than one owner \\(my-org other\\); one token reaches one owner's repos: docs/agent-identity\\.md#repos-of-several-owners$"
+gs_pre 'git github.com github none ssh\n'
+dc doctor::check_git_access
+expect "git access: no team repo known, a placeholder" '^  warn  .*omarig git-setup github <owner>/<repo>$'
+gs_pre 'git x;id - none ssh\ngit \e[31mevil.example - store ssh\ngit github.com github store https extra\nrepo github.com a/b c\nrepo gitlab.com a/b\ngit -x github none ssh\ngit .x gitlab store ssh\n'
+dc doctor::check_git_access
+dc_ok "git access, hostile lines"
+expect "git access: lines of another shape skipped and counted" "^  note  7 line\\(s\\) from the VM's git-status skipped$"
+expect_not "git access: no hostile text shown" 'id|evil|extra|\[31m'
+expect_not "git access: a host starting with - or . never reaches a command (review N1)" ' -x|\.x'
+gs_pre '' 1
+dc doctor::check_git_access
+dc_ok "git access, no answer"
+expect "git access: no answer, a note naming setup" "^  note  git's access per host unknown: the VM's helper didn't answer \\(omarig setup brings it up to date\\)$"
 dc setup::report
 expect "setup report: the guided way for both hosts" '^     guided: +omarig git-setup github\|gitlab <org>/<repo>$'
 expect "setup report: the own-token way for both hosts" '^     own token: +omarig forge-login github\|gitlab +\(you create the token yourself\)$'
+# Without a team rigs repo the first step makes one (OMARIG-61): the sentence, or without the skill how to get it.
+expect "setup report, no repo: the git account is step 2" "^  2\\. The agents' own git account"
+expect "setup report, no repo: doctor is step 4" '^  4\. omarig doctor$'
+# The first step by what is installed: Claude Code with the skill, without it, or no Claude Code.
+mkdir -p "$WORK/home/.claude/skills/omarig"
+dc setup::report
+expect "setup report, no repo: step 1 is the sentence for Claude Code" '^  1\. Your team rigs repo: ask Claude Code on this computer$'
+expect "setup report, no repo: the sentence to copy" '^     "Create my first omarig team rigs repo"$'
+rmdir "$WORK/home/.claude/skills/omarig"
+dc setup::report
+expect "setup report, no skill: install it first, answer yes" '^  1\. Your team rigs repo: install the omarig skill first; answer yes$'
+expect "setup report, no skill: the command on its own line, ready to paste" '^       rm -f ~/\.config/omarig/skill-declined && omarig setup$'
+expect "setup report, no skill: then the sentence" '^     then ask Claude Code "Create my first omarig team rigs repo"\.$'
+expect "setup report, no skill: the template" '^     Or start from the template .*/templates/team-rigs$'
+pre 'VM_NAME=work'
+dc setup::report
+expect "setup report, no skill, a second VM: its own command" '^       rm -f ~/\.config/omarig/skill-declined && omarig --vm work setup$'
+pre ':'
+mv "$WORK/home/.claude" "$WORK/home/.claude-off"
+dc setup::report
+expect "setup report, no Claude Code: only the template" '^  1\. Your team rigs repo: start from the template$'
+expect_not "setup report, no Claude Code: no skill command" 'skill-declined'
+mv "$WORK/home/.claude-off" "$WORK/home/.claude"
+pre 'RIGS_REPO_URL=git@example.com:team/rigs.git'
+dc setup::report
+expect "setup report with a repo: step 1 is the git account, as before" "^  1\. The agents' own git account"
+expect_not "setup report with a repo: no team rigs repo step" 'Your team rigs repo'
 pre ':'
 dc doctor::secrets SECRET_CHECK='dir 700\nfile API_TOKEN 600\n'
 dc_ok "secrets"
@@ -2910,6 +3232,364 @@ bh "${REQS[@]}" 'dev-lead@lab-team rw'
 expect "bridge: the 31st request in a minute is ignored" 'rate limit, ignored: dev-lead@lab-team rw$'
 expect_not "bridge: and does not open" '^omarig .*open'
 expect "bridge: the 30 before it were counted (all unlisted)" '^30$' <(grep -c 'unknown seat, ignored' "$OUT")
+
+echo "uninstall (OMARIG-60): list, typed word, what is kept, one checkout"
+UH="$WORK/home"
+UCFG="$UH/.config/omarig"
+# un_hash <dir>: the skill hash of host/install.sh, through lib/common.sh's helpers
+un_hash() {
+  bash -c '. "$1"; cd "$2" && find . -type f ! -name .omarig-skill | LC_ALL=C sort |
+    while IFS= read -r f; do printf "%s %s\n" "$f" "$(sha256_of "$f")"; done |
+    sha256_stdin' _ "$REPO/lib/common.sh" "$1"
+}
+# un_prepare: this checkout owns the default VM, which is running; an SSH include
+# with its comment; a skill copy that matches its marker; a link to this checkout.
+un_prepare() {
+  rm -rf "$UCFG" "$UH/.ssh" "$UH/.local/bin" "$UH/.claude" "$UH/.local/share/omarig"
+  mkdir -p "$UCFG/vms" "$UCFG/vm-config" "$UCFG/ssh" "$UH/.ssh" "$UH/.local/bin" \
+    "$UH/.claude/skills"
+  echo "$REPO" >"$UCFG/vms/omarig"
+  : >"$UCFG/ssh/omarig.conf"
+  printf '# omarig: SSH aliases lima-<vm>\nInclude ~/.config/omarig/ssh/*.conf\n\nHost mine\n  HostName a\n\nHost other\n' >"$UH/.ssh/config"
+  ln -sfn "$REPO/bin/omarig" "$UH/.local/bin/omarig"
+  cp -R "$REPO/skills/omarig" "$UH/.claude/skills/omarig"
+  printf 'version=test\nhash=%s\n' "$(un_hash "$UH/.claude/skills/omarig")" >"$UH/.claude/skills/omarig/.omarig-skill"
+  : >"$GH_STATE/limactl_argv"
+  unset UNSAVED_OUT LIMA_VMS
+}
+# un_installed: a clean git copy of this checkout at ~/.local/share/omarig, where
+# the full run also removes the checkout; the links point to it.
+un_installed() {
+  local c="$UH/.local/share/omarig"
+  rm -rf "$c"; mkdir -p "$UH/.local/share"
+  cp -R "$REPO" "$c"
+  (cd "$c" && git init -q && git add -A && git -c user.name=t -c user.email=t@example.invalid commit -qm init \
+    && git update-ref refs/remotes/origin/main HEAD)
+  ln -sfn "$c/bin/omarig" "$UH/.local/bin/omarig"
+  echo "$c" >"$UCFG/vms/omarig"
+}
+# ou <args…>: run the installed copy's omarig (output in $OUT)
+ou() {
+  HOME="$UH" XDG_STATE_HOME="$WORK/state" XDG_CONFIG_HOME="$UH/.config" \
+    GIT_CONFIG_GLOBAL="$UH/.gitconfig" PATH="$WORK/bin:/usr/bin:/bin" \
+    bash "$UH/.local/share/omarig/bin/omarig" "$@" >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+}
+
+un_prepare
+printf 'yes\n' | o uninstall
+expect "a wrong word aborts" 'Aborted: nothing was removed'
+expect "the list names the VM of this checkout" 'VM omarig: the Lima VM with all its data'
+# shellcheck disable=SC2088 # the ~ is the text of the list, not a shell tilde
+expect "the list names the command link" '~/.local/bin/omarig: link to this checkout'
+# shellcheck disable=SC2088 # the ~ is the text of the list, not a shell tilde
+expect "the list names the SSH include" "~/.ssh/config: omarig's include line"
+# shellcheck disable=SC2088 # the ~ is the text of the list, not a shell tilde
+expect "the list names the skill copy" "~/.claude/skills/omarig: omarig's copy"
+expect_not "a wrong word deletes no VM" 'delete' "$GH_STATE/limactl_argv"
+check "a wrong word keeps the VM entry" test -f "$UCFG/vms/omarig"
+check "a wrong word keeps the SSH include" grep -qxF 'Include ~/.config/omarig/ssh/*.conf' "$UH/.ssh/config"
+o uninstall </dev/null
+expect "an empty answer aborts" 'Aborted: nothing was removed'
+check "an empty answer keeps the link" test -L "$UH/.local/bin/omarig"
+o --vm work uninstall </dev/null
+expect "--vm is refused" 'removes every VM of this checkout'
+expect_not "--vm deletes nothing" 'delete' "$GH_STATE/limactl_argv"
+un_prepare
+echo 'UI_HOST_PORT=not-a-port' >>"$REPO/config.env"
+printf 'no\n' | o uninstall
+expect "a setting that fails validation doesn't stop the list" 'VMs of this checkout'
+sed -i.bak '/^UI_HOST_PORT=not-a-port$/d' "$REPO/config.env"
+
+un_prepare
+export UNSAVED_OUT='  NOT SAVED: /home/agent/work/app\n'
+printf 'no\n' | o uninstall
+unset UNSAVED_OUT
+expect "unsaved work of a running VM is listed first" 'VM omarig: NOT SAVED: /home/agent/work/app'
+expect_not "a list read in full: no entry that it couldn't be read" "couldn't be read in full"
+
+# OMARIG-65: a running VM whose list ssh couldn't read, or only in part, gets an entry in the plan.
+un_prepare
+printf 'no\n' | UNSAVED_EXIT=255 o uninstall
+expect "uninstall, the list can't be read: an entry in the plan" "^  VM omarig: its unsaved work couldn't be read in full \(ssh failed\), so what isn't listed here goes with it unchecked$"
+expect "uninstall, the list can't be read: the warning with the hand check" "^WARNING: The VM's unsaved work couldn't be read \(ssh exit 255\).*omarig shell git -C work/REPO status$"
+un_prepare
+printf 'no\n' | UNSAVED_OUT='  NOT SAVED: /home/agent/work/app\n' UNSAVED_EXIT=255 o uninstall
+expect "uninstall, ssh broke off the list: the part read" 'VM omarig: NOT SAVED: /home/agent/work/app'
+expect "uninstall, ssh broke off the list: an entry in the plan" "VM omarig: its unsaved work couldn't be read in full"
+
+un_prepare
+printf 'Host other\n' >"$UH/.ssh/config"
+cp "$UH/.ssh/config" "$WORK/ssh.before"
+printf 'no\n' | o uninstall
+expect "an SSH config without the line stays" 'has no omarig line: unchanged'
+check "an SSH config without the line is byte for byte the same" cmp -s "$WORK/ssh.before" "$UH/.ssh/config"
+
+# Full run from an installed copy: this checkout's two VMs, a foreign link, a
+# VM of another checkout, a foreign Lima VM, a changed skill in a second run.
+un_prepare
+echo "$UH/.local/share/omarig" >"$UCFG/vms/work"
+echo "x" >"$UCFG/vm-config/work.env"
+: >"$UCFG/ssh/work.conf"
+ln -sfn /elsewhere/other-checkout/bin/omarig "$UH/.local/bin/omarig-foreign"
+echo "/elsewhere/other-checkout" >"$UCFG/vms/elsewhere"
+un_installed
+export LIMA_VMS='work Running\nother Running\n'
+printf 'uninstall\n' | ou uninstall
+unset LIMA_VMS
+check "full run: the VM of this checkout is deleted" \
+  grep -qxF 'delete --force work' "$GH_STATE/limactl_argv"
+expect "full run: the second VM's end is reported" 'VM work deleted'
+expect_not "full run: the foreign Lima VM is not deleted" 'delete --force other' \
+  "$GH_STATE/limactl_argv"
+expect "full run: the foreign Lima VM is named" 'Lima VM other: not an omarig VM'
+expect "full run: a VM of another checkout is named" 'VM elsewhere belongs to the omarig checkout /elsewhere/other-checkout: kept'
+# shellcheck disable=SC2088 # the ~ is the text of the list, not a shell tilde
+expect "full run: the foreign link is named" '~/.local/bin/omarig-foreign: not a link to this checkout: kept'
+check "full run: the foreign link is still there" test -L "$UH/.local/bin/omarig-foreign"
+check "full run: the own links are gone" test ! -e "$UH/.local/bin/omarig"
+expect "full run: the skill is kept while another checkout is registered" 'another omarig checkout is registered: kept'
+check "full run: the skill copy stays" test -d "$UH/.claude/skills/omarig"
+check "full run: the VM entries are gone" test ! -e "$UCFG/vms/work"
+check "full run: the SSH configs of this checkout are gone" test ! -e "$UCFG/ssh/work.conf"
+check "full run: the SSH include line is gone" test -z "$(grep -F 'Include ~/.config/omarig/ssh' "$UH/.ssh/config")"
+check "full run: the SSH include comment is gone" test -z "$(grep -F 'omarig: SSH aliases' "$UH/.ssh/config")"
+check "full run: the other host block is byte for byte the same" \
+  test "$(cat "$UH/.ssh/config")" = "$(printf 'Host mine\n  HostName a\n\nHost other')"
+check "full run: a backup of ~/.ssh/config was made" \
+  test -n "$(ls "$UH/.ssh"/config.bak-omarig-uninstall-* 2>/dev/null)"
+expect "full run: the checkout is named as deleted last" 'the checkout .* \(deleted last\)'
+check "full run: the checkout is deleted" test ! -e "$UH/.local/share/omarig"
+expect "full run: the end line" 'omarig is removed from this host'
+expect_not "full run off Omarchy: no desktop error or warning" 'no supported desktop|WARNING'
+expect "full run: herdr-app is named with its path" 'herdr-app: kept, it also runs without omarig. It is at'
+
+# Another checkout's SSH config uses the include line: the line stays and is named.
+un_prepare
+un_installed
+echo "/elsewhere/other-checkout" >"$UCFG/vms/elsewhere"
+: >"$UCFG/ssh/elsewhere.conf"
+printf 'no\n' | ou uninstall
+expect "the include line stays for another checkout's SSH config" 'the omarig line stays, other SSH configs use it: elsewhere'
+check "the include line is still in the SSH config" grep -qxF 'Include ~/.config/omarig/ssh/*.conf' "$UH/.ssh/config"
+
+un_prepare
+un_installed
+printf 'x\n' >>"$UH/.claude/skills/omarig/README.md"
+printf 'Host other\n' >"$UH/.ssh/config"
+printf 'uninstall\n' | ou uninstall
+expect "changed skill: named and kept" 'changed since omarig installed it: kept'
+check "changed skill: its copy is still there" test -d "$UH/.claude/skills/omarig"
+check "no include line: the SSH config is unchanged" test "$(cat "$UH/.ssh/config")" = 'Host other'
+check "the checkout is deleted in a run with kept items" test ! -e "$UH/.local/share/omarig"
+expect "shared tools are named with the manual command" 'Remove it by hand'
+
+# Round 1 of PR #22 (OMARIG-60): one case per finding.
+noesc() { ! grep -q "$(printf '\033')" "$OUT"; }
+
+# Finding 15: only the first line of an entry in ~/.config/omarig/vms is read.
+un_prepare
+printf '%s\n%s\n' "$REPO" "$WORK/victim" >"$UCFG/vms/omarig"
+mkdir -p "$WORK/victim"
+printf 'no\n' | o uninstall
+expect_not "an entry's second line adds no record" 'victim'
+check "an entry's second line removes nothing" test -d "$WORK/victim"
+un_prepare
+printf 'not-a-path\nrm -rf %s\n' "$WORK/victim" >"$UCFG/vms/omarig"
+printf 'no\n' | o uninstall
+expect "an entry whose first line is no path keeps its VM" 'VM omarig: its entry in ~/.config/omarig/vms is not a checkout path: kept'
+check "an entry whose first line is no path removes nothing" test -d "$WORK/victim"
+
+# Finding 1: the installer's own SSH block (comment, include, blank line).
+un_prepare
+printf 'no\n' | o uninstall
+check "the fixture has the installer's comment line" grep -qxF '# omarig: SSH aliases lima-<vm>' "$UH/.ssh/config"
+
+# Finding 2: the declined flags stay while another checkout is registered.
+un_prepare
+un_installed
+echo "/elsewhere/other-checkout" >"$UCFG/vms/elsewhere"
+: >"$UCFG/bar-declined"
+printf 'no\n' | ou uninstall
+check "a declined flag stays while another checkout is registered" test -e "$UCFG/bar-declined"
+
+# Finding 2: the flags host/desktop.sh writes go too, after the desktop step.
+un_prepare
+un_installed
+: >"$UCFG/bar-declined"
+stub omarchy 'exit 0'
+printf 'uninstall\n' | ou uninstall
+rm -f "$WORK/bin/omarchy"
+check "the declined flags go after the desktop step" test ! -e "$UCFG/bar-declined"
+
+# Finding 3: a VM with no entry and no Lima VM leaves its files behind otherwise.
+un_prepare
+un_installed
+: >"$UCFG/ssh/work.conf"
+echo x >"$UCFG/vm-config/work.env"
+# LIMA_NONE: no Lima VM at all, so "work" is a leftover with no VM to stop
+export LIMA_NONE=1
+printf 'no\n' | ou uninstall
+expect "a leftover VM's files are listed" 'VM work: no Lima VM; its settings file, SSH config and entry'
+printf 'uninstall\n' | ou uninstall
+unset LIMA_NONE
+check "a leftover VM's settings file is removed" test ! -e "$UCFG/vm-config/work.env"
+check "a leftover VM's SSH config is removed" test ! -e "$UCFG/ssh/work.conf"
+
+# Finding 4: the default VM of another checkout keeps the hotkey and the skill.
+un_prepare
+un_installed
+echo "/elsewhere/other-checkout" >"$UCFG/vms/omarig"
+# Omarchy: the hotkey and bar icon exist only there
+stub omarchy 'exit 0'
+printf 'no\n' | ou uninstall
+rm -f "$WORK/bin/omarchy"
+expect "another checkout's default VM keeps the hotkey and bar icon" 'hotkey and bar icon: kept, the default VM belongs to another checkout'
+expect "another checkout's default VM keeps the skill" 'another omarig checkout is registered: kept'
+
+# Finding 5: a commit no remote has, and a stash, keep the checkout.
+un_prepare
+un_installed
+(cd "$UH/.local/share/omarig" && git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m local)
+printf 'no\n' | ou uninstall
+expect "a commit no remote has is named as not saved" 'NOT SAVED: commits no remote has'
+check "the checkout with a local commit stays" test -d "$UH/.local/share/omarig"
+un_prepare
+un_installed
+(cd "$UH/.local/share/omarig" && echo x >>README.md && git -c user.name=t -c user.email=t@example.invalid stash push -q)
+printf 'no\n' | ou uninstall
+expect "a stash is named as not saved" 'NOT SAVED: a stash'
+check "the checkout with a stash stays" test -d "$UH/.local/share/omarig"
+
+# Finding 6: a failing limactl list stops before anything is planned.
+un_prepare
+export LIMA_FAIL=1
+printf 'uninstall\n' | o uninstall
+unset LIMA_FAIL
+expect "a failing limactl list stops with one line" 'limactl cannot list the VMs'
+expect_not "a failing limactl list shows no list" 'Type uninstall'
+expect_not "a failing limactl list deletes nothing" 'delete' "$GH_STATE/limactl_argv"
+check "a failing limactl list keeps the VM entry" test -f "$UCFG/vms/omarig"
+
+# Finding 7: an escape sequence from the VM is not printed.
+un_prepare
+export UNSAVED_OUT='  NOT SAVED: /home/agent/work/app\033[2J\n'
+printf 'no\n' | o uninstall
+unset UNSAVED_OUT
+expect "the VM's unsaved work is listed" 'VM omarig: NOT SAVED: /home/agent/work/app'
+check "an escape sequence from the VM never reaches the list" noesc
+
+# Finding 8: off Omarchy the list has no hotkey and no bar icon.
+un_prepare
+printf 'no\n' | o uninstall
+expect_not "off Omarchy the list has no hotkey or bar icon" '[Hh]otkey and bar icon'
+
+# Finding 9: the suggested rm -rf quotes a checkout path with a space.
+un_prepare
+rm -rf "$WORK/my projects"
+mkdir -p "$WORK/my projects"
+cp -R "$REPO" "$WORK/my projects/omarig"
+printf 'no\n' | HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" \
+  XDG_CONFIG_HOME="$WORK/home/.config" GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" \
+  PATH="$WORK/bin:/usr/bin:/bin" bash "$WORK/my projects/omarig/bin/omarig" uninstall >"$OUT" 2>&1
+check "the checkout's rm -rf quotes its path" grep -qF 'my\ projects/omarig' "$OUT"
+
+# Round 2 of PR #22 (OMARIG-60): nits 16-19 and the finding-2 case.
+# Nit 16: the installer's comment goes wherever it is, not only on line 1.
+un_prepare
+un_installed
+printf 'Host zero\n# omarig: SSH aliases lima-<vm>\nInclude ~/.config/omarig/ssh/*.conf\n\nHost mine\n  HostName a\n\nHost other\n' >"$UH/.ssh/config"
+printf 'uninstall\n' | ou uninstall
+check "nit 16: the SSH comment goes below another line" test -z "$(grep -F 'omarig: SSH aliases' "$UH/.ssh/config")"
+check "nit 16: the other lines stay" test "$(cat "$UH/.ssh/config")" = "$(printf 'Host zero\nHost mine\n  HostName a\n\nHost other')"
+
+# Finding 2 and nit 17: this VM's state files go, a file of a VM removed earlier
+# goes, and the flags that host/desktop.sh remove creates during the run go too.
+un_prepare
+un_installed
+ST="$WORK/state/omarig"
+rm -rf "$ST"
+mkdir -p "$ST"
+: >"$ST/herdr-omarig.json"
+: >"$ST/cmux-omarig.json"
+: >"$ST/bridge-omarig.log"
+: >"$ST/bridge-omarig.pid"
+: >"$ST/herdr-work.json"
+: >"$ST/bridge-work.log"
+# The hotkey step needs the bindings file: then remove writes the declined flags.
+rm -rf "$UH/.config/hypr"
+mkdir -p "$UH/.config/hypr"
+: >"$UH/.config/hypr/bindings.lua"
+stub omarchy 'exit 0'
+printf 'uninstall\n' | ou uninstall
+rm -f "$WORK/bin/omarchy"
+check "finding 2: the herdr-app state of this VM goes" test ! -e "$ST/herdr-omarig.json"
+check "finding 2: the cmux state of this VM goes" test ! -e "$ST/cmux-omarig.json"
+check "finding 2: the bridge log and pid of this VM go" test ! -e "$ST/bridge-omarig.log" -a ! -e "$ST/bridge-omarig.pid"
+check "finding 2: the menu key flag created by the run goes" test ! -e "$UCFG/menu-key-declined"
+check "finding 2: the bar flag created by the run goes" test ! -e "$UCFG/bar-declined"
+check "nit 17: a state file of a VM removed earlier goes" test ! -e "$ST/herdr-work.json"
+check "nit 17: a bridge log of a VM removed earlier goes" test ! -e "$ST/bridge-work.log"
+check "nit 17: the state directory goes" test ! -e "$ST"
+
+# Nit 17: a state file stays while another checkout is registered.
+un_prepare
+un_installed
+echo "/elsewhere/other-checkout" >"$UCFG/vms/elsewhere"
+rm -rf "$ST"
+mkdir -p "$ST"
+: >"$ST/herdr-work.json"
+printf 'uninstall\n' | ou uninstall
+check "nit 17: a state file stays while another checkout is registered" test -e "$ST/herdr-work.json"
+
+# Nit 18: a commit on a detached HEAD keeps the checkout.
+un_prepare
+un_installed
+(cd "$UH/.local/share/omarig" && git checkout -q --detach \
+  && git -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m detached)
+printf 'no\n' | ou uninstall
+expect "nit 18: a commit on a detached HEAD is named as not saved" 'NOT SAVED: commits no remote has'
+check "nit 18: the checkout with a detached commit stays" test -d "$UH/.local/share/omarig"
+
+# Nit 19: the Arch command for QEMU names sudo.
+un_prepare
+stub qemu-system-x86_64 'exit 0'
+printf 'no\n' | o uninstall
+rm -f "$WORK/bin/qemu-system-x86_64"
+expect "nit 19: the Arch command for QEMU has sudo" 'sudo pacman -Rs qemu-base'
+
+# sec-itsec finding 1: a tab in the checkout path stops before the list and
+# deletes nothing (the plan records split at a tab).
+un_prepare
+TAB_DIR="$WORK/my"$'\t'"projects"
+rm -rf "$TAB_DIR"
+mkdir -p "$TAB_DIR"
+cp -R "$REPO" "$TAB_DIR/omarig"
+printf 'uninstall\n' | HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" \
+  XDG_CONFIG_HOME="$WORK/home/.config" GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" \
+  PATH="$WORK/bin:/usr/bin:/bin" bash "$TAB_DIR/omarig/bin/omarig" uninstall >"$OUT" 2>&1
+expect "a tab in the checkout path stops with one line" 'must not contain a tab'
+expect_not "a tab in the checkout path shows no list" 'Type uninstall'
+check "a tab in the checkout path deletes nothing" test -f "$TAB_DIR/omarig/bin/omarig"
+
+# sec-itsec gap: the state directory is checked the same way (plan_state removes
+# files under it), so a tab in XDG_STATE_HOME stops before the list too.
+un_prepare
+un_installed
+printf 'uninstall\n' | HOME="$UH" XDG_STATE_HOME="$WORK/state"$'\t'"x" \
+  XDG_CONFIG_HOME="$UH/.config" GIT_CONFIG_GLOBAL="$UH/.gitconfig" \
+  PATH="$WORK/bin:/usr/bin:/bin" bash "$UH/.local/share/omarig/bin/omarig" uninstall >"$OUT" 2>&1
+expect "a tab in XDG_STATE_HOME stops with one line" 'must not contain a tab'
+expect_not "a tab in XDG_STATE_HOME shows no list" 'Type uninstall'
+check "a tab in XDG_STATE_HOME deletes nothing" test -d "$UH/.local/share/omarig" -a -f "$UH/.ssh/config"
+
+# sec-itsec note 1: an escape sequence in another checkout's entry is not printed.
+un_prepare
+un_installed
+printf '/elsewhere/\033[2Jother\n' >"$UCFG/vms/elsewhere"
+printf 'no\n' | ou uninstall
+expect "another checkout's path is named" 'belongs to the omarig checkout /elsewhere/'
+check "an escape sequence in another checkout's entry never reaches the list" noesc
 
 echo
 echo "cli: $PASS ok, $FAIL failed"

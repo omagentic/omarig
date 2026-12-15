@@ -20,7 +20,7 @@ git_setup::parse() {
         "docs/agent-identity.md"
       ;;
     *) die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]" \
-      "| gitlab [--host <host>] <group>/<project> […]" ;;
+      "| gitlab [--host <host>] [<group>/<project> …]" ;;
   esac
   [[ $# -gt 0 ]] \
     || die "Usage: omarig git-setup github <owner>/<repo> [<owner>/<repo> …]"
@@ -203,10 +203,11 @@ git_setup::help() {
                      Guided: set up the agents' account step by step, using gh on this
                      computer: your name on their commits, write access, a prefilled
                      token form, git over HTTPS in the VM, a protected default branch
-  git-setup gitlab [--host <host>] <group>/<project> [<group>/<project>…]
-                     Guided, nothing needed on this computer: the role Developer, the
-                     token (as forge-login, git over HTTPS; or the VM's SSH key with
-                     k, for a machine account only), a check, branch rules.
+  git-setup gitlab [--host <host>] [<group>/<project>…]
+                     Guided, nothing needed on this computer: the token (as forge-login,
+                     with the list of its rights; git over HTTPS, or the VM's SSH key
+                     for a machine account only), a check of the projects named,
+                     branch rules.
                      Other git hosts: docs/agent-identity.md
 EOF
   printf '%s' "${text}"
@@ -233,6 +234,8 @@ git_setup::main() {
   shift
   local me bot own=0
   git_setup::preflight "$@"
+  require_git_access
+  git_setup::owners_note "$1"
   echo
   info "1/5 The agents' GitHub account"
   bot=$(git_setup::account "${me}") || exit 1

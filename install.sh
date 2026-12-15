@@ -6,7 +6,8 @@
 # Clones omarig (or updates an existing clone), creates config.env from the
 # example, and runs host/install.sh: host dependencies, the `omarig` command in
 # ~/.local/bin and, after asking, the Claude Code skill. It does not create the
-# VM; that is `omarig setup`, after you have looked at config.env.
+# VM; that is `omarig setup`, which it names last with the next step for your
+# own team.
 #
 # Environment:
 #   OMARIG_DIR   where to clone omarig (default: ~/.local/share/omarig)
@@ -56,7 +57,9 @@ main() {
       || fail "${dir} is a git repository but not omarig. Set OMARIG_DIR to" \
         "another path."
     say "Updating omarig in ${dir}"
-    git -C "${dir}" fetch --quiet origin "${ref}"
+    # With a refspec, fetch follows no tags: --tags brings release tags set
+    # after the clone; --force lets origin's tags win over stale local ones.
+    git -C "${dir}" fetch --quiet --tags --force origin "${ref}"
     git -C "${dir}" checkout --quiet "${ref}"
     git -C "${dir}" merge --quiet --ff-only FETCH_HEAD \
       || fail \
@@ -93,15 +96,27 @@ main() {
     "${dir}/host/install.sh" "${args[@]+"${args[@]}"}"
   fi
 
+  local team
+  if [[ -d "${HOME}/.claude/skills/omarig" ]]; then
+    team='ask Claude Code on this computer:
+     "Create my first omarig team rigs repo"'
+  elif [[ -d "${HOME}/.claude" ]]; then
+    team="install the omarig skill first; answer yes when this asks:
+       rm -f ~/.config/omarig/skill-declined && omarig setup
+     then ask Claude Code: \"Create my first omarig team rigs repo\".
+     Or start from the template ${dir}/templates/team-rigs"
+  else
+    team="start from the template ${dir}/templates/team-rigs
+     (with Claude Code installed, omarig setup offers the omarig skill, which
+     makes the repo with you)"
+  fi
   cat <<EOF
 
 omarig is installed in ${dir}.
 
 Next steps:
-  1. Edit ${dir}/config.env
-     (at least RIGS_REPO_URL and the git identity of the agents' machine account)
-  2. omarig setup     creates and provisions the VM; prints the VM's SSH key
-  3. Follow the steps it prints (machine account, omarig login, rigs pull/up)
+  1. omarig setup     creates the VM; the example team runs without a repo
+  2. For your own team, ${team}
 
 Update later with: omarig self-update
 Docs: https://github.com/omagentic/omarig

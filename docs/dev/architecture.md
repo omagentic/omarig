@@ -28,7 +28,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 
 | Command | Module (`lib/cmd/`) | What it uses besides `lib/common.sh` |
 |---|---|---|
-| `setup` | `setup.sh` | `host/install.sh`, `host/desktop.sh`, `bridge::start`; copies `vm/` into the VM and runs `vm/provision-*.sh` |
+| `setup` | `setup.sh` | `host/install.sh`, `host/desktop.sh`, `bridge::start`, `write_setting` (the web-ui question of a new install); copies `vm/` into the VM and runs `vm/provision-*.sh` |
 | `hotkey`, `bar-icon`, `desktop` | `desktop.sh` | `host/desktop.sh` |
 | `menu` | `menu.sh`, `menu-view.sh`, `menu-pick.sh`, `menu-actions.sh`, `menu-vms.sh` | `omarig-vm rig-list`, `seat-names` (pickers only); one `limactl list` (no ssh) and `lib/py/other_vms.py` for the first page; runs the other commands through `bin/omarig --vm <vm>`, another VM's menu through `bin/omarig --vm <name>` (an old second checkout's through its own `bin/omarig`) |
 | `up` | `up.sh` | `bridge::start` |
@@ -42,7 +42,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `logs` | `logs.sh` | |
 | `ui` | `ui.sh` | |
 | `login` | `login.sh` | `omarig-vm login-token`, `bridge::start` |
-| `git-setup` | `git-setup.sh`, `git-setup-account.sh`, `git-setup-access.sh`, `git-setup-gitlab.sh` | `gh` on the host (GitHub), `forge-login.sh` (GitLab), `omarig-vm forge-login`, `forge-status`, `project-access` |
+| `git-setup` | `git-setup.sh`, `git-setup-account.sh`, `git-setup-access.sh`, `git-setup-gitlab.sh` | `gh` on the host (GitHub), `forge-login.sh` (GitLab), `omarig-vm forge-login`, `forge-status` |
 | `forge-login` | `forge-login.sh` | `omarig-vm forge-login`, `forge-status` |
 | `git-token` | `git-token.sh` | |
 | `secret` | `secret.sh` | `omarig-vm secret-set`, `secret-list`, `secret-remove` |
@@ -52,8 +52,11 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `doctor` | `doctor.sh`, `doctor-isolation.sh`, `doctor-net.sh`, `doctor-ssh.sh`, `doctor-openrig.sh`, `doctor-seats.sh` | `omarig-vm rig-status`, `secret-check`, `compact-check` (with its `pane` lines), `firewall-allow`, `auth-check`, `forge-status` |
 | `ssh-config` | (`bin/omarig` prints it; its help entry is in `help.sh`) | |
 | `self-update` | `self-update.sh` | `git` on the host, then `setup` for the chosen VM, which names the checkout's other VMs |
+| `version` | `version.sh` | `git describe --tags` in the checkout, release tags (vX.Y.Z) only, nothing else |
 | `self-destroy` | `self-destroy.sh` | |
+| `uninstall` | `uninstall.sh`, `uninstall-plan.sh`, `uninstall-plan-host.sh` | `vm_status`, `self_destroy::unsaved` (the unsaved-work check), `bridge::stop`, `limactl delete --force`, `host/desktop.sh hotkey\|bar-icon remove`; dispatched in `bin/omarig` before `load_config`, so a broken settings file does not stop it |
 | `config` | `config.sh` | `lib/py/config_edit.py` (`config set` checks and rewrites the line, A34); `write_setting` and `config::check_value` in `lib/common.sh`; no `ssh` or `limactl`, and it runs before `load_config` |
+| `addon` | `addon.sh` | `lib/py/config_edit.py` (`addons`, the add-on table); `config::get` and `config::set` (A34, A5); no `ssh` or `limactl`, and it runs before `load_config` |
 | `vm` | `vm.sh`, `vm-add.sh`, `vm-list.sh`, `vm-remove.sh` | `lib/py/vm_defaults.py` (`vm add`), `lib/py/vm_list.py` (`vm list`), one `limactl list`; `vm add` runs `bin/omarig --vm <name> setup` as a child, `vm remove` runs `self_destroy::run` |
 
 `tests/smoke.sh` checks that every command in `omarig --help` has a row here.
@@ -104,7 +107,10 @@ runs `setup` itself.
 
 Raise both numbers in the commit that changes the output format of one of these queries
 (`rig-count`, `rig-list`, `seat-names`, `rig-status`); `tests/vm-helper.sh` keeps them equal and
-pins each format. The other subcommands (`rigs-up`, `secret-check`, …) take no number.
+pins each format. The other subcommands (`rigs-up`, `secret-check`, …) take no number. A command that needs
+a newer subcommand asks for it first: `require_git_access` (`lib/common.sh`) runs
+`omarig-vm git-access --check` before `git-setup`, `git-token` or `forge-login` asks for a token, and an
+old helper's exit 2 becomes "Run omarig setup first".
 
 ## Adding a command
 

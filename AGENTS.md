@@ -66,9 +66,11 @@ smoke test. There is no build step.
 
 ## Hard rules
 
-- **Never weaken isolation:** no mounts, no `base:` template, no agent/X11 forwarding, no extra
-  port forwards, no host socket forwarded into the VM (`ssh -R`). Everything between host and VM
-  goes over host-initiated SSH (git, tar stream, stdin). Rationale: `docs/security.md`.
+- **Never weaken isolation:** no mounts, no `base:` template, no agent/X11 forwarding, no extra port
+  forwards, except an explicit opt-in add-on (off until the user turns it on; one TCP port each,
+  bound to the host's `127.0.0.1`; each one listed in `omarig addon list` and with its own row in
+  `docs/security.md`), no host socket forwarded into the VM (`ssh -R`). Everything between host and
+  VM goes over host-initiated SSH (git, tar stream, stdin). Rationale: `docs/security.md`.
 - **Anything the host reads from the VM is untrusted.** Validate strictly, never pass it to a
   shell (see `bridge::run` in `lib/cmd/bridge.sh`). Every such path has a row in `docs/security.md` →
   "Attack patterns".
@@ -93,6 +95,12 @@ smoke test. There is no build step.
   the source next to them, e.g. Lima's user-mode network, where the host is `192.168.5.2` on
   every machine ([Lima docs](https://lima-vm.io/docs/config/network/user/)). Something you
   measured on your machine goes in as a result ("the LAN gateway answered"), not as an address.
+- **Updates keep installations running.** A new setting keeps the behavior from before it when its line is
+  missing from `config.env`. A changed default applies to new installs only (`config.example.env`),
+  and the README says so. `omarig setup` carries existing configuration over or migrates it, and a
+  second run changes nothing. A change to the rendered Lima file (`.state/<vm>.yaml`), a systemd
+  unit or the firewall needs no manual step, or `setup` names the exact command. The rule covers
+  updates of existing installs, not a return to an older omarig.
 
 ## Conventions
 
@@ -209,6 +217,10 @@ that says what ran, where (OS, real or stubbed) and the result; anything not run
    `docs/security.md` where relevant, `skills/omarig/`, `docs/decisions.md` for new technology.
    A security change updates its row in `docs/security.md` → "Attack patterns" (attack pattern,
    measure and why, where, how checked, status), and the code names the row's ID in a comment.
+   A user-visible change adds a short bullet for users to the next release in README → "Versions"
+   (e.g. `- **0.4**` once v0.3.0 is tagged, newest first; created at the top if missing, as the
+   next minor version after the last tag). Chores, tests and refactors get none; nothing is left
+   for the release.
 7. **Hard rules untouched:** isolation checks in `omarig doctor` still green.
 
 ## Before you change…

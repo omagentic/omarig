@@ -134,6 +134,25 @@ echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc   # macOS (zsh)
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.bashrc  # Linux (bash)
 ```
 
+## Remove omarig
+
+`omarig uninstall` removes what omarig put on this host. It first lists everything, then asks you
+to type `uninstall`. Anything else removes nothing.
+
+- What goes: the VMs of this checkout with all their data (`~/.openrig`, `~/work`, the sign-in), their
+  settings files, SSH configs and entries in `~/.config/omarig`, the bridge's files, the command links
+  `~/.local/bin/omarig` and `omarig-<vm>` that point to this checkout, the Claude Code skill (only omarig's
+  own copy, unchanged since it was installed), the hotkey and the bar icon (only what omarig added), the
+  declined offers, `config.env` and `.state` of the checkout, and the checkout itself (`~/.local/share/omarig`,
+  deleted last; not when it has uncommitted changes or sits elsewhere).
+- The SSH include: omarig's line and its comment are removed from `~/.ssh/config` after a backup next to
+  the file (`~/.ssh/config.bak-omarig-uninstall-<time>`). Every other line stays as it was. The include stays
+  while another VM's SSH config still uses it.
+- What stays, and is named at the end with the command to remove it by hand: Lima, QEMU, herdr-app (also
+  used without omarig), the `--dev` tools, a PATH line you added to your shell file, another checkout's VMs,
+  Lima VMs omarig didn't make, and any file or link that isn't omarig's.
+- Unpushed work in a running VM is listed before the question, as with `self-destroy`.
+
 ## Notes on the herdr-app installer
 
 The script `https://releases.herdr.dev/app/install.sh` was reviewed before it was included. It does

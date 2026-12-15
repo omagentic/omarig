@@ -132,7 +132,8 @@ vm::add_write() {
       "# \"A second VM\". After a change: omarig --vm ${VA_NAME} setup."
     printf '%s="%s"\n' VM_NAME "${VA_NAME}" UI_HOST_PORT "${VA_PORT}" \
       VM_MEMORY "${VA_MEMORY}" VM_CPUS "${VA_CPUS}" \
-      RIGS_REPO_URL "${VA_URL}" RIGS_REPO_REF "${VA_REF}"
+      RIGS_REPO_URL "${VA_URL}" RIGS_REPO_REF "${VA_REF}" \
+      UI_PORT_FORWARD off
   } >"${tmp}" && mv -f "${tmp}" "$1"; then
     info "${1} written: UI_HOST_PORT=${VA_PORT}, VM_MEMORY=${VA_MEMORY}," \
       "VM_CPUS=${VA_CPUS}"
@@ -155,6 +156,7 @@ vm::add_steps() {
       "${c}" "then run the steps below"
   fi
   printf '  1. %s\n' "${c} login"
-  printf '  2. %s\n' "${c} git-token   or   ${c} forge-login github|gitlab"
+  printf '  2. %s   or   %s\n' "${c} git-setup github|gitlab <org>/<repo>" \
+    "${c} forge-login github|gitlab   (other hosts: ${c} git-token <host>)"
   printf '  3. %s\n' "${c} rigs pull"
 }

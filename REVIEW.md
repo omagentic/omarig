@@ -19,8 +19,10 @@ The attack patterns omarig handles, and why each measure is built the way it is,
 
 Isolation rules:
 
-- No mount, no `base:` template, no agent or X11 forwarding, no extra port forward, no host socket
-  in the VM (`ssh -R`). Everything between host and VM goes over host-initiated SSH.
+- No mount, no `base:` template, no agent or X11 forwarding, no extra port forwards, except an
+  explicit opt-in add-on (off until the user turns it on; one TCP port each, bound to the host's
+  `127.0.0.1`; each one listed in `omarig addon list` and with its own row in `docs/security.md`),
+  no host socket in the VM (`ssh -R`). Everything between host and VM goes over host-initiated SSH.
 - Everything the host reads from the VM (command output, files, seat and rig names) is untrusted:
   validated strictly before use, never passed to a shell, never expanded unquoted, and bounded in
   size where the VM controls it.
@@ -80,6 +82,9 @@ A fixed value of a documented interface is fine when its source is cited next to
 - Users configure once: a manual step the docs ask for that omarig could do itself is a finding
   (AGENTS.md, Conventions), within the hard rules: no root for agents, no change to host state
   without asking, credentials only over SSH stdin.
+- Updates keep installations running (AGENTS.md, Hard rules). Try the change with a `config.env`
+  and a rendered `.state/<vm>.yaml` from the last release (until a release tag exists: from `main`
+  before the change). A change that goes against that rule is a finding.
 
 ## 5. Definition of Done and docs
 
@@ -91,6 +96,9 @@ A fixed value of a documented interface is fine when its source is cited next to
   commands, columns Command | Purpose / description; configuration, test status), `SETUP.md`, `docs/security.md`, `skills/omarig/`,
   `docs/decisions.md` for new technology. Docs that contradict the code are a finding, and so are
   notes about the docs themselves (why a section comes first) instead of help for the reader.
+- A user-visible change without its bullet under the next release in README → "Versions" is a
+  finding (the next minor after the last tag, created at the top if missing); chores, tests and
+  refactors need none.
 - Git hosts: a change that works for only one git host (GitHub, GitLab, …) without taking the host
   as an argument, without saying so in help and docs, or without the README's "Git hosts" table
   saying it, is a finding. Plain git must keep working for every host.

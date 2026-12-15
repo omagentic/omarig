@@ -1,6 +1,6 @@
 ---
 name: omarig
-description: Use when the user mentions omarig, wants to configure, start, stop, check or troubleshoot their omarig VM, asks which omarig settings or commands exist, wants seats or rigs opened in herdr-app or cmux from omarig, wants a language or tool installed in the VM for the agents (e.g. "install Go in my omarig VM"), says the agents can't reach a server in their home or company network (an internal git server, a mirror), or wants to move an existing OpenRig setup (rigs on the host, ~/.openrig) or a rig that runs in the VM outside rigs.yaml into an omarig team rigs repository.
+description: Use when the user mentions omarig, wants to configure, start, stop, check or troubleshoot their omarig VM, asks which omarig settings or commands exist, wants seats or rigs opened in herdr-app or cmux from omarig, wants a language or tool installed in the VM for the agents (e.g. "install Go in my omarig VM"), says the agents can't reach a server in their home or company network (an internal git server, a mirror), wants to create their first team ("Create my first omarig team rigs repo"), or wants to move an existing OpenRig setup (rigs on the host, ~/.openrig) or a rig that runs in the VM outside rigs.yaml into an omarig team rigs repository.
 ---
 
 # omarig
@@ -31,15 +31,18 @@ too). A VM whose entry in `~/.config/omarig/vms` names another checkout is that 
 one before reading or changing anything. The user sees
 all of them in `omarig menu` (section "Other VMs", key `V` opens another VM's menu).
 
-Sources of truth, read them instead of answering from memory:
+Sources of truth, read them instead of answering from memory. Never read `README.md` or
+`docs/security.md` as a whole: read only the section or the line the question needs, with the
+command in the table. Read the smaller source first.
 
 | Question | Read |
 |---|---|
-| Which settings exist, defaults, meaning | `$OMARIG_ROOT/config.example.env` (commented) and the "Configuration" table in `$OMARIG_ROOT/README.md` |
+| Which settings exist, defaults, meaning | `$OMARIG_ROOT/config.example.env` (commented); then only the "Configuration" section: `sed -n '/^## Configuration/,/^## /p' "$OMARIG_ROOT/README.md"` |
 | The user's current settings | `$OMARIG_ROOT/config.env` (git-ignored, may not exist yet) |
-| Which commands and options exist | `omarig --help`, the "Cheatsheet" in `README.md` |
-| Security model, why something isn't allowed | `$OMARIG_ROOT/docs/security.md` |
-| Team rigs repo format | "Team rigs repo" in `README.md`, template `$OMARIG_ROOT/templates/team-rigs/` |
+| Which commands and options exist | `omarig --help`; then only the "Commands (cheatsheet)" section: `sed -n '/^## Commands (cheatsheet)/,/^## /p' "$OMARIG_ROOT/README.md"` |
+| Which omarig version is installed, what each version brought | `omarig version`; then only the "Versions" section: `sed -n '/^## Versions/,/^## /p' "$OMARIG_ROOT/README.md"` |
+| Security model, why something isn't allowed | only the matching section of `$OMARIG_ROOT/docs/security.md`: `sed -n '/^## Principles/,/^## /p' "$OMARIG_ROOT/docs/security.md"`, or `sed -n '/^## Known limits/,/^## /p' "$OMARIG_ROOT/docs/security.md"`, or `sed -n '/^## Threat model/,/^## /p' "$OMARIG_ROOT/docs/security.md"`; one attack pattern by its ID, e.g. `grep '^. A26 ' "$OMARIG_ROOT/docs/security.md"` (one row) |
+| Team rigs repo format | `$OMARIG_ROOT/templates/team-rigs/README.md` first, then only the "Team rigs repo" section: `sed -n '/^## Team rigs repo/,/^## /p' "$OMARIG_ROOT/README.md"`; the template is `$OMARIG_ROOT/templates/team-rigs/` |
 
 ## Running commands: show, then run
 
@@ -49,7 +52,7 @@ user learns it. Then act according to its class in [references/commands.md](refe
 - **Read-only** (`status`, `doctor`, `bridge status`, `ssh-config`, `secret list`, `shell <read-only command>`): run it.
 - **Changes state** (`up`, `down`, `setup`, `rigs pull|push|up`, `open`, `resume`, `bridge start|stop`, `ui`, `secret remove`):
   run it when the user asked for that outcome; otherwise show it and ask.
-- **Interactive** (`menu`, `login`, `login --token`, `git-setup`, `forge-login`, `git-token`, `secret set`, `self-destroy`): never run it
+- **Interactive** (`menu`, `login`, `login --token`, `git-setup`, `forge-login`, `git-token`, `secret set`, `self-destroy`, `uninstall`): never run it
   yourself, they read secrets or confirmations from a terminal. Tell the user to type it with the
   `!` prefix, e.g. `! omarig login`, so it runs in their terminal session.
 
@@ -63,12 +66,13 @@ guessing.
    value and changes that one line; `omarig config list` shows the current values). The allowed
    values are the checks in `lib/py/config_edit.py`, or `config.example.env`.
 3. Never write secrets into `config.env` (tokens go in through `omarig login --token`,
-   `git-setup`, `forge-login`, `git-token`, and any other token with `secret set <NAME>`).
+   `git-setup`, `forge-login`, `git-token` (hosts other than GitHub and GitLab), and any other
+   token with `secret set <NAME>`).
 4. Apply it, and show the command:
 
 | Changed | Apply with |
 |---|---|
-| `VM_CPUS`, `VM_MEMORY`, `UI_PORT_FORWARD`, `UI_HOST_PORT` | `omarig setup` (asks before restarting the VM: interactive, the user runs it) |
+| `VM_CPUS`, `VM_MEMORY`, `UI_PORT_FORWARD`, `UI_HOST_PORT` | `omarig setup` (asks before restarting the VM: interactive, the user runs it). `UI_PORT_FORWARD` is the web-ui add-on: `omarig addon enable\|disable web-ui` changes it (off for a new install; turn an add-on on only when the user asks for it), then the same `omarig setup` |
 | versions, `VM_EXTRA_PACKAGES`, `GIT_USER_*`, `OPEN_IN` | `omarig setup` |
 | `OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB` | nothing to run: the next `omarig open <rig> --panes` uses it; an open `all` tab keeps its layout until it is closed |
 | `PRIVATE_NET_ALLOW` (IP addresses or CIDR networks, no host names) | `omarig setup` (no VM restart: re-provisions and reloads the firewall); `omarig doctor` lists the loaded exceptions |
@@ -81,7 +85,10 @@ guessing.
 | `VM_DISK`, `VM_NAME` | only for a new VM; explain and don't apply silently. A second VM: `omarig vm add <vm>` (the user runs it; it calls `setup`), or by hand a settings file `~/.config/omarig/vm-config/<vm>.env` (a full copy of `config.example.env` with its own `VM_NAME` and `UI_HOST_PORT`), then `omarig --vm <vm> setup` (README, "A second VM") |
 
 Settings that would weaken isolation (mounts, more port forwards, agent forwarding) don't exist on
-purpose. Explain why from `docs/security.md` instead of working around it.
+purpose; no extra port forwards, except an explicit opt-in add-on (off until the user turns it on;
+one TCP port each, bound to the host's `127.0.0.1`; each one listed in `omarig addon list` and with
+its own row in `docs/security.md`). Explain why from `docs/security.md` instead of working around
+it.
 
 ## Reaching a private address from the VM
 
@@ -149,6 +156,20 @@ A seat launched before this feature has no note and gets one only when its rig i
 `omarig rig down <rig> --delete`, then `omarig rigs up` (new conversations, the old rig can't be restored). `rigs up`
 names such seats.
 
+## Creating the first team rigs repo
+
+When the user has no team rigs repo yet ("Create my first omarig team rigs repo"): start from the template
+`$OMARIG_ROOT/templates/team-rigs/` and its `README.md`. Follow
+[references/migrate-openrig.md](references/migrate-openrig.md) section 2 and section 5 (commit, try it with
+`rigs push`, create the repo on the git host, `omarig config set RIGS_REPO_URL <url>`), then
+`omarig rigs pull && omarig rigs up`. Two differences from a migration:
+
+- Copy the whole template under a local path the user names, the example team included
+  (`rigs/example-team/` as `rigs/<team>/`, and `agents/`): its roles, culture and team rules work as they are.
+- Ask only for the team's name and its project repos, then change in `rigs.yaml` the rig's `name` and
+  `spec`, `repos:`, and the `seat_shared_dirs` paths (`projects/<repo>/…`); in `rigs/<team>/rig.yaml` the
+  `name`. No questionnaire. Commit with `git commit -m "First omarig team rigs repo"`.
+
 ## Moving an existing OpenRig setup into omarig
 
 The user's rigs move into **their own** team rigs repo (not into omarig, no fork); omarig reads it
@@ -162,6 +183,11 @@ fields that must be rewritten for the VM. It also applies when a rig runs in the
 - Running `omarig setup` or `self-destroy` through your own shell when it needs a prompt answered: the
   prompt can't be answered there. Hand interactive commands to the user with `!`.
 - Editing `config.example.env` instead of `config.env`.
+- Sending a GitHub or GitLab user to `git-token`. Their agents' git access is
+  `! omarig git-setup github <owner>/<repo>` or
+  `! omarig git-setup gitlab [--host <host>] [<group>/<project> …]` (with a token they created
+  themselves: `! omarig forge-login github|gitlab`); `git-token <host>` is for other hosts only.
+  For each host, git uses the access set up last; `omarig doctor` shows which.
 - Changing a version in `versions.env` for one user: that file is omarig's. To try another version,
   set the same variable in `config.env` (and remove it later, or `setup` keeps warning).
 - Copying `~/.openrig` (database, transcripts, accounts, secrets) into the VM or a repo. Only specs,

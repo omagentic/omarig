@@ -14,9 +14,10 @@ in the VM as ~/.local/bin/omarig-vm.
   omarig-vm forge-login <github|gitlab> <host>
                                      Sign gh/glab in with a token from stdin
   omarig-vm forge-status             Show which account gh/glab use per host
-  omarig-vm project-access <host> <group>/<project>
-                                     The agents' role level on a GitLab project, one integer
-                                     (for `omarig git-setup gitlab`)
+  omarig-vm git-access <github|gitlab|store|ssh> <host>
+                                     Set git's access to host up one way, replacing the one before
+  omarig-vm git-status               The way git uses per host and the team's GitHub repos, for
+                                     `omarig doctor`
   omarig-vm ui-labels <herdr|cmux> [logo.svg]
                                      Label the web UI's cmux buttons after OPEN_IN
   omarig-vm secret-set <NAME>        Value from stdin to ~/.config/omarig/secrets/<NAME>
@@ -159,19 +160,28 @@ def git_remote(cmd, url, what, again):
     c = own_cmd()
     extra = []
     _, user, host, port = parts or (None,) * 4
+    forge = forge_of(host) if kind != "other" else None
+    # GitLab keeps the VM's SSH key as a choice (git-setup gitlab, n): an SSH failure there gets the key
+    # steps, with the token named as the other way. GitHub has one way, the token (OMARIG-78).
+    key_path = forge == "gitlab" and kind in ("hostkey", "key")
     if kind == "other":
         line = f"git failed for {oneline(url)}."
+    elif forge and not key_path and (kind != "token" or git_way(host) not in GIT_HELPERS):
+        line = f"git in the VM has no token for {host}: {setup_cmd(forge, host, url)}."
+    elif forge and not key_path:
+        line = (f"The token for {host} is refused or can't read this project (expired, or its rights or "
+                f"project access are missing): {setup_cmd(forge, host, url)}.")
     elif kind == "hostkey":
         p = f"-p {port} " if port else ""
         line = (f"{host}'s host key isn't known to the VM yet. Once: {c} shell ssh -T {p}{user}@{host} "
                 f"(answer yes), then run {c} {again} again.")
+        if key_path:
+            line += f" Or use a token instead: {setup_cmd(forge, host, url)}."
     elif kind == "key":
-        line = (f"The VM's SSH key isn't on the agents' account at {host}. Add it, or use the HTTPS URL "
-                f"with {c} git-token {host}.")
-        extra = vm_public_key() + [f"{c} git-setup github|gitlab walks you through it."]
-    elif kind == "token" and (forge := token_helper(host)):
-        line = (f"The token of the agents' account on {host} is refused or can't read this project (expired, "
-                f"or its rights or project access are missing): {c} forge-login {forge} {host}.")
+        other = (f"use a token instead: {setup_cmd(forge, host, url)}" if key_path
+                 else f"use the HTTPS URL with {c} git-token {host}")
+        line = f"The VM's SSH key isn't on the agents' account at {host}. Add it, or {other}."
+        extra = vm_public_key()
     else:
         line = f"No git access for {host}: {c} git-token {host}."
     # git's lines indented: one that quotes a URL can't pass for omarig's own line.
@@ -214,18 +224,170 @@ def effective_url(url):
     return out if res.returncode == 0 and out and "\n" not in out else url
 
 
-def token_helper(host):
-    """"gitlab" or "github" when git in the VM takes its token for host from glab or gh (the token path of
-    git-setup), else None."""
-    env = dict(os.environ, LC_ALL="C")
-    res = subprocess.run(["git", "config", "--global", "--get-all", f"credential.https://{host}.helper"],
-                         text=True, errors="replace", capture_output=True, env=env)
-    for line in res.stdout.splitlines():
-        if re.search(r"(^|[/ !])glab auth git-credential$", line):
-            return "gitlab"
-        if re.search(r"(^|[/ !])gh auth git-credential$", line):
-            return "github"
-    return None
+def git_config(*args, ok=(0,)):
+    """Runs git config --global with args; stops unless its status is in ok (128: no config file yet, for a
+    read). Returns the result."""
+    res = subprocess.run(["git", "config", "--global", *args], text=True, errors="replace",
+                         capture_output=True, env=dict(os.environ, LC_ALL="C"))
+    if res.returncode not in ok:
+        die(f"git config {oneline(' '.join(args[:2]))} failed: {oneline(res.stderr)[:200]}")
+    return res
+
+
+def git_way(host):
+    """How git in the VM authenticates over HTTPS to host: "github" or "gitlab" (gh's or glab's token, from
+    git-setup or forge-login), "store" (a token stored with git-token), "other" (another helper) or "none".
+    It is the first helper git asks, in git's order: the global and the host's helper entries as they come
+    in the file, an empty value clears the list (gitcredentials(7)); store counts only with an entry for host."""
+    helpers = []
+    for line in git_config("--list", ok=(0, 1, 128)).stdout.splitlines():
+        key, _, value = line.partition("=")
+        if key in ("credential.helper", f"credential.https://{host}.helper"):
+            helpers = helpers + [value] if value else []
+    for helper in helpers:
+        for way, cli in (("github", "gh"), ("gitlab", "glab")):
+            if re.search(rf"(^|[/ !]){cli} auth git-credential$", helper):
+                return way
+        if helper != "store":
+            return "other"
+        if host in stored_hosts():
+            return "store"
+    return "none"
+
+
+def stored_hosts():
+    """The hosts with an entry in git's credential store (~/.git-credentials, written by git-token); only the
+    host names are read."""
+    try:
+        with open(os.path.join(HOME, ".git-credentials"), errors="replace") as fh:
+            text = fh.read(1024 * 1024)
+    except OSError:
+        return set()
+    return {m.group(1) for m in re.finditer(r"(?m)^https?://[^@/\s]*@([A-Za-z0-9.-]+)(?::[0-9]+)?/?$", text)}
+
+
+def forge_of(host):
+    """"github" or "gitlab" when host is a GitHub or GitLab server omarig knows: github.com, gitlab.com, one
+    signed in with forge-login, or one whose git takes gh's or glab's token; else None."""
+    way = git_way(host)
+    if way in ("github", "gitlab"):
+        return way
+    if host in ("github.com", "gitlab.com"):
+        return host.split(".")[0]
+    return forge_hosts().get(host)
+
+
+def forge_hosts():
+    """{host: forge} of the forge logins in ~/.config/omarig/forges; malformed lines skipped (A12)."""
+    hosts = {}
+    try:
+        with open(FORGES, errors="replace") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) == 2 and parts[0] in ("github", "gitlab") and HOST_RE.match(parts[1]):
+                    hosts[parts[1]] = parts[0]
+    except OSError:
+        pass
+    return hosts
+
+
+def repo_path(url, forge):
+    """<owner>/<repo> (GitHub) or <group>/<project> (GitLab) of a remote URL, without .git, or None when the
+    URL has none of that form (A35: only these characters reach a hint)."""
+    m = re.fullmatch(r"(?:(?:ssh|https?)://[^/]+/|[^/:@]+@[^/:@]+:)/?([A-Za-z0-9_./-]+?)(?:\.git)?/?", url)
+    if not m:
+        return None
+    part = r"[A-Za-z0-9_][A-Za-z0-9._-]*"
+    shape = rf"{part}/{part}" if forge == "github" else rf"{part}(/{part})+"
+    return m.group(1) if re.fullmatch(shape, m.group(1)) else None
+
+
+def setup_cmd(forge, host, url=""):
+    """The omarig command that sets the token up for git on a GitHub or GitLab host (OMARIG-78)."""
+    c, path = own_cmd(), repo_path(url, forge) if url else None
+    if forge == "github":
+        if host != "github.com":
+            return f"{c} forge-login github {host}"
+        return f"{c} git-setup github {path or '<owner>/<repo>'}"
+    opt = "" if host == "gitlab.com" else f" --host {host}"
+    return f"{c} git-setup gitlab{opt}" + (f" {path}" if path else "")
+
+
+# The helper of each way; cd / first: git runs a helper in the repo's folder, and mise's shim would read that
+# folder's mise.toml (trust check, a [tools] pin).
+GIT_HELPERS = {"github": "!cd / && gh auth git-credential", "gitlab": "!cd / && glab auth git-credential",
+               "store": "store"}
+
+
+def git_access(way, host):
+    """Sets git in the VM up for host one way and takes out the way set before, so the way set up last wins
+    (OMARIG-78): github/gitlab, gh's or glab's token over HTTPS, also for the host's git@ and ssh:// URLs;
+    store, the token stored with git-token, for HTTPS (git@ URLs keep their rewrite, if any); ssh, no helper
+    and no rewrite, so git@ URLs use the VM's SSH key. The empty helper value clears helpers set before it,
+    a global `store` among them (gitcredentials(7))."""
+    helper, rewrite = f"credential.https://{host}.helper", f"url.https://{host}/.insteadOf"
+    git_config("--unset-all", helper, ok=(0, 5))
+    if way in GIT_HELPERS:
+        git_config("--add", helper, "")
+        git_config("--add", helper, GIT_HELPERS[way])
+    if ":" in host:
+        return
+    have = git_config("--get-all", rewrite, ok=(0, 1)).stdout.splitlines()
+    for url in (f"git@{host}:", f"ssh://git@{host}/"):
+        if way in ("github", "gitlab") and url not in have:
+            git_config("--add", rewrite, url)
+        elif way == "ssh" and url in have:
+            git_config("--unset-all", "--fixed-value", rewrite, url, ok=(0, 5))
+
+
+def cmd_git_access(args):
+    # --check: the host asks it before a token is typed; a helper from before OMARIG-78 answers with its
+    # usage and exit 2, and the host names omarig setup (require_git_access in lib/common.sh).
+    if args == ["--check"]:
+        return
+    # The host starts with a letter or digit: it goes into git config keys and URLs (A23). A port is 1-65535.
+    m = len(args) == 2 and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*(?::([0-9]{1,5}))?", args[1])
+    if (not m or args[0] not in (*GIT_HELPERS, "ssh")
+            or (m.group(1) is not None and not 1 <= int(m.group(1)) <= 65535)):
+        die("usage: omarig-vm git-access <github|gitlab|store|ssh> <host> | --check")
+    git_access(*args)
+
+
+def cmd_git_status():
+    """For `omarig doctor` (OMARIG-78): one line `git <host> <forge|-> <way> <https|ssh>` per host git in the VM
+    has access to or the team uses (the last word: how its git@ URLs go), then `repo github.com <owner>/<repo>`
+    per team repo on github.com. The host checks every line again (A12)."""
+    urls = team_urls()
+    hosts = set(forge_hosts()) | stored_hosts() | {h for h in map(host_of, urls) if h}
+    for line in git_config("--list", ok=(0, 1, 128)).stdout.splitlines():
+        m = re.fullmatch(r"credential\.https://([A-Za-z0-9.-]+(?::[0-9]+)?)\.helper=.*", line)
+        if m:
+            hosts.add(m.group(1))
+    for host in sorted(h for h in hosts if HOST_RE.match(h)):
+        # A host with a port gets no rewrite: its git@ URLs (ssh://, another port) go over SSH.
+        rewritten = None if ":" in host else remote_parts(effective_url(f"git@{host}:x/y.git"))
+        print(f"git {host} {forge_of(host) or '-'} {git_way(host)} {rewritten[0] if rewritten else 'ssh'}")
+    for path in sorted({p for u in urls if host_of(u) == "github.com" and (p := repo_path(u, "github"))}):
+        print(f"repo github.com {path}")
+
+
+def host_of(url):
+    """The host of a remote URL, or None."""
+    parts = remote_parts(url)
+    return parts[2] if parts else None
+
+
+def team_urls():
+    """The team's remote URLs: RIGS_REPO_URL and the repos of rigs.yaml in ~/rigs. A rigs.yaml that can't be
+    read gives none (doctor must not stop)."""
+    urls = [load_vm_env().get("RIGS_REPO_URL", "")]
+    try:
+        with open(os.path.join(RIGS_CLONE, "rigs.yaml"), errors="replace") as fh:
+            data = yaml.safe_load(fh.read(1024 * 1024)) or {}
+        urls += [str(r.get("url", "")) for r in data.get("repos") or [] if isinstance(r, dict)]
+    except (OSError, yaml.YAMLError, AttributeError):
+        pass
+    return [u for u in urls if u]
 
 
 def clean(text):
@@ -1446,9 +1608,9 @@ def cmd_forge_login(args):
     if not re.match(r"^[A-Za-z0-9._\-]{20,}$", token):
         die("no valid token received on stdin.")
     if forge == "github":
-        cmd = ["gh", "auth", "login", "--hostname", host, "--git-protocol", "ssh", "--with-token"]
+        cmd = ["gh", "auth", "login", "--hostname", host, "--git-protocol", "https", "--with-token"]
     else:
-        cmd = ["glab", "auth", "login", "--hostname", host, "--git-protocol", "ssh", "--stdin"]
+        cmd = ["glab", "auth", "login", "--hostname", host, "--git-protocol", "https", "--stdin"]
     say("   $ " + " ".join(cmd))
     res = subprocess.run(cmd, input=token + "\n", text=True, capture_output=True)
     if res.returncode != 0:
@@ -1467,6 +1629,8 @@ def cmd_forge_login(args):
     with open(FORGES, "w") as fh:
         fh.write("\n".join(sorted(entries)) + "\n")
     say(f"==> {cmd[0]} on {host} signed in as: {user}")
+    git_access(forge, host)
+    say(f"==> git in the VM uses this token for {host}" + ("" if ":" in host else f" (also for git@{host} URLs)"))
     say("    With your own account's token the agents act as you, merging included.")
 
 
@@ -1484,33 +1648,6 @@ def cmd_forge_status():
             user = forge_user(forge, host)
             tool = "gh" if forge == "github" else "glab"
             print(f"{tool} {host}: {user}" if user else f"{tool} {host}: NOT signed in (token expired?)")
-
-
-PROJECT_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)+")
-
-
-def cmd_project_access(args):
-    """Prints glab's role level on a GitLab project: the larger of the project's and the
-    group's access_level (30 = Developer), 0 when both are missing; exit 1 when glab or
-    its JSON fails."""
-    if len(args) != 2 or not HOST_RE.match(args[0]) or not PROJECT_RE.fullmatch(args[1]):
-        die("usage: omarig-vm project-access <host> <group>/<project>")
-    host, path = args
-    cmd = ["glab", "api", "--hostname", host, "projects/" + path.replace("/", "%2F")]
-    try:
-        res = subprocess.run(cmd, text=True, capture_output=True, timeout=30)
-        perms = json.loads(res.stdout).get("permissions") if res.returncode == 0 else None
-    except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
-        perms = None
-    if not isinstance(perms, dict):
-        sys.exit(1)
-    levels = [0]
-    for key in ("project_access", "group_access"):
-        entry = perms.get(key)
-        level = entry.get("access_level") if isinstance(entry, dict) else None
-        if isinstance(level, int) and not isinstance(level, bool):
-            levels.append(level)
-    print(max(levels))
 
 
 # ── Secrets ─────────────────────────────────────────────────────────────────
@@ -2535,7 +2672,8 @@ def main():
         "auth-check": cmd_auth_check,
         "forge-login": cmd_forge_login,
         "forge-status": cmd_forge_status,
-        "project-access": cmd_project_access,
+        "git-access": cmd_git_access,
+        "git-status": cmd_git_status,
         "ui-labels": cmd_ui_labels,
         "secret-set": cmd_secret_set,
         "secret-get": cmd_secret_get,
@@ -2575,7 +2713,7 @@ def main():
         print(__doc__)
         sys.exit(2)
     name, args = argv[0], argv[1:]
-    if name in ("rigs-pull", "rigs-up", "rigs-root", "forge-login", "project-access", "ui-labels",
+    if name in ("rigs-pull", "rigs-up", "rigs-root", "forge-login", "git-access", "ui-labels",
                 "secret-set", "secret-get", "secret-remove", "firewall-allow", "attach",
                 "resume-seat"):
         cmds[name](args)

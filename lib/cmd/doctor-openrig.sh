@@ -123,3 +123,124 @@ doctor::check_git_account() {
     "docs/agent-identity.md)"; fi
   return 0
 }
+
+# Doctor's lines on git's access per host (OMARIG-78): the way set up last, a
+# warning with the command to run when GitHub or GitLab doesn't use the token
+# of git-setup or forge-login, and one when the team's GitHub repos belong to
+# more than one owner. The VM's lines are untrusted: only lines of the two
+# shapes below are used, the others skipped and counted (A12).
+# Outputs:
+#   Check results to stdout.
+doctor::check_git_access() {
+  local l repos="" owners="" n=0 skipped=0
+  local git_re='^git ([A-Za-z0-9][A-Za-z0-9.-]{0,252}(:[0-9]{1,5})?)'
+  git_re+=' (github|gitlab|-)'
+  git_re+=' (github|gitlab|store|other|none) (https|ssh)$'
+  local repo_re='^repo github\.com ([A-Za-z0-9-]{1,39})/[A-Za-z0-9._-]{1,100}$'
+  if ! vm_lines 'omarig-vm git-status' </dev/null; then
+    doctor::hint "git's access per host unknown: the VM's helper didn't" \
+      "answer (omarig setup brings it up to date)"
+    return 0
+  fi
+  while IFS= read -r l; do
+    if [[ "${l}" =~ ${repo_re} ]]; then
+      repos+=" ${l#repo github.com }"
+      case " ${owners} " in
+        *" $(doctor::lower "${BASH_REMATCH[1]}") "*) ;;
+        *)
+          owners+=" $(doctor::lower "${BASH_REMATCH[1]}")"
+          n=$((n + 1))
+          ;;
+      esac
+    elif [[ -n "${l}" ]] && [[ ! "${l}" =~ ${git_re} ]]; then
+      skipped=$((skipped + 1))
+    fi
+  done <<<"${VM_LINES}"
+  while IFS= read -r l; do
+    [[ "${l}" =~ ${git_re} ]] || continue
+    doctor::git_way "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}" \
+      "${BASH_REMATCH[4]}" "${BASH_REMATCH[5]}" "${repos}"
+  done <<<"${VM_LINES}"
+  [[ "${n}" -le 1 ]] \
+    || doctor::warn "the team's GitHub repos belong to more than one owner" \
+      "(${owners# }); one token reaches one owner's repos:" \
+      "docs/agent-identity.md#repos-of-several-owners"
+  [[ "${skipped}" = 0 ]] \
+    || doctor::hint "${skipped} line(s) from the VM's git-status skipped"
+  return 0
+}
+
+# Prints its argument in lower case (bash 3.2 has no ${var,,}).
+# Arguments:
+#   $1: the text
+# Outputs:
+#   The text in lower case to stdout.
+doctor::lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
+# Prints doctor's line on one host's git access.
+# Arguments:
+#   $1: the host
+#   $2: its forge, github, gitlab or -
+#   $3: the way, github, gitlab, store, other or none
+#   $4: how its git@ URLs go, https or ssh
+#   $5: the team's GitHub repos, each with a space before it
+# Outputs:
+#   Check results to stdout.
+doctor::git_way() {
+  local host=$1 forge=$2 way=$3 via=$4 fix cli
+  local also="" what
+  [[ "${via}" = https ]] && also=", git@ URLs too"
+  case ${way} in
+    github) what="the token of gh" ;;
+    gitlab) what="the token of glab" ;;
+    store) what="the token of git-token" ;;
+    other) what="another credential helper" ;;
+    none) what="no token; git@ URLs use the VM's SSH key" ;;
+  esac
+  if [[ "${forge}" = - ]]; then
+    if [[ "${way}" = none ]]; then
+      doctor::hint "git ${host}: ${what}"
+    else doctor::ok "git ${host}: ${what}"; fi
+    return 0
+  fi
+  if [[ "${way}" = "${forge}" ]]; then
+    doctor::ok "git ${host}: ${what}${also}"
+  elif [[ "${forge}" = gitlab ]] && [[ "${way}" = none ]] \
+    && [[ "${via}" = ssh ]]; then
+    doctor::ok "git ${host}: the VM's SSH key (git-setup gitlab, n)"
+  else
+    fix=$(doctor::git_fix "${host}" "${forge}" "$5")
+    cli=gh
+    [[ "${forge}" = github ]] || cli=glab
+    doctor::warn "git ${host}: ${what}. Recommended, one token for git and" \
+      "${cli}: ${fix}"
+  fi
+}
+
+# Prints the command that sets the token up for git on a GitHub or GitLab
+# host: git-setup github with the repos of the team's first owner on
+# github.com, forge-login on another GitHub server, git-setup gitlab.
+# Arguments:
+#   $1: the host
+#   $2: its forge, github or gitlab
+#   $3: the team's GitHub repos, each with a space before it
+# Outputs:
+#   The command to stdout.
+doctor::git_fix() {
+  local c first="" r list=""
+  c=$(omarig_cmd)
+  if [[ "$1" = gitlab.com ]]; then
+    printf '%s git-setup gitlab' "${c}"
+  elif [[ "$2" = gitlab ]]; then
+    printf '%s git-setup gitlab --host %s' "${c}" "$1"
+  elif [[ "$1" != github.com ]]; then
+    printf '%s forge-login github %s' "${c}" "$1"
+  else
+    for r in $3; do
+      [[ -n "${first}" ]] || first=$(doctor::lower "${r%%/*}")
+      [[ "$(doctor::lower "${r%%/*}")" != "${first}" ]] || list+=" ${r}"
+    done
+    printf '%s git-setup github %s' "${c}" "${list# }"
+    [[ -n "${list}" ]] || printf '<owner>/<repo>'
+  fi
+}

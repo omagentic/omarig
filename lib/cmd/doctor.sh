@@ -196,6 +196,14 @@ doctor::bad() {
 #   Check results to stdout.
 doctor::hint() { printf '  note  %s\n' "$*"; }
 
+# Prints a doctor warning: something works but isn't the recommended way; not
+# a failure.
+# Arguments:
+#   $*: the words of the message, joined by spaces
+# Outputs:
+#   Check results to stdout.
+doctor::warn() { printf '  warn  %s\n' "$*"; }
+
 # Prints doctor's entry in omarig --help (help::usage puts it under its
 # group's heading).
 # Outputs:
@@ -210,7 +218,7 @@ EOF
 
 # Checks host, VM, isolation, daemon, sign-in, machine account, secrets, seat
 # context and rigs, one section after the other, and prints the summary. Each
-# check prints through doctor::ok, ::bad and ::hint and counts a failure
+# check prints through doctor::ok, ::bad, ::hint and ::warn and counts a failure
 # instead of returning it.
 # Outputs:
 #   Progress lines and check results and text to stdout.
@@ -230,6 +238,7 @@ doctor::main() {
   doctor::check_signin
   echo "Agents' git account"
   doctor::check_git_account
+  doctor::check_git_access
   echo "Secrets"
   doctor::secrets
   echo "Seat context"

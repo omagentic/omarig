@@ -504,6 +504,15 @@ printf 'VM_NAME=work\n# VM_CPUS=2\nVM_CPUS=4 # four\nUI_HOST_PORT=17434' >"$C/wo
 r config_edit.py names
 expect "names: the first is VM_NAME, the last OPEN_PANES_PER_TAB" '^VM_NAME$'
 expect "names: eighteen names" '^18$' <(wc -l <"$OUT")
+r config_edit.py addons
+expect "addons: web-ui, its setting and description (OMARIG-66)" '^web-ui UI_PORT_FORWARD OpenRig web UI \(one port, 127\.0\.0\.1, to the host\)$'
+expect "addons: one add-on" '^1$' <(wc -l <"$OUT")
+known=$(python3 -I "$PY/config_edit.py" names)
+addon_bad=""
+while read -r _ s _; do printf '%s\n' "$known" | grep -qx "$s" || addon_bad="$addon_bad $s"; done <"$OUT"
+expect "addons: each add-on's setting is a known setting" '^$' <(printf '%s\n' "${addon_bad# }")
+r config_edit.py addons extra
+expect "addons with an argument: exit 2" '^2$' "$WORK/rc"
 r config_edit.py check VM_CPUS 6
 expect "check: a value: the next-step word" '^restart$'
 r config_edit.py check VM_DISK 80GiB

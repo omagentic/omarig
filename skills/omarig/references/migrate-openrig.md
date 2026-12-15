@@ -46,8 +46,8 @@ the VM team takes over, so two teams don't work on the same branch.
 Without the host daemon, `rig ps` and `rig export` fail with "Daemon not running"; the sqlite query
 in step 1 still works.
 
-Copy the skeleton from `$OMARIG_ROOT/templates/team-rigs/` (`rigs.yaml`, `README.md`, `hooks/`, `context/`),
-without `rigs/example-team` and the example agents. Put each rig's whole spec directory at
+Copy the skeleton from `$OMARIG_ROOT/templates/team-rigs/` (`rigs.yaml`, `README.md`, `hooks/`, `context/`,
+`team-home/`), without `rigs/example-team` and the example agents. Put each rig's whole spec directory at
 `rigs/<rig>/` so its relative refs (`agent_ref: "local:agents/…"`, `culture_file`) stay valid.
 Agents shared by several rigs may move to top-level `agents/` (then fix their `agent_ref`).
 
@@ -103,6 +103,7 @@ Project repos are cloned with the agents' git access: their **machine account** 
 them (`docs/agent-identity.md`). A clone failure in `rigs up` usually means it hasn't. A team that
 pushes branches and opens pull/merge requests needs write access (GitHub: Write; GitLab: Developer)
 and `! omarig git-setup github|gitlab <org>/<repo>` (guided) or `! omarig forge-login github|gitlab` (own token), not only read access.
+Both set git up with the token, for `git@` and HTTPS URLs; `git-token` is only for other hosts.
 
 There is no reliable check on the host: `rig spec validate` can't resolve the VM paths. Validation
 happens in the VM during `omarig rigs push` / `rigs up`; read their output.

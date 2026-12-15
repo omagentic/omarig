@@ -48,8 +48,8 @@ Windows is not supported yet ([what it would take](#windows)).
 
 ![How omarig is built: your computer, the Lima VM with the agents as the boundary, and the git host and Claude API outside](docs/images/architecture.svg)
 
-*The VM is the boundary: your computer reaches in over SSH, one port comes back for the web UI,
-the agents reach their own git account and the internet.*
+*The VM is the boundary: your computer reaches in over SSH, one opt-in port comes back for the web
+UI, the agents reach their own git account and the internet.*
 
 Open a team in herdr-app from your terminal:
 
@@ -88,14 +88,16 @@ next to it.*
 7. [Technology under the hood](#technology-under-the-hood)
 8. [What the setup provides, and why it matters for autonomous teams](#what-the-setup-provides)
 9. [Configuration](#configuration)
-10. [Signing in to Claude Code](#signing-in-to-claude-code)
-11. [Team rigs repo: versioning and checkout](#team-rigs-repo)
-12. [Troubleshooting](#troubleshooting)
-13. [Test status](#test-status)
-14. [Next steps](#next-steps)
-15. [Currently not supported](#currently-not-supported)
-16. [Contributing](#contributing)
-17. [License](#license)
+10. [Add-ons](#add-ons)
+11. [Signing in to Claude Code](#signing-in-to-claude-code)
+12. [Team rigs repo: versioning and checkout](#team-rigs-repo)
+13. [Troubleshooting](#troubleshooting)
+14. [Test status](#test-status)
+15. [Next steps](#next-steps)
+16. [Versions](#versions)
+17. [Currently not supported](#currently-not-supported)
+18. [Contributing](#contributing)
+19. [License](#license)
 
 Further documents:
 - [docs/decisions.md](docs/decisions.md): why each technology was chosen, and what it was chosen over
@@ -170,9 +172,11 @@ its tab (`orch-lead`): it has `spec-req` write a specification, `dev-impl` imple
 
 ### 3. Deploy your own team
 
-1. **Create your team rigs repo** from [`templates/team-rigs`](templates/team-rigs): which agents
-   your team has, their roles, and the project repos they work on
-   ([more](#team-rigs-repo)). Set its URL with `omarig config set RIGS_REPO_URL <url>`.
+1. **Create your team rigs repo**: which agents your team has, their roles, and the project repos
+   they work on ([more](#team-rigs-repo)). Ask Claude Code on your computer
+   `Create my first omarig team rigs repo` (the omarig skill), or start from
+   [`templates/team-rigs`](templates/team-rigs). Set its URL with
+   `omarig config set RIGS_REPO_URL <url>`.
 2. **Give the agents their own git account**, rather than your personal one:
 
    ```bash
@@ -188,8 +192,10 @@ its tab (`orch-lead`): it has `spec-req` write a specification, `dev-impl` imple
    organization (a free one is enough). A private repo can only be protected on a paid plan;
    `git-setup` tells you when that's the case. Your own account works too, after a warning: the
    agents could then merge. On GitLab it guides you through the same with click paths and
-   links, nothing needed on your computer. Git in the VM uses the token over HTTPS by default; the VM's SSH key only if you choose it, for a dedicated machine account. With a token you create yourself: `omarig
-   forge-login github|gitlab`. Other hosts, and what each step means:
+   links, nothing needed on your computer. Git in the VM uses the token over HTTPS, also for
+   `git@` URLs; on GitLab the VM's SSH key only if you choose it, for a dedicated machine account.
+   With a token you create yourself: `omarig forge-login github|gitlab`, which sets git up the
+   same way. Other hosts, and what each step means:
    [agent identity](docs/agent-identity.md).
 3. **Start it:**
 
@@ -218,7 +224,8 @@ them later (`omarig hotkey` and `omarig bar-icon` for one of them; [SETUP.md](SE
 
 The installer clones omarig to `~/.local/share/omarig` (or `OMARIG_DIR`), creates `config.env`
 from the example and installs the host dependencies, the `omarig` command and, after asking, the
-Claude Code skill. It doesn't create the VM. Read it first if you like:
+Claude Code skill. It doesn't create the VM; it ends with the next steps: `omarig setup`, then for
+your own team the sentence to give Claude Code. Read it first if you like:
 [`install.sh`](install.sh). Options: `OMARIG_DIR`, `OMARIG_REF` (branch or tag),
 `OMARIG_REPO` (git URL, e.g. a fork), `OMARIG_YES=1`. Running it again updates the clone, like `omarig self-update`.
 
@@ -262,10 +269,13 @@ and what it does, including what runs underneath.
 | Command | Purpose / description |
 |---|---|
 | `omarig config path\|get\|set\|list` | **Find, read or change a VM's settings**<br>`path` prints the settings file (`config.env`, or `~/.config/omarig/vm-config/<vm>.env` for another VM). `get <NAME>` prints a value as omarig uses it, `list` all of them, marked `# file` or `# default`. `set <NAME> <value>` checks the value first (the rule for that setting, as at load), changes only that line, and says what to do next: `setup`, `setup` with a VM restart, `rigs pull`, or nothing until the next command. A pin, `VM_NAME` or an unknown name is refused. Nothing is started; the file holds no secrets |
+| `omarig addon list\|enable\|disable <name>` | **Turn an add-on on or off**<br>Optional features that forward a port to this computer; none is on for a new install. `list` shows each one as `on` or `off`. Details: [Add-ons](#add-ons). `enable`/`disable` change the settings file; `omarig setup` applies it (it restarts the VM and asks first) |
 | `omarig setup` | **Set up or re-provision**<br>Installs missing host tools (asks first where it needs sudo), creates the VM or brings an existing one in line with `config.env`, copies the provisioning scripts into the VM and runs them. Steps that are already done are skipped, so you can run it any time |
-| `omarig doctor` | **Check everything**<br>Runs every check: host tools, isolation (mounts, SSH agent, firewall, ports), daemon, Claude sign-in, the agents' git account, secrets, seat context (compaction, seats whose Claude was quit) and rigs. Prints one `ok` or `FAIL` line per check; each `FAIL` names the fix |
+| `omarig doctor` | **Check everything**<br>Runs every check: host tools, isolation (mounts, SSH agent, firewall, ports), daemon, Claude sign-in, the agents' git account and which access git uses per host, secrets, seat context (compaction, seats whose Claude was quit) and rigs. Prints one `ok` or `FAIL` line per check; each `FAIL` names the fix. A `warn` line works but isn't the recommended way: GitHub or GitLab without the token of `git-setup` or `forge-login` (it names the command), or GitHub repos of more than one owner |
 | `omarig self-update` | **Update omarig**<br>`git pull --ff-only` in the omarig repo, then `omarig setup` (also refreshes the Claude Code skill; starts the VM if it's stopped) |
+| `omarig version` | **Show the installed version**<br>The release tag of the omarig checkout (`omarig v0.3.0`); between releases the tag and the commits after it (`v0.3.0-4-g1a2b3c4`); without a release tag the commit |
 | `omarig self-destroy` | **Delete the VM**<br>Lists unpushed work in the VM, asks you to type the VM name, then deletes the VM with everything in it. On the host it also removes the VM's entry in `~/.config/omarig/vms`; its settings file (`config.env`, or `~/.config/omarig/vm-config/<vm>.env` for another VM), the SSH config, the hotkey and the bar icon stay, so a later `setup` creates the VM again. `omarig vm remove <vm>` also deletes a second VM's settings file and SSH config |
+| `omarig uninstall` | **Remove omarig from this host**<br>Lists what it removes: the VMs of this checkout with their data, their files, the command links, the SSH include, the skill, the hotkey and the bar icon, and the checkout itself. Then asks you to type `uninstall`; anything else removes nothing. Lima, QEMU, herdr-app, a PATH line you added and anything of another checkout stay: the list names them, with the command to remove them by hand |
 
 ### 2. Sign in
 Sign in before you start a team: OpenRig, and with it every team, starts only after the first
@@ -282,16 +292,17 @@ sign-in to Claude Code.
 **The agents' own git account** (only needed for your own team, see [agent identity](docs/agent-identity.md)).
 A token is all the agents need: it covers git (clone, push) and pull requests, in the repos you
 select, until it expires. The VM's SSH key covers only git, in every repo of the account you add
-it to; you don't need it with a token.
+it to; you don't need it with a token. For each host, git in the VM uses the access you set up
+last.
 
 | Command | Purpose / description |
 |---|---|
 | `omarig git-setup github <org>/<repo> [<org>/<repo>…]` | **Set up the agents' GitHub account**<br>Uses `gh` on your computer, signed in as you, and asks before each step: the agents' account (your own works after a warning: they could then merge), the name and email on their commits (Enter takes yours with GitHub's noreply address), an invitation to the organization and write access to the repos, a prefilled token form (opened in your browser; you paste the token, input hidden, and approve it as the organization's owner), `gh` and git in the VM signed in with it, a push check from the VM, and a protected default branch. Without admin rights it does the rest and says what an admin has to do. Run it again to renew the token or add a repo |
-| `omarig git-setup gitlab [--host <host>] <group>/<project> […]` | **Set up the agents' GitLab account**<br>Guided, with nothing on your computer: asks before each step, opens each project to invite the agents' account as *Developer* (or asks for a token of the project or group), asks whether git in the VM uses the token (Enter, the default: over HTTPS) or the VM's SSH key (`k`, for a dedicated machine account only), signs `glab` in the VM in like `forge-login gitlab` (or keeps a sign-in), checks from the VM that the agents can read each project with role Developer, and names the branch rules to set. `--host` for a self-managed GitLab |
-| `omarig forge-login github [host]` | **Sign in gh with your own token**<br>Asks you to paste a token of the agents' account (input hidden), sends it over SSH stdin into the VM and runs `gh auth login --with-token` there. Then shows which account `gh` is signed in as |
-| `omarig forge-login gitlab [host]` | **Sign in glab**<br>The same with `glab auth login --stdin` |
+| `omarig git-setup gitlab [--host <host>] [<group>/<project> …]` | **Set up the agents' GitLab account**<br>Guided, with nothing on your computer: reminds you to invite a dedicated machine account to the projects (easier once to the group; nothing to do with your own account), asks `Use a token for git (recommended)? [Y/n]` (`n`: the VM's SSH key, for a dedicated machine account only), names the token page and the one list of rights to choose, signs `glab` in the VM in like `forge-login gitlab` (or keeps a sign-in), reads each project you name once from the VM, and names the branch rules to set. No membership or role check. `--host` for a self-managed GitLab |
+| `omarig forge-login github [host]` | **Sign in gh and git with your own token**<br>Asks you to paste a token of the agents' account (input hidden), sends it over SSH stdin into the VM and runs `gh auth login --with-token` there. Like `git-setup`, it also sets git in the VM up over HTTPS with the token, for `git@<host>:` and `ssh://git@<host>/` URLs too. Then shows which account `gh` is signed in as |
+| `omarig forge-login gitlab [host]` | **Sign in glab and git**<br>The same with `glab auth login --stdin` |
 | `omarig forge-login --status` | **Which account?**<br>Shows for each host which account `gh` or `glab` in the VM is signed in as, or that the token has expired |
-| `omarig git-token <host>` | **Other git hosts over HTTPS**<br>Not needed for GitLab's token path, which `git-setup gitlab` sets up. Asks for a user name and a token (input hidden), sends both over SSH stdin into the VM and saves them with git's credential store in `~/.git-credentials` (0600) |
+| `omarig git-token <host>` | **Other git hosts over HTTPS**<br>For Bitbucket, Gitea, Forgejo and other self-hosted servers; for GitHub and GitLab use `git-setup` or `forge-login`. Asks for a user name and a token (input hidden), sends both over SSH stdin into the VM and saves them with git's credential store in `~/.git-credentials` (0600) |
 | `omarig shell gh pr list --repo <org>/<repo>` | **Try it**<br>Or `omarig shell glab mr list --repo <group>/<project>` |
 
 **Secrets for the agents** (tokens for an issue tracker, a registry, a monitoring service, see
@@ -355,7 +366,7 @@ what the team needs, with the shortest practical expiry. A worked example:
 |---|---|
 | `omarig dashboard` | **Dashboard in this terminal**<br>Attaches to the kernel seat `operator-human@kernel`, which runs OpenRig's shared dashboard |
 | `omarig rig tui` | **Dashboard as a separate process** |
-| `omarig ui` | **Web UI**<br>Opens http://127.0.0.1:17433 in the browser |
+| `omarig ui` | **Web UI**<br>Opens http://127.0.0.1:17433 in the browser. With the web-ui add-on off, it names `omarig addon enable web-ui` instead |
 
 **Talk to a seat**
 
@@ -460,7 +471,7 @@ code for all of them.
 
 | Command | Purpose / description |
 |---|---|
-| `omarig vm add work --rigs-repo git@example.com:team/rigs.git` | **Add VM `work`**<br>Writes its settings file `~/.config/omarig/vm-config/work.env` and runs `setup` for it, which creates and starts the VM. It picks the first free web UI port from 17433, the default size (8 GiB) or less if the host has less free (host RAM minus 2 GiB minus the running VMs; it stops below 4 GiB), and 4 CPUs or the host's count. `--ui-port`, `--memory` and `--cpus` set them yourself. A name uses A-Z, a-z, 0-9 and `-`, not first. Without `--rigs-repo` the VM is created all the same, and the steps say where to set `RIGS_REPO_URL`. It ends with the next steps, `omarig --vm work login`, `git-token` or `forge-login`, `rigs pull`. A second call with the same values changes nothing; other values are refused with the file to edit. A taken name or port, a size that doesn't fit or an invalid value stops it with one line that names the fix, before anything is created |
+| `omarig vm add work --rigs-repo git@example.com:team/rigs.git` | **Add VM `work`**<br>Writes its settings file `~/.config/omarig/vm-config/work.env` and runs `setup` for it, which creates and starts the VM. It picks the first free web UI port from 17433, the default size (8 GiB) or less if the host has less free (host RAM minus 2 GiB minus the running VMs; it stops below 4 GiB), and 4 CPUs or the host's count. `--ui-port`, `--memory` and `--cpus` set them yourself. A name uses A-Z, a-z, 0-9 and `-`, not first. Without `--rigs-repo` the VM is created all the same, and the steps say where to set `RIGS_REPO_URL`. It ends with the next steps, `omarig --vm work login`, `git-setup github|gitlab <org>/<repo>` or `forge-login github|gitlab` (other hosts: `git-token <host>`), `rigs pull`. A second call with the same values changes nothing; other values are refused with the file to edit. A taken name or port, a size that doesn't fit or an invalid value stops it with one line that names the fix, before anything is created |
 | `omarig vm list` | **See all VMs**<br>Every omarig VM of this host with its state (`running`, `stopped`, or `missing`: the settings exist, the VM doesn't), its web UI port and where its settings are: `config.env`, its file, or another checkout. One `limactl` call, no ssh |
 | `omarig vm remove work` | **Remove VM `work`**<br>Deletes it like `self-destroy` (unpushed work listed, type the name to confirm), and its settings file and SSH config, so nothing of it is left. A wrong name removes nothing. For the default VM use `self-destroy` |
 | `mkdir -p ~/.config/omarig/vm-config && cp config.example.env ~/.config/omarig/vm-config/work.env` | **Or by hand: settings for VM `work`**<br>The file `vm add` writes, for settings it has no option for. Run it in your checkout. The file replaces `config.env` for that VM, so it is a full copy: a setting it leaves out takes omarig's default, not the default VM's value. Set `VM_NAME=work` (or leave it out), a free `UI_HOST_PORT` (`17434`, say), `VM_MEMORY` and `RIGS_REPO_URL`. A name uses A-Z, a-z, 0-9 and `-`, not first. A `vm-config/<name>.env` for the default VM's name is ignored: `config.env` wins |
@@ -526,7 +537,7 @@ settings that are easy to miss. omarig sets them, and `omarig doctor` checks the
 
 | What | OpenRig by itself | With omarig |
 |---|---|---|
-| Web UI | ships disabled (`ui.enabled`); you only learn that when the URL answers 404 | enabled, forwarded to the host on a port that doesn't clash with an OpenRig daemon on the host (`UI_HOST_PORT`), checked by `doctor` |
+| Web UI | ships disabled (`ui.enabled`); you only learn that when the URL answers 404 | an opt-in add-on: off for a new install (`setup` asks once; `omarig addon enable web-ui` turns it on); turned on, the UI is enabled in OpenRig and forwarded to the host on a port that doesn't clash with an OpenRig daemon on the host (`UI_HOST_PORT`), checked by `doctor` |
 | Surviving restarts | `rig daemon` has no service unit; after a reboot nothing runs until someone starts it | systemd user unit with linger runs `rig start --last` at boot and restores the last running rigs with their conversations |
 | Start order | the kernel boots right away and its seats wait at a login prompt if Claude isn't signed in | the daemon starts after `omarig login` |
 | Token for seats | a token in a rig spec's `env:` ends up in the database, snapshots and exports | the token goes into a 0600 file loaded by the daemon unit, plus OpenRig's `provider_auth_env_allowlist`, the path OpenRig intends |
@@ -761,12 +772,12 @@ with `omarig config set <NAME> <value>`; `omarig config list` shows them all.
 |---|---|---|
 | `VM_NAME` | `omarig` | Name of the VM; SSH alias `lima-<VM_NAME>`. In `config.env` it names the default VM. Every other VM has its own settings file `~/.config/omarig/vm-config/<vm>.env` with the same settings, its own name and its own `UI_HOST_PORT`, and is chosen with `omarig --vm <vm>` (cheatsheet, "A second VM") |
 | `VM_CPUS` / `VM_MEMORY` / `VM_DISK` | `4` / `8GiB` / `60GiB` | Size. Each seat runs roughly one Claude Code process; a VM with the kernel and 13 mostly idle seats used about 4 GiB, so 8 GiB leaves room for builds. Raise it for larger teams. `omarig vm add` chooses a new VM's `VM_MEMORY` (at most 8 GiB, less if the host has less free) and `VM_CPUS` (4, or the host's count). `VM_DISK` applies only when the VM is created; the disk image grows on the host as the VM fills it, up to that size |
-| `RIGS_REPO_URL` / `RIGS_REPO_REF` | – / `main` | Team rigs repo, cloned with the agents' git access (the VM's SSH key, or the token after `git-setup`). The ref can be a branch, tag or commit |
+| `RIGS_REPO_URL` / `RIGS_REPO_REF` | – / `main` | Team rigs repo, cloned with the agents' git access. On GitHub and GitLab that's the token after `git-setup` or `forge-login`, and both forms work: `git@<host>:<owner>/<repo>.git` and `https://<host>/<owner>/<repo>.git`. Other hosts: `git-token <host>` for HTTPS, the VM's SSH key for SSH. The ref can be a branch, tag or commit |
 | `RIGS_LOCAL_PATH` | empty | Optional: your host clone of the team rigs repo, the default source for `omarig rigs push` |
 | `VM_EXTRA_PACKAGES` | empty | Extra apt packages for the VM. Agents run without sudo and can't install them themselves |
 | `GIT_USER_NAME` / `GIT_USER_EMAIL` | – | Identity for commits made inside the VM: the machine account, never you |
 | `OPENRIG_VERSION` / `NODE_VERSION` / `MISE_VERSION` / `GH_VERSION` / `GLAB_VERSION` / `HERDR_VERSION` / `TASK_VERSION` | pinned in [`versions.env`](versions.env) | Versions inside the VM. They come with omarig, so `omarig self-update` brings new ones. A line in `config.env` overrides a pin (e.g. to try a release); `setup` then names the override |
-| `UI_PORT_FORWARD` | `on` | `on` = OpenRig web UI enabled and reachable on the host; `off` = UI disabled, no port forwarding at all |
+| `UI_PORT_FORWARD` | `off` (a new install; an existing install keeps its value, and a missing line means `on`) | The web-ui add-on (`omarig addon enable\|disable web-ui`). `on` = OpenRig web UI enabled and reachable on the host; `off` = UI disabled, no port forwarding at all. The first `omarig setup` of a new install asks once (default no) |
 | `UI_HOST_PORT` | `17433` | Host port for the web UI. Not 7433, so it doesn't clash with an OpenRig daemon running on the host |
 | `PRIVATE_NET_ALLOW` | empty | Private addresses the agents may reach anyway, e.g. an internal git server or mirror: IPv4 or IPv6 addresses or CIDR networks, separated by spaces or commas (`192.0.2.10 198.51.100.0/24 2001:db8::/32`). Everything else in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10` and `fec0::/10` stays blocked. Each exception is open to every agent; the host's loopback stays blocked even if an exception covers it. No host names. Apply with `omarig setup` |
 | `SEAT_COMPACT_PERCENT` | `40` | Claude seats compact themselves at this share of their context window: OpenRig's automatic compaction, for every rig in the VM, once a seat is idle. `omarig setup` replaces a value you set by hand with `rig config set`; `0` leaves OpenRig's setting alone, so set `0` to keep your own. Going back to `0` doesn't switch the compaction off again (`omarig shell rig config set policies.claude_compaction.enabled false` does). Codex seats compact by themselves. Apply with `omarig setup` |
@@ -776,6 +787,27 @@ with `omarig config set <NAME> <value>`; `omarig config list` shows them all.
 | `OPEN_PANES_PER_TAB` | `6` | Panes per tab for `omarig open <rig> --panes`; more seats go into the tabs `all-2`, `all-3`, … |
 
 `omarig setup` applies changes to CPUs, memory or ports and asks before restarting the VM.
+
+---
+
+## Add-ons
+
+An add-on is an optional feature. It is off on a new install, because each one forwards a port from
+the VM to this computer, which loosens the isolation on purpose. Turn one on only when you need it;
+with it off, the VM forwards no port. [docs/security.md](docs/security.md) describes what each one opens.
+
+```bash
+omarig addon list              # each add-on, and whether it is on
+omarig addon enable web-ui     # turn one on
+omarig addon disable web-ui    # turn one off
+omarig setup                   # apply the change (restarts the VM, asks first)
+```
+
+| Add-on | What it gives you | Port | Setting |
+|---|---|---|---|
+| `web-ui` | the OpenRig web UI in your browser; `omarig ui` opens it | `UI_HOST_PORT` (default `17433`), on `127.0.0.1` only | `UI_PORT_FORWARD` |
+
+`web-ui` is the only add-on so far.
 
 ---
 
@@ -1065,9 +1097,11 @@ and how many sessions are in use, and says when the open connection still has th
 `omarig rig crash-cart`. Then `omarig shell systemctl --user restart openrig-daemon`.
 
 **`omarig rigs pull` or `rigs up` fails: no access:** the first line names the cause and the
-command that fixes it, git's own lines follow. An SSH URL needs the VM's SSH key on the agents'
-account, unless `git-setup github` or `git-setup gitlab` set git up with the token (then `git@` URLs
-go over HTTPS). An HTTPS URL needs the token in git (`omarig git-setup github|gitlab`, or `omarig git-token <host>` for another host)
+command that fixes it, git's own lines follow. On GitHub and GitLab, run
+`omarig git-setup github <owner>/<repo>` or `omarig git-setup gitlab` (with your own token:
+`omarig forge-login github|gitlab`); then `git@` and HTTPS URLs both go over HTTPS with the token.
+On another host, an HTTPS URL needs `omarig git-token <host>`, an SSH URL the VM's SSH key.
+For each host, git uses the access you set up last; `omarig doctor` shows which one
 ([what goes where](docs/agent-identity.md#what-goes-where)).
 
 **`omarig rigs pull/push` aborts with "local changes":** someone changed `~/rigs` inside the VM.
@@ -1368,19 +1402,37 @@ conveniences, and the others are [planned](#next-steps).
 - the facts it relies on, from OpenRig 0.7.13's source and a VM with running seats: the shell list, tmux's default server, a running Claude seat's foreground command (Claude Code's version, e.g. `2.1.334`, or `claude`), and the JSON of `rig launch --plan` and `rig launch`
 - Not yet run for real: quitting Claude in a seat, `omarig resume` and `omarig doctor`'s note on Omarchy, and the resumed seat's launch arguments in `rig seat status`
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-15: one git path for GitHub and GitLab, the token (OMARIG-78):**
+- `forge-login github|gitlab` sets git in the VM up over HTTPS with the token, also for `git@<host>:` and `ssh://git@<host>/` URLs; per host the path set up last wins (`git-setup`/`forge-login`, `git-token`, GitLab's SSH key), in either order; the team repo URL and the repos in `rigs.yaml` work as `git@` and `https://` URLs; the hints of `rigs pull`/`rigs up` name `git-setup` for GitHub and GitLab, and on a GitLab SSH URL the VM's key or host key step first; `git-setup`, `git-token` and `forge-login` on a VM whose helper is older stop before the token with one line that names `omarig setup`; `doctor` shows each host's path, warns with the command for the token path and when the GitHub repos belong to more than one owner; an existing `git-token` or SSH key keeps working (`tests/cli.sh`, `tests/vm-helper.sh`)
+- `git-token` refuses a host that doesn't start with a letter or digit before the token is typed; the VM refuses a port outside 1-65535
+- Not yet run for real: `git-setup`, `forge-login`, `git-token`, `rigs pull` and `doctor` against GitHub and GitLab
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-12: `omarig version` and release tags (OMARIG-69):**
+- `omarig version` on a release tag, between releases and without a tag (git stubbed), outside a git checkout, and through the CLI without a VM (`tests/cli.sh`)
+- Running the installer again brings a tag set upstream on a commit the clone already has (`tests/installer.sh`)
+- Not yet run for real: `omarig version` in a clone from the installer and after `omarig self-update`, once the release tags exist
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-11: `git-setup gitlab`, a simpler token step (OMARIG-62):**
+- Step 1 is a hint, with no page and no Enter; step 2 asks `Use a token for git (recommended)? [Y/n]` (`n`, `N`, `no`: the SSH key; anything else the token); the token step names only `https://<host>/-/user_settings/personal_access_tokens` and one list of rights, the same in `forge-login gitlab`; projects are optional: given, one `git ls-remote` each and step 5 per project; without, no check and step 5 in general; `omarig-vm project-access` is gone and no role is read from the VM (`tests/cli.sh`, `tests/vm-helper.sh`)
+- Not yet run for real: `omarig git-setup gitlab` against gitlab.com, with and without a project, and the list in GitLab's token form and its Permissions Assistant
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-11: the first steps explain themselves (OMARIG-61):**
+- `install.sh` ends with `omarig setup`, then the sentence for Claude Code (`Create my first omarig team rigs repo`), without the omarig skill the command that installs it (on its own line) and the template, without Claude Code only the template; `omarig setup` names the same as its first step without a team rigs repo, and its first-run note matches (`tests/installer.sh`, `tests/cli.sh`)
+- Not yet run for real: the installer from scratch and `omarig setup` on a new computer
+
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-10: rigs omarig doesn't manage (OMARIG-56):**
 - Run for real on Omarchy (Arch, x86_64), 2026-12-11: `omarig setup` twice, `doctor`, `tests/smoke.sh --herdr --restart`, the scratch-team note and the move
 - `omarig rigs up` and `omarig doctor` name a rig in the VM that neither `rigs.yaml` nor the example lists, once, also when a start fails; not `kernel`, nothing with `--example`, no note with a broken `rigs.yaml`, and a hostile or 201-character name never printed (`tests/vm-helper.sh`: 1087 ok, 0 failed; `tests/cli.sh`: 1516 ok, 0 failed; `tests/smoke.sh`: 190 ok, 0 failed, VM checks skipped)
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-10: `git-setup gitlab` token by default (OMARIG-55):**
 - Run for real on Omarchy (Arch, x86_64), 2026-12-11: `omarig setup` twice, `doctor`, `tests/smoke.sh --herdr --restart`, the token path on gitlab.com, the `git@` clone and push over HTTPS, and the GitHub hint
-- Not yet run for real: the key path (`k`) on a dedicated machine account
+- Not yet run for real: the key path (since OMARIG-62 the answer `n` to the token question) on a dedicated machine account
 - `git-setup gitlab`: Enter at the choice sets git in the VM up for the token (the helper entries and both URL rewrites, not doubled on a second run, also on a kept sign-in); `k` removes the token's git entries for the host and prints the key; a failing git setup or removal stops in one line before the check; the check names the steps of the chosen path; the git helper runs glab from `/`, so a project's `mise.toml` isn't read; GitHub's cases are unchanged (`tests/cli.sh`: 1457 ok, 0 failed)
 - `omarig rigs pull` and `omarig rigs up` on the token path: a refused token or a project the token can't read names `omarig forge-login gitlab <host>` (`tests/vm-helper.sh`: 1008 ok, 0 failed)
 - `tests/smoke.sh`: 188 ok, 0 failed (static checks; the VM checks were skipped, no VM config here)
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-03: `rigs pull`/`up` explain a failed git access (OMARIG-46):**
-- a failed clone or fetch of a remote (`rigs-pull` clone and fetch, the repos of `rigs.yaml`; `git@host:`, `ssh://…:port` and HTTPS URLs) starts with one line of cause and fix: the VM's SSH key (printed, with `git-setup`), `git-token`, the host key step or, for anything else, the URL and git's last line; then git's last five lines, printable only and cut at 200 characters; a hostile URL (an escape sequence or a line break, also in the echo lines), key file or git text never reaches the screen raw; `--vm` names its own command; success is unchanged with a real git (`tests/vm-helper.sh`, `tests/cli.sh`)
+- a failed clone or fetch of a remote (`rigs-pull` clone and fetch, the repos of `rigs.yaml`; `git@host:`, `ssh://…:port` and HTTPS URLs) starts with one line of cause and fix: for GitHub `git-setup github` (`forge-login github` on another GitHub server); for GitLab `git-setup gitlab` on HTTPS, and on an SSH URL the VM's key (printed) or the host key step, each with `git-setup gitlab` as the other way; for other hosts the VM's key, `git-token` or the host key step; for anything else the URL and git's last line; then git's last five lines, printable only and cut at 200 characters; a hostile URL (an escape sequence or a line break, also in the echo lines), key file or git text never reaches the screen raw; `--vm` names its own command; success is unchanged with a real git (`tests/vm-helper.sh`, `tests/cli.sh`)
 - Not yet run for real: GitLab's, GitHub's and other hosts' real wording (the words are one table in `vm/omarig-vm`), `omarig setup` twice, `doctor` and `tests/smoke.sh --herdr --restart` for the changed VM helper
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-03: `git-setup gitlab` (OMARIG-43):**
@@ -1438,6 +1490,17 @@ conveniences, and the others are [planned](#next-steps).
   automatic compaction of an idle seat above `SEAT_COMPACT_PERCENT`, and `omarig self-update`
 - `omarig resume` in a real seat (only with stubbed `ssh`, `rig` and `tmux`), and `omarig doctor`'s
   note on a seat whose Claude was quit
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-11: `omarig uninstall` (OMARIG-60):**
+- the list comes first and names every item; only the typed word `uninstall` goes on (a wrong or empty answer removes nothing); `--vm` is refused; a setting that fails validation does not stop the list; unsaved work of a running VM is listed first
+- a full run from an installed copy: this checkout's VM is deleted with its data (`limactl delete --force`), its entries, SSH config and bridge files go, `~/.ssh/config` loses omarig's include line and its comment (backup made, every other line byte for byte), the skill copy, the command links, the config files and the checkout go last
+- kept and named, not touched: a link to another checkout, a changed skill copy, an SSH config without omarig's line, a VM of another checkout, a Lima VM that omarig does not own, an SSH config of another checkout (the include line stays for it); Lima, QEMU, herdr-app, the `--dev` tools and the PATH line are listed with their manual removal
+- not run for real yet: `omarig uninstall` on Omarchy (the hotkey and bar icon removal, the real `limactl delete`) and on macOS
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-12: `omarig addon`, the web UI as an opt-in add-on (OMARIG-66):**
+- `addon list` shows `web-ui` with its state; `addon enable|disable web-ui` writes `UI_PORT_FORWARD` through `config set`'s checked writer and names the next step, also with `--vm`; an unknown name is refused with the valid names and not echoed; wrong arguments give the usage line and change nothing (`tests/cli.sh`, `tests/py.sh`)
+- `setup` on a new install (no VM, `UI_PORT_FORWARD=off`) without a terminal, with `OMARIG_YES=1` and with `--yes` only names `omarig addon enable web-ui` and leaves the web UI off; an install with a VM, with `on`, or without the line is not asked and keeps its value; `vm add` writes `UI_PORT_FORWARD="off"`; `omarig ui` with the web UI off names the command (`tests/cli.sh`)
+- not run for real yet: the setup question answered `y` and `n` on a fresh install on Omarchy and on macOS, `omarig addon enable web-ui` then `omarig setup` (the VM restart) and `omarig doctor` with the add-on on and off
 
 **Untested: macOS.** Checklist for the first run:
 - [ ] `host/install.sh` on Apple Silicon and Intel: Homebrew present, `brew install lima`, note about `~/.local/bin` in PATH
@@ -1523,6 +1586,52 @@ Features omarig works on next, in order. Ideas and requests are welcome as
   the agents search efficiently, so what a team has learned (decisions, findings, how the
   project works) is found again across sessions and seats, instead of being rebuilt from the
   code each time. Off by default; a setting switches it on.
+
+---
+
+## Versions
+
+What each release brought for users, newest first. `omarig version` shows which one you have;
+`omarig self-update` brings the newest.
+
+- **0.3**
+  - `omarig version` shows the installed version; every release is tagged (`v0.3.0`), and the
+    earlier ones are tagged too (`v0.1.0`, `v0.2.0`).
+  - `omarig uninstall` removes what omarig put on your computer, after a list and a typed word.
+  - The installer and `omarig setup` end with the next step for your own team: the sentence to
+    give Claude Code (`Create my first omarig team rigs repo`).
+  - `omarig git-setup gitlab` gives the agents' git the token over HTTPS by default (answer `n`
+    to keep the VM's SSH key), asks one yes/no question, names one list of token rights, and
+    works without naming a project.
+  - `omarig rigs up` names rigs running in the VM that your `rigs.yaml` doesn't list.
+  - The Claude Code skill reads only the parts of the docs a question needs, so its answers
+    come from the right section, not from the whole README.
+  - `omarig setup` no longer prints the VM's SSH key. It is still there on request
+    (`omarig shell cat .ssh/id_ed25519.pub`) and where git over SSH needs it.
+  - `omarig self-destroy`, `omarig vm remove` and `omarig uninstall` show the list of repos with
+    unsaved work without control characters from the VM, and warn when the VM's list can't be
+    read in full, with the command to check by hand.
+  - The web UI is an opt-in add-on: a new install no longer forwards its port to your computer
+    until you turn it on (`omarig addon enable web-ui`). An existing install keeps it.
+    `omarig addon list` shows the add-ons and what each one forwards.
+  - `omarig rigs pull` no longer fails with a 403 after `omarig git-token`: for each host, git in
+    the VM uses the access you set up last. GitHub and GitLab have one path, the token
+    (`omarig git-setup github|gitlab`, or `forge-login` with your own token, which now sets git up
+    too), and `omarig doctor` shows which path each host uses.
+- **0.2**
+  - `omarig open <rig> --panes` builds its tabs from the team's `layout.yaml`: which seats share
+    a tab, and how it is split.
+- **0.1**: the first release.
+  - OpenRig agent teams in an isolated Lima VM, run from the host with one `omarig` command:
+    `setup`, `login`, `rigs pull`/`rigs up`, `doctor`.
+  - Seats as tabs in herdr-app (`omarig open`), also from the web UI's buttons; a keyboard menu
+    with a hotkey and a bar icon on Omarchy.
+  - The agents' own git account: `omarig git-setup github|gitlab` (guided) or `forge-login` (own
+    token).
+  - Secrets for the agents (`omarig secret`), private networks blocked in the VM with exceptions,
+    shared directories and a folder per seat under a team home.
+  - Several VMs (`--vm`, `omarig vm add|list|remove`), `omarig config` for settings, `omarig resume`
+    for a seat whose Claude was quit, and seats compacted at a set context size.
 
 ---
 

@@ -424,6 +424,42 @@ arch_misses() { ! arch_covers "$1"; }
 check "the check catches a command without a row" arch_misses "$archdir/architecture.md"
 rm -rf "$archdir"
 
+echo "Agent skill sources (OMARIG-57)"
+# Succeeds if every row of the sources table in the skill ($1) names files that exist, and every
+# section (`/^## Name/`) or attack pattern ID (`'^. A26 '`) it gives for README.md or docs/security.md
+# exists in that file; an ID must match exactly one row.
+skill_sources() {
+  local row file h id t n missing=""
+  while IFS= read -r row; do
+    for t in $(printf '%s\n' "$row" | grep -oE 'templates/[A-Za-z0-9_./-]+'); do
+      [ -e "$REPO_ROOT/$t" ] || missing="$missing [$t]"
+    done
+    case ${row//templates\/team-rigs\/README.md/} in
+      *README.md*) file="$REPO_ROOT/README.md" ;;
+      *security.md*) file="$REPO_ROOT/docs/security.md" ;;
+      *) continue ;;
+    esac
+    n=0
+    while IFS= read -r h; do
+      n=$((n + 1))
+      grep -qxF "## $h" "$file" || missing="$missing [$h]"
+    done < <(printf '%s\n' "$row" | grep -oE '/\^## [^/]+/' | sed 's|^/\^## ||; s|/$||')
+    while IFS= read -r id; do
+      n=$((n + 1))
+      [ "$(grep -c "^. $id " "$file")" -eq 1 ] || missing="$missing [$id]"
+    done < <(printf '%s\n' "$row" | grep -oE "'\^\. A[0-9]+ '" | tr -d "'^. ")
+    [ "$n" -gt 0 ] || missing="$missing [no section or ID for: ${row%%|*}]"
+  done < <(grep '^| ' "$1")
+  [ -z "$missing" ] || { echo "not found:$missing"; return 1; }
+}
+check "skill sources: every section and ID the table names exists; no whole README or security.md" skill_sources "$REPO_ROOT/skills/omarig/SKILL.md"
+skilldir=$(mktemp -d)
+sed "s|## Commands (cheatsheet)|## Cheatsheet|" "$REPO_ROOT/skills/omarig/SKILL.md" >"$skilldir/SKILL.md"
+# Succeeds if skill_sources fails on the skill ($1).
+skill_misses() { ! skill_sources "$1"; }
+check "the check catches a section the README doesn't have (a renamed heading)" skill_misses "$skilldir/SKILL.md"
+rm -rf "$skilldir"
+
 # ── 4. VM ────────────────────────────────────────────────────────────────────
 vm_checks() {
   echo "VM: omarig doctor"

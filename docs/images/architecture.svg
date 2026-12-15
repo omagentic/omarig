@@ -45,7 +45,7 @@
   <rect x="550" y="280" width="140" height="56" rx="6" fill="#262626" stroke="#5a5a5a"/>
   <text x="564" y="304" fill="#e8e8e8">firewall</text>
   <text x="564" y="324" fill="#9a9a9a" font-size="12">no way back</text>
-  <text x="400" y="372" fill="#9a9a9a" font-size="12">no mounts · no SSH agent · one port</text>
+  <text x="400" y="372" fill="#9a9a9a" font-size="12">no mounts · no SSH agent · opt-in port</text>
   <text x="400" y="392" fill="#9a9a9a" font-size="12">checked by omarig doctor</text>
 
   <!-- Outside -->
@@ -62,9 +62,9 @@
   <text x="270" y="102" fill="#ffb020" font-size="12">SSH</text>
   <line x1="252" y1="168" x2="378" y2="168" stroke="#ffb020" stroke-width="2.5" marker-end="url(#arrow)"/>
   <text x="270" y="158" fill="#ffb020" font-size="12">attach</text>
-  <!-- VM → host: the one forwarded port -->
+  <!-- VM → host: the one opt-in port (the web-ui add-on) -->
   <line x1="378" y1="224" x2="252" y2="224" stroke="#ffb020" stroke-width="2.5" marker-end="url(#arrow)"/>
-  <text x="270" y="214" fill="#ffb020" font-size="12">one port</text>
+  <text x="270" y="214" fill="#ffb020" font-size="12">opt-in port</text>
   <!-- VM → host data: blocked -->
   <line x1="378" y1="348" x2="256" y2="348" stroke="#8a8a8a" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#arrow-grey)"/>
   <g stroke="#e05050" stroke-width="3">
