@@ -187,27 +187,33 @@ SH
 long=$(printf 'x%.0s' $(seq 1 88))
 # google_variant <name> <sed script>: a copy of good.sh changed by the sed script.
 google_variant() { sed "$2" "$lintdir/good.sh" >"$lintdir/$1.sh"; }
-google_variant long "3a # $long"
-google_variant long-ok "3a # long-line: a message that can't be split\\
+google_variant long "3a\\
 # $long"
-google_variant long-empty "3a # long-line:\\
+google_variant long-ok "3a\\
+# long-line: a message that can't be split\\
+# $long"
+google_variant long-empty "3a\\
+# long-line:\\
 # $long"
 # A reason covers the whole command after it: a continuation line and a string that spans lines.
-google_variant long-command "3a # long-line: one quoted string\\
+google_variant long-command "3a\\
+# long-line: one quoted string\\
 echo x \\\\\\
-  \"$long\" '\\
+\\  \"$long\" '\\
 $long'"
 # main-first: the same functions with main moved to the top (lines 25-32 of good.sh before line 5).
 { sed -n '1,4p;' "$lintdir/good.sh"; sed -n '25,32p' "$lintdir/good.sh"; sed -n '5,24p;33p' "$lintdir/good.sh"; } \
   >"$lintdir/main-first.sh"
-google_variant main-call '$a echo done'
+google_variant main-call '$a\
+echo done'
 google_variant camel 's/greet/Greet/g'
 google_variant colon 's/greet/greet:x/g'
 google_variant mutable 's/^readonly GREETING/GREETING/'
 google_variant no-arguments '6,7d'
 google_variant no-returns '10,11d'
 google_variant no-header '2d'
-google_variant out-of-order '8,9d; 11a # Outputs:\
+google_variant out-of-order '8,9d; 11a\
+# Outputs:\
 #   The greeting, on stdout.'
 # Succeeds if the Google mode passes the file.
 google_passes() { python3 -I "$REPO_ROOT/tests/lint-scripts.py" --google "$1" >/dev/null; }
@@ -241,10 +247,12 @@ check "--google sees a function after one that ends in '; }'" google_catches 'pa
 # The early review's cases: the function keyword, a script without main, a read constant, return "$rc".
 google_variant keyword 's/^greet() {$/function Greet {/; s/greet "\$@"/Greet "$@"/'
 sed -n '1,23p' "$lintdir/good.sh" >"$lintdir/no-main.sh"
-google_variant read-constant "3a read -r -d '' SNIPPET <<'TXT' || true\\
+google_variant read-constant "3a\\
+read -r -d '' SNIPPET <<'TXT' || true\\
 x\\
 TXT"
-google_variant read-readonly "3a read -r -d '' SNIPPET <<'TXT' || true\\
+google_variant read-readonly "3a\\
+read -r -d '' SNIPPET <<'TXT' || true\\
 x\\
 TXT\\
 readonly SNIPPET"
