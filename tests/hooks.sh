@@ -23,6 +23,8 @@ EXTRA=""
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home"
+# Git reads only the sandbox's config, never the host's (~/.config/git, ~/.gitconfig).
+export XDG_CONFIG_HOME="$WORK/xdg" GIT_CONFIG_GLOBAL="$WORK/gitconfig"
 
 # gitleaks is a hard requirement, like shellcheck for the smoke test.
 GL=$(command -v gitleaks || true)
