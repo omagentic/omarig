@@ -14,6 +14,8 @@ its date, and the tag carries its text.
 
 ## Unreleased
 
+## 0.3.0 – 2026-12-16
+
 ### Added
 
 - `omarig version` shows the installed version; every release is tagged (`v0.3.0`), and the
