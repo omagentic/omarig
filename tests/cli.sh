@@ -1135,6 +1135,78 @@ rm -f "$VMS/work" "$VMS/foreign"
 echo "$WORK/other" >"$VMS/omarig"
 unset LIMA_VMS
 
+# self-update on a release tag (OMARIG-87), real git: a tag clone is detached; the origin's
+# bin/omarig prints the branch it runs on, so the setup that follows the pull is visible.
+SU="$WORK/su"
+git init -q "$SU/origin" && git -C "$SU/origin" symbolic-ref HEAD refs/heads/main
+mkdir -p "$SU/origin/bin"
+printf '#!/bin/sh\necho "setup on $(git -C "$(dirname "$0")/.." symbolic-ref --short -q HEAD)"\n' \
+  >"$SU/origin/bin/omarig"
+chmod +x "$SU/origin/bin/omarig"
+# su_commit <message>: commits everything in the self-update test's origin repo.
+su_commit() {
+  git -C "$SU/origin" add -A
+  git -C "$SU/origin" -c user.name=t -c user.email=t@example.invalid commit -q -m "$1"
+}
+echo one >"$SU/origin/README"; su_commit one
+git -C "$SU/origin" tag v0.3.0
+echo two >>"$SU/origin/README"; su_commit two
+# A: a clean tag checkout without a local main: main is created, pulled, and setup runs on it.
+git clone -q --branch v0.3.0 "$SU/origin" "$SU/tag"
+vx '' "REPO_ROOT=$SU/tag; self_update::main"
+expect "self-update on a tag: says it switches to main" '^==> Switching .* from its release tag to main$'
+expect "self-update on a tag: one new commit from main" '^==> omarig updated: 1 new commit\(s\)$'
+expect "self-update on a tag: setup runs on main" '^setup on main$'
+expect "self-update on a tag: exit 0" '^exit=0$'
+# B: local changes on a fresh tag clone: stops before it changes anything, with the fix named.
+git clone -q --branch v0.3.0 "$SU/origin" "$SU/tag2"
+echo local >>"$SU/tag2/README"
+vx '' "REPO_ROOT=$SU/tag2; self_update::main"
+expect "self-update on a tag with local changes: names the fix" 'release tag with local changes; commit or stash them'
+expect "self-update on a tag with local changes: exit 1" '^exit=1$'
+check "self-update on a tag with local changes: still detached" \
+  sh -c '! git -C "$1" symbolic-ref -q HEAD >/dev/null' _ "$SU/tag2"
+# C: already on main: nothing switches, the pull reports up to date.
+git clone -q "$SU/origin" "$SU/main"
+vx '' "REPO_ROOT=$SU/main; self_update::main"
+expect "self-update on main: up to date" '^==> omarig is up to date '
+expect_not "self-update on main: no switch" 'Switching'
+# D: detached, and a local main exists: main is checked out, then pulled.
+git clone -q "$SU/origin" "$SU/back"
+git -C "$SU/back" checkout -q v0.3.0
+vx '' "REPO_ROOT=$SU/back; self_update::main"
+expect "self-update on a tag with a local main: switches to it" '^==> Switching '
+expect "self-update on a tag with a local main: one new commit from main" '^==> omarig updated: 1 new commit\(s\)$'
+expect "self-update on a tag with a local main: setup runs on main" '^setup on main$'
+# E: a checkout on another branch (with an upstream): left as it is.
+git clone -q "$SU/origin" "$SU/feat"
+git -C "$SU/feat" checkout -q --track -b feature origin/main
+vx '' "REPO_ROOT=$SU/feat; self_update::main"
+expect_not "self-update on another branch: no switch" 'Switching'
+expect "self-update on another branch: up to date" '^==> omarig is up to date '
+# F: a clean detached commit that is no release tag: not switched; the pull stops as before.
+git clone -q "$SU/origin" "$SU/plain"
+git -C "$SU/plain" checkout -q --detach origin/main
+vx '' "REPO_ROOT=$SU/plain; self_update::main"
+expect_not "self-update on a detached commit: no switch" 'Switching'
+expect "self-update on a detached commit: the pull stops" '^omarig: git pull failed'
+expect "self-update on a detached commit: exit 1" '^exit=1$'
+# G: a release tag with a commit of its own: the commit is kept, nothing switches.
+git clone -q --branch v0.3.0 "$SU/origin" "$SU/own"
+git -C "$SU/own" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m own
+own_head=$(git -C "$SU/own" rev-parse HEAD)
+vx '' "REPO_ROOT=$SU/own; self_update::main"
+expect_not "self-update on a tag with a commit of its own: no switch" 'Switching'
+expect "self-update on a tag with a commit of its own: exit 1" '^exit=1$'
+check "self-update on a tag with a commit of its own: commit kept, still detached" \
+  sh -c '[ "$(git -C "$1" rev-parse HEAD)" = "$2" ] && ! git -C "$1" symbolic-ref -q HEAD >/dev/null' \
+  _ "$SU/own" "$own_head"
+# H: a single-branch tag clone has no origin/main: the fetch makes it, then the switch works.
+git clone -q --single-branch --branch v0.3.0 "$SU/origin" "$SU/single"
+vx '' "REPO_ROOT=$SU/single; self_update::main"
+expect "self-update on a single-branch tag clone: switches to main" '^==> Switching '
+expect "self-update on a single-branch tag clone: setup runs on main" '^setup on main$'
+
 echo "vm add, vm list, vm remove (OMARIG-40, A32)"
 # A second copy of the repo whose bin/omarig records the child call `--vm <name> setup` (and
 # OMARIG_VM_ADD) instead of running setup; SETUP_EXIT makes it fail. Everything else runs the
