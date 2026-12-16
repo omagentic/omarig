@@ -19,6 +19,9 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 # Same layout as in the VM: the helper with the example team next to it.
 mkdir -p "$WORK/opt" "$WORK/bin" "$WORK/home"
+# Every git call of this suite reads and writes the sandbox's config, never the host's
+# (~/.config/git/config, ~/.gitconfig): the cases' global config is the sandbox HOME's.
+export XDG_CONFIG_HOME="$WORK/xdg" GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig"
 cp "$REPO_ROOT/vm/omarig-vm" "$WORK/opt/"
 cp -R "$REPO_ROOT/templates/team-rigs" "$WORK/opt/example"
 CALLS="$WORK/calls"
@@ -2726,7 +2729,7 @@ printf '[url "https://gl.example.com/"]\n\tinsteadOf = git://gl.example.com/\n' 
 gf clone git://gl.example.com/org/repo.git "$HTTPS_ERR"
 expect "a git:// URL rewritten to HTTPS: the plain line with the URL" '^omarig-vm: team rigs repo: git failed for git://gl\.example\.com/org/repo\.git\.$' <(first)
 expect_not "a git:// URL rewritten to HTTPS: no None" 'None'
-unset GIT_CONFIG_GLOBAL
+export GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig"
 gf clone ssh://git@gl.example.com:2222/org/repo.git 'Host key verification failed.\nfatal: Could not read from remote repository.\n'
 expect "hostkey: the one-time step with the port, then rigs pull" "^omarig-vm: team rigs repo: gl\\.example\\.com's host key isn't known to the VM yet\\. Once: omarig shell ssh -T -p 2222 git@gl\\.example\\.com \\(answer yes\\), then run omarig rigs pull again\\.\$"
 gf up deploy@gl.example.com:org/repo.git 'Host key verification failed.\n'

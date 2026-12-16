@@ -21,6 +21,18 @@ PASS=0 FAIL=0
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home" "$WORK/bin" "$WORK/state"
+# Every git call of this suite reads and writes the sandbox's config, never the host's
+# (~/.config/git/config, ~/.gitconfig): the cases' global config is the sandbox HOME's.
+export XDG_CONFIG_HOME="$WORK/xdg" GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig"
+# The cases off Omarchy need no omarchy command, and a real one in /usr/bin would be found
+# through PATH. $WORK/tools links every command of /usr/bin and /bin except omarchy*, and
+# the cases' PATH is $WORK/bin plus $WORK/tools.
+mkdir -p "$WORK/tools"
+for f in /usr/bin/* /bin/*; do
+  n=${f##*/}
+  case $n in omarchy*) continue ;; esac
+  [ -e "$WORK/tools/$n" ] || ln -s "$f" "$WORK/tools/$n"
+done
 # A copy of the repo, so config.env and .state stay out of the real checkout.
 # .claude and .openrig are ignored by the user's own git ignore, not the repo's:
 # the copy must not depend on it (uninstall runs with its own HOME).
@@ -330,7 +342,7 @@ stub xdg-open 'echo "$1" >>"$GH_STATE/opened"'
 stub open 'echo "$1" >>"$GH_STATE/opened"'
 # Stops the run if either name would reach the real browser: dozens of tabs open faster than you can stop it.
 for b in open xdg-open; do
-  [ "$(PATH="$WORK/bin:/usr/bin:/bin" command -v "$b")" = "$WORK/bin/$b" ] \
+  [ "$(PATH="$WORK/bin:$WORK/tools" command -v "$b")" = "$WORK/bin/$b" ] \
     || { echo "cli: $b is not stubbed, stopping before a browser opens" >&2; exit 1; }
 done
 export GH_STATE="$WORK/gh"
@@ -363,7 +375,7 @@ o() {
   # XDG_CONFIG_HOME and GIT_CONFIG_GLOBAL too: git config --global in the fake VM must never
   # reach your own git config.
   HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" XDG_CONFIG_HOME="$WORK/home/.config" \
-    GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" PATH="$WORK/bin:/usr/bin:/bin" \
+    GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" PATH="$WORK/bin:$WORK/tools" \
     bash "$REPO/bin/omarig" "$@" >"$OUT" 2>&1
   echo "exit=$?" >>"$OUT"
   [ "$VERBOSE" = 1 ] && { echo "--- omarig $*"; cat "$OUT"; }
@@ -491,7 +503,7 @@ expect_not "web-ui, a VM found by ~/.local/bin/limactl (not on PATH yet): not of
 rm -f "$WORK/home/.local/bin/limactl"
 # The question itself needs a terminal: util-linux script(1) gives setup one (skipped without it).
 if script --version 2>/dev/null | grep -q util-linux; then
-  pty_setup="env HOME=$(printf %q "$WORK/home") XDG_STATE_HOME=$(printf %q "$WORK/state") XDG_CONFIG_HOME=$(printf %q "$WORK/home/.config") PATH=$(printf %q "$WORK/bin:/usr/bin:/bin") LIMA_NONE=1 bash $(printf %q "$REPO/bin/omarig") setup"
+  pty_setup="env HOME=$(printf %q "$WORK/home") XDG_STATE_HOME=$(printf %q "$WORK/state") XDG_CONFIG_HOME=$(printf %q "$WORK/home/.config") PATH=$(printf %q "$WORK/bin:$WORK/tools") LIMA_NONE=1 bash $(printf %q "$REPO/bin/omarig") setup"
   printf '\n' | script -qec "$pty_setup" /dev/null >"$OUT" 2>&1
   expect "web-ui, at a terminal: the port line" 'it forwards one port to this'
   expect "web-ui, at a terminal: the question, default no" 'Turn the web UI on\? \[y/N\]'
@@ -943,7 +955,7 @@ sed -e 's/^VM_NAME=.*/VM_NAME=work/' -e 's/^UI_HOST_PORT=.*/UI_HOST_PORT=17434/'
 # vx <vm> <code>: sources the library and the modules, selects <vm> as bin/omarig's --vm does
 # (empty: the default VM), runs load_config, then the code. Output in $OUT.
 vx() {
-  (cd "$REPO" && env -u VM_NAME HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" PATH="$WORK/bin:/usr/bin:/bin" \
+  (cd "$REPO" && env -u VM_NAME HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" PATH="$WORK/bin:$WORK/tools" \
     REPO_ROOT="$REPO" bash -c 'set -euo pipefail
     . lib/common.sh; . lib/constants.sh; for m in lib/cmd/*.sh; do . "$m"; done
     SELECTED_VM=$1; load_config
@@ -1220,7 +1232,7 @@ chmod +x "$VREPO/bin/omarig"
 # va <args>: bin/omarig of that copy, like o.
 va() {
   HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" XDG_CONFIG_HOME="$WORK/home/.config" \
-    GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" PATH="$WORK/bin:/usr/bin:/bin" \
+    GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" PATH="$WORK/bin:$WORK/tools" \
     bash "$VREPO/bin/omarig" "$@" >"$OUT" 2>&1
   echo "exit=$?" >>"$OUT"
   [ "$VERBOSE" = 1 ] && { echo "--- vrepo omarig $*"; cat "$OUT"; }
@@ -1584,7 +1596,7 @@ chmod +x "$WORK/fake/host/install.sh" "$WORK/fake/host/desktop.sh"
 # OMARIG_MENU_KEY in the environment; output in $OUT, desktop.sh's calls in $WORK/desktop-calls.
 sh_host() {
   : >"$WORK/desktop-calls"
-  (cd "$REPO" && env -u VM_NAME -u OMARIG_MENU_KEY HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" \
+  (cd "$REPO" && env -u VM_NAME -u OMARIG_MENU_KEY HOME="$WORK/home" PATH="$WORK/bin:$WORK/tools" \
     REPO_ROOT="$REPO" bash -c 'set -euo pipefail
     . lib/common.sh; . lib/constants.sh; for m in lib/cmd/*.sh; do . "$m"; done
     SELECTED_VM=$2; load_config
@@ -1688,7 +1700,7 @@ expect "right name: the default VM's entry stays" '^ok$' <([ -f "$VMS/omarig" ] 
 expect "right name: no link code, an old link is left to setup" '^ok$' <([ -L "$LB/omarig-work" ] && echo ok)
 rm -f "$LB/omarig-work"
 # A second setup with the same name starts clean: claim_vm_name as setup calls it.
-(cd "$REPO" && HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" REPO_ROOT="$REPO" bash -c 'set -euo pipefail
+(cd "$REPO" && HOME="$WORK/home" PATH="$WORK/bin:$WORK/tools" REPO_ROOT="$REPO" bash -c 'set -euo pipefail
   . lib/common.sh; . lib/constants.sh; SELECTED_VM=work; load_config; claim_vm_name') >"$OUT" 2>&1
 expect "setup again: the entry is back" "^$REPO\$" "$VMS/work"
 sd_prepare omarig
@@ -2907,7 +2919,7 @@ printf '#!/usr/bin/env bash\necho Darwin\n' >"$WORK/macbin/uname"
 port_owner() {
   printf '#!/usr/bin/env bash\nprintf %%b "%s"\n[ -n "%s" ]\n' "$1" "$1" >"$WORK/macbin/lsof"
   chmod +x "$WORK/macbin/uname" "$WORK/macbin/lsof"
-  (cd "$REPO" && PATH="$WORK/macbin:$WORK/bin:/usr/bin:/bin" REPO_ROOT="$REPO" bash -c \
+  (cd "$REPO" && PATH="$WORK/macbin:$WORK/bin:$WORK/tools" REPO_ROOT="$REPO" bash -c \
     'set -euo pipefail; . lib/common.sh; owner=$(host_port_owner 17433); echo "owner=[$owner]"') >"$OUT" 2>&1
   echo "exit=$?" >>"$OUT"
 }
@@ -3014,7 +3026,7 @@ set_cfg UI_PORT_FORWARD on
 # every other command to the ssh stub. Prints fails= after the call. Output in $OUT.
 dc() {
   local call=$1; shift
-  (cd "$REPO" && env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" PATH="$WORK/bin:/usr/bin:/bin" \
+  (cd "$REPO" && env HOME="$WORK/home" XDG_CONFIG_HOME="$WORK/home/.config" PATH="$WORK/bin:$WORK/tools" \
     REPO_ROOT="$REPO" "$@" bash -c 'set -euo pipefail
     . lib/common.sh; . lib/constants.sh; for m in lib/cmd/*.sh; do . "$m"; done
     load_config
@@ -3371,7 +3383,7 @@ un_installed() {
 # ou <args…>: run the installed copy's omarig (output in $OUT)
 ou() {
   HOME="$UH" XDG_STATE_HOME="$WORK/state" XDG_CONFIG_HOME="$UH/.config" \
-    GIT_CONFIG_GLOBAL="$UH/.gitconfig" PATH="$WORK/bin:/usr/bin:/bin" \
+    GIT_CONFIG_GLOBAL="$UH/.gitconfig" PATH="$WORK/bin:$WORK/tools" \
     bash "$UH/.local/share/omarig/bin/omarig" "$@" >"$OUT" 2>&1
   echo "exit=$?" >>"$OUT"
 }
@@ -3591,7 +3603,7 @@ mkdir -p "$WORK/my projects"
 cp -R "$REPO" "$WORK/my projects/omarig"
 printf 'no\n' | HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" \
   XDG_CONFIG_HOME="$WORK/home/.config" GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" \
-  PATH="$WORK/bin:/usr/bin:/bin" bash "$WORK/my projects/omarig/bin/omarig" uninstall >"$OUT" 2>&1
+  PATH="$WORK/bin:$WORK/tools" bash "$WORK/my projects/omarig/bin/omarig" uninstall >"$OUT" 2>&1
 check "the checkout's rm -rf quotes its path" grep -qF 'my\ projects/omarig' "$OUT"
 
 # Round 2 of PR #22 (OMARIG-60): nits 16-19 and the finding-2 case.
@@ -3667,7 +3679,7 @@ mkdir -p "$TAB_DIR"
 cp -R "$REPO" "$TAB_DIR/omarig"
 printf 'uninstall\n' | HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" \
   XDG_CONFIG_HOME="$WORK/home/.config" GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" \
-  PATH="$WORK/bin:/usr/bin:/bin" bash "$TAB_DIR/omarig/bin/omarig" uninstall >"$OUT" 2>&1
+  PATH="$WORK/bin:$WORK/tools" bash "$TAB_DIR/omarig/bin/omarig" uninstall >"$OUT" 2>&1
 expect "a tab in the checkout path stops with one line" 'must not contain a tab'
 expect_not "a tab in the checkout path shows no list" 'Type uninstall'
 check "a tab in the checkout path deletes nothing" test -f "$TAB_DIR/omarig/bin/omarig"
@@ -3678,7 +3690,7 @@ un_prepare
 un_installed
 printf 'uninstall\n' | HOME="$UH" XDG_STATE_HOME="$WORK/state"$'\t'"x" \
   XDG_CONFIG_HOME="$UH/.config" GIT_CONFIG_GLOBAL="$UH/.gitconfig" \
-  PATH="$WORK/bin:/usr/bin:/bin" bash "$UH/.local/share/omarig/bin/omarig" uninstall >"$OUT" 2>&1
+  PATH="$WORK/bin:$WORK/tools" bash "$UH/.local/share/omarig/bin/omarig" uninstall >"$OUT" 2>&1
 expect "a tab in XDG_STATE_HOME stops with one line" 'must not contain a tab'
 expect_not "a tab in XDG_STATE_HOME shows no list" 'Type uninstall'
 check "a tab in XDG_STATE_HOME deletes nothing" test -d "$UH/.local/share/omarig" -a -f "$UH/.ssh/config"

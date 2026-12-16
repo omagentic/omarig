@@ -22,6 +22,8 @@ PASS=0 FAIL=0
 [ "$(uname -s)" = Linux ] || { echo "installer test: Linux only, skipped"; exit 0; }
 
 WORK=$(mktemp -d)
+# Git reads only the sandbox's config, never the host's (~/.config/git, ~/.gitconfig).
+export XDG_CONFIG_HOME="$WORK/xdg" GIT_CONFIG_GLOBAL="$WORK/gitconfig"
 SERVER_PID=""
 # Stops the test's HTTP server and removes the sandbox.
 cleanup() {
