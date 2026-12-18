@@ -1,0 +1,12 @@
+[Unit]
+Description=omarig: the diff view add-on (a seat's changes, 127.0.0.1:7434)
+
+[Service]
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 -I /opt/omarig/vm/omarig-vm diff-serve
+NoNewPrivileges=true
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -23,6 +23,7 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | `vm/omarig-vm` | VM-side helper (Python): rigs pull/up, logins, `ui-labels` |
 | `vm/omarig-cmux`, `vm/omarig-herdr-watch` | Record web UI open requests for `omarig bridge` |
 | `vm/*.service`, `vm/omarig-firewall.nft` | systemd user/system units and the nftables rule |
+| `vm/omarig-diffview.js`, `.css`, `vm/diff2html-LICENSE.md` | The diff view add-on's page (served by `omarig-vm diff-serve`) and diff2html's MIT licence |
 | `templates/team-rigs/` | Template for a team's own rigs repo |
 | `skills/omarig/` | Claude Code skill for omarig users (config, commands, migrating OpenRig rigs); keep it in sync with CLI and config changes |
 | `.githooks/pre-commit` | The commit hook (`host/install.sh --dev` sets `core.hooksPath`): blocks a private author/committer e-mail and, with gitleaks, a secret or foreign e-mail address in the staged changes |

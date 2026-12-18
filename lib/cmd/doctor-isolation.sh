@@ -130,28 +130,67 @@ doctor::isolation_localhost() {
   return 0
 }
 
-# Doctor's port forward check: only the UI port (UI_PORT_FORWARD on) or none,
-# with Lima's two catch-all rules that forward nothing else.
+# Doctor's port forward check: only the ports of the add-ons that are on (web
+# UI, diff view; A5, A38), or none, with Lima's two catch-all rules that forward
+# nothing else.
 # Globals:
-#   UI_HOST_PORT, UI_PORT, UI_PORT_FORWARD, VM_NAME (read)
+#   ADDON_PORTS and the settings it names, VM_NAME (read)
 # Outputs:
 #   Check results and text to stdout.
 doctor::isolation_ports() {
-  local pf
+  local pf flag guest host want=0 ok=1 guests="" hosts=""
   pf=$(limactl list --format '{{json .Config.PortForwards}}' "${VM_NAME}")
-  if [[ "${UI_PORT_FORWARD}" = on ]]; then
-    if printf '%s' "${pf}" | grep -q "\"hostPort\":${UI_HOST_PORT}" \
-      && [[ "$(printf '%s' "${pf}" | grep -o '"ignore":true' | wc -l \
-        | tr -d ' ')" = 2 ]]; then
-      doctor::ok \
-        "only VM port ${UI_PORT} forwarded (to host port ${UI_HOST_PORT})"
-    else doctor::bad "unexpected port rules: ${pf}"; fi
+  while read -r flag guest host; do
+    [[ "${!flag}" = on ]] || continue
+    want=$((want + 1))
+    guests="${guests:+${guests}, }${!guest}"
+    hosts="${hosts:+${hosts}, }${!host}"
+    printf '%s' "${pf}" | grep -q "\"hostPort\":${!host}[,}]" || ok=0
+  done <<<"${ADDON_PORTS}"
+  [[ "$(printf '%s' "${pf}" | grep -o '"guestPort":' | wc -l \
+    | tr -d ' ')" = "${want}" ]] || ok=0
+  [[ "$(printf '%s' "${pf}" | grep -o '"ignore":true' | wc -l \
+    | tr -d ' ')" = 2 ]] || ok=0
+  if [[ "${ok}" = 0 ]]; then
+    doctor::bad "unexpected port rules: ${pf}"
+  elif [[ "${want}" = 0 ]]; then
+    doctor::ok "no port forwarding"
+  elif [[ "${want}" = 1 ]]; then
+    doctor::ok "only VM port ${guests} forwarded (to host port ${hosts})"
   else
-    if ! printf '%s' "${pf}" | grep -q '"guestPort"' \
-      && [[ "$(printf '%s' "${pf}" | grep -o '"ignore":true' | wc -l \
-        | tr -d ' ')" = 2 ]]; then
-      doctor::ok "no port forwarding"
-    else doctor::bad "unexpected port rules: ${pf}"; fi
+    doctor::ok "only VM ports ${guests} forwarded (to host ports ${hosts})"
+  fi
+  doctor::isolation_diff
+  return 0
+}
+
+# Doctor's diff view check (A38): with the add-on on, its server answers a
+# request with a foreign Host header with 403 and serves its pinned bundle for
+# its own address; off, there is nothing to check (no forward, above).
+# Globals:
+#   DIFF_HOST_PORT, DIFF_PORT_FORWARD (read)
+# Outputs:
+#   Check results and text to stdout.
+# Returns:
+#   0; the results are printed.
+doctor::isolation_diff() {
+  [[ "${DIFF_PORT_FORWARD}" = on ]] || return 0
+  local url="http://127.0.0.1:${DIFF_HOST_PORT}/diff2html.min.css" code
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 \
+    -H 'Host: rebind.example.invalid' "${url}" || true)
+  if [[ "${code}" = 403 ]]; then
+    doctor::ok "diff view refuses a foreign Host header (403)"
+  else
+    doctor::bad "diff view answered a foreign Host header with ${code:-no" \
+      "answer} (want 403; omarig setup restarts it)"
+  fi
+  code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "${url}" \
+    || true)
+  if [[ "${code}" = 200 ]]; then
+    doctor::ok "diff view http://127.0.0.1:${DIFF_HOST_PORT} answers"
+  else
+    doctor::bad "diff view http://127.0.0.1:${DIFF_HOST_PORT} is not" \
+      "answering (${code:-no answer}); run omarig setup"
   fi
   return 0
 }

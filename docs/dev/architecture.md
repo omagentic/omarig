@@ -28,7 +28,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 
 | Command | Module (`lib/cmd/`) | What it uses besides `lib/common.sh` |
 |---|---|---|
-| `setup` | `setup.sh` | `host/install.sh`, `host/desktop.sh`, `bridge::start`, `write_setting` (the web-ui question of a new install); copies `vm/` into the VM and runs `vm/provision-*.sh` |
+| `setup` | `setup.sh` | `host/install.sh`, `host/desktop.sh`, `bridge::start`, `write_setting` (the web-ui and diff questions of a new install); copies `vm/` into the VM and runs `vm/provision-*.sh` |
 | `hotkey`, `bar-icon`, `desktop` | `desktop.sh` | `host/desktop.sh` |
 | `menu` | `menu.sh`, `menu-view.sh`, `menu-pick.sh`, `menu-actions.sh`, `menu-vms.sh` | `omarig-vm rig-list`, `seat-names` (pickers only); one `limactl list` (no ssh) and `lib/py/other_vms.py` for the first page; runs the other commands through `bin/omarig --vm <vm>`, another VM's menu through `bin/omarig --vm <name>` (an old second checkout's through its own `bin/omarig`) |
 | `up` | `up.sh` | `bridge::start` |
@@ -41,6 +41,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `resume` | `resume.sh` | `omarig-vm resume-seat` |
 | `logs` | `logs.sh` | |
 | `ui` | `ui.sh` | |
+| `diff` | `diff.sh` | nothing: it prints the link to the diff view (`omarig-vm diff-serve` in the VM, `vm/omarig-diffview.service`); no `ssh` or `limactl` |
 | `login` | `login.sh` | `omarig-vm login-token`, `bridge::start` |
 | `git-setup` | `git-setup.sh`, `git-setup-account.sh`, `git-setup-access.sh`, `git-setup-gitlab.sh` | `gh` on the host (GitHub), `forge-login.sh` (GitLab), `omarig-vm forge-login`, `forge-status` |
 | `forge-login` | `forge-login.sh` | `omarig-vm forge-login`, `forge-status` |

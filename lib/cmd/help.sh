@@ -28,7 +28,7 @@ help::usage() {
   help::group "Secrets for the agents (tokens for Jira, a registry, a monitoring service, …)" \
     secret::help
   help::group "Team rigs" rigs::help
-  help::group "Seats in herdr-app" open::help bridge::help
+  help::group "Seats in herdr-app" open::help bridge::help diff::help
   help::group "Checks" doctor::help help::ssh_config
   help::group "omarig itself" version::help self_update::help \
     self_destroy::help uninstall::help

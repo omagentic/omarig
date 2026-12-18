@@ -38,6 +38,7 @@ setup::check() {
   # anything.
   load_config
   setup::ask_webui
+  setup::ask_diff
   check_vm_size
   claim_vm_name
   check_ui_port
@@ -192,6 +193,49 @@ setup::ask_webui() {
   write_setting UI_PORT_FORWARD on >/dev/null
   UI_PORT_FORWARD=on
   info "The web UI is on; ${c} addon disable web-ui turns it off."
+}
+
+# Offers the diff add-on (OMARIG-67, A38) the same way as setup::ask_webui:
+# only on a new install (no VM yet) with DIFF_PORT_FORWARD off; --yes,
+# OMARIG_YES=1 and a run without a terminal leave it off and name the command.
+# Default no. The two hint lines are the spike's ("Security of the opt-in").
+# Globals:
+#   DIFF_HOST_PORT, HOME, OMARIG_YES (read)
+#   DIFF_PORT_FORWARD (changed, and written through write_setting, A34)
+# Outputs:
+#   The question or a hint to stdout; the error it stops with to stderr.
+# Returns:
+#   0; the answer only changes the setting.
+setup::ask_diff() {
+  local a c
+  [[ "${DIFF_PORT_FORWARD}" = off ]] || return 0
+  # Lima may be in ~/.local/bin, which is not yet on PATH here.
+  [[ -z "$(PATH="${HOME}/.local/bin:${PATH}" vm_status)" ]] || return 0
+  c=$(omarig_cmd)
+  if [[ "${OMARIG_YES:-0}" = 1 ]] || [[ ! -t 0 ]]; then
+    info "The diff view is off (an add-on). To turn it on:" \
+      "${c} addon enable diff"
+    return 0
+  fi
+  printf '%s\n' \
+    "The diff view is an add-on (127.0.0.1:${DIFF_HOST_PORT})." \
+    "Turning this on opens one more port on your computer, reachable only" \
+    "from this machine, to view one seat's file changes in your browser." \
+    "Any seat can control what that page shows; omarig checks the page's" \
+    "origin, the same way it already does for the OpenRig web UI, but the" \
+    "view itself is not sandboxed from the seat that built it."
+  printf 'Turn the diff view on? [y/N] '
+  read -r a || a=""
+  case ${a} in
+    y | Y | yes | Yes | YES) ;;
+    *)
+      info "The diff view stays off; later: ${c} addon enable diff"
+      return 0
+      ;;
+  esac
+  write_setting DIFF_PORT_FORWARD on >/dev/null
+  DIFF_PORT_FORWARD=on
+  info "The diff view is on; ${c} addon disable diff turns it off."
 }
 
 # check_image: before a VM is created, the pinned Ubuntu image is still on
@@ -353,10 +397,12 @@ setup::first_team() {
 
 # Prints vm.env: the settings provisioning reads in the VM.
 # Globals:
-#   AGENT_USER, GH_VERSION, GIT_USER_EMAIL, GIT_USER_NAME, GLAB_VERSION,
-#   HERDR_VERSION, MISE_VERSION, NODE_VERSION, OPENRIG_VERSION, OPEN_IN,
-#   PRIVATE_NET_ALLOW, RIGS_REPO_REF, RIGS_REPO_URL, SEAT_COMPACT_PERCENT,
-#   TASK_VERSION, UI_PORT_FORWARD, VM_EXTRA_PACKAGES (changed)
+#   AGENT_USER, DIFF2HTML_CSS_SHA256, DIFF2HTML_JS_SHA256, DIFF2HTML_VERSION,
+#   DIFF_HOST_PORT, DIFF_PORT_FORWARD, GH_VERSION, GIT_USER_EMAIL,
+#   GIT_USER_NAME, GLAB_VERSION, HERDR_VERSION, MISE_VERSION, NODE_VERSION,
+#   OPENRIG_VERSION, OPEN_IN, PRIVATE_NET_ALLOW, RIGS_REPO_REF, RIGS_REPO_URL,
+#   SEAT_COMPACT_PERCENT, TASK_VERSION, UI_PORT_FORWARD, VM_EXTRA_PACKAGES
+#   (changed)
 # Outputs:
 #   Its result to stdout.
 setup::write_vm_env() {
@@ -374,6 +420,11 @@ GIT_USER_EMAIL='${GIT_USER_EMAIL}'
 RIGS_REPO_URL='${RIGS_REPO_URL}'
 RIGS_REPO_REF='${RIGS_REPO_REF}'
 UI_PORT_FORWARD='${UI_PORT_FORWARD}'
+DIFF_PORT_FORWARD='${DIFF_PORT_FORWARD}'
+DIFF_HOST_PORT='${DIFF_HOST_PORT}'
+DIFF2HTML_VERSION='${DIFF2HTML_VERSION}'
+DIFF2HTML_JS_SHA256='${DIFF2HTML_JS_SHA256}'
+DIFF2HTML_CSS_SHA256='${DIFF2HTML_CSS_SHA256}'
 AGENT_USER='${AGENT_USER}'
 VM_EXTRA_PACKAGES='${VM_EXTRA_PACKAGES}'
 OPEN_IN='${OPEN_IN}'

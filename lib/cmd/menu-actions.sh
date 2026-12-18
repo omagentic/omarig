@@ -1,6 +1,22 @@
 # shellcheck shell=bash
 # The keyboard menu's actions: confirm, run a command, run one in a new window.
 
+# Prints an entry's command: as it is, or for an add-on that is off its command
+# without a seat, which then names how to turn the add-on on (OMARIG-67).
+# Globals:
+#   DIFF_PORT_FORWARD (read)
+# Arguments:
+#   $1: the entry's command
+# Outputs:
+#   Its result to stdout.
+menu::addon_args() {
+  if [[ "$1" = "diff <seat>" ]] && [[ "${DIFF_PORT_FORWARD}" != on ]]; then
+    printf '%s\n' diff
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
 # Asks a yes/no question with one key; anything but y means no.
 # Globals:
 #   KEY (read)

@@ -463,7 +463,8 @@ expect "VM name of another checkout: stops" 'VM omarig belongs to the omarig che
 rm -rf "$WORK/other"
 set_cfg VM_NAME work
 LIMA_OTHER="omarig-c 17433" o setup
-expect "UI port of another VM: stops and names a free port" 'UI_HOST_PORT=17433 is already used by VM omarig\. Set UI_HOST_PORT=17434'
+expect "UI port of another VM: stops and names a free port" 'UI_HOST_PORT=17433 is already used by VM omarig\. Pick another port: '
+expect "UI port of another VM: the command, ready to copy" ' config set UI_HOST_PORT 17434, then omarig( --vm work)? setup\.$'
 set_cfg VM_NAME omarig
 # An older config.env still carries pins: setup says that they override versions.env.
 echo "OPENRIG_VERSION=0.0.1" >>"$REPO/config.env"
@@ -489,6 +490,9 @@ LIMA_NONE=1 o setup
 expect "web-ui, new install without a terminal: names the command" "$webui_hint"
 expect_not "web-ui, new install without a terminal: no question" '\[y/N\]'
 expect "web-ui, new install without a terminal: stays off" '^UI_PORT_FORWARD=off$' "$REPO/config.env"
+# The diff add-on (OMARIG-67, A38): offered the same way, right after the web UI.
+expect "diff, new install without a terminal: names the command" '^==> The diff view is off \(an add-on\)\. To turn it on: omarig addon enable diff$'
+expect "diff, new install without a terminal: stays off" '^DIFF_PORT_FORWARD=off$' "$REPO/config.env"
 LIMA_NONE=1 OMARIG_YES=1 o setup
 expect "web-ui, OMARIG_YES=1: names the command" "$webui_hint"
 expect "web-ui, OMARIG_YES=1: stays off (not confirm(), which says yes)" '^UI_PORT_FORWARD=off$' "$REPO/config.env"
@@ -508,9 +512,18 @@ if script --version 2>/dev/null | grep -q util-linux; then
   expect "web-ui, at a terminal: the port line" 'it forwards one port to this'
   expect "web-ui, at a terminal: the question, default no" 'Turn the web UI on\? \[y/N\]'
   expect "web-ui, at a terminal, Enter: stays off" '^UI_PORT_FORWARD=off$' "$REPO/config.env"
+  expect "diff, at a terminal: the spike's first hint line" 'Turning this on opens one more port on your computer, reachable only'
+  expect "diff, at a terminal: the spike's second hint line" 'view itself is not sandboxed from the seat that built it\.'
+  expect "diff, at a terminal: the question, default no" 'Turn the diff view on\? \[y/N\]'
+  expect "diff, at a terminal, end of input: stays off" '^DIFF_PORT_FORWARD=off$' "$REPO/config.env"
   printf 'y\n' | script -qec "$pty_setup" /dev/null >"$OUT" 2>&1
   expect "web-ui, at a terminal, y: says so" 'The web UI is on; omarig addon disable web-ui turns it off\.'
   expect "web-ui, at a terminal, y: written through the checked writer" '^UI_PORT_FORWARD="on"$' "$REPO/config.env"
+  printf 'y\n' | script -qec "$pty_setup" /dev/null >"$OUT" 2>&1
+  expect_not "diff, at a terminal, the web UI on: only the diff question" 'Turn the web UI on'
+  expect "diff, at a terminal, y: says so" 'The diff view is on; omarig addon disable diff turns it off\.'
+  expect "diff, at a terminal, y: written through the checked writer" '^DIFF_PORT_FORWARD="on"$' "$REPO/config.env"
+  set_cfg DIFF_PORT_FORWARD off
 else
   echo "  skip  web-ui at a terminal: no util-linux script(1)"
 fi
@@ -920,6 +933,14 @@ expect "Backspace returns to the main page" 'argv: <status>'
 m 'g'
 expect "g opens the sign-in page" 'Sign in to Claude Code'
 expect "g page: h is an entry, so only Backspace goes back" 'GitHub account of the agents'
+# The diff entry (OMARIG-67): with the add-on off it names the command and asks for no seat.
+m 'td'
+expect "t, d, the diff add-on off: names the command" 'The diff view is off \(an add-on\)\. Turn it on: omarig addon enable diff'
+expect_not "t, d, the diff add-on off: no seat picker" 'Which team'
+set_cfg DIFF_PORT_FORWARD on
+m 'td11'
+expect "t, d, 1, 1, the add-on on: the seat's link" '/s/dev-lead@example-team/'
+set_cfg DIFF_PORT_FORWARD off
 m 'v?q'
 # Esc and s must not arrive together, or they read as one escape sequence: s goes only after
 # the menu has shown the sign-in page and then the main page again, at most 2 s.
@@ -972,6 +993,12 @@ no_vm_call() {
 export LIMA_VMS='work Running\n'
 vx '' 'echo "file=$CONFIG_FILE vm=$VM_NAME default=$DEFAULT_VM port=$UI_HOST_PORT"'
 expect "without --vm: config.env and the default VM" "^file=$REPO/config\.env vm=omarig default=omarig port=17433$"
+# diff2html's version goes with its two checksums (lib/common.sh): config.env can't change it.
+echo "DIFF2HTML_VERSION=9.9.9" >>"$REPO/config.env"
+vx '' 'echo "d2h=$DIFF2HTML_VERSION"; warn_pin_overrides'
+expect "DIFF2HTML_VERSION in config.env: the pinned one stays" '^d2h=3\.8\.14$'
+expect_not "DIFF2HTML_VERSION in config.env: not offered as an override" 'omarig pins'
+sed -i.bak '/^DIFF2HTML_VERSION=/d' "$REPO/config.env"
 vx omarig 'echo "file=$CONFIG_FILE vm=$VM_NAME"'
 expect "--vm with the default VM's name: config.env too" "^file=$REPO/config\.env vm=omarig$"
 printf 'VM_NAME=omarig\nUI_HOST_PORT=19999\n' >"$VMC/omarig.env"
@@ -1269,7 +1296,8 @@ expect "vm add lab: the default CPUs" '^VM_CPUS="4"$' "$f"
 expect "vm add lab: no rigs repo" '^RIGS_REPO_URL=""$' "$f"
 expect "vm add lab: the ref main" '^RIGS_REPO_REF="main"$' "$f"
 expect "vm add lab: the web UI off, as for a new install (OMARIG-66)" '^UI_PORT_FORWARD="off"$' "$f"
-check "vm add lab: exactly the seven keys" [ "$(grep -c '^[A-Z_]*=' "$f")" = 7 ]
+expect "vm add lab: the diff view off, as for a new install (OMARIG-67)" '^DIFF_PORT_FORWARD="off"$' "$f"
+check "vm add lab: exactly the eight keys" [ "$(grep -c '^[A-Z_]*=' "$f")" = 8 ]
 expect "vm add lab: setup for lab as a child, with OMARIG_VM_ADD" '^setup-call: --vm lab setup VM_ADD=1$' "$WORK/setup-calls"
 expect "vm add lab: without --rigs-repo the steps start with the setting" "no team rigs repo yet: omarig --vm lab config set RIGS_REPO_URL <url>, then run the steps below"
 check "vm add lab: steps in order login, git-setup or forge-login, rigs pull" [ "$(grep -E '^  [123]\. ' "$OUT" | sed 's/^  \(.\)\. omarig --vm lab \([a-z-]*\).*/\1\2/' | tr '\n' ' ')" = "1login 2git-setup 3rigs " ]
@@ -2162,7 +2190,7 @@ o config list
 expect "config list: says the file holds no secrets" '^# No secrets: tokens use omarig secret set, forge-login or git-token\.$'
 expect "config list: the file's value, marked file" '^VM_CPUS="3"  # file$'
 expect "config list: a default, marked default" '^RIGS_LOCAL_PATH=""  # default$'
-check "config list: each of the 18 settings once" [ "$(grep -cE '^[A-Z_]+=".*"  # (file|default)$' "$OUT")" = 18 ]
+check "config list: each of the 20 settings once" [ "$(grep -cE '^[A-Z_]+=".*"  # (file|default)$' "$OUT")" = 20 ]
 missing=""
 while read -r n; do
   python3 -I "$REPO/lib/py/config_edit.py" names | grep -qx "$n" || missing="$missing $n"
@@ -2978,7 +3006,8 @@ cp "$REPO/config.example.env" "$REPO/config.env"
 rm -f "$GH_STATE/limactl_argv" "$GH_STATE/ssh_argv"
 o addon list
 expect "addon list: web-ui, off on a new install, with its description" '^web-ui +off +OpenRig web UI \(one port, 127\.0\.0\.1, to the host\)$'
-check "addon list: one line per add-on" [ "$(grep -vc '^exit=' "$OUT")" = 1 ]
+expect "addon list: diff, off on a new install, with its description (OMARIG-67)" '^diff +off +diff view of a seat.s changes \(one port, 127\.0\.0\.1, to the host\)$'
+check "addon list: one line per add-on" [ "$(grep -vc '^exit=' "$OUT")" = 2 ]
 o addon enable web-ui
 expect "addon enable web-ui: says what changed" "^UI_PORT_FORWARD is now on in $REPO/config\.env\.$"
 expect "addon enable web-ui: names the next step" '^Next: omarig setup \(it restarts the VM; it asks first\)$'
@@ -2993,7 +3022,7 @@ expect "addon disable web-ui: names the next step" '^Next: omarig setup \(it res
 check "addon: no limactl or ssh call" [ ! -s "$GH_STATE/limactl_argv" -a ! -s "$GH_STATE/ssh_argv" ]
 cp "$REPO/config.env" "$WORK/config.keep"
 o addon enable 'no$(id)pe'
-expect "addon enable an unknown name: one line with the known names" '^omarig: unknown add-on; known: web-ui \(omarig addon list\)$'
+expect "addon enable an unknown name: one line with the known names" '^omarig: unknown add-on; known: web-ui, diff \(omarig addon list\)$'
 expect "addon enable an unknown name: exit 1" '^exit=1$'
 expect_not "addon enable an unknown name: the name is not echoed" 'no\$|uid='
 check "addon enable an unknown name: the file is unchanged" cmp -s "$WORK/config.keep" "$REPO/config.env"
@@ -3016,6 +3045,61 @@ expect "help: addon is in the Setup group" '^  addon list\|enable\|disable <name
 o ui
 expect "ui with the web UI off: names the add-on command" '^omarig: The web UI is off \(an add-on\)\. Turn it on: omarig addon enable web-ui; or without it: ssh -L 17433:127\.0\.0\.1:7433 '
 expect "ui with the web UI off: exit 1" '^exit=1$'
+
+echo "diff (OMARIG-67, A38)"
+diff_off='^omarig: The diff view is off \(an add-on\)\. Turn it on: omarig addon enable diff$'
+: >"$GH_STATE/ssh_argv"; : >"$GH_STATE/limactl_argv"
+o diff dev-lead@example-team
+expect "diff, the add-on off: names the add-on command" "$diff_off"
+expect "diff, the add-on off: exit 1" '^exit=1$'
+o diff
+expect "diff without a seat, the add-on off: the same line (the menu's off state)" "$diff_off"
+set_cfg DIFF_PORT_FORWARD on
+for args in "" "a@b c@d" "no-at-sign" "x;id@y" '$(id)@y'; do
+  # shellcheck disable=SC2086 # unquoted on purpose: "" is no argument, "a@b c@d" two
+  o diff $args
+  expect "diff ${args:-without a seat}: the usage line" '^omarig: Usage: omarig diff <seat@rig>'
+  expect_not "diff ${args:-without a seat}: no link" 'http://'
+done
+o diff dev-lead@example-team
+# shellcheck disable=SC1003 # the backslash ends OSC 8's string terminator, ESC \\
+osc8=$(printf '\033]8;;http://127.0.0.1:17434/s/dev-lead@example-team/\033\\Open the diff view for dev-lead@example-team\033]8;;\033\\')
+check "diff: an OSC 8 link to the seat's page" grep -qF "$osc8" "$OUT"
+expect "diff: the address on its own line" '^http://127\.0\.0\.1:17434/s/dev-lead@example-team/$'
+expect "diff: exit 0" '^exit=0$'
+no_vm_call "diff builds only the link"
+set_cfg DIFF_HOST_PORT 17499
+o diff dev-lead@example-team
+expect "diff: DIFF_HOST_PORT in the link" '^http://127\.0\.0\.1:17499/s/'
+set_cfg DIFF_HOST_PORT 17434
+set_cfg DIFF_PORT_FORWARD off
+o --help
+expect "help: diff is in the Seats in herdr-app group" '^  diff <seat@rig> +Link to the seat.s changes in the browser, against main or$'
+vx '' 'UI_PORT_FORWARD=on; DIFF_PORT_FORWARD=on; port_forwards_json'
+expect "forwards, both add-ons on: the web UI's" '"guestPort": 7433, "hostIP": "127\.0\.0\.1", "hostPort": 17433'
+expect "forwards, both add-ons on: the diff view's" '"guestPort": 7434, "hostIP": "127\.0\.0\.1", "hostPort": 17434'
+expect "forwards, both add-ons on: the two catch-all rules" '"ignore": true\}, \{"guestIP": "0\.0\.0\.0".*"ignore": true\}\]'
+vx '' 'UI_PORT_FORWARD=off; DIFF_PORT_FORWARD=on; port_forwards_json'
+expect "forwards, only the diff view: its rule" '"guestPort": 7434'
+expect_not "forwards, only the diff view: no web UI rule" '7433'
+vx '' 'UI_PORT_FORWARD=off; DIFF_PORT_FORWARD=off; port_forwards_json'
+expect_not "forwards, both off: no forward at all" '"guestPort"'
+vx '' 'UI_PORT_FORWARD=on; DIFF_PORT_FORWARD=on; DIFF_HOST_PORT=17433; config::validate'
+expect "both add-ons on one host port: refused" 'UI_HOST_PORT and DIFF_HOST_PORT are both 17433; set DIFF_HOST_PORT to another port'
+vx '' 'DIFF_PORT_FORWARD=maybe; config::validate'
+expect "DIFF_PORT_FORWARD neither on nor off: refused" 'DIFF_PORT_FORWARD must be on or off'
+vx '' 'DIFF_HOST_PORT=x1; config::validate'
+expect "DIFF_HOST_PORT not a number: refused" 'DIFF_HOST_PORT must be a number'
+vx '' 'UI_PORT_FORWARD=off; DIFF_PORT_FORWARD=on; ui_port_user() { [ "$1" != 17434 ] || echo lab; }
+  host_port_owner() { :; }; check_ui_port'
+expect "diff port taken by another VM: names the setting and a free port" 'DIFF_HOST_PORT=17434 is already used by VM lab\. Pick another port: '
+expect "diff port taken by another VM: the command, ready to copy" 'Pick another port: omarig config set DIFF_HOST_PORT 17435, then omarig setup\.$'
+# A second VM (the port went to it at vm add): the command carries --vm.
+vx '' 'VM_NAME=work; DEFAULT_VM=omarig; UI_PORT_FORWARD=off; DIFF_PORT_FORWARD=on; ui_port_user() { [ "$1" != 17434 ] || echo omarig; }
+  host_port_owner() { :; }; check_ui_port'
+expect "diff port taken, in a second VM: the command names the VM" 'Pick another port: omarig --vm work config set DIFF_HOST_PORT 17435, then omarig --vm work setup\.$'
+vx '' 'UI_PORT_FORWARD=off; DIFF_PORT_FORWARD=off; ui_port_user() { echo lab; }; host_port_owner() { :; }; check_ui_port; echo fine'
+expect "both add-ons off: no port checked" '^fine$'
 
 echo "doctor checks, each called alone (OMARIG-21)"
 cp "$REPO/config.example.env" "$REPO/config.env"
@@ -3120,6 +3204,25 @@ pre 'UI_PORT_FORWARD=off; limactl() { case "$*" in *PortForwards*) echo "[{\"gue
 dc doctor::isolation_ports
 expect "isolation, ports, web UI off: a UI forward left behind is a failure" '^  FAIL  unexpected port rules: .*"guestPort":7433'
 expect "isolation, ports, web UI off: one failure counted" '^fails=1$'
+# The diff view (OMARIG-67, A38): its own forward, and its server refuses a foreign Host.
+d2_ok='curl() { case "$*" in *"Host: rebind"*) echo 403 ;; *) echo 200 ;; esac; }'
+pre "DIFF_PORT_FORWARD=on; $d2_ok"'; limactl() { case "$*" in *PortForwards*) echo "[{\"guestPort\":7433,\"hostPort\":17433},{\"guestPort\":7434,\"hostPort\":17434},{\"ignore\":true},{\"ignore\":true}]" ;; *) command limactl "$@" ;; esac; }'
+dc doctor::isolation_ports
+dc_ok "isolation, ports, both add-ons on"
+expect "isolation, ports, both on: both ports" '^  ok    only VM ports 7433, 7434 forwarded \(to host ports 17433, 17434\)$'
+expect "isolation, diff view: a foreign Host refused" '^  ok    diff view refuses a foreign Host header \(403\)$'
+expect "isolation, diff view: its own address answers" '^  ok    diff view http://127\.0\.0\.1:17434 answers$'
+pre "DIFF_PORT_FORWARD=on; $d2_ok"'; limactl() { case "$*" in *PortForwards*) echo "[{\"guestPort\":7433,\"hostPort\":17433},{\"ignore\":true},{\"ignore\":true}]" ;; *) command limactl "$@" ;; esac; }'
+dc doctor::isolation_ports
+expect "isolation, ports, diff on without its forward: a failure" '^  FAIL  unexpected port rules: '
+pre 'DIFF_PORT_FORWARD=on; curl() { echo 200; }; limactl() { case "$*" in *PortForwards*) echo "[{\"guestPort\":7433,\"hostPort\":17433},{\"guestPort\":7434,\"hostPort\":17434},{\"ignore\":true},{\"ignore\":true}]" ;; *) command limactl "$@" ;; esac; }'
+dc doctor::isolation_ports
+expect "isolation, diff view answering a foreign Host: a failure" '^  FAIL  diff view answered a foreign Host header with 200 \(want 403'
+expect "isolation, diff view answering a foreign Host: one failure counted" '^fails=1$'
+pre 'curl() { echo 200; }; limactl() { case "$*" in *PortForwards*) echo "[{\"guestPort\":7433,\"hostPort\":17433},{\"guestPort\":7434,\"hostPort\":17434},{\"ignore\":true},{\"ignore\":true}]" ;; *) command limactl "$@" ;; esac; }'
+dc doctor::isolation_ports
+expect "isolation, ports, diff off with a diff forward left behind: a failure" '^  FAIL  unexpected port rules: .*"guestPort":7434'
+expect_not "isolation, diff off: no request to its port" 'diff view'
 openrig_ok='vm_answer "command -v rig*" 0; vm_answer "rig --version" 0 "rig 0.7.13"
 vm_answer "systemctl --user is-enabled*" 0; vm_answer "rig ps --json >/dev/null 2>&1" 0
 vm_answer "command -v gh*" 0; vm_answer "systemctl --user is-active*" 0; vm_answer "head -c 20*" 0
