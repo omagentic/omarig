@@ -1176,7 +1176,11 @@ data from `git diff` on every request and serves it on one port, forwarded to th
 - **Simple and fast:** diff2html renders unified diffs from `git diff` as they are, side by side
   or line by line, with highlighting, in one file and without a build step; nothing is
   downloaded while the add-on is off.
-- **Reproducible:** one pinned version and checksum.
+- **Reproducible:** one pinned version and checksum, and a weekly OSV query in CI
+  (`.github/workflows/osv.yml`; `ci/osv.yml` until the maintainer moves it there before merging)
+  that fails when that version gets a known vulnerability. The
+  packages it asks about are a list in `tests/osv-diff2html.py`, so another pinned download is
+  one more entry.
 
 **Alternatives**
 - A diff tool with its own server (difit and similar): another Node program and its dependencies

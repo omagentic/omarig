@@ -2,7 +2,8 @@
 # The host's Python programs in lib/py (OMARIG-22) without a VM: each with normal, empty and
 # broken input, hostile values, and against the snippet it replaced (copied in below as the
 # oracle). Also: each compiles under python3 -I, imports only the standard library, and names
-# its attack-pattern row or says why it has none.
+# its attack-pattern row or says why it has none. Last, tests/osv-diff2html.py (the weekly OSV
+# check) against a local stub.
 #
 #   tests/py.sh        all cases
 #   tests/py.sh -v     also print each program's output
@@ -603,6 +604,89 @@ if [ "$(id -u)" != 0 ]; then
   expect "write: an unwritable folder: cannot write" '^error: cannot write '
 fi
 chmod 700 "$C/ro"
+
+echo "tests/osv-diff2html.py (the weekly OSV check, A38) against a local OSV"
+# The stub answers per package name from $STUB_DIR/<name> (a missing file: no vulns) and keeps
+# each query in $STUB_DIR/queries.
+cat >"$WORK/osv-stub.py" <<'STUB'
+import http.server, json, os, sys
+d = sys.argv[1]
+class H(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        q = self.rfile.read(int(self.headers["Content-Length"]))
+        with open(os.path.join(d, "queries"), "ab") as fh:
+            fh.write(q + b"\n")
+        name = json.loads(q)["package"]["name"]
+        f = os.path.join(d, name)
+        body = open(f, "rb").read() if os.path.exists(f) else b"{}"
+        self.send_response(200); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a):
+        pass
+s = http.server.HTTPServer(("127.0.0.1", 0), H)
+open(os.path.join(d, "port"), "w").write(str(s.server_address[1]))
+s.serve_forever()
+STUB
+STUB_DIR="$WORK/osv"; mkdir -p "$STUB_DIR"
+python3 -I "$WORK/osv-stub.py" "$STUB_DIR" & STUB_PID=$!
+trap 'kill "$STUB_PID" 2>/dev/null; rm -rf "$WORK"' EXIT
+for _ in $(seq 50); do [ -s "$STUB_DIR/port" ] && break; sleep 0.1; done
+OSV_URL="http://127.0.0.1:$(cat "$STUB_DIR/port")/v1/query"
+OSV_PIN=$(sed -n 's/^DIFF2HTML_VERSION=//p' "$REPO_ROOT/versions.env")
+# osv <script> : run the OSV check (the repo's or a copy) against the stub.
+osv() {
+  OSV_URL=$OSV_URL python3 -I "$1" >"$OUT" 2>"$WORK/err"; echo $? >"$WORK/rc"
+  [ "$VERBOSE" = 1 ] && cat "$OUT" "$WORK/err"
+  return 0
+}
+osv "$REPO_ROOT/tests/osv-diff2html.py"
+expect "none known: exit 0" '^0$' "$WORK/rc"
+expect "none known: says so for the pinned version" "^diff2html $OSV_PIN: no known vulnerabilities \(OSV\)$"
+expect "the query: diff2html, npm, the version from versions.env" "^\{\"package\": \{\"name\": \"diff2html\", \"ecosystem\": \"npm\"\}, \"version\": \"$OSV_PIN\"\}$" "$STUB_DIR/queries"
+printf '%s' '{"vulns": [{"id": "GHSA-0000-test", "summary": "$(id) in the summary"}, "junk"]}' >"$STUB_DIR/diff2html"
+osv "$REPO_ROOT/tests/osv-diff2html.py"
+expect "a known vulnerability: exit 1" '^1$' "$WORK/rc"
+expect "a known vulnerability: one line with its id and summary, as text" "^diff2html $OSV_PIN: GHSA-0000-test \\\$\(id\) in the summary$"
+expect "a broken advisory entry: still a line" "^diff2html $OSV_PIN: \? $"
+# A newline in an advisory would start a line of its own in the CI log, where ::error:: is a
+# workflow command; an escape sequence would colour it.
+printf '%s' '{"vulns": [{"id": "GHSA-0000\n::warning::x", "summary": "ok\n::error::injected line\r\n\u001b[31mred"}]}' >"$STUB_DIR/diff2html"
+osv "$REPO_ROOT/tests/osv-diff2html.py"
+expect "a newline in an advisory: still exit 1" '^1$' "$WORK/rc"
+expect "a newline in an advisory: one line, the text kept" "^diff2html $OSV_PIN: GHSA-0000 ::warning::x ok ::error::injected line \\[31mred$"
+expect "a newline in an advisory: one line in all" '^1$' <(wc -l <"$OUT" | tr -d ' ')
+expect_not "a newline in an advisory: no line starts a workflow command" '^::'
+expect_not "a newline in an advisory: no escape character" $'\x1b'
+printf '[]' >"$STUB_DIR/diff2html"
+osv "$REPO_ROOT/tests/osv-diff2html.py"
+expect "an answer of another shape: exit 2" '^2$' "$WORK/rc"
+expect "an answer of another shape: says so" 'OSV gave an answer of another shape'
+printf 'not json' >"$STUB_DIR/diff2html"
+osv "$REPO_ROOT/tests/osv-diff2html.py"
+expect "not JSON: exit 2" '^2$' "$WORK/rc"
+rm "$STUB_DIR/diff2html"
+# A copy with its own versions.env: no pin, then a second package in the list.
+mkdir -p "$WORK/osvrepo/tests"
+cp "$REPO_ROOT/tests/osv-diff2html.py" "$WORK/osvrepo/tests/"
+printf 'OTHER=1\n' >"$WORK/osvrepo/versions.env"
+osv "$WORK/osvrepo/tests/osv-diff2html.py"
+expect "no DIFF2HTML_VERSION in versions.env: exit 2" '^2$' "$WORK/rc"
+expect "no DIFF2HTML_VERSION in versions.env: says which" '^versions\.env has no DIFF2HTML_VERSION=X\.Y\.Z$'
+printf 'DIFF2HTML_VERSION=1.2.3\nOTHER_PKG_VERSION=4.5.6\n' >"$WORK/osvrepo/versions.env"
+sed -i.bak 's/^    ("diff2html", "npm", "DIFF2HTML_VERSION"),.*$/&\n    ("other-pkg", "PyPI", "OTHER_PKG_VERSION"),/' "$WORK/osvrepo/tests/osv-diff2html.py"
+# The first package has the hit: the exit code is the worst of all, not the last one's.
+printf '%s' '{"vulns": [{"id": "GHSA-0000-first", "summary": "x"}]}' >"$STUB_DIR/diff2html"
+: >"$STUB_DIR/queries"
+osv "$WORK/osvrepo/tests/osv-diff2html.py"
+expect "a second package in the list: asked with its own ecosystem and version" '"name": "other-pkg", "ecosystem": "PyPI"\}, "version": "4\.5\.6"' "$STUB_DIR/queries"
+expect "a second package in the list: the first still asked" '"name": "diff2html", "ecosystem": "npm"\}, "version": "1\.2\.3"' "$STUB_DIR/queries"
+expect "the first of two with a vulnerability: exit 1" '^1$' "$WORK/rc"
+expect "the first of two with a vulnerability: the other's line stays clean" '^other-pkg 4\.5\.6: no known vulnerabilities \(OSV\)$'
+rm "$STUB_DIR/diff2html"
+kill "$STUB_PID" 2>/dev/null; wait "$STUB_PID" 2>/dev/null
+osv "$REPO_ROOT/tests/osv-diff2html.py"
+expect "no answer at all: exit 2" '^2$' "$WORK/rc"
+expect "no answer at all: says the query failed" "^diff2html $OSV_PIN: OSV query failed: "
+expect_not "no answer at all: no traceback" 'Traceback' "$WORK/err"
 
 echo
 echo "py: $PASS ok, $FAIL failed"
