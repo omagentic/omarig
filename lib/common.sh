@@ -8,8 +8,9 @@ readonly LIMA_VERSION_PIN="2.3.0"
 # shellcheck disable=SC2034 # used by the scripts that source this file
 readonly LIMA_MIN_VERSION="2.0.0"
 # The diff view add-on's diff2html bundles (DIFF2HTML_VERSION in versions.env):
-# SHA-256 of the files in the npm package diff2html@3.8.14 (bundles/js and
-# bundles/css), the same bytes as cdn.jsdelivr.net/npm/diff2html@3.8.14/.
+# SHA-256 of the files in the npm package diff2html@3.8.14 (bundles/js,
+# bundles/css and its MIT LICENSE.md), the same bytes as
+# cdn.jsdelivr.net/npm/diff2html@3.8.14/.
 # Provisioning installs them only with these checksums (OMARIG-67, A38).
 # shellcheck disable=SC2034 # used by the scripts that source this file
 # long-line: one checksum
@@ -17,6 +18,9 @@ readonly DIFF2HTML_JS_SHA256=d74b089458bc2e1158e66630a82c78814c086bfeda174de0a3c
 # shellcheck disable=SC2034 # used by the scripts that source this file
 # long-line: one checksum
 readonly DIFF2HTML_CSS_SHA256=1ef9da449d2372613223d55e863e79f90f8775be46b3772acee4eed6fb5b0d9e
+# shellcheck disable=SC2034 # used by the scripts that source this file
+# long-line: one checksum
+readonly DIFF2HTML_LICENSE_SHA256=6de794566a8feb4233594420299cec2dbfba51ae57201763541a5e7d627cb245
 # ShellCheck for host/install.sh --dev: official static release,
 # checksum-pinned.
 # shellcheck disable=SC2034 # used by the scripts that source this file

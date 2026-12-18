@@ -1156,8 +1156,8 @@ candidates become follow-up tickets (OMARIG-22).
 ## Diff view: diff2html, served by omarig's own server in the VM
 
 **Choice:** the diff add-on (`omarig diff`, OMARIG-67) shows a seat's uncommitted changes with
-[diff2html](https://github.com/rtfpessoa/diff2html) 3.8.14 (MIT licence, its text in
-`vm/diff2html-LICENSE.md` and next to the installed files), the `diff2html-ui-slim` bundle with
+[diff2html](https://github.com/rtfpessoa/diff2html) 3.8.14 (MIT licence: the package's
+own `LICENSE.md` is downloaded, pinned, next to the installed files), the `diff2html-ui-slim` bundle with
 syntax highlighting (338 KB) and its CSS (22 KB). The bundle also contains code of
 [highlight.js](https://github.com/highlightjs/highlight.js) 11.12.0 (BSD-3-Clause, its common
 languages), [jsdiff](https://github.com/kpdecker/jsdiff) 9.x (BSD-3-Clause) and

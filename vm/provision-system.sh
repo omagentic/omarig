@@ -214,22 +214,23 @@ fi
 # ── Diff view add-on: diff2html bundles (OMARIG-67, A38) ───────────────────
 # Only while the add-on is on. Root-owned like the rest of /opt/omarig (A7), so
 # provisioning installs only the pinned files: the SHA-256 in lib/common.sh, a
-# wrong checksum stops it with one line. The running view is the seats' own
-# user's (A38).
+# wrong checksum stops it with one line. The package's own MIT LICENSE.md comes
+# the same way and sits next to the bundles (sec-legal, 2026-12-15). The running
+# view is the seats' own user's (A38).
 if [[ "${DIFF_PORT_FORWARD:-off}" = on ]]; then
   d2h="/opt/omarig/diff2html/${DIFF2HTML_VERSION:?}"
-  d2h_url="https://cdn.jsdelivr.net/npm/diff2html@${DIFF2HTML_VERSION}/bundles"
+  d2h_url="https://cdn.jsdelivr.net/npm/diff2html@${DIFF2HTML_VERSION}"
   install -d -m 0755 "${d2h}"
-  for f in "js/diff2html-ui-slim.min.js ${DIFF2HTML_JS_SHA256:?}" \
-    "css/diff2html.min.css ${DIFF2HTML_CSS_SHA256:?}"; do
+  for f in "bundles/js/diff2html-ui-slim.min.js ${DIFF2HTML_JS_SHA256:?}" \
+    "bundles/css/diff2html.min.css ${DIFF2HTML_CSS_SHA256:?}" \
+    "LICENSE.md ${DIFF2HTML_LICENSE_SHA256:?}"; do
     name=${f%% *} sum=${f#* }
-    have=$(sha256sum "${d2h}/${name#*/}" 2>/dev/null | cut -d' ' -f1 || true)
+    have=$(sha256sum "${d2h}/${name##*/}" 2>/dev/null | cut -d' ' -f1 || true)
     [[ "${have}" != "${sum}" ]] || continue
-    echo "==> Diff view: diff2html ${DIFF2HTML_VERSION} ${name#*/}"
+    echo "==> Diff view: diff2html ${DIFF2HTML_VERSION} ${name##*/}"
     python3 -I "${here}/omarig-vm" fetch-pinned "${d2h_url}/${name}" \
-      "${sum}" "${d2h}/${name#*/}"
+      "${sum}" "${d2h}/${name##*/}"
   done
-  install -m 0644 "${here}/diff2html-LICENSE.md" "${d2h}/LICENSE.md"
 fi
 
 echo "==> System provisioning done"
