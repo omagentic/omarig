@@ -138,13 +138,15 @@
   function renderDiffs() {
     var host = document.getElementById("diffs");
     host.textContent = "";
-    if (data.reposLeftOut) {
-      host.appendChild(el("p", "note-box", data.reposLeftOut + " more repos are not shown (at most " +
-        data.repos.length + " per page)."));
+    if (data.reposCutOff) {
+      host.appendChild(el("p", "note-box", "At most " + data.reposMax + " repos can be shown at the moment; " +
+        "the rest were cut off."));
     }
+    var shared = false;
     visibleRepos().forEach(function (x) {
       var r = x.repo;
-      host.appendChild(el("h2", "repo-head", r.name + (r.head ? " @ " + r.head : "")));
+      if (r.group === "shared" && !shared) { shared = true; host.appendChild(el("h2", "group-head", "Shared repos")); }
+      host.appendChild(el("h2", "repo-head", repoLabel(r) + (r.head ? " @ " + r.head : "")));
       if (r.error) { host.appendChild(el("p", "note-box", r.path + ": " + r.error)); return; }
       if (r.fallback) host.appendChild(el("p", "note-box", fallbackNote(r)));
       if (!r.files.length) {
@@ -167,11 +169,13 @@
   function renderSide() {
     var tree = document.getElementById("tree");
     tree.textContent = "";
+    var shared = false;
     visibleRepos().forEach(function (x) {
       var r = x.repo, files = r.files || [];
       var sum = files.reduce(function (s, f) { s.a += f.add; s.d += f.del; return s; }, { a: 0, d: 0 });
+      if (r.group === "shared" && !shared) { shared = true; tree.appendChild(el("div", "group-head", "Shared repos")); }
       var node = el("div", "repo");
-      var head = el("div", "repo-name", r.name + " ");
+      var head = el("div", "repo-name", repoLabel(r) + " ");
       head.title = r.path;
       head.appendChild(counts(sum.a, sum.d));
       node.appendChild(head);
@@ -180,6 +184,11 @@
       else renderTree(buildTree(files), node, x.index, r.foldersCollapsed);
       tree.appendChild(node);
     });
+  }
+
+  // A repo's name on the page: a worktree says so, and the branch follows when git names one.
+  function repoLabel(r) {
+    return r.name + (r.worktree ? " (worktree)" : "") + (r.branch ? " \u00b7 " + r.branch : "");
   }
 
   // A repo where "against main" can't be built shows its uncommitted changes, and says why.
@@ -198,11 +207,17 @@
     var all = el("option", null, "All repos (" + data.repos.length + ")");
     all.value = "all";
     sel.appendChild(all);
+    var group = null;
     data.repos.forEach(function (r, i) {
-      var o = el("option", null, r.name + (r.fallback ? " (uncommitted only)" : ""));
+      if (r.group === "shared" && !group) {
+        group = el("optgroup");
+        group.label = "Shared repos";
+        sel.appendChild(group);
+      }
+      var o = el("option", null, repoLabel(r) + (r.fallback ? " (uncommitted only)" : ""));
       o.value = String(i);
       o.title = r.path;
-      sel.appendChild(o);
+      (group || sel).appendChild(o);
     });
     sel.value = state.repo;
     sel.parentNode.hidden = data.repos.length < 2;

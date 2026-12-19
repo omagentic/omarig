@@ -30,5 +30,6 @@ li.st-D .fname { text-decoration: line-through; color: #656d76; }
 .add { color: #1a7f37; } .del { color: #cf222e; }
 #diffs { padding: 12px 16px; min-width: 0; }
 .repo-head { font-size: 15px; margin: 8px 0; }
+.group-head { font-size: 13px; font-weight: 600; text-transform: uppercase; margin: 14px 0 6px; opacity: .75; }
 .filebox { margin-bottom: 16px; scroll-margin-top: 80px; }
 .collapsed, .note-box { border: 1px dashed #d0d7de; padding: 10px 12px; border-radius: 6px; color: #424a53; }

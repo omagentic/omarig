@@ -2816,7 +2816,10 @@ DIFF_PAGE_RE = re.compile(r"/s/([^/?#]{1,250})/(diff\.json)?")
 DIFF_GIT_SECONDS = 30
 DIFF_BUILDS = 2  # diff builds at once, over all clients: no request can start unbounded git work
 # Limits: a seat could produce any amount of change; past these the page says what it left out.
-DIFF_REPOS_MAX = 20
+# One hard limit over all repos of a page, the seat's own (with their worktrees) first, then the
+# shared ones; the rest is neither built nor listed (maintainer, 2026-12-17; no setting yet).
+DIFF_REPOS_MAX = 40
+DIFF_BRANCH_MAX = 200
 DIFF_UNTRACKED_MAX = 500
 DIFF_BYTES_MAX = 20 * 1024 * 1024
 # AC5's draw rules, decided here so they're tested without a browser.
@@ -2847,12 +2850,15 @@ def diff_seat_cwd(seat):
 
 
 def diff_seat_repos(cwd):
-    """The seat's repos, as real paths: the working directory if it is a repo, else every directory
-    with a .git exactly one level below it (never deeper, never a link out of it); then the repos of
-    rigs.yaml that exist. At most DIFF_REPOS_MAX; second value: how many more there were."""
-    found = []
+    """The repos of the page as [{path, group, worktree, branch}], and whether more were cut off.
+
+    The seat's own ("own"): the working directory if it is a repo, else every directory with a .git
+    exactly one level below it (never deeper, never a link out of it). Then the repos of rigs.yaml
+    that exist ("shared"). Each repo is followed by its worktrees (diff_worktrees). A path is listed
+    once, own before shared; at most DIFF_REPOS_MAX in all, and the rest is neither built nor listed."""
+    own = []
     if os.path.exists(os.path.join(cwd, ".git")):
-        found.append(os.path.realpath(cwd))
+        own.append(os.path.realpath(cwd))
     else:
         base = os.path.realpath(cwd)
         try:
@@ -2863,15 +2869,98 @@ def diff_seat_repos(cwd):
             if e.is_dir(follow_symlinks=False) and os.path.exists(os.path.join(e.path, ".git")):
                 real = os.path.realpath(e.path)
                 if os.path.dirname(real) == base:
-                    found.append(real)
-    for path in diff_manifest_repos():
-        if os.path.exists(os.path.join(path, ".git")):
-            found.append(os.path.realpath(path))
-    out = []
-    for p in found:
-        if p not in out:
-            out.append(p)
-    return out[:DIFF_REPOS_MAX], max(0, len(out) - DIFF_REPOS_MAX)
+                    own.append(real)
+    shared = [os.path.realpath(p) for p in diff_manifest_repos() if os.path.exists(os.path.join(p, ".git"))]
+    out, seen = [], set()
+    for group, paths in (("own", own), ("shared", shared)):
+        for repo in paths:
+            if repo in seen:
+                continue
+            if len(out) >= DIFF_REPOS_MAX:
+                return out, True
+            branch, linked, trees = diff_worktrees(repo)
+            seen.add(repo)
+            out.append({"path": repo, "group": group, "worktree": linked, "branch": branch})
+            for path, tree_branch, tree_linked in trees:
+                if path in seen:
+                    continue
+                if len(out) >= DIFF_REPOS_MAX:
+                    return out, True
+                seen.add(path)
+                out.append({"path": path, "group": group, "worktree": tree_linked, "branch": tree_branch})
+    return out, False
+
+
+def diff_worktrees(repo):
+    """The repo's own branch (or None), whether it is a linked worktree, and its other worktrees as
+    [(path, branch, linked)], from `git worktree list`, which names the main worktree first
+    (git-worktree(1)); so the main clone is never the one labelled a worktree, whatever the folder
+    order, and only git's first entry for the folder counts (a forged one through a link to it
+    doesn't relabel it). The list is the seats' to write (a worktree's gitdir file, A38): at most DIFF_REPOS_MAX
+    other entries are looked at, accepted or not, each path once, so a forged list can't start
+    unbounded git work; one counts only if diff_worktree_ok accepts it."""
+    text = diff_git(repo, ["worktree", "list", "--porcelain", "-z"])
+    common = diff_common_dir(repo)
+    if text is None or common is None:
+        return None, False, []
+    branch, linked, matched, out, looked = None, False, False, [], set()
+    for i, record in enumerate(text.split("\0\0")):
+        fields = {}
+        for field in record.split("\0"):
+            key, _, value = field.partition(" ")
+            fields.setdefault(key, value)
+        path = fields.get("worktree")
+        if not path or "bare" in fields:
+            continue
+        name = diff_branch(fields)
+        if os.path.realpath(path) == repo:
+            if not matched:
+                branch, linked, matched = name, i > 0, True
+            continue
+        if path in looked:
+            continue
+        if len(looked) >= DIFF_REPOS_MAX:
+            break
+        looked.add(path)
+        if diff_worktree_ok(path, common):
+            out.append((path, name, i > 0))
+    return branch, linked, out
+
+
+def diff_common_dir(repo):
+    """The real path of the repo's git common directory (shared by all its worktrees), or None."""
+    text = diff_git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    path = (text or "").strip()
+    return os.path.realpath(path) if os.path.isabs(path) else None
+
+
+def diff_branch(fields):
+    """A worktree's branch for the page: the name without refs/heads/, "detached at <commit>", or None.
+    Printable characters only, at most DIFF_BRANCH_MAX."""
+    if "branch" in fields:
+        ref = fields["branch"]
+        name = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+    elif "detached" in fields:
+        name = "detached at " + fields.get("HEAD", "")[:12]
+    else:
+        return None
+    return "".join(c for c in name if c.isprintable())[:DIFF_BRANCH_MAX] or None
+
+
+def diff_worktree_ok(path, common):
+    """True for a worktree the page may show (A38): an absolute, printable path of at most 4096
+    characters to a directory, with no link in it; not the home folder or above it, not in a dot
+    folder of the home (credentials, tool configs); and git agrees it is a worktree of the same repo."""
+    if not (os.path.isabs(path) and len(path) <= 4096 and path.isprintable()):
+        return False
+    if os.path.realpath(path) != path or not os.path.isdir(path):
+        return False
+    home = os.path.realpath(HOME)
+    if path == "/" or home == path or home.startswith(path + "/"):
+        return False
+    if path.startswith(home + "/") and path[len(home) + 1:].startswith("."):
+        return False
+    return diff_common_dir(path) == common
 
 
 def diff_manifest_repos():
@@ -3126,8 +3215,12 @@ def diff_plan(repos):
 def diff_data(seat, cwd, ws, mode):
     """The page's data for one seat: every repo's changes in the mode and the draw rules. With ws
     (Hide whitespace changes), a file whose diff is empty with -w stays, marked wsOnly."""
-    paths, repos_left_out = diff_seat_repos(cwd)
-    repos = [diff_repo(r, ws, mode) for r in paths]
+    entries, cut_off = diff_seat_repos(cwd)
+    repos = []
+    for e in entries:
+        r = diff_repo(e["path"], ws, mode)
+        r.update(group=e["group"], worktree=e["worktree"], branch=e["branch"])
+        repos.append(r)
     size = 0
     for r in repos:
         for f in r.get("files", []):
@@ -3138,7 +3231,7 @@ def diff_data(seat, cwd, ws, mode):
                 f["diff"], f["tooLarge"] = "", True
     total = diff_plan(repos)
     return {"seat": seat, "cwd": shown(cwd), "mode": mode, "whitespace": ws, "repos": repos,
-            "reposLeftOut": repos_left_out, "totalLines": total}
+            "reposCutOff": cut_off, "reposMax": DIFF_REPOS_MAX, "totalLines": total}
 
 
 def diff_query(query):

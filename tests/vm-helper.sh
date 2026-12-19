@@ -3013,13 +3013,13 @@ echo l5-400 >>"$C/part5.txt"
 dv GET /s/c@x/diff.json
 expect "seat c, 2,000 lines in all: every file collapsed with the total" '^2000 changed lines in all; open files one by one$' <(dfile part1.txt "['collapsed']")
 expect "seat c, 2,000 lines in all: the 400-line files too" '^5$' <(dj "sum(f['collapsed'] is not None for r in d['repos'] for f in r['files'])")
-# Seat e: 50 changed files counted over the page, two repos together; seat f: 22 repos, 20 shown.
+# Seat e: 50 changed files counted over the page, two repos together; seat f: 39 repos, all shown.
 E="$WORK/home/work/e"
 for r in r1 r2; do mkdir -p "$E/$r/src"; gitc "$E/$r" init -q -b main; done
 for i in $(seq 1 25); do echo "f$i" >"$E/r1/src/f$i.txt"; done
 for i in $(seq 1 24); do echo "f$i" >"$E/r2/src/f$i.txt"; done
 F="$WORK/home/work/f"
-for i in $(seq -w 1 22); do mkdir -p "$F/r$i"; gitc "$F/r$i" init -q -b main; done
+for i in $(seq -w 1 39); do mkdir -p "$F/r$i"; gitc "$F/r$i" init -q -b main; done
 printf 'e@x\t%s\nf@x\t%s\n' "$E" "$F" >>"$DV/panes"
 dv GET /s/e@x/diff.json
 expect "seat e, 49 files in two repos: folders open" '^\[False, False\]$' <(dj "[r['foldersCollapsed'] for r in d['repos']]")
@@ -3027,10 +3027,123 @@ echo f25 >"$E/r2/src/f25.txt"
 dv GET /s/e@x/diff.json
 expect "seat e, 50 files in two repos: every folder closed" '^\[True, True\]$' <(dj "[r['foldersCollapsed'] for r in d['repos']]")
 dv GET /s/f@x/diff.json
-expect "seat f, 22 repos: 20 shown" '^20$' <(dj "len(d['repos'])")
-expect "seat f, 22 repos: the 2 left out are counted" '^2$' <(dj "d['reposLeftOut']")
+expect "seat f, 39 repos: all shown" '^39$' <(dj "len(d['repos'])")
+expect "seat f, 39 repos: nothing cut off" '^False$' <(dj "d['reposCutOff']")
+expect "seat f: the page's limit is 40" '^40$' <(dj "d['reposMax']")
 dv GET /s/e@x/diff.json
-expect "seat e, 2 repos: none left out" '^0$' <(dj "d['reposLeftOut']")
+expect "seat e, 2 repos: nothing cut off" '^False$' <(dj "d['reposCutOff']")
+
+# Seat g (OMARIG-67 rework): an own repo with worktrees outside the seat's folder, and the shared
+# repos of rigs.yaml in their own group after it. A worktree's path comes from the repo's metadata,
+# which a seat can write, so forged entries are tried too (A38).
+[ -d "$WORK/home/rigs" ] && mv "$WORK/home/rigs" "$WORK/rigs.keep"
+G="$WORK/home/work/g"
+T="$WORK/trees"
+mkdir -p "$G/r1" "$T" "$WORK/home/.cache"
+for r in "$G/r1" "$WORK/home/work/s1" "$WORK/home/work/s2"; do
+  mkdir -p "$r"; gitc "$r" init -q -b main; echo base >"$r/f.txt"; gitc "$r" add -A; gitc "$r" commit -qm init
+done
+gitc "$G/r1" worktree add -q -b feat/x "$T/wt-x"
+echo change >>"$T/wt-x/f.txt"
+gitc "$G/r1" worktree add -q --detach "$T/wt-d"
+gitc "$G/r1" worktree add -q -b dot "$WORK/home/.cache/wt-dot"
+gitc "$G/r1" worktree add -q -b home "$T/wt-h"
+gitc "$G/r1" worktree add -q -b other "$T/wt-o"
+gitc "$G/r1" worktree add -q -b link "$T/wt-l"
+gitc "$WORK/home/work/s1" worktree add -q -b s-feat "$T/s1-wt"
+ln -s "$T" "$WORK/trees-link"
+# forged: the home folder, a repo of its own, the path through a link
+echo "$WORK/home/.git" >"$G/r1/.git/worktrees/wt-h/gitdir"
+echo "$WORK/outside/.git" >"$G/r1/.git/worktrees/wt-o/gitdir"
+echo "$WORK/trees-link/wt-x/.git" >"$G/r1/.git/worktrees/wt-l/gitdir"
+team $'repos:\n  - name: s1\n  - name: s2'
+printf 'g@x\t%s\n' "$G" >>"$DV/panes"
+dv GET /s/g@x/diff.json
+expect "seat g: 200" '^status=200$'
+expect "seat g: its repo and two worktrees first, then the shared repos and a shared repo's worktree" \
+  "^\\[\\('r1', 'own', False\\), \\('wt-d', 'own', True\\), \\('wt-x', 'own', True\\), \\('s1', 'shared', False\\), \\('s1-wt', 'shared', True\\), \\('s2', 'shared', False\\)\\]$" \
+  <(dj "sorted([(r['name'], r['group'], r['worktree']) for r in d['repos']], key=lambda t: (t[1] == 'shared', t[0][:2], t[0]))")
+expect "seat g: own before shared in the data" "^\\['own', 'own', 'own', 'shared', 'shared', 'shared'\\]$" <(dj "[r['group'] for r in d['repos']]")
+expect "seat g: the branches" "^\\[\\('r1', 'main'\\), \\('s1-wt', 's-feat'\\), \\('wt-x', 'feat/x'\\)\\]$" \
+  <(dj "sorted((r['name'], r['branch']) for r in d['repos'] if r['name'] in ('r1', 'wt-x', 's1-wt'))")
+expect "seat g: a detached worktree says so" '^detached at [0-9a-f]{12}$' <(dj "next(r['branch'] for r in d['repos'] if r['name'] == 'wt-d')")
+expect "seat g: a worktree's changes are shown" '^True$' <(dj "next('+change' in f['diff'] for r in d['repos'] if r['name'] == 'wt-x' for f in r['files'])")
+dj "[r['path'] for r in d['repos']]" >"$DV/paths"
+expect_not "seat g: no worktree in a dot folder of the home" 'wt-dot' "$DV/paths"
+expect_not "seat g: not the home folder itself" "/home'" "$DV/paths"
+expect_not "seat g: not a repo of its own, entered as a worktree" '/outside' "$DV/paths"
+expect_not "seat g: not a path through a link" 'trees-link' "$DV/paths"
+expect "seat g: nothing cut off" '^False$' <(dj "d['reposCutOff']")
+# Seat h (rework review): 100 forged entries of directories that aren't worktrees: at most 40 are
+# looked at (git calls), so a forged list can't start unbounded git work. git lists the linked
+# worktrees by path, so the real one (a0) is among the 40 and the other 39 are forged.
+H="$WORK/home/work/h"
+mkdir -p "$H/r" "$WORK/forged"
+gitc "$H/r" init -q -b main; echo base >"$H/r/f.txt"; gitc "$H/r" add -A; gitc "$H/r" commit -qm init
+gitc "$H/r" worktree add -q -b a0 "$WORK/forged/a0"
+for i in $(seq 1 100); do
+  mkdir -p "$WORK/forged/d$i"
+  cp -r "$H/r/.git/worktrees/a0" "$H/r/.git/worktrees/f$i"
+  echo "$WORK/forged/d$i/.git" >"$H/r/.git/worktrees/f$i/gitdir"
+done
+printf 'h@x\t%s\n' "$H" >>"$DV/panes"
+stub git 'echo "$*" >>"'"$DV"'/git.log"; exec /usr/bin/git "$@"'
+: >"$DV/git.log"
+dv GET /s/h@x/diff.json
+rm -f "$WORK/bin/git"
+expect "seat h, 100 forged entries: 200" '^status=200$'
+expect "seat h, 100 forged entries: none shown, the real worktree is" "^\\['r', 'a0'\\]$" <(dj "[r['name'] for r in d['repos'] if r['group'] == 'own']")
+expect "seat h, 100 forged entries: at most 40 looked at" '^39$' <(grep -c -- "-C $WORK/forged/d" "$DV/git.log")
+# The home folder made a real linked worktree of the repo (~/.git naming it): the home rule alone
+# keeps it off the page, which would otherwise list the home's own files. The forged entries go
+# first (prune: their .git files don't exist), so the home is among the entries looked at.
+gitc "$H/r" worktree prune
+expect "seat h: the forged entries pruned" '^2$' <(/usr/bin/git -C "$H/r" worktree list | wc -l)
+gitc "$H/r" worktree add -q -b hw "$WORK/hw"
+mv "$WORK/hw/.git" "$WORK/home/.git"
+echo "$WORK/home/.git" >"$H/r/.git/worktrees/hw/gitdir"
+echo note >"$WORK/home/secret-note.txt"
+dv GET /s/h@x/diff.json
+expect "seat h, the home a real worktree of the repo: git agrees" "^$WORK/home\$" <(/usr/bin/git -C "$WORK/home" rev-parse --show-toplevel 2>&1)
+dj "[r['path'] for r in d['repos']]" >"$DV/paths"
+expect_not "seat h, the home a real worktree of the repo: not shown" "/home'" "$DV/paths"
+expect_not "seat h, the home a real worktree of the repo: none of its files" 'secret-note' "$DV/body"
+rm -f "$WORK/home/.git" "$WORK/home/secret-note.txt"
+rm -rf "$WORK/hw"
+gitc "$H/r" worktree prune
+# Seat j: the main clone and its linked worktree side by side, the worktree first in folder order:
+# the label "(worktree)" stays with the linked one.
+J="$WORK/home/work/j"
+mkdir -p "$J/z"
+gitc "$J/z" init -q -b main; echo base >"$J/z/f.txt"; gitc "$J/z" add -A; gitc "$J/z" commit -qm init
+gitc "$J/z" worktree add -q -b feat "$J/a-wt"
+printf 'j@x\t%s\n' "$J" >>"$DV/panes"
+dv GET /s/j@x/diff.json
+expect "seat j: the main clone isn't labelled a worktree, the linked one is" "^\\[\\('a-wt', True, 'feat'\\), \\('z', False, 'main'\\)\\]$" \
+  <(dj "sorted((r['name'], r['worktree'], r['branch']) for r in d['repos'] if r['group'] == 'own')")
+# A forged entry through a link to the main clone, on a branch of its own, doesn't relabel it: the
+# label comes from git's first entry for the folder, and git names the main worktree first. Seat
+# j2's folder is the main clone itself, so its own list is the one read.
+ln -s "$J/z" "$WORK/j-link"
+cp -r "$J/z/.git/worktrees/a-wt" "$J/z/.git/worktrees/fz"
+echo "$WORK/j-link/.git" >"$J/z/.git/worktrees/fz/gitdir"
+echo 'ref: refs/heads/release-signed-off' >"$J/z/.git/worktrees/fz/HEAD"
+printf 'j2@x\t%s\n' "$J/z" >>"$DV/panes"
+dv GET /s/j2@x/diff.json
+expect "seat j2, a forged entry linking to the main clone: the label stays" "^\\[\\('a-wt', True, 'feat'\\), \\('z', False, 'main'\\)\\]$" \
+  <(dj "sorted((r['name'], r['worktree'], r['branch']) for r in d['repos'] if r['group'] == 'own')")
+rm "$WORK/j-link"
+gitc "$J/z" worktree prune
+dv GET /s/f@x/diff.json
+expect "seat f, 39 own and 3 shared: 40 in all" '^40$' <(dj "len(d['repos'])")
+expect "seat f, 39 own and 3 shared: the own first, then one shared" '^39 1$' <(dj "'%d %d' % (sum(r['group'] == 'own' for r in d['repos']), sum(r['group'] == 'shared' for r in d['repos']))")
+expect "seat f, 39 own and 3 shared: the rest is cut off" '^True$' <(dj "d['reposCutOff']")
+for i in 40 41; do mkdir -p "$F/r$i"; gitc "$F/r$i" init -q -b main; done
+dv GET /s/f@x/diff.json
+expect "seat f, 41 own: 40 own, no shared" '^40 0$' <(dj "'%d %d' % (sum(r['group'] == 'own' for r in d['repos']), sum(r['group'] == 'shared' for r in d['repos']))")
+expect "seat f, 41 own: cut off" '^True$' <(dj "d['reposCutOff']")
+rm -rf "$WORK/home/rigs"
+[ -d "$WORK/rigs.keep" ] && mv "$WORK/rigs.keep" "$WORK/home/rigs"
 dv GET /s/a@x/diff.json
 expect "seats one after another: a's data is still a's" '^\[.r1.\]$' <(dj "[r['name'] for r in d['repos']]")
 expect "seats one after another: no file of b in a" '^0$' <(dj "sum(f['path'].startswith('src/') for r in d['repos'] for f in r['files'])")
