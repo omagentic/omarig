@@ -135,29 +135,53 @@ doctor::isolation_localhost() {
 
 # Doctor's port forward check: only the ports of the add-ons that are on (web
 # UI, diff view; A5, A38), or none, with Lima's two catch-all rules that forward
-# nothing else.
+# nothing else. A switch that setup has not applied yet (OMARIG-92) is a
+# warning, not a failure: an add-on that is on and not forwarded yet, or off
+# and still forwarded, until setup restarts the VM. Any other rule on an
+# add-on's port is a failure.
 # Globals:
 #   ADDON_PORTS and the settings it names, VM_NAME (read)
 # Outputs:
 #   Check results and text to stdout.
 doctor::isolation_ports() {
-  local pf flag guest host want=0 ok=1 guests="" hosts=""
+  local pf flag guest host state guests="" hosts=""
+  local rules=0 want=0 ok=1 warned=0
   pf=$(limactl list --format '{{json .Config.PortForwards}}' "${VM_NAME}")
   while read -r flag guest host; do
-    [[ "${!flag}" = on ]] || continue
-    want=$((want + 1))
-    guests="${guests:+${guests}, }${!guest}"
-    hosts="${hosts:+${hosts}, }${!host}"
-    printf '%s' "${pf}" | grep -q "\"hostPort\":${!host}[,}]" || ok=0
+    state=$(addon_forward_state "${!guest}" "${!host}" "${!flag}")
+    if printf '%s' "${pf}" | grep -q "\"hostPort\":${!host}[,}]"; then
+      rules=$((rules + 1))
+      if [[ "${!flag}" = on ]]; then
+        want=$((want + 1))
+        guests="${guests:+${guests}, }${!guest}"
+        hosts="${hosts:+${hosts}, }${!host}"
+      elif [[ "${state}" = leaving ]]; then
+        warned=1
+        doctor::warn "the $(doctor::addon_name "${flag}") add-on is off" \
+          "but its port is still forwarded (host port ${!host}) until setup" \
+          "restarts the VM: $(omarig_cmd) setup"
+      else
+        ok=0
+      fi
+    elif [[ "${!flag}" = on ]]; then
+      if [[ "${state}" = arriving ]]; then
+        warned=1
+        doctor::warn "the $(doctor::addon_name "${flag}") add-on is on" \
+          "but its port is not forwarded yet until setup restarts the VM:" \
+          "$(omarig_cmd) setup"
+      else
+        ok=0
+      fi
+    fi
   done <<<"${ADDON_PORTS}"
   [[ "$(printf '%s' "${pf}" | grep -o '"guestPort":' | wc -l \
-    | tr -d ' ')" = "${want}" ]] || ok=0
+    | tr -d ' ')" = "${rules}" ]] || ok=0
   [[ "$(printf '%s' "${pf}" | grep -o '"ignore":true' | wc -l \
     | tr -d ' ')" = 2 ]] || ok=0
   if [[ "${ok}" = 0 ]]; then
     doctor::bad "unexpected port rules: ${pf}"
   elif [[ "${want}" = 0 ]]; then
-    doctor::ok "no port forwarding"
+    [[ "${warned}" = 1 ]] || doctor::ok "no port forwarding"
   elif [[ "${want}" = 1 ]]; then
     doctor::ok "only VM port ${guests} forwarded (to host port ${hosts})"
   else
@@ -218,6 +242,19 @@ doctor::isolation_clipboard() {
       ;;
   esac
   return 0
+}
+
+# doctor::addon_name <setting>: the name of the add-on that setting switches,
+# for the doctor's warnings.
+# Arguments:
+#   $1: UI_PORT_FORWARD or DIFF_PORT_FORWARD
+# Outputs:
+#   The name, to stdout.
+doctor::addon_name() {
+  case "$1" in
+    UI_PORT_FORWARD) printf 'web UI\n' ;;
+    *) printf 'diff view\n' ;;
+  esac
 }
 
 # Doctor's diff view check (A38): with the add-on on, its server answers a

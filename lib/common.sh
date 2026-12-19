@@ -352,6 +352,44 @@ ui_port_user() {
     | awk -v me="${VM_NAME}" -v p="\"hostPort\":$1[,}]" '$0 ~ p && substr($0, 1, length(me) + 1) != me "[" { sub(/\[.*/, ""); print; exit }'
 }
 
+# addon_forward_state <guest port> <host port> <on|off>: whether Lima's forward
+# of an add-on matches its setting (OMARIG-92, A5). Prints leaving (off, and the
+# forward is the one omarig writes: 127.0.0.1 on both sides, tcp, these ports),
+# arriving (on, not forwarded yet) or settled (anything else, including no
+# Lima, no running VM or rules it can't judge). The rules are compared field by
+# field in lib/py/forward_state.py: a rule wider than omarig's is settled. The
+# other add-ons' own rules (ADDON_PORTS) are left out, so a forward of the diff
+# view does not make the web UI's state settled (OMARIG-92, R1).
+# Globals:
+#   ADDON_PORTS, REPO_ROOT, VM_NAME (read)
+# Arguments:
+#   $1: the add-on's guest port
+#   $2: the add-on's host port
+#   $3: the add-on's setting
+# Outputs:
+#   One word to stdout.
+addon_forward_state() {
+  local out state=settled flag guest host
+  local addon_others=()
+  [[ -n "${1:-}" && -n "${2:-}" ]] || {
+    printf '%s\n' "${state}"
+    return 0
+  }
+  while read -r flag guest host; do
+    # long-line: an add-on whose ports are not loaded here is judged as before
+    [[ -n "${guest}" && -n "${!guest:-}" && -n "${!host:-}" ]] || continue
+    [[ "${!guest}" = "$1" && "${!host}" = "$2" ]] \
+      || addon_others+=("${!guest}" "${!host}")
+  done <<<"${ADDON_PORTS:-}"
+  out=$(PATH="${HOME}/.local/bin:${PATH}" limactl list \
+    --format '{{.Status}} {{json .Config.PortForwards}}' "${VM_NAME}" \
+    2>/dev/null </dev/null) || out=""
+  state=$(printf '%s\n' "${out}" \
+    | python3 -I "${REPO_ROOT}/lib/py/forward_state.py" "$1" "$2" "$3" \
+      ${addon_others[@]+"${addon_others[@]}"} 2>/dev/null) || state=settled
+  printf '%s\n' "${state}"
+}
+
 # check_ui_port: the host port of every add-on that is on (UI_HOST_PORT,
 # DIFF_HOST_PORT) is free, or already this VM's forward.
 # Globals:
