@@ -94,6 +94,8 @@ rigs:
   its `seat_shared_dirs` follows its own team home, and one into another rig's layout is refused.
 - The same repo may be listed under several rigs: with different team homes each gets its own
   clone, with the same one (or none) they share one. A top-level repo that no rig uses isn't cloned.
+- `rig_agents_md_additional` under a rig adds rules of its own to the shared team rules (see
+  [The team rules](#the-team-rules)).
 - Top-level `shared_dirs` reach the seats of every rig; a relative path there follows the top-level
   `team_home`. To keep such a folder from a rig's seats, give them `seat_shared_dirs`.
 - `rigs up` stops before it makes anything when two entries give the same clone folder with a
@@ -143,11 +145,19 @@ roles: the lead's role says to name the project in each task, and the culture an
 These are guidance, not enforcement. A seat can still write results into its own folder, and
 nothing in omarig checks that.
 
+A rig can have rules of its own: `rig_agents_md_additional: team-home/my-rig.md` under its entry
+in `rigs.yaml` is added to `team-home/AGENTS.md` for that rig's seats. They get the shared rules
+first, then the rig's own, so every rig keeps the team's rules; a rig can add to them but not drop
+one.
+The file must be in the team repo (relative like `spec`, not through a symlink out of it) and the
+rig needs a team home; anything else stops `rigs up` before it makes a folder.
+
 ## How each seat gets its instructions
 
-At `rigs up`, omarig copies `team-home/AGENTS.md` beside the working copy of the rig spec and adds
-it to the spec as a startup file of the rig. OpenRig then delivers it the way it delivers the
-rig's `CULTURE.md`: at every seat's fresh start and at every restore, as guidance.
+At `rigs up`, omarig copies `team-home/AGENTS.md` (as `omarig-team-rules.md`) and a rig's own
+`rig_agents_md_additional` file (as `omarig-rig-rules.md`) beside the working copy of the rig spec
+and adds them to the spec as startup files of the rig, in that order. OpenRig then delivers them the
+way it delivers the rig's `CULTURE.md`: at every seat's fresh start and at every restore, as guidance.
 
 | | Claude Code (2.1.332) | Codex |
 |---|---|---|
@@ -163,10 +173,12 @@ That's why:
   the rules twice;
 - rule 2 is needed, since no harness loads a project's own files on its own;
 - a rig launched before omarig delivered the rules gets them only when it is created again;
-  `rigs up` names such a rig each time it runs. For a rig that has them, `rigs up` updates the copy when the
-  team text changes, and the seats read it at their next start or restore.
-- a team repo with `team_home` but without `team-home/AGENTS.md` gives its seats no team rules;
-  `rigs up` says so each time it runs.
+  `rigs up` names such a rig each time it runs, for each file it misses. For a rig that has them,
+  `rigs up` updates the copies when the team text changes, and the seats read them at their next
+  start or restore.
+- a team repo with `team_home` but without `team-home/AGENTS.md` gives its seats no shared team
+  rules (a rig with its own `rig_agents_md_additional` gets only that file); `rigs up` says so
+  each time it runs.
 
 ## Moving an existing team
 

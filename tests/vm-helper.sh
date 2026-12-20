@@ -2756,6 +2756,91 @@ expect "a rig's empty team_home: refused, the rig named" 'rigs.yaml: rig a-team:
 m49 'data["rigs"] = [R("a-team", team_home="~/team-a", repos=[{"name": "x"}, {"name": "x"}])]'
 h rigs-up
 expect "a rig's repos: a name twice refused" 'rigs.yaml: rig a-team: duplicate repo name: x'
+echo "  rig_agents_md_additional per rig (AC 5): added to the shared rules"
+STA="$ST/a-team/rigs/example-team"
+# startup_of <staged spec>: its rig startup files' paths, one line
+startup_of() { python3 -c 'import sys, yaml; print([f["path"] for f in (yaml.safe_load(open(sys.argv[1])).get("startup") or {}).get("files") or []])' "$1"; }
+m49 'data["rigs"] = [R("a-team", team_home="~/team-a", rig_agents_md_additional="team-home/a-team.md"), R("b-team", team_home="~/team-b")]'
+printf '# Rules of a-team\n' >"$WORK/home/rigs/team-home/a-team.md"
+h rigs-up
+expect "own rig_agents_md_additional: the shared rules first" '^ok$' <(cmp -s "$STA/omarig-team-rules.md" "$RULES_SRC" && echo ok)
+expect "own rig_agents_md_additional: then the rig's own file" '^ok$' <(cmp -s "$STA/omarig-rig-rules.md" "$WORK/home/rigs/team-home/a-team.md" && echo ok)
+expect "own rig_agents_md_additional: both rig startup files, in that order" "^\\['omarig-team-rules.md', 'omarig-rig-rules.md'\\]$" <(startup_of "$STA/rig.yaml")
+expect "no own rig_agents_md_additional: team-home/AGENTS.md only" '^ok$' <(cmp -s "$ST/b-team/rigs/example-team/omarig-team-rules.md" "$RULES_SRC" && [ ! -e "$ST/b-team/rigs/example-team/omarig-rig-rules.md" ] && echo ok)
+expect "no own rig_agents_md_additional: one startup file, as before" "^\\['omarig-team-rules.md'\\]$" <(startup_of "$ST/b-team/rigs/example-team/rig.yaml")
+m49 'data["rigs"] = [R("a-team", team_home="~/team-a", rig_agents_md_additional="team-home/a-team.md")]'
+printf '# Rules of a-team\n' >"$WORK/home/rigs/team-home/a-team.md"
+rm "$WORK/home/rigs/team-home/AGENTS.md"
+h rigs-up
+expect "no team-home/AGENTS.md: only the rig's own file" "^\\['omarig-rig-rules.md'\\]$" <(startup_of "$STA/rig.yaml")
+expect "no team-home/AGENTS.md: no stale shared copy" '^ok$' <([ ! -e "$STA/omarig-team-rules.md" ] && echo ok)
+expect_not "every rig with its own rig_agents_md_additional: no note about team-home/AGENTS.md" 'has no team-home/AGENTS\.md'
+# a-team exists now: a second run refreshes both staged files.
+stub rig "echo \"rig \$*\" >> '$CALLS'
+[ \"\$1 \$2\" = 'ps --json' ] && echo '[{\"name\":\"kernel\",\"status\":\"running\"},{\"name\":\"a-team\",\"status\":\"running\"}]'
+exit 0"
+printf '# Rules of a-team, changed\n' >"$WORK/home/rigs/team-home/a-team.md"
+cp "$RULES_SRC" "$WORK/home/rigs/team-home/AGENTS.md"
+h rigs-up
+expect "a running rig's own rig_agents_md_additional: refreshed from its own file" '^ok$' <(cmp -s "$STA/omarig-rig-rules.md" "$WORK/home/rigs/team-home/a-team.md" && echo ok)
+expect "a running rig launched without the shared rules: named, with the way to get them" 'a-team was launched without the team rules \(team-home/AGENTS\.md\)'
+python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); [r.pop("rig_agents_md_additional", None) for r in d["rigs"]]; yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)' "$WORK/home/rigs/rigs.yaml"
+h rigs-up
+expect "the key removed from a running rig: launched without the shared rules, still named" 'a-team was launched without the team rules \(team-home/AGENTS\.md\)'
+expect_not "the key removed: its own file not touched as if it were the shared one" 'Traceback'
+# A rig launched with both files: a later run refreshes both.
+cp "$WORK/rig.keep49" "$WORK/bin/rig"
+m49 'data["rigs"] = [R("a-team", team_home="~/team-a", rig_agents_md_additional="team-home/a-team.md")]'
+printf '# Rules of a-team\n' >"$WORK/home/rigs/team-home/a-team.md"
+h rigs-up
+expect "launched with both files: both startup files" "^\\['omarig-team-rules.md', 'omarig-rig-rules.md'\\]$" <(startup_of "$STA/rig.yaml")
+stub rig "echo \"rig \$*\" >> '$CALLS'
+[ \"\$1 \$2\" = 'ps --json' ] && echo '[{\"name\":\"kernel\",\"status\":\"running\"},{\"name\":\"a-team\",\"status\":\"running\"}]'
+exit 0"
+printf '# Rules of a-team, changed again\n' >"$WORK/home/rigs/team-home/a-team.md"
+printf '\n# One more shared rule\n' >>"$WORK/home/rigs/team-home/AGENTS.md"
+h rigs-up
+expect "running with both files: the shared copy refreshed" '^ok$' <(cmp -s "$STA/omarig-team-rules.md" "$WORK/home/rigs/team-home/AGENTS.md" && echo ok)
+expect "running with both files: its own copy refreshed" '^ok$' <(cmp -s "$STA/omarig-rig-rules.md" "$WORK/home/rigs/team-home/a-team.md" && echo ok)
+expect "running with both files: one note for the update" '^1$' <(grep -c 'the team rules are updated in the staged copy' "$OUT")
+cp "$RULES_SRC" "$WORK/home/rigs/team-home/AGENTS.md"
+cp "$WORK/rig.keep49" "$WORK/bin/rig"
+m49 'data["rigs"] = [R("a-team", team_home="~/team-a", rig_agents_md_additional="team-home/a-team.md")]'
+printf '# Rules of a-team\n' >"$WORK/home/rigs/team-home/a-team.md"
+mkdir "$WORK/home/rigs/rigs/example-team/omarig-rig-rules.md"
+h rigs-up
+expect "a folder at the rig rules' name: refused with the fix" 'the team repo has a folder named omarig-rig-rules\.md beside its rig spec; .*Rename it'
+expect_not "a folder at the rig rules' name: nothing started" '^rig up' "$CALLS"
+# The team repo's spec already lists the staged names (a stale copy): each stays once, in order.
+m49 'data["rigs"] = [R("a-team", team_home="~/team-a", rig_agents_md_additional="team-home/a-team.md")]'
+printf '# Rules of a-team\n' >"$WORK/home/rigs/team-home/a-team.md"
+python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); d["startup"] = {"files": [{"path": "omarig-rig-rules.md"}, {"path": "omarig-team-rules.md"}]}; yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False)' "$WORK/home/rigs/rigs/example-team/rig.yaml"
+h rigs-up
+expect "stale entries of both names in the team's spec: each once, shared first" "^\\['omarig-team-rules.md', 'omarig-rig-rules.md'\\]$" <(startup_of "$STA/rig.yaml")
+# rig_agents_md_additional naming the shared file itself: the seats get it once.
+m49 'data["rigs"] = [R("a-team", team_home="~/team-a", rig_agents_md_additional="team-home/AGENTS.md")]'
+h rigs-up
+expect "rig_agents_md_additional is team-home/AGENTS.md: delivered once" "^\\['omarig-team-rules.md'\\]$" <(startup_of "$STA/rig.yaml")
+expect "rig_agents_md_additional is team-home/AGENTS.md: no second copy" '^ok$' <([ ! -e "$STA/omarig-rig-rules.md" ] && echo ok)
+# A team_home without rigs and without team-home/AGENTS.md: the note still comes.
+m49 'data["team_home"] = "~/team-a"; data["rigs"] = []'
+rm "$WORK/home/rigs/team-home/AGENTS.md"
+h rigs-up
+expect "team_home, no rigs, no team-home/AGENTS.md: the note" 'team_home is set, but the team repo has no team-home/AGENTS\.md'
+# rules49 <name> <python> <pattern>: a-team's rig_agents_md_additional refused before anything is made.
+rules49() {
+  m49 "data[\"rigs\"] = [R(\"a-team\", $2)]"
+  [ -e "$WORK/outside/secret.md" ] || { mkdir -p "$WORK/outside"; printf 'secret\n' >"$WORK/outside/secret.md"; }
+  ln -sfn "$WORK/outside/secret.md" "$WORK/home/rigs/team-home/link.md"
+  h rigs-up
+  expect "$1" "$3"
+  expect "$1: nothing made" '^ok$' <([ ! -e "$WORK/home/team-a" ] && echo ok)
+  expect_not "$1: nothing started" '^rig up' "$CALLS"
+}
+rules49 "rig_agents_md_additional missing: refused" 'team_home="~/team-a", rig_agents_md_additional="team-home/none.md"' 'rigs.yaml: rig a-team: rig_agents_md_additional not found: team-home/none.md'
+rules49 "rig_agents_md_additional through a symlink out of the repo: refused" 'team_home="~/team-a", rig_agents_md_additional="team-home/link.md"' 'rigs.yaml: rig a-team: rig_agents_md_additional leads out of the team repo'
+rules49 "rig_agents_md_additional with ..: refused" 'team_home="~/team-a", rig_agents_md_additional="../x.md"' 'rigs.yaml: rig a-team: `rig_agents_md_additional` must be a relative path inside the repo'
+rules49 "rig_agents_md_additional without a team home: refused" 'rig_agents_md_additional="team-home/AGENTS.md"' 'rigs.yaml: rig a-team: `rig_agents_md_additional:` needs a team_home'
 echo "  refused before anything is made"
 # refused49 <name> <pattern>: the last run stopped with the message; no folder, no clone, no start.
 refused49() {

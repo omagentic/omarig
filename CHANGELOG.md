@@ -24,9 +24,11 @@ its date, and the tag carries its text.
 - `omarig open` lists your teams with numbers, sorted by name, and the commands to open one;
   `omarig open 2` opens the team with number 2. `omarig menu` lists the teams in the same order.
 - A rig in your team's `rigs.yaml` can have its own `team_home`, `project_dirs` and `repos`; a
-  key it leaves out falls back to the top level. `omarig rigs up` stops before it makes anything
-  when two rigs clone to one folder with a different `url` or `ref`, or when a team home is, or lies
-  inside, another team home's `projects/` or `seats/`.
+  key it leaves out falls back to the top level. With `rig_agents_md_additional` it adds rules of
+  its own after the shared team rules. `omarig rigs up` stops before it makes anything when two
+  rigs clone to one folder with a different `url` or `ref`, when a team home is, or lies inside,
+  another team home's `projects/` or `seats/`, or when a rig's rules file is missing, lies outside
+  the team repo or the rig has no team home.
 
 ## 0.3.0 – 2026-12-16
 

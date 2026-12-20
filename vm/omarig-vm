@@ -99,9 +99,12 @@ SHARED_MAX = 16
 # project_dirs (A27): the folders omarig makes in every project beside its `repo`, by plain name.
 PROJECT_DIRS_MAX = 16
 # The team rules: team-home/AGENTS.md in the team repo, copied beside a staged spec as RULES_FILE and
-# delivered by OpenRig as a rig startup file (see add_team_rules).
+# delivered by OpenRig as a rig startup file (see add_team_rules). A rig's own file
+# (rig_agents_md_additional) is added after it, as RIG_RULES_FILE.
 RULES_SRC = os.path.join("team-home", "AGENTS.md")
 RULES_FILE = "omarig-team-rules.md"
+RIG_RULES_FILE = "omarig-rig-rules.md"
+RIG_RULES_KEY = "rig_agents_md_additional"  # the rig's key in rigs.yaml that names its own rules file
 EXCLUDE_DIR_RE = re.compile(r"[A-Za-z0-9._/-]{1,200}")   # what a CLAUDE.md line in .git/info/exclude may name
 # A member's `cwd:` that omarig replaces with the seat's folder in the team home, so the spec names no
 # team_home path (OpenRig wants a cwd for every member; it would resolve this one in the rig root).
@@ -554,8 +557,8 @@ def load_manifest(root):
         if name in seen:
             die(f"rigs.yaml: duplicate rig name: {name}")
         seen.add(name)
-    top = {"home": manifest_team_home(data), "repos": repos}
-    layouts = {r["name"]: rig_layout(r, top) for r in rigs}
+    top = {"home": manifest_team_home(data), "repos": repos, "rules": None}
+    layouts = {r["name"]: rig_layout(r, top, root) for r in rigs}
     # The top-level project_dirs need a team home where they apply: the top-level one or a rig's.
     users = [lay for lay in layouts.values() if not lay["own_dirs"]]
     top["project_dirs"] = manifest_project_dirs(data, top["home"] or next((u["home"] for u in users if u["home"]), None))
@@ -598,20 +601,42 @@ def check_repos(repos, where):
         seen.add(r["name"])
 
 
-def rig_layout(rig, top):
+def rig_layout(rig, top, root):
     """A rig's layout (OMARIG-49, A27): per key, the rig's own team_home and repos replace the top-level
-    ones, and without them the top-level ones apply; nothing is merged. project_dirs is set here only when
-    the rig has its own (own_dirs); load_manifest fills in the top-level list for the others."""
+    ones, and without them the top-level ones apply; nothing is merged. Its own
+    rig_agents_md_additional file (rules, else None) is added to team-home/AGENTS.md, not used instead
+    of it. project_dirs is set here only when the rig has its own (own_dirs); load_manifest fills in
+    the top-level list for the others."""
     name = rig["name"]
     home = manifest_team_home(rig, name) if "team_home" in rig else top["home"]
     repos = top["repos"]
     if rig.get("repos") is not None:
         repos = rig["repos"]
         check_repos(repos, f"rigs.yaml: rig {name}")
-    lay = {"home": home, "repos": repos, "own_dirs": rig.get("project_dirs") is not None}
+    lay = {"home": home, "repos": repos, "own_dirs": rig.get("project_dirs") is not None,
+           "rules": rig_rules(rig, home, root) if rig.get(RIG_RULES_KEY) is not None else None}
     if lay["own_dirs"]:
         lay["project_dirs"] = manifest_project_dirs(rig, home, name)
     return lay
+
+
+def rig_rules(rig, home, root):
+    """A rig's own rules file (RIG_RULES_KEY, A27): a file in the team repo, relative like `spec`, that also resolves
+    inside it (a symlink out of it could put a secret into the rules). Needs the rig's team home."""
+    name, rel, key = rig["name"], rig[RIG_RULES_KEY], RIG_RULES_KEY
+    if not home:
+        die(f"rigs.yaml: rig {name}: `{key}:` needs a team_home: the rules go to the seats of a team "
+            f"home. Add team_home under the rig (or at the top), or delete {key}.")
+    if not isinstance(rel, str) or not rel or os.path.isabs(rel) or ".." in rel.split("/"):
+        die(f"rigs.yaml: rig {name}: `{key}` must be a relative path inside the repo, e.g. "
+            f"{key}: team-home/new-team.md")
+    real, top = os.path.realpath(os.path.join(root, rel)), os.path.realpath(root)
+    if os.path.commonpath([real, top]) != top:
+        die(f"rigs.yaml: rig {name}: {key} leads out of the team repo (a symbolic link?); use a file "
+            "in the repo itself")
+    if not os.path.isfile(real):
+        die(f"rigs.yaml: rig {name}: {key} not found: {rel}")
+    return rel
 
 
 def refuse_overlaps(layouts):
@@ -1528,7 +1553,7 @@ def rig_states():
     return out
 
 
-def stage(root, rig, team=(), restrictions=None, keep=(), team_home=None):
+def stage(root, rig, team=(), restrictions=None, keep=(), team_home=None, rules=None):
     """Copy of the team repo per rig, with permission_policy, the shared directories and (with a team
     home) the seats' working directories and the team rules applied to it.
 
@@ -1549,7 +1574,7 @@ def stage(root, rig, team=(), restrictions=None, keep=(), team_home=None):
     notes = {}
     plan = apply_shared(data, os.path.dirname(spec), team, restrictions or {}, keep, notes)
     moved = set_seat_cwds(data, team_home, rig["name"]) if team_home else False
-    rules = add_team_rules(data, root, os.path.dirname(spec)) if team_home else False
+    rules = add_team_rules(data, root, os.path.dirname(spec), rules) if team_home else False
     if notes:
         for seat, text in notes.items():
             write_seat_note(note_dir, os.path.join(note_dir, f"{seat}.md"), text)
@@ -1609,22 +1634,36 @@ def team_rules_src(root):
     return src
 
 
-def add_team_rules(data, root, spec_dir):
-    """Gives every seat of a staged spec the team rules (team-home/AGENTS.md of the team repo): copied beside
-    the spec and added as a rig startup file. OpenRig delivers it like the rig's culture file, to Claude Code
-    as a block in the CLAUDE.md of the seat's folder and to Codex as launch instructions or a block in its
-    AGENTS.md, at a fresh start and at a restore. Returns True if the spec has it now."""
-    src = team_rules_src(root)
-    if not src:
+def add_team_rules(data, root, spec_dir, rules=None):
+    """Gives every seat of a staged spec the team rules: team-home/AGENTS.md of the team repo, then the
+    rig's own rig_agents_md_additional file (rules) if it has one, each copied beside the spec and
+    added as a rig startup file in that order. OpenRig delivers them like the rig's culture file, to
+    Claude Code as blocks in the CLAUDE.md of the seat's folder and to Codex as launch instructions
+    or blocks in its AGENTS.md, at a fresh start and at a restore. Returns True if the spec has any now."""
+    pairs = [(src, name) for src, name in rules_files(root, rules) if os.path.isfile(src)]
+    if not pairs:
         return False
-    copy_rules(src, os.path.join(spec_dir, RULES_FILE))
+    for src, name in pairs:
+        copy_rules(src, os.path.join(spec_dir, name))
     startup = data.get("startup") if isinstance(data.get("startup"), dict) else {}
-    files = [f for f in startup.get("files") or [] if not (isinstance(f, dict) and f.get("path") == RULES_FILE)]
+    ours = {RULES_FILE, RIG_RULES_FILE}
+    files = [f for f in startup.get("files") or [] if not (isinstance(f, dict) and f.get("path") in ours)]
     # guidance_merge: the same text for every seat, so a file seats with one working directory share is right.
-    files.append({"path": RULES_FILE, "delivery_hint": "guidance_merge", "required": True})
+    files += [{"path": name, "delivery_hint": "guidance_merge", "required": True} for _, name in pairs]
     startup["files"] = files
     data["startup"] = startup
     return True
+
+
+def rules_files(root, rules):
+    """The team rules' (source path, staged name) pairs in delivery order: the shared file, if the team
+    repo has it (team_rules_src, A27), then the rig's own one if it has one and it isn't the shared file
+    itself (the seats get that once)."""
+    shared = os.path.join(root, RULES_SRC)
+    pairs = [(src, RULES_FILE) for src in [team_rules_src(root)] if src]
+    if rules and os.path.realpath(os.path.join(root, rules)) != os.path.realpath(shared):
+        pairs.append((os.path.join(root, rules), RIG_RULES_FILE))
+    return pairs
 
 
 def copy_rules(src, dest):
@@ -1637,8 +1676,8 @@ def copy_rules(src, dest):
             if fh.read() == text:
                 return False
     if os.path.isdir(dest) and not os.path.islink(dest):
-        die(f"the team repo has a folder named {RULES_FILE} beside its rig spec; omarig needs that name "
-            "for the team rules. Rename it, then run `omarig rigs up` again.")
+        die(f"the team repo has a folder named {os.path.basename(dest)} beside its rig spec; omarig needs "
+            "that name for the team rules. Rename it, then run `omarig rigs up` again.")
     if os.path.lexists(dest):
         os.unlink(dest)
     fd = os.open(dest, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
@@ -1647,24 +1686,31 @@ def copy_rules(src, dest):
     return True
 
 
-def refresh_team_rules(rig, root, rig_entry):
-    """Keeps the team rules of an existing rig current: rewrites the copy beside the staged spec it was
-    launched from, which OpenRig delivers again at the next fresh start or restore. A rig launched without
-    them is named, at every run, with the way to get them; the team repo is not written."""
-    src = team_rules_src(root)
-    if not src or not os.path.lexists(os.path.join(STAGING, rig, rig_entry["spec"])):
+def refresh_team_rules(rig, root, rig_entry, rules=None):
+    """Keeps the team rules of an existing rig current (the shared file and the rig's own): rewrites the
+    copies beside the staged spec it was launched from, which OpenRig delivers again at the next fresh
+    start or restore. A file the rig was launched without is named, at every run, with the way to get it;
+    the team repo is not written."""
+    pairs = rules_files(root, rules)
+    if not pairs or not os.path.lexists(os.path.join(STAGING, rig, rig_entry["spec"])):
         return
     staged = staged_spec(rig, rig_entry["spec"])
     if not os.path.isfile(staged):
         return
     startup = load_spec(staged).get("startup")
     files = startup.get("files") or [] if isinstance(startup, dict) else []
-    if not any(isinstance(f, dict) and f.get("path") == RULES_FILE for f in files):
-        say(f"Note: {rig} was launched without the team rules (team-home/AGENTS.md); its seats get them when the "
-            f"rig is created again (`omarig rig down {rig} --delete`, then `omarig rigs up`; new conversations, "
-            "the old rig can't be restored).")
-        return
-    if copy_rules(src, os.path.join(os.path.dirname(staged), RULES_FILE)):
+    launched = {f.get("path") for f in files if isinstance(f, dict)}
+    changed = False
+    for src, name in pairs:
+        if not os.path.isfile(src):
+            continue
+        if name not in launched:
+            say(f"Note: {rig} was launched without the team rules ({os.path.relpath(src, root)}); its seats "
+                f"get them when the rig is created again (`omarig rig down {rig} --delete`, then `omarig rigs "
+                "up`; new conversations, the old rig can't be restored).")
+            continue
+        changed = copy_rules(src, os.path.join(os.path.dirname(staged), name)) or changed
+    if changed:
         say(f"Note: {rig}: the team rules are updated in the staged copy; its seats read them at their next "
             "start or restore.")
 
@@ -1706,7 +1752,7 @@ def cmd_rigs_up(args=()):
     refuse_seat_cwd([r for r in rigs if not layouts[r["name"]]["home"]], root,
                     any(lay["home"] for lay in layouts.values()))
     report_missing_secrets(secrets)
-    if any(lay["home"] for lay in layouts.values()) and not team_rules_src(root):
+    if any(lay["home"] and not lay["rules"] for lay in layouts.values()) and not team_rules_src(root):
         say(f"Note: team_home is set, but the team repo has no {RULES_SRC}: the seats get no team rules. "
             "Add the file (the template has one), then run `omarig rigs up` again.")
     ensure_team_home(layouts, rigs, root)
@@ -1729,7 +1775,7 @@ def cmd_rigs_up(args=()):
             say(f"==> {name}: already running, skipped")
             if team_home:
                 old_cwd_note(name, root, rig, team_home)
-                refresh_team_rules(name, root, rig)
+                refresh_team_rules(name, root, rig, layouts[name]["rules"])
             if not apply_existing(name, root, rig, team[name], restrictions.get(name)):
                 unapplied.append(name)
             continue
@@ -1737,13 +1783,14 @@ def cmd_rigs_up(args=()):
             say(f"==> {name}: exists (status {st.get('status')}), restoring with conversations")
             if team_home:
                 old_cwd_note(name, root, rig, team_home)
-                refresh_team_rules(name, root, rig)
+                refresh_team_rules(name, root, rig, layouts[name]["rules"])
             if not apply_existing(name, root, rig, team[name], restrictions.get(name)):
                 unapplied.append(name)
             res = run(["rig", "up", name, "--existing", "--yes"], check=False)
         else:
             say(f"==> {name}: launching from {rig['spec']}")
-            spec, plan = stage(root, rig, team[name], restrictions.get(name), team_home=team_home)
+            spec, plan = stage(root, rig, team[name], restrictions.get(name), team_home=team_home,
+                               rules=layouts[name]["rules"])
             run(["rig", "spec", "validate", spec])
             run(["rig", "requirements", spec])
             run(["rig", "up", spec, "--name", name, "--plan", "--yes"])

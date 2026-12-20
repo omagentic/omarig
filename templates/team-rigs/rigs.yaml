@@ -92,9 +92,12 @@ rigs:
 
   # A second team in this VM with its own layout: under its entry, team_home, project_dirs and repos
   # each replace the top-level value for that rig; without them the top-level one applies.
+  # rig_agents_md_additional adds the rig's own rules file to team-home/AGENTS.md (the shared
+  # rules first, then this one).
   # - name: team-b
   #   spec: rigs/team-b/rig.yaml
   #   team_home: ~/team-b
   #   project_dirs: [specs]
   #   repos:
   #     - name: other-project
+  #   rig_agents_md_additional: team-home/my-rig.md   # added to team-home/AGENTS.md

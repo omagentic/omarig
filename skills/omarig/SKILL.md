@@ -81,7 +81,7 @@ guessing.
 | `RIGS_REPO_URL`, `RIGS_REPO_REF` | `omarig setup`, then `omarig rigs pull` |
 | `OMARIG_MENU_KEY` | `omarig setup` (on Omarchy it asks before adding the hotkey; interactive, the user runs it); to take the hotkey or bar icon out: `omarig hotkey remove`, `omarig bar-icon remove`. Only the default VM (`VM_NAME` in `config.env`) has a hotkey and a bar icon; another VM's setting is not used |
 | `RIGS_LOCAL_PATH` | nothing; used by the next `omarig rigs push` |
-| `team_home:`, `project_dirs:` or `repos:` in the team's `rigs.yaml`, at the top or under a rig | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; running rigs keep their directories (see "A team home") |
+| `team_home:`, `project_dirs:` or `repos:` in the team's `rigs.yaml`, at the top or under a rig, or a rig's `rig_agents_md_additional:` | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; running rigs keep their directories (see "A team home") |
 | `secrets:` in the team's `rigs.yaml` (names only) | the user stores each value: `! omarig secret set <NAME>`; `omarig rigs up` and `doctor` name the missing ones |
 | `VM_DISK`, `VM_NAME` | only for a new VM; explain and don't apply silently. A second VM: `omarig vm add <vm>` (the user runs it; it calls `setup`), or by hand a settings file `~/.config/omarig/vm-config/<vm>.env` (a full copy of `config.example.env` with its own `VM_NAME` and `UI_HOST_PORT`), then `omarig --vm <vm> setup` (README, "A second VM") |
 
@@ -138,7 +138,8 @@ folder read-only for everyone, list it under `shared_dirs` with `access: read`; 
 own project, change `repos:` and the `seat_shared_dirs` paths; the culture, roles and rules name no
 project, and each task names its project. A running rig keeps its directories; `rigs up` prints how to move a seat (`rig seat set-cwd`,
 then `rig handover … --source rebuild`): show it to the user, don't run it. When a second team joins a VM where
-one already runs, set `team_home`, `project_dirs` and `repos` under the new rig instead: per key the rig's own
+one already runs, set `team_home`, `project_dirs`, `repos` (and `rig_agents_md_additional`, a file added to
+`team-home/AGENTS.md`, never instead of it) under the new rig instead: per key the rig's own
 value replaces the top-level one, so the other team keeps its layout and neither gets the other's folders.
 Details: `docs/team-layout.md`.
 

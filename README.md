@@ -848,7 +848,7 @@ Template: [`templates/team-rigs/`](templates/team-rigs/).
 
 ```
 rigs.yaml              manifest: the team home (team_home) and its project folders (project_dirs), project repos, tools, secrets (names only), shared directories, and rigs (order, name, spec, permission_policy, and their own team_home, project_dirs and repos)
-team-home/AGENTS.md    optional, with team_home: the team rules, handed to every seat at its start
+team-home/AGENTS.md    optional, with team_home: the team rules, handed to every seat at its start (a rig's own rig_agents_md_additional: file is added to it for that rig)
 rigs/<name>/rig.yaml   rig spec in the format of `rig export` / `rig up` (RigSpec 0.2)
 rigs/<name>/CULTURE.md
 rigs/<name>/layout.yaml optional: the tabs and panes of `omarig open <name> --panes`
@@ -1014,7 +1014,7 @@ mkdir -p "${HOME}/work/notes"
      `~/work/projects/<name>/repo` instead, each project gets the folders `project_dirs` names beside
      it (the template: `specs/` and `reviews/`), and each seat starts in its own
      `~/work/seats/<rig>/<pod>-<member>`. The team rules from your team repo's `team-home/AGENTS.md`
-     reach every seat at its start, Claude Code and Codex alike: omarig adds them to the working copy
+     (and, after them, a rig's own `rig_agents_md_additional` file) reach every seat at its start, Claude Code and Codex alike: omarig adds them to the working copy
      of the spec, and OpenRig delivers them like the rig's culture. Every folder is owner only,
      nothing that exists is overwritten, and a running rig keeps its directories (`rigs up` prints
      how to move a seat). See [docs/team-layout.md](docs/team-layout.md).
@@ -1477,7 +1477,7 @@ conveniences, and the others are [planned](#next-steps).
 - Not yet run for real: the installer from scratch and `omarig setup` on a new computer
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-10: `team_home`, `project_dirs` and `repos` per rig (OMARIG-49):**
-- two rigs side by side, one with its own team home: the other's staged spec and `rig` calls are the same as without it; two rigs with their own homes: no path of one in the other's staged spec, seat notes or recorded permissions, and a seat path into the other's layout is refused; one repo in two rigs (two homes: two clones; one home or none: one); each key falls back to the top level; refused with nothing made: one clone folder with two urls, a team home inside another's `projects/` or `seats/` (`tests/vm-helper.sh`: 1165 ok, 0 failed)
+- two rigs side by side, one with its own team home: the other's staged spec and `rig` calls are the same as without it; two rigs with their own homes: no path of one in the other's staged spec, seat notes or recorded permissions, and a seat path into the other's layout is refused; one repo in two rigs (two homes: two clones; one home or none: one); each key falls back to the top level; refused with nothing made: one clone folder with two urls, a team home inside another's `projects/` or `seats/`; a rig's own `rig_agents_md_additional`, added to the shared rules: both files delivered in order (shared first), without the key only the shared one, without `team-home/AGENTS.md` only the rig's own, both refreshed in a running rig, each stale entry in the team's spec kept once, the shared file named as the rig's delivered once, a folder at either staged name refused; refused when missing, with `..`, through a symlink out of the repo or without a team home (`tests/vm-helper.sh`: 1167 ok, 0 failed, on main ca7a04b)
 - Not yet run for real: `omarig rigs up` with two teams in one VM (the commands are in the pull request)
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-10: rigs omarig doesn't manage (OMARIG-56):**
