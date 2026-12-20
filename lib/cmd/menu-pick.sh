@@ -13,12 +13,20 @@ menu::pick_seat() {
 }
 
 # Picks a rig and sets PICKED; fails if the user goes back or there is no rig.
+# The rigs are load_rigs's: in omarig open's order, so a team's number there is
+# its position here. An out-of-date helper is said on the page; a failed query
+# leaves the list empty.
 # Arguments:
 #   $1: the picker's title
 # Returns:
 #   0 on success, 1 otherwise.
 menu::pick_rig() {
-  menu::load_rigs || return 1
+  local rc=0
+  load_rigs || rc=$?
+  if [[ "${rc}" = 2 ]]; then
+    menu::helper_stale
+    return 1
+  fi
   menu::pick "$1" rigs
 }
 
@@ -96,48 +104,6 @@ menu::pick() {
   done
 }
 
-# Loads the VM's rigs into PICK_NAME and PICK_INFO, the kernel last, from
-# omarig-vm rig-list. The names come from the VM and are untrusted: only plain
-# names are kept. A21 (docs/security.md#attack-patterns). An out-of-date helper
-# is said on the page.
-# Globals:
-#   MENU_NAME_RE, VM_LINES (read)
-#   PICK_INFO, PICK_NAME (changed)
-# Outputs:
-#   Progress lines and text to stdout.
-# Returns:
-#   0 on success, 1 if the helper is out of date (the user saw why).
-menu::load_rigs() {
-  PICK_NAME=() PICK_INFO=()
-  local out name run total info rc=0
-  vm_helper rig-list </dev/null || rc=$?
-  if [[ "${rc}" = 2 ]]; then
-    menu::helper_stale
-    return 1
-  fi
-  out=""
-  [[ "${rc}" != 0 ]] || out=${VM_LINES}
-  while IFS=$'\t' read -r name run total; do
-    printf '%s' "${name}" | grep -qE "${MENU_NAME_RE}" || continue
-    [[ "${name}" != kernel ]] || continue
-    info=""
-    case "${run}${total}" in
-      "" | *[!0-9]*)
-        ;;
-      *)
-        info="${run} of ${total} agents running"
-        ;;
-    esac
-    PICK_NAME[${#PICK_NAME[@]}]=${name}
-    PICK_INFO[${#PICK_INFO[@]}]=${info}
-  done <<<"${out}"
-  while IFS=$'\t' read -r name run total; do
-    [[ "${name}" = kernel ]] || continue
-    PICK_NAME[${#PICK_NAME[@]}]=kernel
-    PICK_INFO[${#PICK_INFO[@]}]="OpenRig's own team"
-  done <<<"${out}"
-}
-
 # Says on a cleared page that the VM helper is out of date, and waits for a key
 # (back to the page the picker was opened from).
 # Globals:
@@ -174,4 +140,22 @@ menu::pick_page() {
   printf '\n   Backspace back'
   [[ "$4" -le 9 ]] || printf '   ] next page   [ previous page'
   printf '\n'
+}
+
+# Replaces a picked team whose name is digits only by its team number: omarig
+# open reads such an argument as a number. The rigs are load_rigs's, so the
+# position here is the number open computes.
+# Globals:
+#   PICK_NAME, RIGS_TEAMS (read)
+#   PICKED (changed)
+menu::open_arg() {
+  local i=0
+  case ${PICKED} in *[!0-9]*) return 0 ;; esac
+  while [[ "${i}" -lt "${RIGS_TEAMS}" ]]; do
+    if [[ "${PICK_NAME[${i}]}" = "${PICKED}" ]]; then
+      PICKED=$((i + 1))
+      return 0
+    fi
+    i=$((i + 1))
+  done
 }

@@ -1385,6 +1385,54 @@ vm_helper() {
   return 1
 }
 
+# Loads the VM's rigs into PICK_NAME and PICK_INFO from omarig-vm rig-list: the
+# teams sorted by name (byte order, the same on every host), the kernel last.
+# omarig open's numbers and the menu's picker both come from here. The names
+# come from the VM and are untrusted: only plain names are kept, the others
+# are counted and never printed. A21 (docs/security.md#attack-patterns).
+# Globals:
+#   MENU_NAME_RE, VM_LINES (read)
+#   PICK_INFO, PICK_NAME, RIGS_SKIPPED, RIGS_TEAMS (changed; RIGS_TEAMS is the
+#   number of teams, the entries before the kernel)
+# Returns:
+#   0 on success, 2 if the helper is out of date, 1 if the query failed (the
+#   lists are empty then).
+load_rigs() {
+  PICK_NAME=() PICK_INFO=()
+  RIGS_SKIPPED=0 RIGS_TEAMS=0
+  local name run total info teams="" kernel=0 rc=0
+  vm_helper rig-list </dev/null || rc=$?
+  [[ "${rc}" = 0 ]] || return "${rc}"
+  while IFS=$'\t' read -r name run total; do
+    [[ -n "${name}${run}${total}" ]] || continue
+    if ! printf '%s' "${name}" | LC_ALL=C grep -qE "${MENU_NAME_RE}"; then
+      RIGS_SKIPPED=$((RIGS_SKIPPED + 1))
+      continue
+    fi
+    if [[ "${name}" = kernel ]]; then
+      kernel=1
+      continue
+    fi
+    info=""
+    case "${run}${total}" in
+      "" | *[!0-9]*) ;;
+      *) info="${run} of ${total} agents running" ;;
+    esac
+    teams="${teams}${name}"$'\t'"${info}"$'\n'
+  done <<<"${VM_LINES}"
+  while IFS=$'\t' read -r name info; do
+    [[ -n "${name}" ]] || continue
+    PICK_NAME[${#PICK_NAME[@]}]=${name}
+    PICK_INFO[${#PICK_INFO[@]}]=${info}
+  done < <(printf '%s' "${teams}" | LC_ALL=C sort -t $'\t' -k1,1 -u)
+  RIGS_TEAMS=${#PICK_NAME[@]}
+  if [[ "${kernel}" = 1 ]]; then
+    PICK_NAME[${#PICK_NAME[@]}]=kernel
+    PICK_INFO[${#PICK_INFO[@]}]="OpenRig's own team"
+  fi
+  return 0
+}
+
 # Prints the host app that OPEN_IN names (herdr-app or cmux).
 # Globals:
 #   OPEN_IN (read)

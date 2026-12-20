@@ -66,6 +66,8 @@ readonly KEY_BACK=back
 readonly MENU_VMS_SHOWN=5
 # Name pattern of the menu's pickers.
 readonly MENU_NAME_RE='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+# The widest team name omarig open's table shows; longer ones are cut there.
+readonly OPEN_LIST_NAME_MAX=40
 
 # bare repo in the VM, relative to the VM home
 readonly RIGS_DEV_REPO=".local/state/omarig/rigs-dev.git"

@@ -19,9 +19,14 @@ resume::say() {
   o=$(omarig_cmd)
   case $2 in
     resumed-bound)
+      # omarig open reads a name of digits only as a team number.
+      case ${r} in
+        *[!0-9]*) r="${o} open ${r}" ;;
+        *) r="${o} open, then ${o} open <the team's number>," ;;
+      esac
       printf '%s %s\n' \
         "${s}: Claude is running again in the same conversation; the seat's" \
-        "terminal was recreated, so run ${o} open ${r} to attach to it again"
+        "terminal was recreated, so run ${r} to attach to it again"
       ;;
     running) printf '%s\n' "${s}: Claude is already running; nothing to do" ;;
     resumed-unbound)
