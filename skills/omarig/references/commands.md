@@ -26,7 +26,7 @@ handle it on the user's behalf.
 | `omarig attach <seat@rig> [--read-only]` | interactive | attaches the terminal to a seat; the user runs it (`! omarig attach …`) |
 | `omarig resume <seat@rig>` | changes state | restarts Claude in a seat where it was quit (a shell in the seat's terminal): OpenRig stops the seat and launches it again from its snapshot (`rig seat stop`, `rig launch`), same conversation, address and queue, with the rig's launch arguments; the seat gets a new terminal (`omarig open <rig>` attaches it again); does nothing when Claude runs or the state is unclear; Claude seats only. One line, exit 0 when Claude runs. `omarig doctor` notes the seats that need it |
 | `omarig dashboard` | interactive | attaches to `operator-human@kernel` (OpenRig's dashboard) |
-| `omarig editor [vscode\|zed] [dir]` | changes state (UI only) | opens `~/work` or `~/work/<dir>` in VS Code (Remote-SSH) or Zed; needs the `~/.ssh/config` include |
+| `omarig editor [vscode\|zed] [dir]` | changes state (UI only) | opens `~/work` or `~/work/<dir>` in VS Code (Remote-SSH) or Zed; needs the `~/.ssh/config` include; warns first (the agents can make the editor run commands on the host, `docs/security.md` A41) |
 | `omarig up` | changes state | starts the VM; the daemon and rigs come back; starts the bridge |
 | `omarig down` | changes state | stops the VM, all seats stop (work in files stays) |
 | `omarig setup` | changes state, may prompt | installs host tools, creates/updates and provisions the VM; idempotent. Prompts (sudo, `~/.ssh/config`, VM restart for size/port changes) need the user's terminal |

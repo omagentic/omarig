@@ -24,6 +24,12 @@ its date, and the tag carries its text.
 - `omarig open` lists your teams with numbers, sorted by name, and the commands to open one;
   `omarig open 2` opens the team with number 2. `omarig menu` lists the teams in the same order.
 
+### Security
+
+- `omarig editor` and the VS Code and Zed entries of `omarig menu` warn before the editor opens:
+  it logs in as the agents' user, so an agent in the VM can make it run commands on your
+  computer (see `docs/security.md`, A41). The editor still opens.
+
 ## 0.3.0 – 2026-12-16
 
 ### Added

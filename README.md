@@ -144,7 +144,7 @@ choice is justified in [docs/decisions.md](docs/decisions.md).
 | Directories the seats may read or write without asking (`shared_dirs`) | `rigs.yaml` (`shared_dirs:`), granted to every seat in its harness's own format |
 | Project repos the teams work on | `rigs.yaml` (`repos:`) |
 | VM size | `config.env` |
-| Front end on the host | herdr-app, any terminal, VS Code or Zed via Remote-SSH |
+| Front end on the host | herdr-app, any terminal, VS Code or Zed via Remote-SSH (the editors carry a risk: [docs/security.md](docs/security.md), A41) |
 
 ---
 
@@ -464,8 +464,8 @@ that should leave the VM must be committed.**
 | `omarig shell 'ls ~/work'` | **One command line**<br>Runs the command line in the VM's shell (pipes and `~` are evaluated there) |
 | `omarig shell bash -lc 'echo eins; echo zwei'` | **Several words**<br>Each word reaches the VM unchanged, quotes, `;` and `$` included. Piped input goes to the VM as it is: `omarig shell bash -s < script.sh` |
 | `omarig shell --admin` | **Admin shell**<br>Lima's default user with sudo (`limactl shell omarig`), for maintenance only; one argument is a command line, as for `omarig shell` |
-| `omarig editor [dir]` | **VS Code**<br>Opens `~/work` (or `~/work/<dir>`) via Remote-SSH; needs the Remote - SSH extension and the `code` command |
-| `omarig editor zed [dir]` | **Zed**<br>Opens the directory via `zed ssh://lima-omarig/…` |
+| `omarig editor [dir]` | **VS Code**<br>Opens `~/work` (or `~/work/<dir>`) via Remote-SSH; needs the Remote - SSH extension and the `code` command. It warns first: the editor runs as the agents' user, so an agent can make it run commands on your computer ([A41](docs/security.md#attack-patterns)) |
+| `omarig editor zed [dir]` | **Zed**<br>Opens the directory via `zed ssh://lima-omarig/…`. Same warning as VS Code ([A41](docs/security.md#attack-patterns)) |
 
 ### A second VM
 One omarig checkout runs all your VMs, for example one per git account or team. Without `--vm`,
@@ -1602,6 +1602,12 @@ conveniences, and the others are [planned](#next-steps).
 - [ ] `omarig logs -f` shows lines as they come (no `stdbuf` there: `tr` in the output filter may buffer); `omarig logs` and `omarig status` print no escape sequences from the VM; the `strip_ctl` awk tests with BSD awk
 - [ ] `OPEN_IN=cmux` with a real cmux: `omarig open <rig>` and `<seat@rig>`, running again, the web
   UI's buttons through the bridge, and what happens after a surface's SSH session ended
+
+**Stubbed and static only, 2026-12-19: the editor warning before `omarig editor` (A41):**
+- `tests/cli.sh` with stub `code` and `zed`: the warning comes before the editor opens, and both
+  editors still open at the VM folder; an unknown app and a missing `code` command behave as before
+- `tests/smoke.sh`: `smoke: 207 ok, 0 failed` (Linux, no VM)
+- Not run for real: VS Code or Zed on a real desktop, connected to the VM
 
 ---
 
