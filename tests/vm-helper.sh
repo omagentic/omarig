@@ -2632,6 +2632,161 @@ expect "a seat id with / refused before any folder (A27)" 'rig spec: a pod or me
 expect "a seat id with /: no seat folder" '^ok$' <([ ! -e "$WORK/home/work/seats" ] && echo ok)
 rm -rf "$WORK/home/work" "$WORK/home/rigs" "$WORK/home/out" "$WORK/home/afile"
 
+echo "team home per rig (OMARIG-49, A27)"
+cp "$WORK/bin/rig" "$WORK/rig.keep49"
+# m49 <python>: the template as the team repo with a second spec, rigs/old-team (old cwds), and rigs.yaml
+# built from `data` in Python; R(name, spec, **keys) makes a rig entry. Nothing made yet.
+m49() {
+  th_team
+  rm -rf "$WORK/home/team-a" "$WORK/home/team-b" "$WORK/home/team-c" "$WORK/home/team-new" "$WORK/home/teams" "$WORK/home/work"
+  cp -R "$WORK/home/rigs/rigs/example-team" "$WORK/home/rigs/rigs/old-team"
+  sed -i 's|cwd: "@seat"|cwd: "~/work/old-project"|' "$WORK/home/rigs/rigs/old-team/rig.yaml"
+  python3 - "$WORK/home/rigs/rigs.yaml" "$1" <<'PY'
+import sys, yaml
+data = {"version": 1}
+def R(name, spec="rigs/example-team/rig.yaml", **keys):
+    return dict(name=name, spec=spec, **keys)
+exec(sys.argv[2], {"data": data, "R": R})
+yaml.safe_dump(data, open(sys.argv[1], "w"), sort_keys=False)
+PY
+}
+ST="$WORK/home/.local/state/omarig/rigs"
+OLD='data["repos"] = [{"name": "old-project"}]; data["rigs"] = [R("old-team", "rigs/old-team/rig.yaml")'
+NEW='R("new-team", team_home="~/team-new", project_dirs=["specs"], repos=[{"name": "new-project"}])'
+echo "  side by side (AC 2)"
+m49 "$OLD, $NEW]"
+h rigs-up
+expect "side by side: exit 0" '^exit=0$'
+expect "side by side: the old rig's repo in ~/work" '^ok$' <([ -d "$WORK/home/work/old-project/.git" ] && echo ok)
+expect "side by side: the new rig's repo, its folder and seats under its home" '^ok$' <([ -d "$WORK/home/team-new/projects/new-project/repo/.git" ] && [ -d "$WORK/home/team-new/projects/new-project/specs" ] && [ -d "$WORK/home/team-new/seats/new-team/dev-impl" ] && echo ok)
+expect "side by side: no repo in the other's place" '^ok$' <([ ! -e "$WORK/home/work/new-project" ] && [ ! -e "$WORK/home/team-new/projects/old-project" ] && [ ! -e "$WORK/home/work/projects" ] && echo ok)
+expect "side by side: the new rig's seats in their folders" "cwd: $RH/team-new/seats/new-team/dev-impl\$" "$ST/new-team/rigs/example-team/rig.yaml"
+expect "side by side: the new rig gets its specs folder" "Edit\(/$RH/team-new/projects/new-project/specs/\*\*\)" "$ST/new-team/rigs/example-team/rig.yaml"
+expect "side by side: the new rig gets the team rules" 'omarig-team-rules' "$ST/new-team/rigs/example-team/rig.yaml"
+expect_not "side by side: nothing of the new rig in the old rig's spec" 'team-new|omarig-team-rules|claude_permissions' "$ST/old-team/rigs/old-team/rig.yaml"
+cp "$ST/old-team/rigs/old-team/rig.yaml" "$WORK/old-spec49"; grep ' old-team' "$CALLS" >"$WORK/old-calls49"
+m49 "$OLD]"
+h rigs-up
+same_out "side by side: the old rig's staged spec as without the new rig" "$WORK/old-spec49" "$ST/old-team/rigs/old-team/rig.yaml"
+grep ' old-team' "$CALLS" >"$WORK/old-calls49b"
+same_out "side by side: the old rig's rig calls as without the new rig" "$WORK/old-calls49" "$WORK/old-calls49b"
+echo "  no shares across rigs (AC 3)"
+TWO='data["rigs"] = [R("a-team", team_home="~/team-a", project_dirs=["specs"], repos=[{"name": "pa"}]), R("b-team", team_home="~/team-b", project_dirs=["specs"], repos=[{"name": "pb"}])'
+m49 "$TWO]"
+h rigs-up
+expect "two homes: exit 0" '^exit=0$'
+expect "two homes: a-team gets its own project" "/$RH/team-a/projects/pa/specs" "$ST/a-team/rigs/example-team/rig.yaml"
+expect_not "two homes: nothing of b-team in a-team's spec or notes" 'team-b|/pb' <(cat "$ST/a-team/rigs/example-team/rig.yaml" "$ST/a-team/rigs/example-team/shared-dirs/"*)
+expect_not "two homes: nothing of a-team in b-team's spec or notes" 'team-a|/pa' <(cat "$ST/b-team/rigs/example-team/rig.yaml" "$ST/b-team/rigs/example-team/shared-dirs/"*)
+# Both rigs exist now: a second run checks each rig's list against its launched spec and records it
+# (apply_existing); unchanged lists make no call.
+stub rig "echo \"rig \$*\" >> '$CALLS'
+[ \"\$1 \$2\" = 'ps --json' ] && echo '[{\"name\":\"kernel\",\"status\":\"running\"},{\"name\":\"a-team\",\"status\":\"stopped\"},{\"name\":\"b-team\",\"status\":\"stopped\"}]'
+exit 0"
+rm -rf "$WORK/home/.local/state/omarig/shared-dirs"
+h rigs-up
+expect_not "existing rigs: no permission call, the lists are the launched ones" '^rig seat set-permissions' "$CALLS"
+expect "existing rigs: a-team's recorded list holds its own project" "/$RH/team-a/projects/pa/specs" "$WORK/home/.local/state/omarig/shared-dirs/a-team.json"
+expect "existing rigs: b-team's recorded list holds its own project" "/$RH/team-b/projects/pb/specs" "$WORK/home/.local/state/omarig/shared-dirs/b-team.json"
+expect_not "existing rigs: a-team's recorded list has nothing of b-team" 'team-b|/pb' "$WORK/home/.local/state/omarig/shared-dirs/a-team.json"
+expect_not "existing rigs: b-team's recorded list has nothing of a-team" 'team-a|/pa' "$WORK/home/.local/state/omarig/shared-dirs/b-team.json"
+# The same two rigs running: rigs up skips them and still checks each one's list (apply_existing,
+# the running path); each rig gets only its own (A26, A27).
+stub rig "echo \"rig \$*\" >> '$CALLS'
+[ \"\$1 \$2\" = 'ps --json' ] && echo '[{\"name\":\"kernel\",\"status\":\"running\"},{\"name\":\"a-team\",\"status\":\"running\"},{\"name\":\"b-team\",\"status\":\"running\"}]'
+exit 0"
+rm -rf "$WORK/home/.local/state/omarig/shared-dirs"
+h rigs-up
+expect "two running rigs: both skipped" '==> b-team: already running, skipped'
+expect_not "two running rigs: no permission call, the lists are the launched ones" '^rig seat set-permissions' "$CALLS"
+expect "two running rigs: a-team's recorded list holds its own project" "/$RH/team-a/projects/pa/specs" "$WORK/home/.local/state/omarig/shared-dirs/a-team.json"
+expect "two running rigs: b-team's recorded list holds its own project" "/$RH/team-b/projects/pb/specs" "$WORK/home/.local/state/omarig/shared-dirs/b-team.json"
+expect_not "two running rigs: a-team's recorded list has nothing of b-team" 'team-b|/pb' "$WORK/home/.local/state/omarig/shared-dirs/a-team.json"
+expect_not "two running rigs: b-team's recorded list has nothing of a-team" 'team-a|/pa' "$WORK/home/.local/state/omarig/shared-dirs/b-team.json"
+cp "$WORK/rig.keep49" "$WORK/bin/rig"
+m49 "$TWO]; data[\"rigs\"][0][\"seat_shared_dirs\"] = {\"dev.impl\": [{\"path\": \"~/team-b/projects/pb/specs\"}]}"
+h rigs-up
+expect "seat_shared_dirs into another rig's layout: refused as unlisted" "rig a-team, seat dev\.impl, entry 1: the directory is not in the team's shared_dirs"
+expect_not "seat_shared_dirs into another rig's layout: nothing started" '^rig up' "$CALLS"
+echo "  one repo in two rigs (AC 4)"
+m49 'data["rigs"] = [R("a-team", team_home="~/team-a", repos=[{"name": "both"}]), R("b-team", team_home="~/team-b", repos=[{"name": "both"}])]'
+h rigs-up
+expect "two homes: two clones" '^ok$' <([ -d "$WORK/home/team-a/projects/both/repo/.git" ] && [ -d "$WORK/home/team-b/projects/both/repo/.git" ] && echo ok)
+expect "two homes: a-team gets its clone" "Read\(/$RH/team-a/projects/both/repo/\*\*\)" "$ST/a-team/rigs/example-team/rig.yaml"
+expect_not "two homes: not b-team's" 'team-b' "$ST/a-team/rigs/example-team/rig.yaml"
+m49 'data["rigs"] = [R("a-team", team_home="~/team-c", repos=[{"name": "both"}]), R("b-team", team_home="~/team-c", repos=[{"name": "both"}])]'
+h rigs-up
+expect "one home: one clone" '^1$' <(grep -c 'creating an empty local repo' "$OUT")
+for r in a-team b-team; do
+  expect "one home: $r gets it" "Read\(/$RH/team-c/projects/both/repo/\*\*\)" "$ST/$r/rigs/example-team/rig.yaml"
+done
+m49 'data["rigs"] = [R("a-team", "rigs/old-team/rig.yaml", repos=[{"name": "both"}]), R("b-team", "rigs/old-team/rig.yaml", repos=[{"name": "both"}])]'
+h rigs-up
+expect "no home: one clone in ~/work" '^1 ok$' <(grep -c 'creating an empty local repo' "$OUT" | tr '\n' ' '; [ -d "$WORK/home/work/both/.git" ] && echo ok)
+expect_not "no home: no derived share" 'claude_permissions|work/both/' "$ST/a-team/rigs/old-team/rig.yaml"
+echo "  per key: the rig's own value, else the top-level one"
+m49 'data.update(team_home="~/work", project_dirs=["specs"], repos=[{"name": "top-p"}]); data["rigs"] = [R("a-team", repos=[{"name": "own-p"}]), R("b-team")]'
+h rigs-up
+expect "own repos, top-level home and project_dirs" '^ok$' <([ -d "$WORK/home/work/projects/own-p/repo/.git" ] && [ -d "$WORK/home/work/projects/own-p/specs" ] && echo ok)
+expect "no own keys: the top-level repos" '^ok$' <([ -d "$WORK/home/work/projects/top-p/repo/.git" ] && echo ok)
+expect_not "a-team gets only its own repo" 'top-p' "$ST/a-team/rigs/example-team/rig.yaml"
+expect_not "b-team only the top-level one" 'own-p' "$ST/b-team/rigs/example-team/rig.yaml"
+m49 'data.update(team_home="~/work", repos=[{"name": "top-p"}]); data["rigs"] = [R("a-team", repos=[{"name": "own-p"}])]'
+h rigs-up
+expect "a top-level repo no rig uses: not cloned" '^ok$' <([ ! -e "$WORK/home/work/projects/top-p" ] && echo ok)
+m49 'data.update(repos=[{"name": "top-p"}], project_dirs=["specs"]); data["rigs"] = [R("a-team", team_home="~/team-a")]'
+h rigs-up
+expect "top-level project_dirs with a rig's home: used there" '^ok$' <([ -d "$WORK/home/team-a/projects/top-p/specs" ] && echo ok)
+m49 'data.update(repos=[{"name": "top-p"}], project_dirs=["specs"]); data["rigs"] = [R("a-team", "rigs/old-team/rig.yaml")]'
+h rigs-up
+expect "top-level project_dirs without any team home: refused" 'rigs.yaml: `project_dirs:` needs a team_home'
+m49 'data["rigs"] = [R("a-team", "rigs/old-team/rig.yaml", project_dirs=["specs"])]'
+h rigs-up
+expect "a rig's project_dirs without a home: refused, the rig named" 'rigs.yaml: rig a-team: `project_dirs:` needs a team_home'
+m49 "$OLD, $NEW, R(\"seat-team\")]"
+h rigs-up
+expect "@seat in a rig without a home: refused, the fix under the rig" 'rig seat-team: a member has cwd: "@seat" .*but the rig has no team_home .*Add team_home under the rig'
+m49 'data["rigs"] = [R("a-team", team_home="~/teams/b"), R("b-team", team_home="~/teams")]'
+h rigs-up
+expect "nested homes, the inner one first: exit 0" '^exit=0$'
+expect "nested homes, the inner one first: both laid out" '^ok$' <([ -d "$WORK/home/teams/seats/b-team/dev-impl" ] && [ -d "$WORK/home/teams/b/seats/a-team/dev-impl" ] && echo ok)
+m49 'data["rigs"] = [R("a-team", team_home=None)]'
+h rigs-up
+expect "a rig's empty team_home: refused, the rig named" 'rigs.yaml: rig a-team: `team_home:` has no path'
+m49 'data["rigs"] = [R("a-team", team_home="~/team-a", repos=[{"name": "x"}, {"name": "x"}])]'
+h rigs-up
+expect "a rig's repos: a name twice refused" 'rigs.yaml: rig a-team: duplicate repo name: x'
+echo "  refused before anything is made"
+# refused49 <name> <pattern>: the last run stopped with the message; no folder, no clone, no start.
+refused49() {
+  expect "$1" "$2"
+  expect_not "$1: no traceback" 'Traceback'
+  expect "$1: nothing made" '^ok$' <([ ! -e "$WORK/home/work" ] && [ ! -e "$WORK/home/team-a" ] && echo ok)
+  expect_not "$1: nothing started" '^rig up' "$CALLS"
+}
+m49 'data["rigs"] = [R("a-team", "rigs/old-team/rig.yaml", repos=[{"name": "p", "url": "https://example.invalid/a.git"}]), R("b-team", "rigs/old-team/rig.yaml", repos=[{"name": "p", "url": "https://example.invalid/b.git"}])]'
+h rigs-up
+refused49 "one clone folder, two urls" 'rigs.yaml: repo p \(rig a-team\) and repo p \(rig b-team\) are both cloned to ~/work/p but with a different url or ref'
+m49 'data["rigs"] = [R("a-team", "rigs/old-team/rig.yaml", repos=[{"name": "p", "ref": "main"}]), R("b-team", "rigs/old-team/rig.yaml", repos=[{"name": "p", "ref": "dev"}])]'
+h rigs-up
+refused49 "one clone folder, two refs" 'rigs.yaml: repo p \(rig a-team\) and repo p \(rig b-team\) are both cloned to ~/work/p but with a different url or ref'
+mkdir -p "$WORK/outside/tb"
+m49 'data["rigs"] = [R("a-team", team_home="~/team-a"), R("b-team", team_home="~/team-b")]'
+mkdir -p "$WORK/home/team-b" && ln -sfn "$WORK/outside/tb" "$WORK/home/team-b/seats"
+h rigs-up
+refused49 "a symlinked seats/ in the second home: stopped before the first rig's folders" 'team_home: ~/team-b/seats is not a plain directory'
+rm -rf "$WORK/home/team-b"
+m49 'data["rigs"] = [R("a-team", team_home="~/team-a"), R("b-team", team_home="~/team-a/projects/x")]'
+h rigs-up
+refused49 "a team home inside another's projects/" 'the team_home of rig b-team lies inside projects/ of the team_home of rig a-team'
+m49 'data["rigs"] = [R("a-team", team_home="~/team-a"), R("b-team", team_home="~/team-a/seats")]'
+h rigs-up
+refused49 "a team home that is another's seats/" 'the team_home of rig b-team lies inside seats/ of the team_home of rig a-team'
+m49 'data["rigs"] = [R("a-team", team_home="~/work"), R("b-team", team_home="~/work/team-b")]'
+h rigs-up
+expect "work and work/team-b as homes: allowed" '^exit=0$'
+rm -rf "$WORK/home/work" "$WORK/home/team-a" "$WORK/home/team-b" "$WORK/home/team-c" "$WORK/home/team-new"
+cp "$WORK/rig.keep49" "$WORK/bin/rig"
 echo "git access failures (OMARIG-46, A35)"
 # git fails clone and fetch with the text in $WORK/git-err (printf %b) and exit 128; anything else is the real git.
 stub git "case \" \$* \" in *' clone '*|*' fetch '*) echo \"\$LC_ALL \$GIT_TERMINAL_PROMPT\" >'$WORK/git-env'
@@ -3074,6 +3229,25 @@ expect_not "seat g: not the home folder itself" "/home'" "$DV/paths"
 expect_not "seat g: not a repo of its own, entered as a worktree" '/outside' "$DV/paths"
 expect_not "seat g: not a path through a link" 'trees-link' "$DV/paths"
 expect "seat g: nothing cut off" '^False$' <(dj "d['reposCutOff']")
+# Seat n (OMARIG-49): with a rig of its own team_home and repos, the shared repos are where rigs up
+# clones each rig's repos, every rig's, each folder once; a top-level repo no rig uses isn't one.
+N="$WORK/home/work/n"
+mkdir -p "$N" "$WORK/home/tn/projects/p3/repo"
+gitc "$WORK/home/tn/projects/p3/repo" init -q -b main
+team $'repos:\n  - name: s1\n  - name: s2'
+printf '  - name: team-n\n    spec: rigs/example-team/rig.yaml\n    team_home: ~/tn\n    repos:\n      - name: p3\n      - name: s1\n' >>"$WORK/home/rigs/rigs.yaml"
+printf 'n@x\t%s\n' "$N" >>"$DV/panes"
+dv GET /s/n@x/diff.json
+expect "seat n, a rig with its own team_home and repos: 200" '^status=200$'
+expect "seat n: the shared repos are both rigs' clones, each once" "^\\['~/tn/projects/p3/repo', '~/work/s1', '~/work/s2'\\]$" \
+  <(dj "sorted(r['path'] for r in d['repos'] if r['group'] == 'shared' and not r['worktree'])")
+sed -i '/^    repos:$/,$d' "$WORK/home/rigs/rigs.yaml"
+printf '    repos:\n      - name: p3\n' >>"$WORK/home/rigs/rigs.yaml"
+sed -i 's|^  - name: team-a$|&\n    repos: []|' "$WORK/home/rigs/rigs.yaml"
+dv GET /s/n@x/diff.json
+expect "seat n, the top-level repos used by no rig: only the rig's own clone" "^\\['~/tn/projects/p3/repo'\\]$" \
+  <(dj "[r['path'] for r in d['repos'] if r['group'] == 'shared']")
+team $'repos:\n  - name: s1\n  - name: s2'
 # Seat h (rework review): 100 forged entries of directories that aren't worktrees: at most 40 are
 # looked at (git calls), so a forged list can't start unbounded git work. git lists the linked
 # worktrees by path, so the real one (a0) is among the 40 and the other 39 are forged.

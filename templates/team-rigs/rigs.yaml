@@ -89,3 +89,12 @@ rigs:
         - path: projects/example-project/specs
         - path: projects/example-project/reviews
           access: read-write
+
+  # A second team in this VM with its own layout: under its entry, team_home, project_dirs and repos
+  # each replace the top-level value for that rig; without them the top-level one applies.
+  # - name: team-b
+  #   spec: rigs/team-b/rig.yaml
+  #   team_home: ~/team-b
+  #   project_dirs: [specs]
+  #   repos:
+  #     - name: other-project

@@ -532,13 +532,7 @@ def load_manifest(root):
         if t.rsplit("@", 1)[1] in ("latest", "lts", "stable"):
             die(f"rigs.yaml: tools: `{t}` needs a fixed version instead of "
                 f"`{t.rsplit('@', 1)[1]}` (list them: mise ls-remote {t.rsplit('@', 1)[0]})")
-    seen = set()
-    for r in repos:
-        if not NAME_RE.fullmatch(str(r.get("name", ""))):
-            die(f"rigs.yaml: a repo needs a `name` ([A-Za-z0-9._-]): {r}")
-        if r["name"] in seen:
-            die(f"rigs.yaml: duplicate repo name: {r['name']}")
-        seen.add(r["name"])
+    check_repos(repos, "rigs.yaml")
     seen = set()
     for r in rigs:
         name, spec = str(r.get("name", "")), str(r.get("spec", ""))
@@ -560,11 +554,18 @@ def load_manifest(root):
         if name in seen:
             die(f"rigs.yaml: duplicate rig name: {name}")
         seen.add(name)
-    team_home = manifest_team_home(data)
-    project_dirs = manifest_project_dirs(data, team_home)
-    derived = team_home_shared(team_home, repos, project_dirs) if team_home else []
-    shared = manifest_shared(data, root, rigs, derived, team_home)
-    return repos, rigs, [str(t) for t in tools], secrets, shared, team_home, project_dirs
+    top = {"home": manifest_team_home(data), "repos": repos}
+    layouts = {r["name"]: rig_layout(r, top) for r in rigs}
+    # The top-level project_dirs need a team home where they apply: the top-level one or a rig's.
+    users = [lay for lay in layouts.values() if not lay["own_dirs"]]
+    top["project_dirs"] = manifest_project_dirs(data, top["home"] or next((u["home"] for u in users if u["home"]), None))
+    for lay in users:
+        lay["project_dirs"] = top["project_dirs"] if lay["home"] else []
+    if not rigs:
+        layouts = {None: top}
+    refuse_overlaps(layouts)
+    shared = manifest_shared(data, root, rigs, layouts, top["home"])
+    return rigs, [str(t) for t in tools], secrets, shared, layouts
 
 
 def spec_link(root, spec):
@@ -584,47 +585,110 @@ def in_tree(path, top):
     return os.path.commonpath([real, top]) == top
 
 
-def manifest_team_home(data):
-    """rigs.yaml's `team_home` (OMARIG-26, A27): None without the key (the old layout, unchanged), else the
-    checked real path, strictly below the home directory like a shared directory."""
+def check_repos(repos, where):
+    """A `repos:` list, checked: a list of entries with a plain `name`, no name twice."""
+    if not isinstance(repos, list):
+        die(f"{where}: `repos:` must be a list, e.g. - name: my-project")
+    seen = set()
+    for r in repos:
+        if not isinstance(r, dict) or not NAME_RE.fullmatch(str(r.get("name", ""))):
+            die(f"{where}: a repo needs a `name` ([A-Za-z0-9._-]): {r}")
+        if r["name"] in seen:
+            die(f"{where}: duplicate repo name: {r['name']}")
+        seen.add(r["name"])
+
+
+def rig_layout(rig, top):
+    """A rig's layout (OMARIG-49, A27): per key, the rig's own team_home and repos replace the top-level
+    ones, and without them the top-level ones apply; nothing is merged. project_dirs is set here only when
+    the rig has its own (own_dirs); load_manifest fills in the top-level list for the others."""
+    name = rig["name"]
+    home = manifest_team_home(rig, name) if "team_home" in rig else top["home"]
+    repos = top["repos"]
+    if rig.get("repos") is not None:
+        repos = rig["repos"]
+        check_repos(repos, f"rigs.yaml: rig {name}")
+    lay = {"home": home, "repos": repos, "own_dirs": rig.get("project_dirs") is not None}
+    if lay["own_dirs"]:
+        lay["project_dirs"] = manifest_project_dirs(rig, home, name)
+    return lay
+
+
+def refuse_overlaps(layouts):
+    """Stops before anything is made when two entries give the same clone folder with a different url or
+    ref, or a team home is, or lies inside, another team home's projects/ or seats/ (A27): its seats'
+    folders and shares would hold the other team's."""
+    dests = {}
+    for rig, lay in layouts.items():
+        for r in lay["repos"]:
+            dest, where = repo_dest(r, lay["home"]), f"repo {r['name']} ({rig_where(rig)})"
+            if dest in dests and (dests[dest][0].get("url"), dests[dest][0].get("ref")) != (r.get("url"), r.get("ref")):
+                die(f"rigs.yaml: {dests[dest][1]} and {where} are both cloned to {shown(dest)} but with a "
+                    "different url or ref. Give them the same url and ref, or give one of the rigs its own "
+                    "team_home.")
+            dests.setdefault(dest, (r, where))
+    homes = {lay["home"]: rig for rig, lay in layouts.items() if lay["home"]}
+    for home, rig in homes.items():
+        for other, other_rig in homes.items():
+            for part in ("projects", "seats"):
+                inner = os.path.join(other, part)
+                if home != other and (home == inner or home.startswith(inner + os.sep)):
+                    die(f"rigs.yaml: the team_home of {rig_where(rig)} lies inside {part}/ of the team_home "
+                        f"of {rig_where(other_rig)} ({shown(other)}); its seats would reach the other team's "
+                        "folders. Choose a team_home outside projects/ and seats/ of the other one.")
+
+
+def rig_where(rig):
+    """A rig as messages name it; None is the manifest without rigs."""
+    return f"rig {rig}" if rig else "the top level"
+
+
+def manifest_team_home(data, rig=None):
+    """rigs.yaml's `team_home`, at the top or under a rig (OMARIG-26, OMARIG-49, A27): None without the key
+    (the old layout, unchanged), else the checked real path, strictly below the home directory like a
+    shared directory."""
     if "team_home" not in data:
         return None
+    at = f"rig {rig}: " if rig else ""
     raw = data["team_home"]
     if raw is None:
         # YAML reads an empty value and an unquoted `~` as null; neither may mean "the old layout".
-        die("rigs.yaml: `team_home:` has no path (an unquoted `~` is empty in YAML, and the home itself is "
+        die(f"rigs.yaml: {at}`team_home:` has no path (an unquoted `~` is empty in YAML, and the home itself is "
             "never the team home). Write e.g. team_home: ~/work, or delete the line for the old layout.")
     if not isinstance(raw, str):
-        die("rigs.yaml: `team_home:` must be a path, e.g. team_home: ~/work")
-    path = home_path(raw, "team_home", "e.g. team_home: ~/work")
+        die(f"rigs.yaml: {at}`team_home:` must be a path, e.g. team_home: ~/work")
+    path = home_path(raw, f"{at}team_home", "e.g. team_home: ~/work")
     if os.path.lexists(path) and not os.path.isdir(path):
-        die("rigs.yaml: team_home: the path exists and is not a directory. Move it, or choose another team_home.")
+        die(f"rigs.yaml: {at}team_home: the path exists and is not a directory. Move it, or choose another "
+            "team_home.")
     return path
 
 
-def manifest_project_dirs(data, team_home):
-    """rigs.yaml's `project_dirs` (A27): the folders made in every project beside its `repo`, as plain names.
-    None without the key; refused without a team home, as they go below it."""
+def manifest_project_dirs(data, team_home, rig=None):
+    """rigs.yaml's `project_dirs`, at the top or under a rig (A27): the folders made in every project beside
+    its `repo`, as plain names. None without the key; refused without a team home, as they go below it."""
     raw = data.get("project_dirs")
     if raw is None:
         return []
+    at = f"rig {rig}: " if rig else ""
     if not team_home:
-        die("rigs.yaml: `project_dirs:` needs a team_home: the folders go into <team_home>/projects/<name>/. "
-            "Add e.g. team_home: ~/work, or delete project_dirs.")
+        die(f"rigs.yaml: {at}`project_dirs:` needs a team_home: the folders go into "
+            f"<team_home>/projects/<name>/. Add e.g. team_home: ~/work{' under the rig' if rig else ''}, or "
+            "delete project_dirs.")
     if not isinstance(raw, list):
-        die("rigs.yaml: `project_dirs:` must be a list of folder names, e.g. project_dirs: [specs, reviews]")
+        die(f"rigs.yaml: {at}`project_dirs:` must be a list of folder names, e.g. project_dirs: [specs, reviews]")
     if len(raw) > PROJECT_DIRS_MAX:
-        die(f"rigs.yaml: project_dirs: at most {PROJECT_DIRS_MAX} folders (got {len(raw)})")
+        die(f"rigs.yaml: {at}project_dirs: at most {PROJECT_DIRS_MAX} folders (got {len(raw)})")
     out = []
     for i, name in enumerate(raw, 1):
         if not isinstance(name, str) or len(name) > 64 or not NAME_RE.fullmatch(name):
-            die(f"rigs.yaml: project_dirs: entry {i} must be a plain folder name: letters, digits and . _ -, "
+            die(f"rigs.yaml: {at}project_dirs: entry {i} must be a plain folder name: letters, digits and . _ -, "
                 "starting with a letter or digit, at most 64 characters, e.g. specs")
         if name == "repo":
-            die("rigs.yaml: project_dirs: `repo` is the project's checkout, which omarig makes itself; "
+            die(f"rigs.yaml: {at}project_dirs: `repo` is the project's checkout, which omarig makes itself; "
                 "list only the other folders")
         if name in out:
-            die(f"rigs.yaml: project_dirs: duplicate folder name: {name}")
+            die(f"rigs.yaml: {at}project_dirs: duplicate folder name: {name}")
         out.append(name)
     return out
 
@@ -657,13 +721,15 @@ def manifest_secrets(data):
     return seen
 
 
-def manifest_shared(data, root, rigs, derived=(), team_home=None):
-    """`shared_dirs` (the team's list) and `seat_shared_dirs` (a rig's restrictions), validated (A26).
+def manifest_shared(data, root, rigs, layouts, team_home=None):
+    """`shared_dirs` (every rig's list) and `seat_shared_dirs` (a rig's restrictions), validated (A26, A27).
 
-    Returns (team, restrictions): team is a list of {path, access}; restrictions maps a rig name to
-    {"<pod>.<member>": [{path, access}]}. `derived` (the team-home layout's directories) is added to
-    the team's list; an entry the team writes for the same path wins. With a team home, a path without
-    ~/ or / is relative to it (projects/<name>/repo). Every error names the entry.
+    Returns (team, restrictions): team maps a rig name to its list of {path, access}: the top-level
+    entries and the directories its own layout derives (team_home_shared; an entry the team writes for
+    the same path wins), so no rig gets another's. restrictions maps a rig name to
+    {"<pod>.<member>": [{path, access}]}, checked against that rig's list. A path without ~/ or / is
+    relative to the top-level team home in shared_dirs and to the rig's in seat_shared_dirs
+    (projects/<name>/repo). Every error names the entry.
     """
     raw = data.get("shared_dirs")
     if raw is None:
@@ -672,23 +738,25 @@ def manifest_shared(data, root, rigs, derived=(), team_home=None):
         die("rigs.yaml: `shared_dirs:` must be a list, e.g. - path: ~/work/specs")
     if len(raw) > SHARED_MAX:
         die(f"rigs.yaml: shared_dirs: at most {SHARED_MAX} entries (got {len(raw)})")
-    team, seen = [], {}
+    listed, seen = [], {}
     for i, entry in enumerate(raw, 1):
         path, access = normalize_shared_dir(entry, f"entry {i}", team_home)
         if path in seen:
             die(f"rigs.yaml: shared_dirs: entries {seen[path]} and {i} name the same directory; keep one")
         seen[path] = i
-        team.append({"path": path, "access": access})
-    for d in derived:
-        if d["path"] not in seen:
-            team.append(d)
-    access_of = {d["path"]: d["access"] for d in team}
+        listed.append({"path": path, "access": access})
+    team = {}
+    for name, lay in layouts.items():
+        derived = team_home_shared(lay["home"], lay["repos"], lay["project_dirs"]) if lay["home"] else []
+        team[name] = listed + [d for d in derived if d["path"] not in seen]
     restrictions = {}
     for rig in rigs:
         raw_seats = rig.get("seat_shared_dirs")
         if raw_seats is None:
             continue
         name = rig["name"]
+        home = layouts[name]["home"]
+        access_of = {d["path"]: d["access"] for d in team[name]}
         if not isinstance(raw_seats, dict):
             die(f"rigs.yaml: rig {name}: `seat_shared_dirs:` must map <pod>.<member> to a list of shared directories")
         seats = spec_seats(os.path.join(root, rig["spec"]))
@@ -703,9 +771,9 @@ def manifest_shared(data, root, rigs, derived=(), team_home=None):
             lst = []
             for j, entry in enumerate(entries, 1):
                 where = f"rig {name}, seat {key}, entry {j}"
-                path, access = normalize_shared_dir(entry, where, team_home)
+                path, access = normalize_shared_dir(entry, where, home)
                 if path not in access_of:
-                    die(f"rigs.yaml: {where}: {unlisted(path, team_home)}")
+                    die(f"rigs.yaml: {where}: {unlisted(path, home)}")
                 if access == "read-write" and access_of[path] == "read":
                     die(f"rigs.yaml: {where}: the team lists this directory as read; a seat can't raise its access")
                 lst.append({"path": path, "access": access})
@@ -762,7 +830,8 @@ def home_path(path, where, example, base=None):
         absolute = base + "/" + path
     elif base == "" and not path.startswith("~"):
         die(f"rigs.yaml: {where}: the path must start with ~/ or be absolute ({example}); a path without "
-            "them is relative to team_home, and rigs.yaml has none")
+            "them is relative to team_home, and rigs.yaml has none (at the top for shared_dirs; under the rig "
+            "or at the top for seat_shared_dirs)")
     else:
         die(f"rigs.yaml: {where}: the path must start with ~/ ({example}) or be absolute")
     parts = absolute.split("/")[1:]
@@ -1147,23 +1216,38 @@ def install_tools(tools):
 
 
 # ── rigs-up ─────────────────────────────────────────────────────────────────
-def refuse_seat_cwd(rigs, root):
-    """Stops before anything is done when a spec says `cwd: "@seat"` but rigs.yaml has no team_home: OpenRig
-    would start that seat in a folder named @seat inside the team repo's copy."""
+def refuse_seat_cwd(rigs, root, others=False):
+    """Stops before anything is done when a spec says `cwd: "@seat"` but its rig has no team_home: OpenRig
+    would start that seat in a folder named @seat inside the team repo's copy. `rigs` are the rigs
+    without one; `others` says another rig has one, so the fix is a team_home under the rig."""
     for rig, m in spec_members(rigs, root):
+        if m.get("cwd") == SEAT_CWD and others:
+            die(f"rig {rig['name']}: a member has cwd: \"{SEAT_CWD}\" (its seat folder in the team home), but "
+                "the rig has no team_home (another rig's doesn't apply to it). Add team_home under the rig, "
+                "e.g. team_home: ~/work, or give the member its own cwd.")
         if m.get("cwd") == SEAT_CWD:
             die(f"rig {rig['name']}: a member has cwd: \"{SEAT_CWD}\" (its seat folder in the team home), but "
                 "rigs.yaml has no team_home. Add e.g. team_home: ~/work, or give the member its own cwd.")
 
 
-def clone_repos(repos, team_home=None):
+def clone_places(layouts):
+    """(repo, clone folder) for each repo of each rig's layout, each folder once (refuse_overlaps made sure
+    that entries for one folder agree)."""
+    out = {}
+    for lay in layouts.values():
+        for r in lay["repos"]:
+            out.setdefault(repo_dest(r, lay["home"]), r)
+    return [(r, dest) for dest, r in out.items()]
+
+
+def clone_repos(clones):
     """Clones the repos of rigs.yaml into ~/work/<name>, or with a team home into
     <team_home>/projects/<name>/repo; an existing clone is never overwritten."""
     os.makedirs(WORK, exist_ok=True)
-    for r in repos:
-        dest = repo_dest(r, team_home)
+    dests = {dest for _r, dest in clones}
+    for r, dest in clones:
         old = os.path.join(WORK, r["name"])
-        if team_home and old != dest and os.path.isdir(os.path.join(old, ".git")):
+        if old not in dests and os.path.isdir(os.path.join(old, ".git")):
             say(f"Note: {shown(old)} is from before team_home; rigs up uses {shown(dest)} from now on "
                 "(the old clone is left as it is)")
         if os.path.isdir(os.path.join(dest, ".git")):
@@ -1198,7 +1282,7 @@ def shown(path):
     return path
 
 
-def exclude_openrig_files(repos, rigs, root, team_home=None):
+def exclude_openrig_files(clones, rigs, root):
     """Keeps OpenRig's CLAUDE.md out of the commits of every repo in rigs.yaml (OMARIG-15).
 
     OpenRig writes its guidance block into a seat's working directory; in a project repo that is an
@@ -1209,15 +1293,16 @@ def exclude_openrig_files(repos, rigs, root, team_home=None):
     step: any failure prints one line and rigs up goes on.
     """
     cwds = member_cwds(rigs, root)
-    for r in repos:
-        dests = [repo_dest(r, team_home)]
-        if team_home and os.path.isdir(os.path.join(WORK, r["name"], ".git")):
+    dests = []
+    for r, dest in clones:
+        dests.append(dest)
+        if os.path.isdir(os.path.join(WORK, r["name"], ".git")):
             dests.append(os.path.join(WORK, r["name"]))
-        for dest in dict.fromkeys(dests):
-            if os.path.isdir(dest):
-                real = os.path.realpath(dest)
-                subs = sorted({os.path.relpath(c, real) for c in cwds if c.startswith(real + os.sep)})
-                exclude_claude_md(dest, shown(dest), subs)
+    for dest in dict.fromkeys(dests):
+        if os.path.isdir(dest):
+            real = os.path.realpath(dest)
+            subs = sorted({os.path.relpath(c, real) for c in cwds if c.startswith(real + os.sep)})
+            exclude_claude_md(dest, shown(dest), subs)
 
 
 def member_cwds(rigs, root):
@@ -1289,34 +1374,40 @@ def exclude_claude_md(repo, shown, subs):
     say(f"==> {shown}: {', '.join(add)} added to .git/info/exclude (OpenRig's guidance file stays out of commits)")
 
 
-def ensure_team_home(team_home, repos, rigs, root, project_dirs):
-    """Creates the team-home layout (OMARIG-26): projects/<name>/repo and the folders of project_dirs per repo
-    and seats/<rig>/<pod>-<member> per seat of the rigs, owner only (0700), existing folders left alone. Every
-    folder already there is checked before the first one is made, and each new one after it exists: one
-    reached through a symlink stops the run (A27)."""
-    dirs = [team_home, os.path.join(team_home, "projects"), os.path.join(team_home, "seats")]
-    for r in repos:
-        base = os.path.join(team_home, "projects", r["name"])
-        dirs += [base] + [os.path.join(base, d) for d in ["repo"] + project_dirs]
-    for rig in rigs:
-        seats = seat_folders(os.path.join(root, rig["spec"]))
-        dirs += [os.path.join(team_home, "seats", rig["name"])] + [seat_dir(team_home, rig["name"], s) for s in seats]
-    dirs = list(dict.fromkeys(dirs))
-    for d in dirs:
+def ensure_team_home(layouts, rigs, root):
+    """Creates the team-home layouts (OMARIG-26, OMARIG-49): in each rig's team home projects/<name>/repo
+    and the folders of its project_dirs per repo, and seats/<rig>/<pod>-<member> per seat, owner only (0700),
+    existing folders left alone. Every folder already there, of every layout, is checked before the first
+    one is made, and each new one after it exists: one reached through a symlink stops the run (A27)."""
+    dirs = {}
+    for name, lay in layouts.items():
+        home = lay["home"]
+        if not home:
+            continue
+        own = dirs.setdefault(home, [home, os.path.join(home, "projects"), os.path.join(home, "seats")])
+        for r in lay["repos"]:
+            base = os.path.join(home, "projects", r["name"])
+            own += [base] + [os.path.join(base, d) for d in ["repo"] + lay["project_dirs"]]
+        for rig in rigs:
+            if rig["name"] == name:
+                seats = seat_folders(os.path.join(root, rig["spec"]))
+                own += [os.path.join(home, "seats", name)] + [seat_dir(home, name, s) for s in seats]
+    for d in [d for own in dirs.values() for d in own]:
         if os.path.lexists(d):
             plain_dir(d)
-    made = 0
-    for d in dirs:
-        if not os.path.lexists(d):
-            try:
-                os.mkdir(d, 0o700)
-            except OSError as e:
-                die(f"team_home: can't create {shown(d)} ({e.strerror}). Fix the folder or choose another "
-                    "team_home in rigs.yaml, then run `omarig rigs up` again.")
-            made += 1
-            plain_dir(d)
-    if made:
-        say(f"==> team_home {shown(team_home)}: created {made} folder(s) (owner only)")
+    for home, own in sorted(dirs.items()):  # an outer home before one inside it
+        made = 0
+        for d in own:
+            if not os.path.lexists(d):
+                try:
+                    os.mkdir(d, 0o700)
+                except OSError as e:
+                    die(f"team_home: can't create {shown(d)} ({e.strerror}). Fix the folder or choose another "
+                        "team_home in rigs.yaml, then run `omarig rigs up` again.")
+                made += 1
+                plain_dir(d)
+        if made:
+            say(f"==> team_home {shown(home)}: created {made} folder(s) (owner only)")
 
 
 def seat_folders(spec_path):
@@ -1610,26 +1701,27 @@ def cmd_rigs_up(args=()):
         die("usage: omarig-vm rigs-up [--example]")
     else:
         root = rigs_root()
-    repos, rigs, tools, secrets, shared, team_home, project_dirs = load_manifest(root)
+    rigs, tools, secrets, shared, layouts = load_manifest(root)
     team, restrictions = shared
-    if not team_home:
-        refuse_seat_cwd(rigs, root)
+    refuse_seat_cwd([r for r in rigs if not layouts[r["name"]]["home"]], root,
+                    any(lay["home"] for lay in layouts.values()))
     report_missing_secrets(secrets)
-    if team_home and not team_rules_src(root):
+    if any(lay["home"] for lay in layouts.values()) and not team_rules_src(root):
         say(f"Note: team_home is set, but the team repo has no {RULES_SRC}: the seats get no team rules. "
             "Add the file (the template has one), then run `omarig rigs up` again.")
-    if team_home:
-        ensure_team_home(team_home, repos, rigs, root, project_dirs)
-    ensure_shared_dirs(team)
+    ensure_team_home(layouts, rigs, root)
+    ensure_shared_dirs([d for lst in team.values() for d in lst])
     install_tools(tools)
-    clone_repos(repos, team_home)
-    exclude_openrig_files(repos, rigs, root, team_home)
+    clones = clone_places(layouts)
+    clone_repos(clones)
+    exclude_openrig_files(clones, rigs, root)
     states = rig_states()
     if "kernel" not in states:
         say("Note: kernel rig not found. Is the daemon running? (`omarig doctor`)")
     failed, unapplied = [], []
     for rig in rigs:
         name = rig["name"]
+        team_home = layouts[name]["home"]
         if team_home:
             outside_note(name, root, rig, team_home)
         st = states.get(name)
@@ -1638,7 +1730,7 @@ def cmd_rigs_up(args=()):
             if team_home:
                 old_cwd_note(name, root, rig, team_home)
                 refresh_team_rules(name, root, rig)
-            if not apply_existing(name, root, rig, team, restrictions.get(name)):
+            if not apply_existing(name, root, rig, team[name], restrictions.get(name)):
                 unapplied.append(name)
             continue
         if st:
@@ -1646,12 +1738,12 @@ def cmd_rigs_up(args=()):
             if team_home:
                 old_cwd_note(name, root, rig, team_home)
                 refresh_team_rules(name, root, rig)
-            if not apply_existing(name, root, rig, team, restrictions.get(name)):
+            if not apply_existing(name, root, rig, team[name], restrictions.get(name)):
                 unapplied.append(name)
             res = run(["rig", "up", name, "--existing", "--yes"], check=False)
         else:
             say(f"==> {name}: launching from {rig['spec']}")
-            spec, plan = stage(root, rig, team, restrictions.get(name), team_home=team_home)
+            spec, plan = stage(root, rig, team[name], restrictions.get(name), team_home=team_home)
             run(["rig", "spec", "validate", spec])
             run(["rig", "requirements", spec])
             run(["rig", "up", spec, "--name", name, "--plan", "--yes"])
@@ -2991,17 +3083,18 @@ def diff_worktree_ok(path, common):
 
 
 def diff_manifest_repos():
-    """Where the repos of rigs.yaml live, or [] when there is no valid rigs.yaml."""
+    """Where rigs up clones the repos of rigs.yaml (every rig's layout, each folder once), or [] when there
+    is no valid rigs.yaml."""
     import contextlib
     import io
     if not os.path.isfile(os.path.join(rigs_root(), "rigs.yaml")):
         return []
     try:
         with contextlib.redirect_stderr(io.StringIO()):  # its errors are for rigs up, not this log
-            repos, _, _, _, _, team_home, _ = load_manifest(rigs_root())
+            _, _, _, _, layouts = load_manifest(rigs_root())
     except (SystemExit, Exception):  # a broken rigs.yaml must not take the view down
         return []
-    return [repo_dest(r, team_home) for r in repos if isinstance(r, dict)]
+    return [dest for _r, dest in clone_places(layouts)]
 
 
 def diff_git(repo, args, ok=(0,)):

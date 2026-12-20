@@ -46,7 +46,7 @@ Set `team_home: ~/work` in your team's `rigs.yaml` and run `omarig rigs up`. Wit
   `.`, `_`, `-`, not starting with a dot), not `repo`, and listed once; anything else stops
   `rigs up` before it makes a folder.
 - Each project's `repo` (read) and its `project_dirs` folders (read and write) become shared
-  directories for every seat, the same way as `shared_dirs` entries. Restrict them per seat with
+  directories for every seat of the rigs whose layout has the project, the same way as `shared_dirs` entries. Restrict them per seat with
   `seat_shared_dirs`. Write such paths relative to the team home (`path: projects/<project>/specs`,
   without `~/` or `/`), as the template does: they follow `team_home` like the seat folders, so
   `team_home` is the only place that names it. An absolute path (`~/work/projects/…`) works too, but
@@ -67,6 +67,39 @@ Set `team_home: ~/work` in your team's `rigs.yaml` and run `omarig rigs up`. Wit
 Without `team_home`, nothing of this happens: repos clone to `~/work/<name>` and seats start where
 their spec says, exactly as before. Delete the line to get that; an empty `team_home:` or an
 unquoted `~` (which YAML reads as empty) is refused, and so is `project_dirs` without `team_home`.
+
+## Several teams in one VM
+
+`team_home`, `project_dirs` and `repos` can also be set under a rig in `rigs.yaml`. Per key, the
+rig's own value replaces the top-level one for that rig; without it, the top-level one applies.
+Nothing is merged. So a team that runs without a team home keeps its layout while a new one gets its
+own:
+
+```yaml
+version: 1
+repos:
+  - name: old-project
+rigs:
+  - name: old-team            # no team_home: ~/work/old-project, as before
+    spec: rigs/old-team/rig.yaml
+  - name: new-team
+    spec: rigs/new-team/rig.yaml
+    team_home: ~/team-new     # ~/team-new/projects/new-project/…, ~/team-new/seats/new-team/…
+    project_dirs: [specs]
+    repos:
+      - name: new-project
+```
+
+- A rig's seats get the project folders of its own layout only, never another rig's. A path in
+  its `seat_shared_dirs` follows its own team home, and one into another rig's layout is refused.
+- The same repo may be listed under several rigs: with different team homes each gets its own
+  clone, with the same one (or none) they share one. A top-level repo that no rig uses isn't cloned.
+- Top-level `shared_dirs` reach the seats of every rig; a relative path there follows the top-level
+  `team_home`. To keep such a folder from a rig's seats, give them `seat_shared_dirs`.
+- `rigs up` stops before it makes anything when two entries give the same clone folder with a
+  different `url` or `ref`, or when a team home is, or lies inside, another team home's
+  `projects/` or `seats/` (its seats would reach the other team's folders). `~/work` and
+  `~/work/team-b` side by side are fine.
 
 ## Who reads and writes what
 
