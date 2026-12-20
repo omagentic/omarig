@@ -3,10 +3,14 @@
 // the other mode or "Hide whitespace changes", from diff.json next to the page. Data reaches the page only through
 // textContent; only diff2html's own output (which escapes the diff text) becomes HTML.
 // The draw rules (what starts collapsed) are decided by the server and only followed here.
+// A .md file's reading view (OMARIG-99) comes from md.json when it is opened: a closed tree of node
+// types, built here with createElement and textContent only. No element of a node type the tree
+// doesn't have, no image, and a link only to http, https or mailto (the server's rule, checked again).
 (function () {
   "use strict";
   var data = JSON.parse(document.getElementById("data").textContent);
-  var state = { format: "side-by-side", repo: "all", search: "", mode: "against-main", ws: false };
+  var state = { format: "side-by-side", repo: "all", search: "", mode: "against-main", ws: false, read: {} };
+  var docs = {};  // reading views fetched since the last load of the data: key -> md.json's answer
   var NAMES = { N: "new", M: "modified", D: "deleted", R: "renamed" };
 
   function el(tag, cls, text) {
@@ -85,7 +89,8 @@
   function show(ri, fi) {
     var box = document.getElementById(fileId(ri, fi));
     if (!box) return;
-    if (box.dataset.drawn !== "1") draw(box, data.repos[ri].files[fi]);
+    var body = box.querySelector(".filebody");
+    if (body && body.dataset.drawn === "0") draw(body, data.repos[ri].files[fi]);
     box.scrollIntoView({ block: "start" });
     document.querySelectorAll("#tree a.active").forEach(function (a) { a.classList.remove("active"); });
     var link = document.querySelector('#tree a[href="#' + fileId(ri, fi) + '"]');
@@ -160,10 +165,187 @@
         if (!matches(f)) return;
         var box = el("div", "filebox");
         box.id = fileId(x.index, fi);
-        if (f.collapsed) placeholder(box, f); else draw(box, f);
+        paint(box, x.index, fi);
         host.appendChild(box);
       });
     });
+  }
+
+  // One file's box: for a .md file the Diff | Read switch, then the diff or its reading view.
+  function paint(box, ri, fi) {
+    var f = data.repos[ri].files[fi], key = readKey(ri, f);
+    box.textContent = "";
+    if (f.md) {
+      var bar = el("div", "readbar");
+      [["Diff", false], ["Read", true]].forEach(function (b) {
+        var btn = el("button", state.read[key] === b[1] || (!b[1] && !state.read[key]) ? "on" : null, b[0]);
+        btn.type = "button";
+        btn.addEventListener("click", function () {
+          if (b[1]) state.read[key] = true; else delete state.read[key];
+          paint(box, ri, fi);
+        });
+        bar.appendChild(btn);
+      });
+      box.appendChild(bar);
+    }
+    var body = el("div", "filebody");
+    box.appendChild(body);
+    if (f.md && state.read[key]) drawRead(body, ri, f);
+    else if (f.collapsed) placeholder(body, f);
+    else draw(body, f);
+  }
+
+  // A file's key for its reading state: the repo's and the file's path, so it survives a re-render
+  // and a switch of mode or whitespace (the data is new then, the reading view is fetched again).
+  function readKey(ri, f) { return data.repos[ri].path + "\n" + f.path; }
+
+  function drawRead(body, ri, f) {
+    var key = readKey(ri, f);
+    body.dataset.drawn = "r";
+    body.textContent = "";
+    if (Object.prototype.hasOwnProperty.call(docs, key)) return showDoc(body, f, docs[key]);
+    body.appendChild(el("p", "note-box", f.path + ": loading the reading view"));
+    var url = "md.json?repo=" + ri + "&path=" + encodeURIComponent(f.path);
+    fetch(url, { credentials: "omit" }).then(function (res) {
+      if (!res.ok) throw new Error(String(res.status));
+      return res.json();
+    }).then(function (doc) {
+      if (doc && (Array.isArray(doc.tree) || doc.final === true)) docs[key] = doc;  // busy, gone: ask again
+      if (body.isConnected && body.dataset.drawn === "r") showDoc(body, f, doc);
+    }).catch(function (e) {
+      if (!body.isConnected || body.dataset.drawn !== "r") return;
+      body.textContent = "";
+      body.appendChild(el("p", "note-box", f.path + ": could not load the reading view (" + e.message +
+        "); the seat may have ended. Reload the page."));
+    });
+  }
+
+  function showDoc(body, f, doc) {
+    body.textContent = "";
+    if (!doc || !Array.isArray(doc.tree)) {
+      body.appendChild(el("p", "note-box", f.path + ": " + String((doc && doc.note) || "no reading view")));
+      return;
+    }
+    var page = el("div", "md");
+    mdBlocks(page, doc.tree, 0);
+    body.appendChild(page);
+  }
+
+  // The tree's blocks as elements; a node type not named here is left out.
+  function mdBlocks(parent, nodes, depth) {
+    if (!Array.isArray(nodes) || depth > 120) return;
+    nodes.forEach(function (n) {
+      var e = mdBlock(n || {}, depth);
+      if (e) parent.appendChild(e);
+    });
+  }
+
+  function mdBlock(n, depth) {
+    var e;
+    switch (n.t) {
+      case "h":
+        e = el("h" + Math.min(6, Math.max(1, Number(n.n) | 0)));
+        mdInlines(e, n.c, depth);
+        return e;
+      case "p":
+        e = el("p");
+        mdInlines(e, n.c, depth);
+        return e;
+      case "code":
+        e = el("pre");
+        if (n.lang) e.appendChild(el("span", "lang", String(n.lang)));
+        e.appendChild(el("code", null, String(n.x || "")));
+        return e;
+      case "quote":
+        e = el("blockquote");
+        mdBlocks(e, n.c, depth + 1);
+        return e;
+      case "ul":
+      case "ol":
+        e = el(n.t);
+        if (n.t === "ol" && Number(n.start) > 1) e.start = Number(n.start) | 0;
+        (Array.isArray(n.items) ? n.items : []).forEach(function (item) {
+          var li = el("li");
+          mdBlocks(li, item, depth + 1);
+          e.appendChild(li);
+        });
+        return e;
+      case "table":
+        return mdTable(n, depth);
+      case "hr":
+        return el("hr");
+      default:
+        return null;
+    }
+  }
+
+  function mdTable(n, depth) {
+    var table = el("table"), align = Array.isArray(n.align) ? n.align : [];
+    function row(parent, cells, tag) {
+      var tr = el("tr");
+      (Array.isArray(cells) ? cells : []).forEach(function (c, i) {
+        var a = align[i], cell = el(tag, a === "left" || a === "right" || a === "center" ? "al-" + a : null);
+        mdInlines(cell, c, depth);
+        tr.appendChild(cell);
+      });
+      parent.appendChild(tr);
+    }
+    var head = el("thead"), rows = el("tbody");
+    row(head, n.head, "th");
+    (Array.isArray(n.rows) ? n.rows : []).forEach(function (r) { row(rows, r, "td"); });
+    table.appendChild(head);
+    table.appendChild(rows);
+    var wrap = el("div", "md-table");
+    wrap.appendChild(table);
+    return wrap;
+  }
+
+  // Inline nodes; an image is only its text, a link only with a target mdHref allows.
+  function mdInlines(parent, nodes, depth) {
+    if (!Array.isArray(nodes) || depth > 120) return;
+    nodes.forEach(function (n) {
+      n = n || {};
+      var e;
+      switch (n.t) {
+        case "text":
+          parent.appendChild(document.createTextNode(String(n.x || "")));
+          return;
+        case "em":
+        case "strong":
+        case "del":
+          e = el(n.t);
+          mdInlines(e, n.c, depth + 1);
+          parent.appendChild(e);
+          return;
+        case "code":
+          parent.appendChild(el("code", null, String(n.x || "")));
+          return;
+        case "a":
+          if (!mdHref(n.href)) { mdInlines(parent, n.c, depth + 1); return; }
+          e = el("a");
+          e.href = n.href;
+          e.target = "_blank";
+          e.rel = "noopener noreferrer";
+          mdInlines(e, n.c, depth + 1);
+          parent.appendChild(e);
+          return;
+        case "img":
+          parent.appendChild(el("span", "img-alt", "[image: " + String(n.alt || "") + "]"));
+          return;
+        case "br":
+          parent.appendChild(el("br"));
+          return;
+        default:
+          return;
+      }
+    });
+  }
+
+  // The server's link rule (diff_md_href), again: http, https or mailto, no space, control
+  // character, <, >, " or backslash.
+  function mdHref(href) {
+    return typeof href === "string" && href.length <= 4096 &&
+      /^(https?:\/\/|mailto:)[^\s<>"\\\u0000-\u001f\u007f-\u009f\u2028\u2029]*$/i.test(href);
   }
 
   function renderSide() {
@@ -241,6 +423,7 @@
       return res.json();
     }).then(function (d) {
       data = d;
+      docs = {};
       fillPicker();
       renderAll();
     }).catch(function (e) {

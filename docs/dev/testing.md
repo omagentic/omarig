@@ -71,6 +71,14 @@ must compile under `python3 -I`, import only the standard library and name its a
 (or say why it has none). The VM helper's queries have the same kind of cases in
 `tests/vm-helper.sh`.
 
+The diff view's reading view tests in `tests/vm-helper.sh` run the real markdown-it-py, as the VM
+does: install Ubuntu's `python3-markdown-it` (it brings `python3-mdurl`), or your distribution's
+markdown-it-py, for the `python3` on your `PATH`. Without it the suite prints `skip  the reading
+view: python3-markdown-it is not installed` and leaves those cases out. The limits (time, memory)
+were measured with markdown-it-py 3.0.0, Ubuntu 24.04's version; with another version the suite
+prints a `note` line and still runs the cases. Measure the limits again before a new Ubuntu release
+goes into the VM.
+
 ## Manual checks that matter
 
 | Change | Check |

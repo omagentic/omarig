@@ -39,6 +39,8 @@ in the VM as ~/.local/bin/omarig-vm.
   omarig-vm diff-serve               The diff view's server on 127.0.0.1 (omarig-diffview.service)
   omarig-vm fetch-pinned <url> <sha256> <file>
                                      Download a file, install it only with the pinned checksum
+  omarig-vm md-tree                  Markdown on stdin as the reading view's tree (JSON); run
+                                     only by diff-serve, in a child process with a timeout
 
 The host's queries, each in a fixed shape (`--api N` first: the output version the host
 expects; another number exits 78):
@@ -2812,7 +2814,7 @@ DIFF_CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inl
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 # The two diff modes (round 3): the request's value is only compared with these, never passed on.
 DIFF_MODES = ("against-main", "uncommitted")
-DIFF_PAGE_RE = re.compile(r"/s/([^/?#]{1,250})/(diff\.json)?")
+DIFF_PAGE_RE = re.compile(r"/s/([^/?#]{1,250})/(diff\.json|md\.json)?")
 DIFF_GIT_SECONDS = 30
 DIFF_BUILDS = 2  # diff builds at once, over all clients: no request can start unbounded git work
 # Limits: a seat could produce any amount of change; past these the page says what it left out.
@@ -2830,6 +2832,31 @@ DIFF_LONG_LINE = 1000
 DIFF_LOCKFILES = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock",
                   "Gemfile.lock", "poetry.lock", "Pipfile.lock", "composer.lock", "go.sum", "mix.lock",
                   "flake.lock", "uv.lock", "bun.lockb", "packages.lock.json"}
+# The Markdown reading view (OMARIG-99, A38): a .md file of a shown repo, read only when its reading
+# view is opened (md.json), parsed by markdown-it-py (Ubuntu's python3-markdown-it) in a child process
+# into a closed tree that the page builds with createElement. The library has slow paths on hostile
+# input (measured for the spec), hence the size cap, the timeout, the reference rule off and one
+# parse at a time, in its own slot, not one of DIFF_BUILDS (maintainer, 2026-12-18; no settings).
+DIFF_MD_FILE_BYTES = 64 * 1024
+DIFF_MD_SECONDS = 5
+DIFF_MD_MEMORY = 256 << 20  # the child's address space: a normal 64 KiB file needs under 128 MiB
+DIFF_MD_MEMORY_EXIT = 3  # md-tree's exit status when the parse ran out of DIFF_MD_MEMORY
+DIFF_MD_PARSES = 1
+DIFF_MD_DEPTH = 20  # quotes and lists nested deeper are shown as text
+DIFF_MD_NESTING = 100  # markdown-it's own limit (its default): it doesn't parse deeper input at all
+DIFF_MD_LIBRARY = "3.0.0"  # the markdown-it-py the limits were measured with (Ubuntu 24.04)
+DIFF_MD_SCHEMES = ("http://", "https://", "mailto:")
+DIFF_MD_GONE = "not found in the repo any more; reload the page"
+DIFF_MD_NOT_REGULAR = "not shown: not a regular file in the repo"
+DIFF_MD_TOO_LARGE = f"too large for the reading view (over {DIFF_MD_FILE_BYTES // 1024} KiB)"
+DIFF_MD_BINARY = "not shown: a binary file"
+DIFF_MD_SLOW = f"took too long to show (over {DIFF_MD_SECONDS} seconds)"
+DIFF_MD_COMPLEX = f"too complex for the reading view (over {DIFF_MD_MEMORY >> 20} MiB of memory)"
+DIFF_MD_BUSY = "the reading view is busy with another file; try again"
+DIFF_MD_FAILED = "the reading view could not show this file"
+# Notes that stay true until the page loads its data again: the page keeps them; it asks again
+# after the others (busy, gone, failed).
+DIFF_MD_FINAL = (DIFF_MD_NOT_REGULAR, DIFF_MD_TOO_LARGE, DIFF_MD_BINARY, DIFF_MD_SLOW, DIFF_MD_COMPLEX)
 
 
 def diff_seat_cwd(seat):
@@ -3226,12 +3253,18 @@ def diff_data(seat, cwd, ws, mode):
         for f in r.get("files", []):
             if ws and not f["diff"].strip() and not f["binary"]:
                 f["wsOnly"] = True
+            f["md"] = diff_md_offered(f)
             size += len(f["diff"])
             if size > DIFF_BYTES_MAX:
                 f["diff"], f["tooLarge"] = "", True
     total = diff_plan(repos)
     return {"seat": seat, "cwd": shown(cwd), "mode": mode, "whitespace": ws, "repos": repos,
             "reposCutOff": cut_off, "reposMax": DIFF_REPOS_MAX, "totalLines": total}
+
+
+def diff_md_offered(f):
+    """True for a file the page offers a reading view for: a .md file (any case), not deleted, not binary."""
+    return f["path"].lower().endswith(".md") and f["status"] != "D" and not f["binary"]
 
 
 def diff_query(query):
@@ -3253,6 +3286,222 @@ def diff_query(query):
         else:
             return None, None, 404
     return mode, ws, None
+
+
+def diff_md_query(query):
+    """md.json's query as (repo index, path, None), or (None, None, 404): exactly repo=<number> and
+    path=<a .md path, percent-encoded>. The path is only a key that diff_md_file looks up in git's
+    own list of the repo's files; it is never opened as given (A38)."""
+    import urllib.parse
+    fields = {}
+    for part in query.split("&") if query else []:
+        key, eq, value = part.partition("=")
+        if not eq or key in fields or key not in ("repo", "path"):
+            return None, None, 404
+        fields[key] = value
+    if set(fields) != {"repo", "path"} or not re.fullmatch(r"[0-9]{1,3}", fields["repo"]):
+        return None, None, 404
+    try:
+        path = urllib.parse.unquote(fields["path"], errors="strict")
+    except UnicodeDecodeError:
+        return None, None, 404
+    if len(path) > 4096 or "\0" in path or not path.lower().endswith(".md"):
+        return None, None, 404
+    return int(fields["repo"]), path, None
+
+
+def diff_md_doc(cwd, index, path):
+    """md.json's answer for one file: {"tree": [...]} or {"note": why not}. The repo is the index-th
+    of the page's repos, found again now; the file one git lists in it; the read takes no link."""
+    found, note = diff_md_file(cwd, index, path)
+    if note is None:
+        data, note = diff_md_read(*found)
+    if note is None and len(data) > DIFF_MD_FILE_BYTES:
+        note = DIFF_MD_TOO_LARGE
+    elif note is None and b"\0" in data:
+        note = DIFF_MD_BINARY
+    if note is None:
+        tree, note = diff_md_parse(data.decode("utf-8", "replace").replace("\r\n", "\n"))
+    return {"note": note, "final": note in DIFF_MD_FINAL} if note else {"tree": tree}
+
+
+def diff_md_file(cwd, index, path):
+    """((repo, path), None) for a file git lists in the index-th repo of the page (tracked or
+    untracked, not ignored), as the real path diff_seat_repos found and git's own name; else
+    (None, DIFF_MD_GONE). The request's path is only compared with git's list."""
+    entries, _ = diff_seat_repos(cwd)
+    if index >= len(entries):
+        return None, DIFF_MD_GONE
+    repo = entries[index]["path"]
+    listing = diff_git(repo, ["ls-files", "--cached", "--others", "--exclude-standard", "-z"])
+    names = (listing or "").split("\0")
+    if path not in names:
+        return None, DIFF_MD_GONE
+    return (repo, names[names.index(path)]), None
+
+
+def diff_md_read(root, relpath):
+    """(the file's first DIFF_MD_FILE_BYTES + 1 bytes, None), or (None, a note): DIFF_MD_GONE if it is
+    missing (deleted but still in git's index), else DIFF_MD_NOT_REGULAR. A seat
+    controls its repo, so a .md or a folder above it may be a link to a secret or to /: the path is
+    opened one component at a time below root with O_NOFOLLOW, so no link anywhere is followed and
+    nothing changes between check and read; the file must be a regular one (A38). O_NONBLOCK: a FIFO
+    named x.md can't hold the server."""
+    import stat
+    parts = relpath.split("/")
+    if any(p in ("", ".", "..") or "\0" in p for p in parts):
+        return None, DIFF_MD_NOT_REGULAR
+    fds = []
+    try:
+        fds.append(os.open(root, os.O_RDONLY | os.O_DIRECTORY))
+        for p in parts[:-1]:
+            fds.append(os.open(p, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fds[-1]))
+        fds.append(os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fds[-1]))
+        if not stat.S_ISREG(os.fstat(fds[-1]).st_mode):
+            return None, DIFF_MD_NOT_REGULAR
+        data = b""
+        while len(data) <= DIFF_MD_FILE_BYTES:
+            chunk = os.read(fds[-1], DIFF_MD_FILE_BYTES + 1 - len(data))
+            if not chunk:
+                break
+            data += chunk
+        return data, None
+    except FileNotFoundError:
+        return None, DIFF_MD_GONE
+    except OSError:
+        return None, DIFF_MD_NOT_REGULAR
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+
+def diff_md_parse(text):
+    """(diff_md_tree's tree, None) or (None, note), built in a child process (omarig-vm md-tree) that
+    is killed after DIFF_MD_SECONDS and may use DIFF_MD_MEMORY: a parse in the server would hold
+    every page of every seat while the library is slow or greedy on a hostile file. A failure is
+    only this file's note."""
+    try:
+        res = subprocess.run([sys.executable, "-I", os.path.realpath(__file__), "md-tree"],
+                             input=text.encode("utf-8"), capture_output=True, timeout=DIFF_MD_SECONDS)
+    except subprocess.TimeoutExpired:
+        return None, DIFF_MD_SLOW
+    except (OSError, subprocess.SubprocessError):
+        return None, DIFF_MD_FAILED
+    if res.returncode == DIFF_MD_MEMORY_EXIT:
+        return None, DIFF_MD_COMPLEX
+    try:
+        tree = json.loads(res.stdout) if res.returncode == 0 else None
+    except ValueError:
+        tree = None
+    return (tree, None) if isinstance(tree, list) else (None, DIFF_MD_FAILED)
+
+
+def diff_md_tree(text):
+    """Markdown as the reading view's closed tree (A38): markdown-it-py's tokens with raw HTML off,
+    tables and strikethrough on and reference definitions off, converted to these nodes only.
+    Blocks: h{n,c} p{c} code{lang,x} quote{c} ul{items} ol{start,items} table{align,head,rows} hr;
+    inlines: text{x} em{c} strong{c} del{c} code{x} a{href,c} img{alt} br. Anything else is text;
+    an img has no source, and an a only a target diff_md_href allows."""
+    from markdown_it import MarkdownIt
+    from markdown_it.tree import SyntaxTreeNode
+    md = MarkdownIt("commonmark", {"html": False, "maxNesting": DIFF_MD_NESTING})
+    md.enable(["table", "strikethrough"]).disable("reference")
+    return diff_md_blocks(SyntaxTreeNode(md.parse(text)).children, 0)
+
+
+def diff_md_blocks(nodes, depth):
+    """Block nodes of the tree; a quote or list deeper than DIFF_MD_DEPTH becomes one paragraph of text."""
+    out = []
+    for n in nodes:
+        t = n.type
+        if t in ("blockquote", "bullet_list", "ordered_list") and depth >= DIFF_MD_DEPTH:
+            out.append({"t": "p", "c": [{"t": "text", "x": diff_md_plain(n)}]})
+        elif t == "heading" and n.tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            out.append({"t": "h", "n": int(n.tag[1]), "c": diff_md_inline_of(n)})
+        elif t == "paragraph":
+            out.append({"t": "p", "c": diff_md_inline_of(n)})
+        elif t in ("fence", "code_block"):
+            lang = "".join(c for c in (n.info or "").split(" ")[0] if c.isprintable())[:40]
+            out.append({"t": "code", "lang": lang, "x": n.content})
+        elif t == "blockquote":
+            out.append({"t": "quote", "c": diff_md_blocks(n.children, depth + 1)})
+        elif t in ("bullet_list", "ordered_list"):
+            items = [diff_md_blocks(li.children, depth + 1) for li in n.children]
+            if t == "bullet_list":
+                out.append({"t": "ul", "items": items})
+            else:
+                start = str(n.attrs.get("start", 1))
+                out.append({"t": "ol", "start": int(start) if start.isdigit() else 1, "items": items})
+        elif t == "table":
+            out.append(diff_md_table(n))
+        elif t == "hr":
+            out.append({"t": "hr"})
+        else:  # html_block (raw HTML is off, so it can't occur) and anything unknown: its text
+            out.append({"t": "p", "c": [{"t": "text", "x": diff_md_plain(n)}]})
+    return out
+
+
+def diff_md_table(n):
+    """A table node: the column alignment (left, right, center or None), the head cells and the rows."""
+    rows = [tr for part in n.children for tr in part.children if tr.type == "tr"]
+    if not rows:
+        return {"t": "table", "align": [], "head": [], "rows": []}
+    align = []
+    for cell in rows[0].children:
+        style = str(cell.attrs.get("style", ""))
+        align.append(next((a for a in ("left", "right", "center") if style == "text-align:" + a), None))
+    cells = [[diff_md_inline_of(cell) for cell in tr.children] for tr in rows]
+    return {"t": "table", "align": align, "head": cells[0], "rows": cells[1:]}
+
+
+def diff_md_inline_of(n):
+    """The inline nodes of a block (its inline token's children)."""
+    kids = []
+    for c in n.children:
+        kids.extend(c.children if c.type == "inline" else [c])
+    return diff_md_inlines(kids)
+
+
+def diff_md_inlines(nodes):
+    """Inline nodes of the tree. A link the rule refuses and raw HTML stay text as written."""
+    out = []
+    for n in nodes:
+        t = n.type
+        if t == "text":
+            out.append({"t": "text", "x": n.content})
+        elif t == "softbreak":
+            out.append({"t": "text", "x": "\n"})
+        elif t == "hardbreak":
+            out.append({"t": "br"})
+        elif t in ("em", "strong", "s"):
+            out.append({"t": "del" if t == "s" else t, "c": diff_md_inlines(n.children)})
+        elif t == "code_inline":
+            out.append({"t": "code", "x": n.content})
+        elif t == "link":
+            href = n.attrs.get("href", "")
+            if diff_md_href(href):
+                out.append({"t": "a", "href": href, "c": diff_md_inlines(n.children)})
+            else:
+                out.append({"t": "text", "x": f"[{diff_md_plain(n)}]({href})"})
+        elif t == "image":
+            out.append({"t": "img", "alt": diff_md_plain(n)})
+        else:  # html_inline and anything unknown: its text
+            out.append({"t": "text", "x": diff_md_plain(n)})
+    return out
+
+
+def diff_md_plain(n):
+    """A node's text without its markup: its own content, or its children's joined."""
+    if not n.children:
+        return n.content if n.type != "softbreak" else "\n"
+    return "".join(diff_md_plain(c) for c in n.children)
+
+
+def diff_md_href(href):
+    """True for a link target the page may link (A38): it starts with http://, https:// or mailto:
+    (any case) and has no space, control character, <, >, " or backslash. The page checks again."""
+    return (isinstance(href, str) and len(href) <= 4096 and href.isprintable()
+            and not any(c in href for c in ' <>"\\') and href.lower().startswith(DIFF_MD_SCHEMES))
 
 
 def diff_json(obj):
@@ -3304,6 +3553,7 @@ def diff_handler(host_port, assets, app_dir):
     allowed_hosts = {f"127.0.0.1:{host_port}", f"localhost:{host_port}"}
     allowed_origins = {f"http://{h}" for h in allowed_hosts}
     builds = threading.BoundedSemaphore(DIFF_BUILDS)
+    parses = threading.BoundedSemaphore(DIFF_MD_PARSES)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         server_version = "omarig-diffview"
@@ -3353,7 +3603,10 @@ def diff_handler(host_port, assets, app_dir):
             m = DIFF_PAGE_RE.fullmatch(path)
             if not m or (query and not m.group(2)):
                 return self.refuse(404)
-            mode, ws, status = diff_query(query)
+            if m.group(2) == "md.json":
+                index, md_path, status = diff_md_query(query)
+            else:
+                mode, ws, status = diff_query(query)
             if status:
                 return self.refuse(status)
             seat = m.group(1).replace("%40", "@")
@@ -3362,6 +3615,16 @@ def diff_handler(host_port, assets, app_dir):
             cwd = diff_seat_cwd(seat)  # checked on every request: a seat that ended is gone
             if cwd is None:
                 return self.refuse(404)
+            if m.group(2) == "md.json":
+                # Its own slot: a slow parse never holds a diff build, and waits at most DIFF_MD_SECONDS.
+                if not parses.acquire(timeout=DIFF_MD_SECONDS):
+                    doc = {"note": DIFF_MD_BUSY}
+                else:
+                    try:
+                        doc = diff_md_doc(cwd, index, md_path)
+                    finally:
+                        parses.release()
+                return self.send(200, diff_json(doc).encode(), "application/json; charset=utf-8")
             with builds:
                 data = diff_data(seat, cwd, ws, mode)
             if m.group(2):
@@ -3405,6 +3668,21 @@ def cmd_diff_serve(args):
 
     with Server(("127.0.0.1", port), diff_handler(host_port, assets, app_dir)) as srv:
         srv.serve_forever()
+
+
+def cmd_md_tree():
+    """md-tree: Markdown on stdin (at most DIFF_MD_FILE_BYTES), diff_md_tree's JSON on stdout. Run
+    only by diff-serve, in a child process it kills after DIFF_MD_SECONDS; never from the host. Its
+    address space is capped at DIFF_MD_MEMORY (A38): the library takes gigabytes for some 64 KiB
+    inputs (runs of "_a"), so running out exits DIFF_MD_MEMORY_EXIT instead."""
+    import resource
+    resource.setrlimit(resource.RLIMIT_AS, (DIFF_MD_MEMORY, DIFF_MD_MEMORY))
+    try:
+        text = sys.stdin.buffer.read(DIFF_MD_FILE_BYTES + 1).decode("utf-8", "replace")
+        out = json.dumps(diff_md_tree(text))
+    except MemoryError:
+        sys.exit(DIFF_MD_MEMORY_EXIT)
+    sys.stdout.write(out)
 
 
 def cmd_fetch_pinned(args):
@@ -3459,6 +3737,7 @@ def main():
         "resume-seat": cmd_resume_seat,
         "diff-serve": cmd_diff_serve,
         "fetch-pinned": cmd_fetch_pinned,
+        "md-tree": cmd_md_tree,
     }
     queries = {
         "rig-count": cmd_rig_count,
