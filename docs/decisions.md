@@ -61,6 +61,7 @@ in the [README](../README.md#the-idea).
 - [Shared directories: one list in `rigs.yaml`, native rules per harness](#shared-directories-one-list-in-rigsyaml-native-rules-per-harness)
 - [Compact seats at 40 percent](#compact-seats-at-40-percent)
 - [Diff view: diff2html, served by omarig's own server in the VM](#diff-view-diff2html-served-by-omarigs-own-server-in-the-vm)
+- [Diff view's reading view: markdown-it-py from Ubuntu, in a child process](#diff-views-reading-view-markdown-it-py-from-ubuntu-in-a-child-process)
 - [Dependencies omarig inherits](#dependencies-omarig-inherits)
 
 ---
@@ -1193,6 +1194,44 @@ data from `git diff` on every request and serves it on one port, forwarded to th
 **Trade-off:** one more port while the add-on is on, and a page the seat's own changes fill: the
 view is not sandboxed from the seat that built it, so it never runs what it shows (data is text
 only, no image previews).
+
+## Diff view's reading view: markdown-it-py from Ubuntu, in a child process
+
+**Choice:** the diff view shows a changed `.md` file as formatted text (OMARIG-99) with
+[markdown-it-py](https://github.com/executablebooks/markdown-it-py) 3.0.0 (MIT) and its
+dependency mdurl 0.1.2 (MIT), as Ubuntu 24.04's packages `python3-markdown-it` and
+`python3-mdurl` (67,168 bytes of `.deb`, signed by the archive), installed by
+`provision-system.sh` only while the diff add-on is on. Its tokens are converted to a closed tree
+of a few node types, and the page builds elements from that tree with `createElement`. There is no
+HTML string anywhere and no sanitizer. Raw HTML is off and the `reference` rule is disabled (see
+the trade-off). A file is parsed only when its reading view is opened, through one fixed route
+(`md.json`), in a child process (`omarig-vm md-tree`) that is killed after 5 seconds and may use
+256 MiB of memory, one parse at a time in a slot of its own, at most 64 KiB per file.
+
+**Why**
+- **Stable and small:** the library's token API has not changed in years, Ubuntu freezes the
+  version for the LTS and ships its security fixes, and there is nothing of ours to pin: no
+  checksum, no `versions.env` line, no CDN. The tests note another version (a new Ubuntu
+  release), so the limits get measured again.
+- **Tokens, not HTML:** the library renders nothing for us, so what reaches the page is only the
+  closed tree. Links are checked twice, in the server and in the page (http, https, mailto).
+- **Testable without a browser:** the real parser runs in `tests/vm-helper.sh` on a malicious
+  document.
+
+**Alternatives**
+- An own parser: rejected by the maintainer; too much new code to own.
+- A browser library (marked, markdown-it for JS, commonmark.js and others): a pinned download
+  each, HTML strings or a sanitizer to depend on (DOMPurify has the most advisories of all the
+  candidates), and their output can't be tested without a browser. commonmark.js has no tables.
+- Python-Markdown, mistune or cmark-gfm from Ubuntu: they give HTML strings only, or carry
+  advisories on the archive's version (mistune 3.0.2).
+
+**Trade-off:** markdown-it-py has slow paths on hostile input (64 KiB of `[![` takes about 6 s,
+reference definitions much longer) and greedy ones (64 KiB of `_a` takes over 2 GB), although OSV
+lists no advisory for 3.0.0. Hence the reference rule is off, there is a size cap, and the child
+process with its timeout and a 256 MiB memory cap (a normal 64 KiB file needs under 128 MiB): a
+slow or greedy file gets a note, and the diffs and every other file keep working. Reference-style links, HTML and GFM
+task lists show as text. It is two more apt packages while the add-on is on.
 
 ## Dependencies omarig inherits
 

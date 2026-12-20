@@ -19,6 +19,8 @@ its date, and the tag carries its text.
 - The `diff` add-on: `omarig diff <seat@rig>` opens a page in your browser with a seat's changes,
   against main or uncommitted only, for its repos and their git worktrees, with the team's shared
   repos in their own group (`omarig addon enable diff`, then `omarig setup`).
+- The diff view's reading view: a changed `.md` file can be read as formatted text (headings,
+  lists, tables, code, quotes, links) with the **Read** switch.
 
 ## 0.3.0 – 2026-12-16
 

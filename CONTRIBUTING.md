@@ -94,7 +94,9 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
   Their functions carry the command's namespace (`doctor::main`, `bridge::run`). A helper several
   commands use goes into `lib/common.sh`, without a namespace; constants go into
   `lib/constants.sh`. A command's entry in `omarig --help` is its module's `<ns>::help`.
-- VM-side helpers are Python 3 (stdlib, plus PyYAML in `omarig-vm`).
+- VM-side helpers are Python 3 (stdlib, plus PyYAML in `omarig-vm`, and markdown-it-py for the
+  diff view's reading view). The tests need both for `python3`; without markdown-it-py they skip
+  the reading view (`docs/dev/testing.md`).
 - Bash for flow, Python for logic: new parsing, validation or data handling is stdlib Python, in
   `vm/omarig-vm` when it reads the VM's data, in `lib/py` when it works on the host's; never a
   Python program inside a shell string (`docs/dev/architecture.md`).

@@ -22,6 +22,13 @@ packages=(
 # Extra packages from config.env (VM_EXTRA_PACKAGES); agents can't install them.
 # shellcheck disable=SC2206 # split on purpose: a space-separated list, validated on the host
 packages+=(${VM_EXTRA_PACKAGES:-})
+# The diff view add-on's Markdown reading view (OMARIG-99): markdown-it-py from
+# Ubuntu's archive (signed; apt installs the archive's version for the image's
+# release, and Ubuntu keeps 3.0.0 for 24.04 and ships fixes), only while the
+# add-on is on.
+if [[ "${DIFF_PORT_FORWARD:-off}" = on ]]; then
+  packages+=(python3-markdown-it python3-mdurl)
+fi
 
 missing=()
 for p in "${packages[@]}"; do
