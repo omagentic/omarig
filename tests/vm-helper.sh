@@ -2827,11 +2827,14 @@ m49 'data["team_home"] = "~/team-a"; data["rigs"] = []'
 rm "$WORK/home/rigs/team-home/AGENTS.md"
 h rigs-up
 expect "team_home, no rigs, no team-home/AGENTS.md: the note" 'team_home is set, but the team repo has no team-home/AGENTS\.md'
-# rules49 <name> <python> <pattern>: a-team's rig_agents_md_additional refused before anything is made.
+# rules49 <name> <python> <pattern>: a-team's rig_agents_md_additional refused before anything is made;
+# team-home/link.md leads out of the repo, team-home/dot-link.md into its .hidden/.
 rules49() {
   m49 "data[\"rigs\"] = [R(\"a-team\", $2)]"
   [ -e "$WORK/outside/secret.md" ] || { mkdir -p "$WORK/outside"; printf 'secret\n' >"$WORK/outside/secret.md"; }
   ln -sfn "$WORK/outside/secret.md" "$WORK/home/rigs/team-home/link.md"
+  mkdir -p "$WORK/home/rigs/.hidden" && printf 'hidden\n' >"$WORK/home/rigs/.hidden/x.md"
+  ln -sfn ../.hidden/x.md "$WORK/home/rigs/team-home/dot-link.md"
   h rigs-up
   expect "$1" "$3"
   expect "$1: nothing made" '^ok$' <([ ! -e "$WORK/home/team-a" ] && echo ok)
@@ -2840,6 +2843,9 @@ rules49() {
 rules49 "rig_agents_md_additional missing: refused" 'team_home="~/team-a", rig_agents_md_additional="team-home/none.md"' 'rigs.yaml: rig a-team: rig_agents_md_additional not found: team-home/none.md'
 rules49 "rig_agents_md_additional through a symlink out of the repo: refused" 'team_home="~/team-a", rig_agents_md_additional="team-home/link.md"' 'rigs.yaml: rig a-team: rig_agents_md_additional leads out of the team repo'
 rules49 "rig_agents_md_additional with ..: refused" 'team_home="~/team-a", rig_agents_md_additional="../x.md"' 'rigs.yaml: rig a-team: `rig_agents_md_additional` must be a relative path inside the repo'
+rules49 "rig_agents_md_additional under .git: refused" 'team_home="~/team-a", rig_agents_md_additional=".git/config"' 'rigs.yaml: rig a-team: no part of `rig_agents_md_additional` may start with `\.`'
+rules49 "rig_agents_md_additional with a dot part: refused" 'team_home="~/team-a", rig_agents_md_additional="team-home/.a.md"' 'rigs.yaml: rig a-team: no part of `rig_agents_md_additional` may start with `\.`'
+rules49 "rig_agents_md_additional through a symlink into a dot directory: refused" 'team_home="~/team-a", rig_agents_md_additional="team-home/dot-link.md"' 'rigs.yaml: rig a-team: rig_agents_md_additional leads into a dot directory of the team repo'
 rules49 "rig_agents_md_additional without a team home: refused" 'rig_agents_md_additional="team-home/AGENTS.md"' 'rigs.yaml: rig a-team: `rig_agents_md_additional:` needs a team_home'
 echo "  refused before anything is made"
 # refused49 <name> <pattern>: the last run stopped with the message; no folder, no clone, no start.
@@ -2870,6 +2876,29 @@ refused49 "a team home that is another's seats/" 'the team_home of rig b-team li
 m49 'data["rigs"] = [R("a-team", team_home="~/work"), R("b-team", team_home="~/work/team-b")]'
 h rigs-up
 expect "work and work/team-b as homes: allowed" '^exit=0$'
+# clone49 <name> <python> <clone> <pattern>: a rig without a home whose clone ~/work/<clone> exists already
+# (with one file), next to a rig with a home; refused, nothing made in the clone, nothing started.
+clone49() {
+  m49 "data[\"rigs\"] = [R(\"old-team\", \"rigs/old-team/rig.yaml\", repos=[{\"name\": \"$3\"}]), $2]"
+  mkdir -p "$WORK/home/work/$3" && printf 'x\n' >"$WORK/home/work/$3/keep"
+  h rigs-up
+  expect "$1" "$4"
+  expect_not "$1: no traceback" 'Traceback'
+  expect "$1: the clone as it was" '^keep $' <(find "$WORK/home/work/$3" -mindepth 1 | sed 's|.*/||' | tr '\n' ' ')
+  expect "$1: no other folder made" '^ok$' <({ [ ! -e "$WORK/home/work/seats" ] || [ "$3" = seats ]; } && { [ ! -e "$WORK/home/work/projects" ] || [ "$3" = projects ]; } && echo ok)
+  expect_not "$1: nothing started" '^rig up' "$CALLS"
+}
+clone49 "a team home at the clone of a rig without one: refused" 'R("new-team", team_home="~/work/foo")' foo \
+  'rigs.yaml: the team_home of rig new-team \(~/work/foo\) is, or lies inside, the clone of repo foo \(rig old-team\) at ~/work/foo'
+clone49 "a team home inside the clone of a rig without one: refused" 'R("new-team", team_home="~/work/foo/sub")' foo \
+  'the team_home of rig new-team \(~/work/foo/sub\) is, or lies inside, the clone of repo foo \(rig old-team\)'
+clone49 "a clone that is a home's projects/: refused" 'R("new-team", team_home="~/work")' projects \
+  'rigs.yaml: repo projects \(rig old-team\) is cloned to ~/work/projects, inside projects/ of the team_home of rig new-team \(~/work\)'
+clone49 "a clone that is a home's seats/: refused" 'R("new-team", team_home="~/work")' seats \
+  'rigs.yaml: repo seats \(rig old-team\) is cloned to ~/work/seats, inside seats/ of the team_home of rig new-team \(~/work\)'
+m49 'data["rigs"] = [R("old-team", "rigs/old-team/rig.yaml", repos=[{"name": "foo"}]), R("new-team", team_home="~/work")]'
+h rigs-up
+expect "a clone in ~/work beside a home ~/work, outside its projects/ and seats/: allowed" '^exit=0$'
 rm -rf "$WORK/home/work" "$WORK/home/team-a" "$WORK/home/team-b" "$WORK/home/team-c" "$WORK/home/team-new"
 cp "$WORK/rig.keep49" "$WORK/bin/rig"
 echo "git access failures (OMARIG-46, A35)"

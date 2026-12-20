@@ -100,8 +100,10 @@ rigs:
   `team_home`. To keep such a folder from a rig's seats, give them `seat_shared_dirs`.
 - `rigs up` stops before it makes anything when two entries give the same clone folder with a
   different `url` or `ref`, or when a team home is, or lies inside, another team home's
-  `projects/` or `seats/` (its seats would reach the other team's folders). `~/work` and
-  `~/work/team-b` side by side are fine.
+  `projects/` or `seats/` (its seats would reach the other team's folders). The same holds for
+  a rig without a team home, whose seats work in its `~/work/<repo>` clones: no team home may
+  be, or lie inside, such a clone, and no such clone may lie in a team home's `projects/` or
+  `seats/`. `~/work` and `~/work/team-b` side by side are fine.
 
 ## Who reads and writes what
 
@@ -149,8 +151,10 @@ A rig can have rules of its own: `rig_agents_md_additional: team-home/my-rig.md`
 in `rigs.yaml` is added to `team-home/AGENTS.md` for that rig's seats. They get the shared rules
 first, then the rig's own, so every rig keeps the team's rules; a rig can add to them but not drop
 one.
-The file must be in the team repo (relative like `spec`, not through a symlink out of it) and the
-rig needs a team home; anything else stops `rigs up` before it makes a folder.
+The file must be in the team repo (relative like `spec`, not through a symlink out of it) and
+outside its dot folders: no part of the path may start with `.` (`.git/config`, `.hidden/x.md`),
+and no symlink may lead into a dot folder. The rig also needs a team home. Anything else stops
+`rigs up` before it makes a folder.
 
 ## How each seat gets its instructions
 

@@ -27,8 +27,10 @@ its date, and the tag carries its text.
   key it leaves out falls back to the top level. With `rig_agents_md_additional` it adds rules of
   its own after the shared team rules. `omarig rigs up` stops before it makes anything when two
   rigs clone to one folder with a different `url` or `ref`, when a team home is, or lies inside,
-  another team home's `projects/` or `seats/`, or when a rig's rules file is missing, lies outside
-  the team repo or the rig has no team home.
+  another team home's `projects/` or `seats/`, when a team home is, or lies inside, the `~/work`
+  clone of a rig without one (or such a clone lies in a home's `projects/` or `seats/`), or when a
+  rig's rules file is missing, lies outside the team repo or in a dot folder, or the rig has no
+  team home.
 
 ## 0.3.0 – 2026-12-16
 

@@ -622,7 +622,8 @@ def rig_layout(rig, top, root):
 
 def rig_rules(rig, home, root):
     """A rig's own rules file (RIG_RULES_KEY, A27): a file in the team repo, relative like `spec`, that also resolves
-    inside it (a symlink out of it could put a secret into the rules). Needs the rig's team home."""
+    inside it (a symlink out of it could put a secret into the rules) and outside its dot directories
+    (.git/ holds config and hooks). Needs the rig's team home."""
     name, rel, key = rig["name"], rig[RIG_RULES_KEY], RIG_RULES_KEY
     if not home:
         die(f"rigs.yaml: rig {name}: `{key}:` needs a team_home: the rules go to the seats of a team "
@@ -630,10 +631,16 @@ def rig_rules(rig, home, root):
     if not isinstance(rel, str) or not rel or os.path.isabs(rel) or ".." in rel.split("/"):
         die(f"rigs.yaml: rig {name}: `{key}` must be a relative path inside the repo, e.g. "
             f"{key}: team-home/new-team.md")
+    if any(p.startswith(".") for p in rel.split("/")):
+        die(f"rigs.yaml: rig {name}: no part of `{key}` may start with `.` (secrets, state and git data "
+            "live in dot directories)")
     real, top = os.path.realpath(os.path.join(root, rel)), os.path.realpath(root)
     if os.path.commonpath([real, top]) != top:
         die(f"rigs.yaml: rig {name}: {key} leads out of the team repo (a symbolic link?); use a file "
             "in the repo itself")
+    if any(p.startswith(".") for p in os.path.relpath(real, top).split(os.sep)):
+        die(f"rigs.yaml: rig {name}: {key} leads into a dot directory of the team repo (a symbolic "
+            "link?); use a file outside them")
     if not os.path.isfile(real):
         die(f"rigs.yaml: rig {name}: {key} not found: {rel}")
     return rel
@@ -642,7 +649,8 @@ def rig_rules(rig, home, root):
 def refuse_overlaps(layouts):
     """Stops before anything is made when two entries give the same clone folder with a different url or
     ref, or a team home is, or lies inside, another team home's projects/ or seats/ (A27): its seats'
-    folders and shares would hold the other team's."""
+    folders and shares would hold the other team's. A rig without a home clones to ~/work/<name>, where
+    its seats work; refuse_clone_overlaps keeps those clones and the homes apart the same way."""
     dests = {}
     for rig, lay in layouts.items():
         for r in lay["repos"]:
@@ -661,6 +669,35 @@ def refuse_overlaps(layouts):
                     die(f"rigs.yaml: the team_home of {rig_where(rig)} lies inside {part}/ of the team_home "
                         f"of {rig_where(other_rig)} ({shown(other)}); its seats would reach the other team's "
                         "folders. Choose a team_home outside projects/ and seats/ of the other one.")
+    refuse_clone_overlaps(layouts, homes)
+
+
+def refuse_clone_overlaps(layouts, homes):
+    """Stops when a team home is, or lies inside, the ~/work clone of a rig without a home, or such a
+    clone is, or lies inside, a home's projects/ or seats/ (A27, S1 of the OMARIG-49 security review):
+    the rig without a home works in that checkout and would reach the other team's folders."""
+    for rig, lay in layouts.items():
+        if lay["home"]:
+            continue
+        for r in lay["repos"]:
+            clone, where = os.path.realpath(repo_dest(r, None)), f"repo {r['name']} ({rig_where(rig)})"
+            for home, home_rig in homes.items():
+                if path_within(home, clone):
+                    die(f"rigs.yaml: the team_home of {rig_where(home_rig)} ({shown(home)}) is, or lies "
+                        f"inside, the clone of {where} at {shown(clone)}; that rig's seats work in the "
+                        "clone and would reach the other team's folders. Choose a team_home outside "
+                        "~/work/<repo> of rigs without one, or give that rig a team_home too.")
+                for part in ("projects", "seats"):
+                    if path_within(clone, os.path.join(home, part)):
+                        die(f"rigs.yaml: {where} is cloned to {shown(clone)}, inside {part}/ of the "
+                            f"team_home of {rig_where(home_rig)} ({shown(home)}); its seats would reach "
+                            "the other team's folders. Rename the repo, choose another team_home, or "
+                            "give that rig a team_home too.")
+
+
+def path_within(path, base):
+    """True when path is base or lies below it (both real paths)."""
+    return path == base or path.startswith(base + os.sep)
 
 
 def rig_where(rig):
