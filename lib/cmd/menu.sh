@@ -122,6 +122,7 @@ t|r|All rigs|show||rig ps
 t|n|A rig's agents|show||rig ps --nodes --rig <rig>
 t|p|A team side by side|close||open <rig> --panes
 t|w|Watch an agent (read-only)|close||open <seat> --read-only
+t|d|An agent's changes in the browser|show||diff <seat>
 t|e|Start and open the example team|close||rigs up --example && open example-team
 t|s|Snapshot a rig|show||rig snapshot <rig>
 t|b|Back to the last state of a rig|show||rig up <rig> --existing
@@ -182,7 +183,7 @@ menu::dispatch() {
           return 0
           ;;
       esac
-      args=${M_ARGS[${i}]}
+      args=$(menu::addon_args "${M_ARGS[${i}]}")
       name=""
       case ${args} in *"<seat>"*)
         menu::pick_seat || return 0

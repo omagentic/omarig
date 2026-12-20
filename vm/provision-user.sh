@@ -4,6 +4,7 @@
 #   NODE_VERSION OPENRIG_VERSION MISE_VERSION GH_VERSION GLAB_VERSION
 #   HERDR_VERSION TASK_VERSION
 #   GIT_USER_NAME GIT_USER_EMAIL
+#   DIFF_PORT_FORWARD (the diff view's server)
 # shellcheck disable=SC2016 # for the whole file: the PATH line goes into ~/.bashrc unexpanded
 set -euo pipefail
 
@@ -182,6 +183,24 @@ elif [[ "${herdr_unit_changed}" = 1 ]] \
   systemctl --user restart herdr-server.service
 fi
 systemctl --user restart omarig-herdr-watch.service
+
+# Diff view add-on (OMARIG-67, A38): its server runs while DIFF_PORT_FORWARD is
+# on and restarts on every provisioning (new script, maybe a new host port);
+# off, the unit is stopped and removed.
+if [[ "${DIFF_PORT_FORWARD:-off}" = on ]]; then
+  if ! cmp -s "${here}/omarig-diffview.service" \
+    "${unit_dir}/omarig-diffview.service"; then
+    cp "${here}/omarig-diffview.service" "${unit_dir}/omarig-diffview.service"
+    systemctl --user daemon-reload
+  fi
+  systemctl --user enable omarig-diffview.service >/dev/null 2>&1
+  systemctl --user restart omarig-diffview.service
+elif [[ -e "${unit_dir}/omarig-diffview.service" ]]; then
+  echo "==> Diff view off: stopping its server"
+  systemctl --user disable --now omarig-diffview.service >/dev/null 2>&1 || true
+  rm -f "${unit_dir}/omarig-diffview.service"
+  systemctl --user daemon-reload
+fi
 
 if [[ "${ui_changed}" = 1 ]] \
   && systemctl --user is-active --quiet openrig-daemon; then

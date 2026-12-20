@@ -59,6 +59,8 @@ SETTINGS = [
      "setup", "an address with one @ and a dot after it (at most 254 characters)"),
     ("UI_PORT_FORWARD", re.compile("on|off"), "restart", "on or off"),
     ("UI_HOST_PORT", port_range, "restart", "a port from 1024 to 65535"),
+    ("DIFF_PORT_FORWARD", re.compile("on|off"), "restart", "on or off"),
+    ("DIFF_HOST_PORT", port_range, "restart", "a port from 1024 to 65535"),
     ("VM_EXTRA_PACKAGES", re.compile(r"(?:(?=.{1,1024}\Z)[a-z0-9][a-z0-9.+-]*"
                                      r"(?: [a-z0-9][a-z0-9.+-]*)*)?"),
      "setup", "apt package names separated by single spaces, or empty"),
@@ -80,6 +82,7 @@ RULES = {name: (rule, word, hint) for name, rule, word, hint in SETTINGS}
 # changes.
 ADDONS = [
     ("web-ui", "UI_PORT_FORWARD", "OpenRig web UI (one port, 127.0.0.1, to the host)"),
+    ("diff", "DIFF_PORT_FORWARD", "diff view of a seat's changes (one port, 127.0.0.1, to the host)"),
 ]
 
 

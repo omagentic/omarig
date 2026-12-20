@@ -14,6 +14,12 @@ its date, and the tag carries its text.
 
 ## Unreleased
 
+### Added
+
+- The `diff` add-on: `omarig diff <seat@rig>` opens a page in your browser with a seat's changes,
+  against main or uncommitted only, for its repos and their git worktrees, with the team's shared
+  repos in their own group (`omarig addon enable diff`, then `omarig setup`).
+
 ## 0.3.0 – 2026-12-16
 
 ### Added

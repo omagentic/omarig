@@ -133,7 +133,7 @@ vm::add_write() {
     printf '%s="%s"\n' VM_NAME "${VA_NAME}" UI_HOST_PORT "${VA_PORT}" \
       VM_MEMORY "${VA_MEMORY}" VM_CPUS "${VA_CPUS}" \
       RIGS_REPO_URL "${VA_URL}" RIGS_REPO_REF "${VA_REF}" \
-      UI_PORT_FORWARD off
+      UI_PORT_FORWARD off DIFF_PORT_FORWARD off
   } >"${tmp}" && mv -f "${tmp}" "$1"; then
     info "${1} written: UI_HOST_PORT=${VA_PORT}, VM_MEMORY=${VA_MEMORY}," \
       "VM_CPUS=${VA_CPUS}"

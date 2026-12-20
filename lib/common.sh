@@ -7,6 +7,20 @@
 readonly LIMA_VERSION_PIN="2.3.0"
 # shellcheck disable=SC2034 # used by the scripts that source this file
 readonly LIMA_MIN_VERSION="2.0.0"
+# The diff view add-on's diff2html bundles (DIFF2HTML_VERSION in versions.env):
+# SHA-256 of the files in the npm package diff2html@3.8.14 (bundles/js,
+# bundles/css and its MIT LICENSE.md), the same bytes as
+# cdn.jsdelivr.net/npm/diff2html@3.8.14/.
+# Provisioning installs them only with these checksums (OMARIG-67, A38).
+# shellcheck disable=SC2034 # used by the scripts that source this file
+# long-line: one checksum
+readonly DIFF2HTML_JS_SHA256=d74b089458bc2e1158e66630a82c78814c086bfeda174de0a3c247bbb5039036
+# shellcheck disable=SC2034 # used by the scripts that source this file
+# long-line: one checksum
+readonly DIFF2HTML_CSS_SHA256=1ef9da449d2372613223d55e863e79f90f8775be46b3772acee4eed6fb5b0d9e
+# shellcheck disable=SC2034 # used by the scripts that source this file
+# long-line: one checksum
+readonly DIFF2HTML_LICENSE_SHA256=6de794566a8feb4233594420299cec2dbfba51ae57201763541a5e7d627cb245
 # ShellCheck for host/install.sh --dev: official static release,
 # checksum-pinned.
 # shellcheck disable=SC2034 # used by the scripts that source this file
@@ -335,22 +349,40 @@ ui_port_user() {
     | awk -v me="${VM_NAME}" -v p="\"hostPort\":$1[,}]" '$0 ~ p && substr($0, 1, length(me) + 1) != me "[" { sub(/\[.*/, ""); print; exit }'
 }
 
-# check_ui_port: UI_HOST_PORT is free, or already this VM's forward.
+# check_ui_port: the host port of every add-on that is on (UI_HOST_PORT,
+# DIFF_HOST_PORT) is free, or already this VM's forward.
 # Globals:
-#   CONFIG_FILE, UI_HOST_PORT, UI_PORT_FORWARD (read)
+#   ADDON_PORTS and the settings it names (read)
 # Outputs:
 #   The error it stops with to stderr.
 # Returns:
 #   0 on success, else the status of the step that failed.
 check_ui_port() {
-  [[ "${UI_PORT_FORWARD}" = on ]] || return 0
-  local other owner p free=""
-  other=$(ui_port_user "${UI_HOST_PORT}")
-  owner=$(host_port_owner "${UI_HOST_PORT}")
+  local flag guest host
+  while read -r flag guest host; do
+    [[ "${!flag}" != on ]] || check_host_port "${host}"
+  done <<<"${ADDON_PORTS}"
+  return 0
+}
+
+# check_host_port <setting>: the host port that setting names is free, or
+# already this VM's forward; else stops with the command that picks a free one.
+# Globals:
+#   VM_NAME, DEFAULT_VM (read, for the command)
+# Arguments:
+#   $1: the setting, UI_HOST_PORT or DIFF_HOST_PORT
+# Outputs:
+#   The error it stops with to stderr.
+# Returns:
+#   0 when the port is free or this VM's.
+check_host_port() {
+  local name=$1 port=${!1} other owner p free=""
+  other=$(ui_port_user "${port}")
+  owner=$(host_port_owner "${port}")
   case ${owner} in "" | limactl* | ssh*) owner="" ;; esac
   [[ -n "${other}${owner}" ]] || return 0
-  p=${UI_HOST_PORT}
-  while [[ "${p}" -lt $((UI_HOST_PORT + 50)) ]]; do
+  p=${port}
+  while [[ "${p}" -lt $((port + 50)) ]]; do
     p=$((p + 1))
     if [[ -z "$(ui_port_user "${p}")" ]] \
       && [[ -z "$(host_port_owner "${p}")" ]]; then
@@ -358,10 +390,10 @@ check_ui_port() {
       break
     fi
   done
-  die "UI_HOST_PORT=${UI_HOST_PORT} is already used by" \
-    "${other:+VM ${other}}${owner:+${owner}}. Set" \
-    "UI_HOST_PORT=${free:-<a free port>} in ${CONFIG_FILE}, then run" \
-    "$(omarig_cmd) setup again."
+  die "${name}=${port} is already used by" \
+    "${other:+VM ${other}}${owner:+${owner}}. Pick another port:" \
+    "$(omarig_cmd) config set ${name} ${free:-<a free port>}, then" \
+    "$(omarig_cmd) setup."
 }
 
 # export_desktop_env: what host/desktop.sh reads from omarig, exported the same
@@ -491,21 +523,24 @@ load_config() {
 # top of it. A31: SELECTED_VM was checked by bin/omarig before.
 # Globals:
 #   PIN_VARS, REPO_ROOT, SELECTED_VM (read)
-#   CONFIG_FILE, DEFAULT_VM, PINNED, VM_NAME (changed), and whatever the files
-#   set
+#   CONFIG_FILE, DEFAULT_VM, DIFF2HTML_VERSION, PINNED, VM_NAME (changed), and
+#   whatever the files set
 # Outputs:
 #   The error it stops with to stderr.
 config::read() {
-  local v want
+  local v want d2h
   # shellcheck source=../versions.env
   . "${REPO_ROOT}/versions.env"
   PINNED=""
   for v in ${PIN_VARS}; do PINNED="${PINNED} ${v}=${!v:-}"; done
+  d2h=${DIFF2HTML_VERSION:-}
   config::choose
   want=${VM_NAME}
   unset VM_NAME
   # shellcheck source=/dev/null
   . "${CONFIG_FILE}"
+  # Pinned with its checksums (lib/common.sh), so config.env can't change it.
+  DIFF2HTML_VERSION=${d2h}
   [[ "${want}" = "${DEFAULT_VM}" ]] || [[ -z "${VM_NAME:-}" ]] \
     || [[ "${VM_NAME}" = "${want}" ]] \
     || die "${CONFIG_FILE}: VM_NAME is ${VM_NAME}; it must be ${want} or" \
@@ -553,7 +588,8 @@ config::choose() {
 #   GIT_USER_EMAIL, GIT_USER_NAME, OMARIG_MENU_KEY, OPEN_IN, PRIVATE_NET_ALLOW,
 #   OPEN_PANES_COLUMNS, OPEN_PANES_PER_TAB, RIGS_LOCAL_PATH, RIGS_REPO_REF,
 #   RIGS_REPO_URL, SEAT_COMPACT_PERCENT, UI_HOST_PORT, UI_PORT_FORWARD, VM_CPUS,
-#   VM_DISK, VM_EXTRA_PACKAGES, VM_MEMORY, VM_NAME (changed)
+#   VM_DISK, VM_EXTRA_PACKAGES, VM_MEMORY, VM_NAME, DIFF_HOST_PORT,
+#   DIFF_PORT_FORWARD (changed)
 config::defaults() {
   VM_NAME=${VM_NAME:-omarig}
   VM_CPUS=${VM_CPUS:-4}
@@ -566,6 +602,8 @@ config::defaults() {
   GIT_USER_EMAIL=${GIT_USER_EMAIL:-omarig@example.invalid}
   UI_PORT_FORWARD=${UI_PORT_FORWARD:-on}
   UI_HOST_PORT=${UI_HOST_PORT:-17433}
+  DIFF_PORT_FORWARD=${DIFF_PORT_FORWARD:-off}
+  DIFF_HOST_PORT=${DIFF_HOST_PORT:-17434}
   VM_EXTRA_PACKAGES=${VM_EXTRA_PACKAGES:-}
   OPEN_IN=${OPEN_IN:-herdr}
   # empty: SUPER + ALT + O; only the default VM has a hotkey
@@ -579,13 +617,13 @@ config::defaults() {
 # Stops with one message at the first value that isn't allowed: every pin set,
 # then the names, numbers and choices, then config::validate_text.
 # Globals:
-#   CONFIG_FILE, OPEN_IN, PIN_VARS, REPO_ROOT, UI_HOST_PORT, UI_PORT_FORWARD,
-#   VM_CPUS, VM_NAME (read)
+#   CONFIG_FILE, DIFF2HTML_VERSION, DIFF_HOST_PORT, DIFF_PORT_FORWARD, OPEN_IN,
+#   PIN_VARS, REPO_ROOT, UI_HOST_PORT, UI_PORT_FORWARD, VM_CPUS, VM_NAME (read)
 # Outputs:
 #   The error it stops with to stderr.
 config::validate() {
   local v
-  for v in ${PIN_VARS}; do
+  for v in ${PIN_VARS} DIFF2HTML_VERSION; do
     [[ -n "${!v:-}" ]] \
       || die \
         "${v} is missing in ${REPO_ROOT}/versions.env (incomplete checkout?" \
@@ -596,18 +634,21 @@ config::validate() {
     || die "VM_NAME in ${CONFIG_FILE} uses A-Z, a-z, 0-9 and - (not first)," \
       "at most ${VM_NAME_MAX} characters"
   case ${VM_CPUS} in *[!0-9]* | '') die "VM_CPUS must be a number" ;; esac
-  case ${UI_PORT_FORWARD} in
-    on | off)
-      ;;
-    *)
-      die "UI_PORT_FORWARD must be on or off"
-      ;;
-  esac
-  case ${UI_HOST_PORT} in
-    *[!0-9]* | '')
-      die "UI_HOST_PORT must be a number"
-      ;;
-  esac
+  for v in UI_PORT_FORWARD DIFF_PORT_FORWARD; do
+    case ${!v} in
+      on | off) ;;
+      *) die "${v} must be on or off" ;;
+    esac
+  done
+  for v in UI_HOST_PORT DIFF_HOST_PORT; do
+    case ${!v} in
+      *[!0-9]* | '') die "${v} must be a number" ;;
+    esac
+  done
+  [[ "${UI_PORT_FORWARD}${DIFF_PORT_FORWARD}" != onon ]] \
+    || [[ "${UI_HOST_PORT}" != "${DIFF_HOST_PORT}" ]] \
+    || die "UI_HOST_PORT and DIFF_HOST_PORT are both ${UI_HOST_PORT};" \
+      "set DIFF_HOST_PORT to another port in ${CONFIG_FILE}"
   case ${OPEN_IN} in
     herdr | cmux)
       ;;
@@ -965,20 +1006,21 @@ warn_pin_overrides() {
 }
 
 # A5 (docs/security.md#attack-patterns): Lima's automatic forwards off; only the
-# web UI, on the host's 127.0.0.1.
+# add-ons that are on (web UI, diff view, A38), each on the host's 127.0.0.1.
 # Globals:
-#   UI_HOST_PORT, UI_PORT, UI_PORT_FORWARD (read)
+#   ADDON_PORTS and the settings it names (read)
 # Outputs:
 #   Its result to stdout.
 port_forwards_json() {
   # long-line: one quoted value
   local ignore_all='{"guestIP": "127.0.0.1", "guestPortRange": [1, 65535], "proto": "any", "ignore": true}, {"guestIP": "0.0.0.0", "guestIPMustBeZero": false, "guestPortRange": [1, 65535], "proto": "any", "ignore": true}'
-  if [[ "${UI_PORT_FORWARD}" = on ]]; then
+  local rules="" flag guest host
+  while read -r flag guest host; do
+    [[ "${!flag}" = on ]] || continue
     # long-line: printf's format string is one argument
-    printf '[{"guestIP": "127.0.0.1", "guestPort": %s, "hostIP": "127.0.0.1", "hostPort": %s, "proto": "tcp"}, %s]' "${UI_PORT}" "${UI_HOST_PORT}" "${ignore_all}"
-  else
-    printf '[%s]' "${ignore_all}"
-  fi
+    rules="${rules}$(printf '{"guestIP": "127.0.0.1", "guestPort": %s, "hostIP": "127.0.0.1", "hostPort": %s, "proto": "tcp"}' "${!guest}" "${!host}"), "
+  done <<<"${ADDON_PORTS}"
+  printf '[%s%s]' "${rules}" "${ignore_all}"
 }
 
 # Prints Lima's VM type for this host: vz on macOS, qemu on Linux. The VM's

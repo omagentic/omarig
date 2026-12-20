@@ -6,7 +6,12 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # for the whole file: read by the files bin/omarig sources after this one
 
-readonly UI_PORT=7433 # OpenRig web UI inside the VM
+readonly UI_PORT=7433   # OpenRig web UI inside the VM
+readonly DIFF_PORT=7434 # the diff view add-on inside the VM (OMARIG-67)
+# The add-ons that forward a port (A5): per line the on/off setting, the port in
+# the VM and the setting with the host's port (lib/py/config_edit.py ADDONS).
+# long-line: one table, a line per add-on
+readonly ADDON_PORTS=$'UI_PORT_FORWARD UI_PORT UI_HOST_PORT\nDIFF_PORT_FORWARD DIFF_PORT DIFF_HOST_PORT'
 # The longest VM name (--vm, VM_NAME, a settings file): far above the names
 # people use, and lib/py/other_vms.py's display limit.
 readonly VM_NAME_MAX=64

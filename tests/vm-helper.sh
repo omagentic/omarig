@@ -2809,6 +2809,449 @@ expect "success: the fetch as before" '^==> Team rigs ready'
 expect "success: exit 0" '^exit=0$'
 rm -rf "$WORK/home/rigs" "$WORK/home/work" "$WORK/bare.git" "$WORK/src" "$WORK/opt/vm.env"
 
+echo "diff view server (OMARIG-67, A38)"
+# The real server on a free port, a stub tmux that names each seat's pane folder, and stand-in
+# bundles; requests go to it the way the host's forward delivers them (Host 127.0.0.1:17434).
+DV="$WORK/dv"
+mkdir -p "$DV/assets" "$WORK/home/work"
+printf '/* js */\n' >"$DV/assets/diff2html-ui-slim.min.js"
+printf '/* css */\n' >"$DV/assets/diff2html.min.css"
+cp "$REPO_ROOT/vm/omarig-diffview.js" "$REPO_ROOT/vm/omarig-diffview.css" "$WORK/opt/"
+printf 'DIFF_HOST_PORT=17434\nDIFF2HTML_VERSION=3.8.14\n' >"$WORK/opt/vm.env"
+: >"$DV/panes"
+stub tmux "cat '$DV/panes'"
+DV_PORT=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" OMARIG_DIFF_PORT="$DV_PORT" OMARIG_DIFF_ASSETS="$DV/assets" \
+  python3 -I "$WORK/opt/omarig-vm" diff-serve >"$DV/server.log" 2>&1 &
+DV_PID=$!
+trap 'kill "$DV_PID" 2>/dev/null; rm -rf "$WORK"' EXIT
+python3 -c 'import socket, sys, time
+for _ in range(100):
+    try:
+        socket.create_connection(("127.0.0.1", int(sys.argv[1])), 0.2).close(); sys.exit(0)
+    except OSError:
+        time.sleep(0.1)
+sys.exit(1)' "$DV_PORT" || echo "  (the diff server did not start: $(cat "$DV/server.log"))"
+
+# dv <method> <path> [host|-] [origin]: one request; "status=N" and the headers in $OUT, the body in $DV/body
+dv() {
+  python3 -c 'import http.client, sys
+port, method, path, host, origin, out, body = sys.argv[1:8]
+c = http.client.HTTPConnection("127.0.0.1", int(port), timeout=60)
+c.putrequest(method, path, skip_host=True)
+if host != "-":
+    c.putheader("Host", host)
+if origin:
+    c.putheader("Origin", origin)
+c.endheaders()
+r = c.getresponse()
+data = r.read()
+with open(out, "w") as fh:
+    fh.write("status=%d\n" % r.status)
+    for k, v in r.getheaders():
+        fh.write("%s: %s\n" % (k, v))
+open(body, "wb").write(data)' "$DV_PORT" "$1" "$2" "${3:-127.0.0.1:17434}" "${4:-}" "$OUT" "$DV/body"
+  [ "$VERBOSE" = 1 ] && { echo "--- dv $*"; cat "$OUT"; head -c 400 "$DV/body"; echo; }
+  return 0
+}
+# dj <python expression over d, the JSON body>: prints its value
+dj() { python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(eval(sys.argv[2]))' "$DV/body" "$1" 2>&1; }
+# dfile <path> <rest>: dj on the record of the changed file with that path
+dfile() { dj "next(f for r in d['repos'] for f in r['files'] if f['path'] == '$1')$2"; }
+# check_absent <case> <path>: passes if the path doesn't exist
+check_absent() { if [ ! -e "$2" ]; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; else FAIL=$((FAIL + 1)); printf '  FAIL  %s (%s exists)\n' "$1" "$2"; fi; }
+# gitc <dir> <args…>: git with a throwaway identity
+gitc() { /usr/bin/git -C "$1" -c user.name=t -c user.email=t@example.invalid "${@:2}"; }
+# lines <n> <prefix>: n numbered lines
+lines() { seq 1 "$1" | sed "s/^/$2 /"; }
+
+# Seat a: its pane is in a plain folder with one repo directly below it, one two levels down
+# (not searched) and a symlink to a repo outside the folder (not followed).
+A="$WORK/home/work/a"
+mkdir -p "$A/r1" "$A/sub/deep" "$WORK/outside"
+for r in "$A/r1" "$A/sub/deep" "$WORK/outside"; do
+  gitc "$r" init -q -b main
+  echo base >"$r/small.txt"; gitc "$r" add -A; gitc "$r" commit -qm init
+  echo changed >>"$r/small.txt"
+done
+ln -s "$WORK/outside" "$A/link"
+lines 400 keep >"$A/r1/at-limit.txt"
+lines 401 big >"$A/r1/over-limit.txt"
+echo '{"lockfileVersion": 3}' >"$A/r1/package-lock.json"
+python3 -c 'print("x" * 1000)' >"$A/r1/line-1000.txt"
+python3 -c 'print("y" * 1001)' >"$A/r1/line-1001.txt"
+printf '</script><script>alert(1)</script><!--&amp;\n' >"$A/r1/hostile.html"
+printf 'a  b\n' >"$A/r1/ws.txt"
+# Names git quotes in a diff header (a tab, a quote, a backslash) or ends with a tab (a space).
+odd_names=("tab$(printf '\t')name.txt" 'we ird"name.txt' 'back\slash.txt' 'sp ace.txt')
+for n in "${odd_names[@]}"; do printf 'one\n' >"$A/r1/$n"; done
+gitc "$A/r1" add -A ws.txt "${odd_names[@]}"; gitc "$A/r1" commit -qm ws
+printf 'a b\n' >"$A/r1/ws.txt"
+for n in "${odd_names[@]}"; do printf 'two\n' >>"$A/r1/$n"; done
+printf 'a@x\t%s\n' "$A" >"$DV/panes"
+
+dv GET /s/a@x/
+expect "page: 200" '^status=200$'
+expect "page: the CSP header, scripts only from the server itself" "^Content-Security-Policy: default-src 'none'; script-src 'self';"
+expect "page: no sniffing" '^X-Content-Type-Options: nosniff$'
+expect "page: the four controls aren't restored by the browser on reload" '^4$' <(grep -o 'autocomplete="off"' "$DV/body" | wc -l)
+expect "page: not cached" '^Cache-Control: no-store$'
+expect_not "page: no cookie" '^Set-Cookie:'
+expect_not "page: a file's </script> doesn't end the data block" '</script><script>alert' "$DV/body"
+expect "page: it is escaped inside the data" '\\u003c/script\\u003e\\u003cscript\\u003ealert' "$DV/body"
+expect_not "page: no comment or entity opened by the data" '<!--&amp;' "$DV/body"
+dv GET /s/a@x/diff.json
+expect "diff.json: 200" '^status=200$'
+expect "diff.json: JSON" '^Content-Type: application/json'
+expect "seat a: the repo one level below the pane folder" '^\[.r1.\]$' <(dj "[r['name'] for r in d['repos']]")
+expect "seat a: not two levels down, not through a symlink out of it" '^1$' <(dj "len(d['repos'])")
+expect "a changed file: shown" '^None$' <(dfile small.txt "['collapsed']")
+expect "400 changed lines: still shown" '^None$' <(dfile at-limit.txt "['collapsed']")
+expect "401 changed lines: collapsed, with the count" '^401 changed lines$' <(dfile over-limit.txt "['collapsed']")
+expect "a lockfile: collapsed as generated" '^generated file or very long lines$' <(dfile package-lock.json "['collapsed']")
+expect "a line of 1,000 characters: shown" '^None$' <(dfile line-1000.txt "['collapsed']")
+expect "a line of 1,001 characters: collapsed as generated" '^generated file or very long lines$' <(dfile line-1001.txt "['collapsed']")
+expect "an untracked file: new, marked untracked" "^\\[\\('N', True\\)\\]$" <(dj "[(f['status'], f['untracked']) for r in d['repos'] for f in r['files'] if f['path'] == 'at-limit.txt']")
+expect "fewer than 50 files: folders open" '^False$' <(dj "d['repos'][0]['foldersCollapsed']")
+for n in "${odd_names[@]}"; do
+  expect "a name git quotes or tabs, $(printf %q "$n"): its diff" '^True$' <(dj "next('+two' in f['diff'] for r in d['repos'] for f in r['files'] if f['path'] == $(json_str "$n"))")
+done
+dv GET '/s/a@x/diff.json?whitespace=1'
+expect "whitespace=1: a whitespace-only change stays, marked" '^True$' <(dfile ws.txt ".get('wsOnly')")
+expect "whitespace=1: other changes keep their diff" '^True$' <(dfile small.txt "['diff'] != ''")
+for n in "${odd_names[@]}"; do
+  expect "whitespace=1, $(printf %q "$n"): its diff, not called whitespace only" '^\(True, None\)$' <(dj "next(('+two' in f['diff'], f.get('wsOnly')) for r in d['repos'] for f in r['files'] if f['path'] == $(json_str "$n"))")
+done
+dv GET /s/a%40x/diff.json
+expect "the seat with @ encoded as %40: the same seat" '^status=200$'
+dv GET /s/a@x/diff.json
+expect "against main is the default: the page-wide mode" '^against-main$' <(dj "d['mode']")
+expect "against main, a repo without a remote: falls back to uncommitted" "^\\('uncommitted', True, 'no remote'\\)$" <(dj "(lambda r: (r['mode'], r['fallback'], r['fallbackReason']))(d['repos'][0])")
+
+# Round 3, the two modes: a clone of a bare repo (origin/HEAD set) with one commit not pushed and
+# one change not committed; then a branch with its own commit; then a remote without origin/HEAD.
+M="$WORK/home/work/m"
+gitc "$DV" init -q --bare -b main remote.git
+gitc "$DV" clone -q remote.git seed 2>/dev/null
+echo first >"$DV/seed/pushed.txt"; gitc "$DV/seed" add -A; gitc "$DV/seed" commit -qm first; gitc "$DV/seed" push -q origin main
+gitc "$WORK/home/work" clone -q "$DV/remote.git" m
+echo second >"$M/committed.txt"; gitc "$M" add -A; gitc "$M" commit -qm second
+echo third >>"$M/pushed.txt"
+printf 'a@x\t%s\nm@x\t%s\n' "$A" "$M" >"$DV/panes"
+# files_of: the paths of every changed file in the JSON body, sorted
+files_of() { dj "sorted(f['path'] for r in d['repos'] for f in r['files'])"; }
+dv GET /s/m@x/diff.json
+expect "against main, a seat on main: the commit not pushed and the uncommitted change" "^\\['committed.txt', 'pushed.txt'\\]$" <(files_of)
+expect "against main, a seat on main: no fallback" "^\\('against-main', False\\)$" <(dj "(d['repos'][0]['mode'], d['repos'][0]['fallback'])")
+dv GET '/s/m@x/diff.json?mode=uncommitted'
+expect "uncommitted only: just the change not committed" "^\\['pushed.txt'\\]$" <(files_of)
+expect "uncommitted only: the page-wide mode" '^uncommitted$' <(dj "d['mode']")
+dv GET '/s/m@x/diff.json?mode=uncommitted&whitespace=1'
+expect "uncommitted only with whitespace=1: 200" '^status=200$'
+gitc "$M" checkout -q -b topic; echo topic >"$M/topic.txt"; gitc "$M" add topic.txt; gitc "$M" commit -qm topic
+dv GET '/s/m@x/diff.json?mode=against-main'
+expect "against main, a branch: everything since main, its own commits included" "^\\['committed.txt', 'pushed.txt', 'topic.txt'\\]$" <(files_of)
+gitc "$M" remote set-head origin -d
+dv GET /s/m@x/diff.json
+expect "a remote without origin/HEAD: falls back" "^\\('uncommitted', True\\)$" <(dj "(d['repos'][0]['mode'], d['repos'][0]['fallback'])")
+expect "a remote without origin/HEAD: names the fix" 'git remote set-head origin --auto' <(dj "d['repos'][0]['fallbackReason']")
+# A repo's fsmonitor hook doesn't run in the server (A38).
+printf '#!/bin/sh\ntouch "%s/fsmonitor-ran"\nexit 1\n' "$DV" >"$DV/fsmonitor.sh"; chmod +x "$DV/fsmonitor.sh"
+gitc "$M" config core.fsmonitor "$DV/fsmonitor.sh"
+dv GET /s/m@x/diff.json
+expect "a repo with an fsmonitor hook: answered" '^status=200$'
+check_absent "a repo with an fsmonitor hook: the hook didn't run" "$DV/fsmonitor-ran"
+gitc "$M" config --unset core.fsmonitor
+# A repo's diff prefix settings don't change the names the server reads (tracked and untracked).
+echo untracked >"$M/new-untracked.txt"
+for setting in diff.noprefix diff.mnemonicPrefix; do
+  gitc "$M" config "$setting" true
+  for mode in against-main uncommitted; do
+    dv GET "/s/m@x/diff.json?mode=$mode"
+    expect "$setting=true, $mode: every file keeps its diff" '^True$' <(dj "all(f['diff'] for r in d['repos'] for f in r['files']) and any(f['untracked'] for r in d['repos'] for f in r['files'])")
+  done
+  gitc "$M" config --unset "$setting"
+done
+rm -f "$M/new-untracked.txt"
+# The mode is one of two words: anything else is 400, and git never sees the request's bytes.
+stub git 'printf "%s\n" "$*" >>"'"$DV"'/git-argv"; exec /usr/bin/git "$@"'
+: >"$DV/git-argv"
+for bad in HEAD 'origin%2FHEAD' '%24(id)' '--output=x' main against-main%20 Uncommitted ''; do
+  dv GET "/s/m@x/diff.json?mode=$bad"
+  expect "mode=$bad: 400" '^status=400$'
+done
+expect_empty "refused modes: git not run at all" "$DV/git-argv"
+dv GET '/s/m@x/diff.json?mode=uncommitted&mode=against-main'
+expect "mode twice: 404" '^status=404$'
+dv GET /s/m@x/diff.json
+expect_not "a valid mode: its word never in git's arguments" 'against-main|uncommitted' "$DV/git-argv"
+expect "a valid mode: git ran (the log works)" 'merge-base HEAD refs/remotes/origin/HEAD|rev-parse' "$DV/git-argv"
+rm -f "$WORK/bin/git"
+printf 'a@x\t%s\n' "$A" >"$DV/panes"
+
+# Seat b: its pane folder is itself a repo, with 49 then 50 changed files; seat c: 1,999 then 2,000
+# changed lines in all, no file over 400.
+B="$WORK/home/work/b"
+mkdir -p "$B/src"
+gitc "$B" init -q -b main
+for i in $(seq 1 49); do echo "f$i" >"$B/src/f$i.txt"; done
+C="$WORK/home/work/c"
+mkdir -p "$C"
+gitc "$C" init -q -b main
+for i in 1 2 3 4; do lines 400 "l$i" >"$C/part$i.txt"; done
+lines 399 l5 >"$C/part5.txt"
+printf 'a@x\t%s\nb@x\t%s\nc@x\t%s\n' "$A" "$B" "$C" >"$DV/panes"
+dv GET /s/b@x/diff.json
+expect "seat b: the pane folder's own repo" '^\[.b.\]$' <(dj "[r['name'] for r in d['repos']]")
+expect "seat b, 49 files: folders open" '^False$' <(dj "d['repos'][0]['foldersCollapsed']")
+echo f50 >"$B/src/f50.txt"
+dv GET /s/b@x/diff.json
+expect "seat b, 50 files: folders closed" '^True$' <(dj "d['repos'][0]['foldersCollapsed']")
+dv GET /s/c@x/diff.json
+expect "seat c, 1,999 lines in all: files shown" '^None$' <(dfile part5.txt "['collapsed']")
+echo l5-400 >>"$C/part5.txt"
+dv GET /s/c@x/diff.json
+expect "seat c, 2,000 lines in all: every file collapsed with the total" '^2000 changed lines in all; open files one by one$' <(dfile part1.txt "['collapsed']")
+expect "seat c, 2,000 lines in all: the 400-line files too" '^5$' <(dj "sum(f['collapsed'] is not None for r in d['repos'] for f in r['files'])")
+# Seat e: 50 changed files counted over the page, two repos together; seat f: 39 repos, all shown.
+E="$WORK/home/work/e"
+for r in r1 r2; do mkdir -p "$E/$r/src"; gitc "$E/$r" init -q -b main; done
+for i in $(seq 1 25); do echo "f$i" >"$E/r1/src/f$i.txt"; done
+for i in $(seq 1 24); do echo "f$i" >"$E/r2/src/f$i.txt"; done
+F="$WORK/home/work/f"
+for i in $(seq -w 1 39); do mkdir -p "$F/r$i"; gitc "$F/r$i" init -q -b main; done
+printf 'e@x\t%s\nf@x\t%s\n' "$E" "$F" >>"$DV/panes"
+dv GET /s/e@x/diff.json
+expect "seat e, 49 files in two repos: folders open" '^\[False, False\]$' <(dj "[r['foldersCollapsed'] for r in d['repos']]")
+echo f25 >"$E/r2/src/f25.txt"
+dv GET /s/e@x/diff.json
+expect "seat e, 50 files in two repos: every folder closed" '^\[True, True\]$' <(dj "[r['foldersCollapsed'] for r in d['repos']]")
+dv GET /s/f@x/diff.json
+expect "seat f, 39 repos: all shown" '^39$' <(dj "len(d['repos'])")
+expect "seat f, 39 repos: nothing cut off" '^False$' <(dj "d['reposCutOff']")
+expect "seat f: the page's limit is 40" '^40$' <(dj "d['reposMax']")
+dv GET /s/e@x/diff.json
+expect "seat e, 2 repos: nothing cut off" '^False$' <(dj "d['reposCutOff']")
+
+# Seat g (OMARIG-67 rework): an own repo with worktrees outside the seat's folder, and the shared
+# repos of rigs.yaml in their own group after it. A worktree's path comes from the repo's metadata,
+# which a seat can write, so forged entries are tried too (A38).
+[ -d "$WORK/home/rigs" ] && mv "$WORK/home/rigs" "$WORK/rigs.keep"
+G="$WORK/home/work/g"
+T="$WORK/trees"
+mkdir -p "$G/r1" "$T" "$WORK/home/.cache"
+for r in "$G/r1" "$WORK/home/work/s1" "$WORK/home/work/s2"; do
+  mkdir -p "$r"; gitc "$r" init -q -b main; echo base >"$r/f.txt"; gitc "$r" add -A; gitc "$r" commit -qm init
+done
+gitc "$G/r1" worktree add -q -b feat/x "$T/wt-x"
+echo change >>"$T/wt-x/f.txt"
+gitc "$G/r1" worktree add -q --detach "$T/wt-d"
+gitc "$G/r1" worktree add -q -b dot "$WORK/home/.cache/wt-dot"
+gitc "$G/r1" worktree add -q -b home "$T/wt-h"
+gitc "$G/r1" worktree add -q -b other "$T/wt-o"
+gitc "$G/r1" worktree add -q -b link "$T/wt-l"
+gitc "$WORK/home/work/s1" worktree add -q -b s-feat "$T/s1-wt"
+ln -s "$T" "$WORK/trees-link"
+# forged: the home folder, a repo of its own, the path through a link
+echo "$WORK/home/.git" >"$G/r1/.git/worktrees/wt-h/gitdir"
+echo "$WORK/outside/.git" >"$G/r1/.git/worktrees/wt-o/gitdir"
+echo "$WORK/trees-link/wt-x/.git" >"$G/r1/.git/worktrees/wt-l/gitdir"
+team $'repos:\n  - name: s1\n  - name: s2'
+printf 'g@x\t%s\n' "$G" >>"$DV/panes"
+dv GET /s/g@x/diff.json
+expect "seat g: 200" '^status=200$'
+expect "seat g: its repo and two worktrees first, then the shared repos and a shared repo's worktree" \
+  "^\\[\\('r1', 'own', False\\), \\('wt-d', 'own', True\\), \\('wt-x', 'own', True\\), \\('s1', 'shared', False\\), \\('s1-wt', 'shared', True\\), \\('s2', 'shared', False\\)\\]$" \
+  <(dj "sorted([(r['name'], r['group'], r['worktree']) for r in d['repos']], key=lambda t: (t[1] == 'shared', t[0][:2], t[0]))")
+expect "seat g: own before shared in the data" "^\\['own', 'own', 'own', 'shared', 'shared', 'shared'\\]$" <(dj "[r['group'] for r in d['repos']]")
+expect "seat g: the branches" "^\\[\\('r1', 'main'\\), \\('s1-wt', 's-feat'\\), \\('wt-x', 'feat/x'\\)\\]$" \
+  <(dj "sorted((r['name'], r['branch']) for r in d['repos'] if r['name'] in ('r1', 'wt-x', 's1-wt'))")
+expect "seat g: a detached worktree says so" '^detached at [0-9a-f]{12}$' <(dj "next(r['branch'] for r in d['repos'] if r['name'] == 'wt-d')")
+expect "seat g: a worktree's changes are shown" '^True$' <(dj "next('+change' in f['diff'] for r in d['repos'] if r['name'] == 'wt-x' for f in r['files'])")
+dj "[r['path'] for r in d['repos']]" >"$DV/paths"
+expect_not "seat g: no worktree in a dot folder of the home" 'wt-dot' "$DV/paths"
+expect_not "seat g: not the home folder itself" "/home'" "$DV/paths"
+expect_not "seat g: not a repo of its own, entered as a worktree" '/outside' "$DV/paths"
+expect_not "seat g: not a path through a link" 'trees-link' "$DV/paths"
+expect "seat g: nothing cut off" '^False$' <(dj "d['reposCutOff']")
+# Seat h (rework review): 100 forged entries of directories that aren't worktrees: at most 40 are
+# looked at (git calls), so a forged list can't start unbounded git work. git lists the linked
+# worktrees by path, so the real one (a0) is among the 40 and the other 39 are forged.
+H="$WORK/home/work/h"
+mkdir -p "$H/r" "$WORK/forged"
+gitc "$H/r" init -q -b main; echo base >"$H/r/f.txt"; gitc "$H/r" add -A; gitc "$H/r" commit -qm init
+gitc "$H/r" worktree add -q -b a0 "$WORK/forged/a0"
+for i in $(seq 1 100); do
+  mkdir -p "$WORK/forged/d$i"
+  cp -r "$H/r/.git/worktrees/a0" "$H/r/.git/worktrees/f$i"
+  echo "$WORK/forged/d$i/.git" >"$H/r/.git/worktrees/f$i/gitdir"
+done
+printf 'h@x\t%s\n' "$H" >>"$DV/panes"
+stub git 'echo "$*" >>"'"$DV"'/git.log"; exec /usr/bin/git "$@"'
+: >"$DV/git.log"
+dv GET /s/h@x/diff.json
+rm -f "$WORK/bin/git"
+expect "seat h, 100 forged entries: 200" '^status=200$'
+expect "seat h, 100 forged entries: none shown, the real worktree is" "^\\['r', 'a0'\\]$" <(dj "[r['name'] for r in d['repos'] if r['group'] == 'own']")
+expect "seat h, 100 forged entries: at most 40 looked at" '^39$' <(grep -c -- "-C $WORK/forged/d" "$DV/git.log")
+# The home folder made a real linked worktree of the repo (~/.git naming it): the home rule alone
+# keeps it off the page, which would otherwise list the home's own files. The forged entries go
+# first (prune: their .git files don't exist), so the home is among the entries looked at.
+gitc "$H/r" worktree prune
+expect "seat h: the forged entries pruned" '^2$' <(/usr/bin/git -C "$H/r" worktree list | wc -l)
+gitc "$H/r" worktree add -q -b hw "$WORK/hw"
+mv "$WORK/hw/.git" "$WORK/home/.git"
+echo "$WORK/home/.git" >"$H/r/.git/worktrees/hw/gitdir"
+echo note >"$WORK/home/secret-note.txt"
+dv GET /s/h@x/diff.json
+expect "seat h, the home a real worktree of the repo: git agrees" "^$WORK/home\$" <(/usr/bin/git -C "$WORK/home" rev-parse --show-toplevel 2>&1)
+dj "[r['path'] for r in d['repos']]" >"$DV/paths"
+expect_not "seat h, the home a real worktree of the repo: not shown" "/home'" "$DV/paths"
+expect_not "seat h, the home a real worktree of the repo: none of its files" 'secret-note' "$DV/body"
+rm -f "$WORK/home/.git" "$WORK/home/secret-note.txt"
+rm -rf "$WORK/hw"
+gitc "$H/r" worktree prune
+# Seat j: the main clone and its linked worktree side by side, the worktree first in folder order:
+# the label "(worktree)" stays with the linked one.
+J="$WORK/home/work/j"
+mkdir -p "$J/z"
+gitc "$J/z" init -q -b main; echo base >"$J/z/f.txt"; gitc "$J/z" add -A; gitc "$J/z" commit -qm init
+gitc "$J/z" worktree add -q -b feat "$J/a-wt"
+printf 'j@x\t%s\n' "$J" >>"$DV/panes"
+dv GET /s/j@x/diff.json
+expect "seat j: the main clone isn't labelled a worktree, the linked one is" "^\\[\\('a-wt', True, 'feat'\\), \\('z', False, 'main'\\)\\]$" \
+  <(dj "sorted((r['name'], r['worktree'], r['branch']) for r in d['repos'] if r['group'] == 'own')")
+# A forged entry through a link to the main clone, on a branch of its own, doesn't relabel it: the
+# label comes from git's first entry for the folder, and git names the main worktree first. Seat
+# j2's folder is the main clone itself, so its own list is the one read.
+ln -s "$J/z" "$WORK/j-link"
+cp -r "$J/z/.git/worktrees/a-wt" "$J/z/.git/worktrees/fz"
+echo "$WORK/j-link/.git" >"$J/z/.git/worktrees/fz/gitdir"
+echo 'ref: refs/heads/release-signed-off' >"$J/z/.git/worktrees/fz/HEAD"
+printf 'j2@x\t%s\n' "$J/z" >>"$DV/panes"
+dv GET /s/j2@x/diff.json
+expect "seat j2, a forged entry linking to the main clone: the label stays" "^\\[\\('a-wt', True, 'feat'\\), \\('z', False, 'main'\\)\\]$" \
+  <(dj "sorted((r['name'], r['worktree'], r['branch']) for r in d['repos'] if r['group'] == 'own')")
+rm "$WORK/j-link"
+gitc "$J/z" worktree prune
+dv GET /s/f@x/diff.json
+expect "seat f, 39 own and 3 shared: 40 in all" '^40$' <(dj "len(d['repos'])")
+expect "seat f, 39 own and 3 shared: the own first, then one shared" '^39 1$' <(dj "'%d %d' % (sum(r['group'] == 'own' for r in d['repos']), sum(r['group'] == 'shared' for r in d['repos']))")
+expect "seat f, 39 own and 3 shared: the rest is cut off" '^True$' <(dj "d['reposCutOff']")
+for i in 40 41; do mkdir -p "$F/r$i"; gitc "$F/r$i" init -q -b main; done
+dv GET /s/f@x/diff.json
+expect "seat f, 41 own: 40 own, no shared" '^40 0$' <(dj "'%d %d' % (sum(r['group'] == 'own' for r in d['repos']), sum(r['group'] == 'shared' for r in d['repos']))")
+expect "seat f, 41 own: cut off" '^True$' <(dj "d['reposCutOff']")
+rm -rf "$WORK/home/rigs"
+[ -d "$WORK/rigs.keep" ] && mv "$WORK/rigs.keep" "$WORK/home/rigs"
+dv GET /s/a@x/diff.json
+expect "seats one after another: a's data is still a's" '^\[.r1.\]$' <(dj "[r['name'] for r in d['repos']]")
+expect "seats one after another: no file of b in a" '^0$' <(dj "sum(f['path'].startswith('src/') for r in d['repos'] for f in r['files'])")
+
+# An idle connection (a browser's preconnect, another process on the host) doesn't hold up the view.
+check_idle() {
+  python3 -c 'import http.client, socket, sys, time
+port = int(sys.argv[1])
+idle = socket.create_connection(("127.0.0.1", port))
+start = time.time()
+c = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
+c.request("GET", "/s/a@x/diff.json", headers={"Host": "127.0.0.1:17434"})
+status = c.getresponse().status
+print("status=%d in-time=%s" % (status, time.time() - start < 5))
+idle.close()' "$DV_PORT" 2>&1
+}
+expect "an idle connection open: the next request still answers in time" '^status=200 in-time=True$' <(check_idle)
+# A cross-site page's <img>/<script> sends no Origin, but Sec-Fetch-Site: only the page itself or the link pass.
+# site_req <value>: GET diff.json with that Sec-Fetch-Site; prints the status
+site_req() {
+  python3 -c 'import http.client, sys
+c = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]), timeout=60)
+c.request("GET", "/s/a@x/diff.json", headers={"Host": "127.0.0.1:17434", "Sec-Fetch-Site": sys.argv[2]})
+print("status=%d" % c.getresponse().status)' "$DV_PORT" "$1"
+}
+for v in cross-site same-site; do expect "Sec-Fetch-Site: $v: 403" '^status=403$' <(site_req "$v"); done
+for v in same-origin none; do expect "Sec-Fetch-Site: $v: 200" '^status=200$' <(site_req "$v"); done
+# Six requests at once: at most two diff builds run at the same time (git processes counted by a wrapper).
+if command -v flock >/dev/null 2>&1; then
+  stub git 'exec 9>"'"$DV"'/git.lock"
+flock 9; n=$(( $(cat "'"$DV"'/git.now" 2>/dev/null || echo 0) + 1 )); echo "$n" >"'"$DV"'/git.now"
+[ "$n" -le "$(cat "'"$DV"'/git.max" 2>/dev/null || echo 0)" ] || echo "$n" >"'"$DV"'/git.max"; flock -u 9
+sleep 0.05; /usr/bin/git "$@"; rc=$?
+flock 9; echo $(( $(cat "'"$DV"'/git.now") - 1 )) >"'"$DV"'/git.now"; flock -u 9
+exit "$rc"'
+  rm -f "$DV/git.now" "$DV/git.max"
+  python3 -c 'import http.client, sys, threading
+out = []
+def get():
+    c = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]), timeout=120)
+    c.request("GET", "/s/a@x/diff.json", headers={"Host": "127.0.0.1:17434"})
+    out.append(c.getresponse().status)
+ts = [threading.Thread(target=get) for _ in range(6)]
+[t.start() for t in ts]
+[t.join() for t in ts]
+print(" ".join(map(str, sorted(out))))' "$DV_PORT" >"$DV/par.out" 2>&1
+  rm -f "$WORK/bin/git"
+  expect "six requests at once: all answered" '^200 200 200 200 200 200$' "$DV/par.out"
+  expect "six requests at once: at most two builds (git processes) at a time" '^[12]$' "$DV/git.max"
+else
+  echo "  skip  six requests at once: no flock(1)"
+fi
+# A client that resets its connection before the answer: no traceback in the log ("logs nothing" below).
+python3 -c 'import socket, struct, sys
+s = socket.create_connection(("127.0.0.1", int(sys.argv[1])))
+s.sendall(b"GET /s/a@x/ HTTP/1.1\r\nHost: 127.0.0.1:17434\r\n\r\n")
+s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+s.close()' "$DV_PORT"
+sleep 2  # the server builds the page and writes to the reset connection
+
+# Refused requests: a foreign Host or Origin (DNS rebinding, another site), unknown routes, bad seats.
+dv GET /s/a@x/ rebind.example.invalid:17434
+expect "a foreign Host: 403" '^status=403$'
+expect_not "a foreign Host: none of the seat's data" 'small|r1|work/a' "$DV/body"
+dv GET /s/a@x/diff.json 127.0.0.1:17435
+expect "the right name on another port: 403" '^status=403$'
+dv GET /s/a@x/diff.json -
+expect "no Host: 403" '^status=403$'
+dv GET /s/a@x/diff.json localhost:17434
+expect "localhost with the port: 200" '^status=200$'
+dv GET /s/a@x/diff.json 127.0.0.1:17434 http://example.invalid
+expect "a foreign Origin: 403" '^status=403$'
+dv GET /s/a@x/diff.json 127.0.0.1:17434 http://127.0.0.1:17434
+expect "its own Origin: 200" '^status=200$'
+for path in /s/gone@x/ '/s/x;id@y/' '/s/..%2F..@x/' /s/a@x/../../etc/passwd /s/a@x/other /etc/passwd /s/a@x '/s/a@x/diff.json?repo=r1' '/s/a@x/?whitespace=1'; do
+  dv GET "$path"
+  expect "$path: 404" '^status=404$'
+done
+printf 'a@x\t%s\na@x\t%s\n' "$A" "$B" >"$DV/panes"
+dv GET /s/a@x/diff.json
+expect "a seat with two panes: 404, not a guess" '^status=404$'
+printf 'a@x\t%s\n' "$A" >"$DV/panes"
+dv POST /s/a@x/diff.json
+expect "POST: 405" '^status=405$'
+dv HEAD /s/a@x/
+expect "HEAD: 405" '^status=405$'
+dv GET /diff2html.min.js
+expect "the bundle: from the pinned folder" '/\* js \*/' "$DV/body"
+expect "the bundle: JavaScript" '^Content-Type: text/javascript'
+dv GET /app.js
+expect "the page script: the one beside the helper" 'Diff2HtmlUI' "$DV/body"
+expect_empty "the server logs nothing (no paths, no seats)" "$DV/server.log"
+kill "$DV_PID" 2>/dev/null
+
+# fetch-pinned: a download whose checksum isn't the pinned one installs nothing (AC6).
+printf 'tampered\n' >"$DV/src.js"
+h fetch-pinned "file://$DV/src.js" "$(printf '0%.0s' $(seq 1 64))" "$DV/out.js"
+expect "fetch-pinned, wrong checksum: one line naming the fix" '^omarig-vm: out\.js: checksum [0-9a-f]{64} is not the pinned 0{64}; nothing installed\. Run omarig setup again; if it persists, turn the add-on off: omarig addon disable diff$'
+expect "fetch-pinned, wrong checksum: exit 1" '^exit=1$'
+check_absent "fetch-pinned, wrong checksum: no file" "$DV/out.js"
+check_absent "fetch-pinned, wrong checksum: no partial file" "$DV/out.js.tmp"
+h fetch-pinned "file://$DV/src.js" "$(sha256sum "$DV/src.js" | cut -d' ' -f1)" "$DV/out.js"
+expect "fetch-pinned, the pinned checksum: exit 0" '^exit=0$'
+expect "fetch-pinned, the pinned checksum: the file installed" '^tampered$' "$DV/out.js"
+h fetch-pinned "file://$DV/src.js" not-a-sum "$DV/out2.js"
+expect "fetch-pinned, a malformed checksum: the usage line" 'usage: omarig-vm fetch-pinned'
+rm -f "$WORK/opt/vm.env" "$WORK/bin/tmux"
+
 echo
 echo "vm-helper: $PASS ok, $FAIL failed"
 [ "$FAIL" = 0 ]

@@ -60,6 +60,7 @@ in the [README](../README.md#the-idea).
 
 - [Shared directories: one list in `rigs.yaml`, native rules per harness](#shared-directories-one-list-in-rigsyaml-native-rules-per-harness)
 - [Compact seats at 40 percent](#compact-seats-at-40-percent)
+- [Diff view: diff2html, served by omarig's own server in the VM](#diff-view-diff2html-served-by-omarigs-own-server-in-the-vm)
 - [Dependencies omarig inherits](#dependencies-omarig-inherits)
 
 ---
@@ -1151,6 +1152,47 @@ candidates become follow-up tickets (OMARIG-22).
   would parse no VM JSON at all, but the bridge's loop, the most security-sensitive one, would
   change; proposed as a follow-up, as is moving the address validation in `lib/common.sh`
   (`valid_ip_or_cidr` and its helpers, about 100 lines that `ipaddress` does).
+
+## Diff view: diff2html, served by omarig's own server in the VM
+
+**Choice:** the diff add-on (`omarig diff`, OMARIG-67) shows a seat's uncommitted changes with
+[diff2html](https://github.com/rtfpessoa/diff2html) 3.8.14 (MIT licence: the package's
+own `LICENSE.md` is downloaded, pinned, next to the installed files), the `diff2html-ui-slim` bundle with
+syntax highlighting (338 KB) and its CSS (22 KB). The bundle also contains code of
+[highlight.js](https://github.com/highlightjs/highlight.js) 11.12.0 (BSD-3-Clause, its common
+languages), [jsdiff](https://github.com/kpdecker/jsdiff) 9.x (BSD-3-Clause) and
+[`@profoundlogic/hogan`](https://github.com/ProfoundLogic/hogan.js-ProfoundLogic) 3.0.4 (Apache-2.0,
+a fork of [hogan.js](https://github.com/twitter/hogan.js)), and no licence comment of its own.
+omarig doesn't ship the bundle: the VM downloads it. They are downloaded from jsDelivr (the npm
+package's files) only while the add-on is on, and installed only with the SHA-256 pinned in
+`lib/common.sh`. A small server of omarig's own (`omarig-vm diff-serve`, Python stdlib) builds the
+data from `git diff` on every request and serves it on one port, forwarded to the host's
+`127.0.0.1` (A5, A38).
+
+**Why**
+- **Isolation:** the diff stays in the VM; the host only gets a page through the one forwarded
+  port, and the server's few routes, `Host`/`Origin` check and CSP header are omarig's own code,
+  reviewed and tested here (`tests/vm-helper.sh`).
+- **Simple and fast:** diff2html renders unified diffs from `git diff` as they are, side by side
+  or line by line, with highlighting, in one file and without a build step; nothing is
+  downloaded while the add-on is off.
+- **Reproducible:** one pinned version and checksum, and a weekly OSV query in CI
+  (`.github/workflows/osv.yml`; `ci/osv.yml` until the maintainer moves it there before merging)
+  that fails when that version gets a known vulnerability. The
+  packages it asks about are a list in `tests/osv-diff2html.py`, so another pinned download is
+  one more entry.
+
+**Alternatives**
+- A diff tool with its own server (difit and similar): another Node program and its dependencies
+  in the VM, and its server's request checks not ours (the spike found a missing `Host` check).
+- Rendering in the terminal (delta, `git diff` in a seat's pane): no file tree, search or
+  side-by-side view over many repos, which is what the view is for.
+- Opening the diff on the host: the diff would have to leave the VM as files or the host would
+  have to read the seat's repos, against "git is the only interface".
+
+**Trade-off:** one more port while the add-on is on, and a page the seat's own changes fill: the
+view is not sandboxed from the seat that built it, so it never runs what it shows (data is text
+only, no image previews).
 
 ## Dependencies omarig inherits
 

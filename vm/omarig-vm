@@ -36,6 +36,9 @@ in the VM as ~/.local/bin/omarig-vm.
                                      herdr-app (OSC 7501): working, waiting, idle
   omarig-vm resume-seat <seat@rig>   Restart Claude where it was quit (a shell in the seat's
                                      pane) with rig seat stop and rig launch; prints one word
+  omarig-vm diff-serve               The diff view's server on 127.0.0.1 (omarig-diffview.service)
+  omarig-vm fetch-pinned <url> <sha256> <file>
+                                     Download a file, install it only with the pinned checksum
 
 The host's queries, each in a fixed shape (`--api N` first: the output version the host
 expects; another number exits 78):
@@ -2792,6 +2795,647 @@ def daemon_get(base, path):
     return data
 
 
+# ── Diff view (OMARIG-67, A38 in docs/security.md#attack-patterns) ─────────
+# One server per VM, run by omarig-diffview.service while the add-on is on (DIFF_PORT_FORWARD). It
+# answers on 127.0.0.1:DIFF_PORT, which Lima forwards to the host's 127.0.0.1:DIFF_HOST_PORT. The seat
+# is in the URL (/s/<seat@rig>/), so every seat's page reloads on its own. Read-only: GET only, no
+# cookies ever (cookies on 127.0.0.1/localhost aren't separated by port), a fixed route table, no
+# path from the URL ever reaches the filesystem. The page is VM-controlled: any seat can change what
+# its repos show, so the host only renders it in a browser under a strict CSP, never parses it.
+DIFF_PORT = 7434
+DIFF_ASSETS = "/opt/omarig/diff2html"
+DIFF_BUNDLES = {"/diff2html.min.js": ("diff2html-ui-slim.min.js", "text/javascript; charset=utf-8"),
+                "/diff2html.min.css": ("diff2html.min.css", "text/css; charset=utf-8")}
+DIFF_APP = {"/app.js": ("omarig-diffview.js", "text/javascript; charset=utf-8"),
+            "/app.css": ("omarig-diffview.css", "text/css; charset=utf-8")}
+DIFF_CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+# The two diff modes (round 3): the request's value is only compared with these, never passed on.
+DIFF_MODES = ("against-main", "uncommitted")
+DIFF_PAGE_RE = re.compile(r"/s/([^/?#]{1,250})/(diff\.json)?")
+DIFF_GIT_SECONDS = 30
+DIFF_BUILDS = 2  # diff builds at once, over all clients: no request can start unbounded git work
+# Limits: a seat could produce any amount of change; past these the page says what it left out.
+# One hard limit over all repos of a page, the seat's own (with their worktrees) first, then the
+# shared ones; the rest is neither built nor listed (maintainer, 2026-12-17; no setting yet).
+DIFF_REPOS_MAX = 40
+DIFF_BRANCH_MAX = 200
+DIFF_UNTRACKED_MAX = 500
+DIFF_BYTES_MAX = 20 * 1024 * 1024
+# AC5's draw rules, decided here so they're tested without a browser.
+DIFF_FILE_LINES = 400
+DIFF_TOTAL_LINES = 2000
+DIFF_FOLDER_FILES = 50
+DIFF_LONG_LINE = 1000
+DIFF_LOCKFILES = {"package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock",
+                  "Gemfile.lock", "poetry.lock", "Pipfile.lock", "composer.lock", "go.sum", "mix.lock",
+                  "flake.lock", "uv.lock", "bun.lockb", "packages.lock.json"}
+
+
+def diff_seat_cwd(seat):
+    """The working directory of the seat's single live tmux pane, or None (no such session, several
+    panes, tmux missing or failing)."""
+    try:
+        res = subprocess.run(["tmux", "list-panes", "-a", "-F", "#{session_name}\t#{pane_current_path}"],
+                             capture_output=True, timeout=TMUX_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    rows = [f[1] for f in (line.split("\t", 1) for line in res.stdout.decode("utf-8", "replace").split("\n"))
+            if len(f) == 2 and f[0] == seat]
+    if len(rows) != 1 or not os.path.isabs(rows[0]) or not os.path.isdir(rows[0]):
+        return None
+    return rows[0]
+
+
+def diff_seat_repos(cwd):
+    """The repos of the page as [{path, group, worktree, branch}], and whether more were cut off.
+
+    The seat's own ("own"): the working directory if it is a repo, else every directory with a .git
+    exactly one level below it (never deeper, never a link out of it). Then the repos of rigs.yaml
+    that exist ("shared"). Each repo is followed by its worktrees (diff_worktrees). A path is listed
+    once, own before shared; at most DIFF_REPOS_MAX in all, and the rest is neither built nor listed."""
+    own = []
+    if os.path.exists(os.path.join(cwd, ".git")):
+        own.append(os.path.realpath(cwd))
+    else:
+        base = os.path.realpath(cwd)
+        try:
+            entries = sorted(os.scandir(cwd), key=lambda e: e.name)
+        except OSError:
+            entries = []
+        for e in entries:
+            if e.is_dir(follow_symlinks=False) and os.path.exists(os.path.join(e.path, ".git")):
+                real = os.path.realpath(e.path)
+                if os.path.dirname(real) == base:
+                    own.append(real)
+    shared = [os.path.realpath(p) for p in diff_manifest_repos() if os.path.exists(os.path.join(p, ".git"))]
+    out, seen = [], set()
+    for group, paths in (("own", own), ("shared", shared)):
+        for repo in paths:
+            if repo in seen:
+                continue
+            if len(out) >= DIFF_REPOS_MAX:
+                return out, True
+            branch, linked, trees = diff_worktrees(repo)
+            seen.add(repo)
+            out.append({"path": repo, "group": group, "worktree": linked, "branch": branch})
+            for path, tree_branch, tree_linked in trees:
+                if path in seen:
+                    continue
+                if len(out) >= DIFF_REPOS_MAX:
+                    return out, True
+                seen.add(path)
+                out.append({"path": path, "group": group, "worktree": tree_linked, "branch": tree_branch})
+    return out, False
+
+
+def diff_worktrees(repo):
+    """The repo's own branch (or None), whether it is a linked worktree, and its other worktrees as
+    [(path, branch, linked)], from `git worktree list`, which names the main worktree first
+    (git-worktree(1)); so the main clone is never the one labelled a worktree, whatever the folder
+    order, and only git's first entry for the folder counts (a forged one through a link to it
+    doesn't relabel it). The list is the seats' to write (a worktree's gitdir file, A38): at most DIFF_REPOS_MAX
+    other entries are looked at, accepted or not, each path once, so a forged list can't start
+    unbounded git work; one counts only if diff_worktree_ok accepts it."""
+    text = diff_git(repo, ["worktree", "list", "--porcelain", "-z"])
+    common = diff_common_dir(repo)
+    if text is None or common is None:
+        return None, False, []
+    branch, linked, matched, out, looked = None, False, False, [], set()
+    for i, record in enumerate(text.split("\0\0")):
+        fields = {}
+        for field in record.split("\0"):
+            key, _, value = field.partition(" ")
+            fields.setdefault(key, value)
+        path = fields.get("worktree")
+        if not path or "bare" in fields:
+            continue
+        name = diff_branch(fields)
+        if os.path.realpath(path) == repo:
+            if not matched:
+                branch, linked, matched = name, i > 0, True
+            continue
+        if path in looked:
+            continue
+        if len(looked) >= DIFF_REPOS_MAX:
+            break
+        looked.add(path)
+        if diff_worktree_ok(path, common):
+            out.append((path, name, i > 0))
+    return branch, linked, out
+
+
+def diff_common_dir(repo):
+    """The real path of the repo's git common directory (shared by all its worktrees), or None."""
+    text = diff_git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+    path = (text or "").strip()
+    return os.path.realpath(path) if os.path.isabs(path) else None
+
+
+def diff_branch(fields):
+    """A worktree's branch for the page: the name without refs/heads/, "detached at <commit>", or None.
+    Printable characters only, at most DIFF_BRANCH_MAX."""
+    if "branch" in fields:
+        ref = fields["branch"]
+        name = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+    elif "detached" in fields:
+        name = "detached at " + fields.get("HEAD", "")[:12]
+    else:
+        return None
+    return "".join(c for c in name if c.isprintable())[:DIFF_BRANCH_MAX] or None
+
+
+def diff_worktree_ok(path, common):
+    """True for a worktree the page may show (A38): an absolute, printable path of at most 4096
+    characters to a directory, with no link in it; not the home folder or above it, not in a dot
+    folder of the home (credentials, tool configs); and git agrees it is a worktree of the same repo."""
+    if not (os.path.isabs(path) and len(path) <= 4096 and path.isprintable()):
+        return False
+    if os.path.realpath(path) != path or not os.path.isdir(path):
+        return False
+    home = os.path.realpath(HOME)
+    if path == "/" or home == path or home.startswith(path + "/"):
+        return False
+    if path.startswith(home + "/") and path[len(home) + 1:].startswith("."):
+        return False
+    return diff_common_dir(path) == common
+
+
+def diff_manifest_repos():
+    """Where the repos of rigs.yaml live, or [] when there is no valid rigs.yaml."""
+    import contextlib
+    import io
+    if not os.path.isfile(os.path.join(rigs_root(), "rigs.yaml")):
+        return []
+    try:
+        with contextlib.redirect_stderr(io.StringIO()):  # its errors are for rigs up, not this log
+            repos, _, _, _, _, team_home, _ = load_manifest(rigs_root())
+    except (SystemExit, Exception):  # a broken rigs.yaml must not take the view down
+        return []
+    return [repo_dest(r, team_home) for r in repos if isinstance(r, dict)]
+
+
+def diff_git(repo, args, ok=(0,)):
+    """git's stdout in the repo as text, or None. No fsmonitor hook (here; external diff tools and
+    text conversion are switched off by the callers' flags). A repo's clean filters still run: the
+    server runs as agent, so they can do no more than a seat can itself (A38)."""
+    try:
+        res = subprocess.run(["git", "-C", repo, "-c", "core.quotepath=off", "-c", "core.fsmonitor=false",
+                              *args], capture_output=True,
+                             timeout=DIFF_GIT_SECONDS, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"})
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode not in ok:
+        return None
+    return res.stdout.decode("utf-8", "replace")
+
+
+def diff_split(text):
+    """A unified git diff, cut into one text per file."""
+    parts, cur = [], []
+    for line in text.splitlines(keepends=True):
+        if line.startswith("diff --git ") and cur:
+            parts.append("".join(cur))
+            cur = []
+        cur.append(line)
+    if cur:
+        parts.append("".join(cur))
+    return parts
+
+
+def diff_names(text):
+    """The paths a file diff's header names, unquoted: git quotes a name with a tab, a quote, a
+    backslash or a control character ("tab\tname"), and ends ---/+++ with a tab when it has a space."""
+    names = set()
+    lines = text.splitlines()
+    for line in lines[1:12]:
+        if line.startswith("@@"):
+            break
+        for prefix, strip in (("--- ", "a/"), ("+++ ", "b/"), ("rename from ", ""), ("rename to ", "")):
+            if line.startswith(prefix):
+                name = diff_unquote(line[len(prefix):].rstrip("\t"))
+                if name != "/dev/null" and name.startswith(strip):
+                    names.add(name[len(strip):])
+    if lines and lines[0].startswith("diff --git "):
+        names.update(diff_header_names(lines[0][len("diff --git "):]))
+    return names
+
+
+def diff_header_names(rest):
+    """The two paths of a `diff --git a/<old> b/<new>` line, each quoted or not, without a/ and b/.
+    Unquoted names with spaces are ambiguous there; for an unchanged name the line splits in half
+    (a rename names its paths in its own lines)."""
+    if rest.startswith('"'):
+        m = re.match(r'"(?:[^"\\]|\\.)*"', rest)
+        if not m:
+            return set()
+        first, second = m.group(0), rest[m.end():].lstrip(" ")
+    elif ' "' in rest:
+        first, second = rest.split(' "', 1)
+        second = '"' + second
+    elif len(rest) % 2 and rest[:len(rest) // 2][2:] == rest[len(rest) // 2 + 1:][2:]:
+        first, second = rest[:len(rest) // 2], rest[len(rest) // 2 + 1:]
+    else:
+        first, _, second = rest.partition(" b/")
+        second = "b/" + second
+    out = set()
+    for name, prefix in ((diff_unquote(first), "a/"), (diff_unquote(second), "b/")):
+        if name.startswith(prefix):
+            out.add(name[len(prefix):])
+    return out
+
+
+def diff_unquote(s):
+    """A path as git writes it: as it is, or C-quoted in double quotes (escapes and octal bytes)."""
+    if len(s) < 2 or s[0] != '"' or s[-1] != '"':
+        return s
+    body, out, i = s[1:-1], bytearray(), 0
+    named = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+    while i < len(body):
+        if body[i] == "\\" and i + 1 < len(body):
+            if body[i + 1] in named:
+                out.append(named[body[i + 1]])
+                i += 2
+                continue
+            if re.fullmatch(r"[0-7]{3}", body[i + 1:i + 4]):
+                out.append(int(body[i + 1:i + 4], 8))
+                i += 4
+                continue
+        out += body[i].encode("utf-8")
+        i += 1
+    return out.decode("utf-8", "replace")
+
+
+def diff_numstat(fields):
+    """{path: (added, deleted, binary)} from `--numstat -z`."""
+    out, i = {}, 0
+    while i < len(fields) and fields[i]:
+        parts = fields[i].split("\t", 2)
+        if len(parts) != 3:
+            break
+        add, dele, path = parts
+        if path == "":  # a rename: old and new path follow
+            path = fields[i + 2] if i + 2 < len(fields) else ""
+            i += 3
+        else:
+            i += 1
+        binary = add == "-"
+        out[path] = (0 if binary else int(add or 0), 0 if binary else int(dele or 0), binary)
+    return out
+
+
+def diff_tracked(repo, base, ws):
+    """The tracked changes against base (HEAD, or the empty tree before the first commit)."""
+    extra = ["-w"] if ws else []
+    # Fixed prefixes: a repo's diff.noprefix or diff.mnemonicPrefix would change the names diff_names reads.
+    common = ["diff", base, "-M", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/",
+              "--dst-prefix=b/"]
+    status = diff_git(repo, common + ["--name-status", "-z"])
+    nums = diff_git(repo, common + ["--numstat", "-z"] + extra)
+    text = diff_git(repo, common + extra)
+    if status is None or nums is None or text is None:
+        return None
+    fields, files, i = status.split("\0"), [], 0
+    while i < len(fields) - 1:
+        code = fields[i]
+        if code[:1] in ("R", "C") and i + 2 < len(fields):
+            old, new = fields[i + 1], fields[i + 2]
+            i += 3
+        else:
+            old = new = fields[i + 1]
+            i += 2
+        kind = {"A": "N", "D": "D", "R": "R"}.get(code[:1], "M")
+        files.append({"path": new, "old": old, "status": kind, "untracked": False})
+    counts, parts = diff_numstat(nums.split("\0")), diff_split(text)
+    for f in files:
+        f["add"], f["del"], f["binary"] = counts.get(f["path"], (0, 0, False))
+        f["diff"] = next((d for d in parts if diff_names(d) & {f["path"], f["old"]}), "")
+    return files
+
+
+def diff_untracked(repo, ws):
+    """Untracked files as new ones (N): a diff against /dev/null each. Second value: how many more
+    there were than DIFF_UNTRACKED_MAX."""
+    listing = diff_git(repo, ["ls-files", "--others", "--exclude-standard", "-z"])
+    paths = [p for p in (listing or "").split("\0") if p]
+    extra = ["-w"] if ws else []
+    files = []
+    for path in paths[:DIFF_UNTRACKED_MAX]:
+        args = ["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/",
+                "--dst-prefix=b/"] + extra
+        text = diff_git(repo, args + ["--", "/dev/null", path], ok=(0, 1))
+        num = diff_git(repo, args + ["--numstat", "--", "/dev/null", path], ok=(0, 1))
+        if text is None or num is None:
+            continue
+        add, dele, _ = (num.split("\t", 2) + ["0", "0", ""])[:3]
+        binary = add == "-"
+        files.append({"path": path, "old": path, "status": "N", "untracked": True,
+                      "add": 0 if binary or not add.isdigit() else int(add),
+                      "del": 0 if binary or not dele.isdigit() else int(dele), "binary": binary, "diff": text})
+    return files, max(0, len(paths) - DIFF_UNTRACKED_MAX)
+
+
+def diff_repo(repo, ws, mode):
+    """One repo's changes in the mode: {name, path, head, mode, fallback[, fallbackReason], files,
+    untrackedLeftOut} or {name, path, error}. against-main that can't be built here falls back to
+    uncommitted, with the reason."""
+    name = os.path.basename(repo)
+    head = diff_git(repo, ["rev-parse", "-q", "--verify", "HEAD"])
+    base, reason = None, None
+    if mode == "against-main":
+        base, reason = diff_main_base(repo, head)
+    if base is not None:
+        used = "against-main"
+    elif head is None:  # no commit yet: everything is new against the empty tree
+        used = "uncommitted"
+        base = (diff_git(repo, ["hash-object", "-t", "tree", "/dev/null"]) or "").strip() or None
+    else:
+        used, base = "uncommitted", "HEAD"
+    tracked = diff_tracked(repo, base, ws) if base else None
+    if tracked is None:
+        return {"name": name, "path": shown(repo), "error": "git could not read this repo"}
+    untracked, left_out = diff_untracked(repo, ws)
+    files = sorted(tracked + untracked, key=lambda f: f["path"])
+    out = {"name": name, "path": shown(repo), "head": (head or "").strip()[:12], "mode": used,
+           "fallback": reason is not None, "files": files, "untrackedLeftOut": left_out}
+    if reason:
+        out["fallbackReason"] = reason
+    return out
+
+
+def diff_main_base(repo, head):
+    """(the merge-base of HEAD and origin/HEAD, None), or (None, why against-main can't be built)."""
+    if head is None:
+        return None, "no commit yet"
+    if diff_git(repo, ["rev-parse", "-q", "--verify", "refs/remotes/origin/HEAD"]) is None:
+        if diff_git(repo, ["config", "--get", "remote.origin.url"]) is None:
+            return None, "no remote"
+        return None, "the remote's main branch is not known here (git remote set-head origin --auto)"
+    base = (diff_git(repo, ["merge-base", "HEAD", "refs/remotes/origin/HEAD"]) or "").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", base):
+        return None, "no common commit with main"
+    return base, None
+
+
+def diff_generated(path, text):
+    """True for a lockfile, a minified file or a diff with a line over DIFF_LONG_LINE characters."""
+    base = os.path.basename(path)
+    if base in DIFF_LOCKFILES or base.endswith(".lock") or ".min." in base:
+        return True
+    return any(len(line) > DIFF_LONG_LINE + 1 for line in text.split("\n"))
+
+
+def diff_plan(repos):
+    """AC5's draw rules, written into the data: each file's `collapsed` reason (or None) and each
+    repo's `foldersCollapsed`; the page only follows them. Both counts are over the whole page, all
+    repos together: from DIFF_TOTAL_LINES changed lines every file starts collapsed, from
+    DIFF_FOLDER_FILES changed files every folder."""
+    total = sum(f["add"] + f["del"] for r in repos for f in r.get("files", []))
+    count = sum(len(r.get("files", [])) for r in repos)
+    for r in repos:
+        files = r.get("files", [])
+        r["foldersCollapsed"] = count >= DIFF_FOLDER_FILES
+        for f in files:
+            lines = f["add"] + f["del"]
+            if f["binary"]:
+                f["collapsed"] = None
+            elif total >= DIFF_TOTAL_LINES:
+                f["collapsed"] = f"{total} changed lines in all; open files one by one"
+            elif diff_generated(f["path"], f["diff"]):
+                f["collapsed"] = "generated file or very long lines"
+            elif lines > DIFF_FILE_LINES:
+                f["collapsed"] = f"{lines} changed lines"
+            else:
+                f["collapsed"] = None
+    return total
+
+
+def diff_data(seat, cwd, ws, mode):
+    """The page's data for one seat: every repo's changes in the mode and the draw rules. With ws
+    (Hide whitespace changes), a file whose diff is empty with -w stays, marked wsOnly."""
+    entries, cut_off = diff_seat_repos(cwd)
+    repos = []
+    for e in entries:
+        r = diff_repo(e["path"], ws, mode)
+        r.update(group=e["group"], worktree=e["worktree"], branch=e["branch"])
+        repos.append(r)
+    size = 0
+    for r in repos:
+        for f in r.get("files", []):
+            if ws and not f["diff"].strip() and not f["binary"]:
+                f["wsOnly"] = True
+            size += len(f["diff"])
+            if size > DIFF_BYTES_MAX:
+                f["diff"], f["tooLarge"] = "", True
+    total = diff_plan(repos)
+    return {"seat": seat, "cwd": shown(cwd), "mode": mode, "whitespace": ws, "repos": repos,
+            "reposCutOff": cut_off, "reposMax": DIFF_REPOS_MAX, "totalLines": total}
+
+
+def diff_query(query):
+    """diff.json's query as (mode, whitespace, None), or (None, None, status): 404 for an unknown or
+    repeated key, 400 for a mode other than the two. The mode returned is always one of DIFF_MODES'
+    own strings, never the request's bytes (round 3's security note)."""
+    mode, ws, seen = DIFF_MODES[0], False, set()
+    for part in query.split("&") if query else []:
+        key, eq, value = part.partition("=")
+        if not eq or key in seen:
+            return None, None, 404
+        seen.add(key)
+        if key == "whitespace" and value == "1":
+            ws = True
+        elif key == "mode":
+            if value not in DIFF_MODES:
+                return None, None, 400
+            mode = DIFF_MODES[DIFF_MODES.index(value)]
+        else:
+            return None, None, 404
+    return mode, ws, None
+
+
+def diff_json(obj):
+    """JSON that can't end a <script> block, open a comment or start an entity."""
+    return json.dumps(obj).replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
+
+
+def diff_page(seat, data):
+    """The page for one seat: the data inline as JSON (escaped, not executable), the scripts as files."""
+    title = seat.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Changes of {title}</title>
+<link rel="stylesheet" href="/diff2html.min.css">
+<link rel="stylesheet" href="/app.css">
+</head><body>
+<header>
+<h1>Changes of <code>{title}</code></h1>
+<div class="controls">
+<label>Repo <select id="repo" autocomplete="off"></select></label>
+<input id="search" type="search" autocomplete="off" placeholder="Find a file" aria-label="Find a file by name">
+<button id="sbs" class="on" type="button">Side by side</button><button id="lbl" type="button">Line by line</button>
+<label>Show <select id="mode" autocomplete="off">
+<option value="against-main" selected>Against main (all committed and uncommitted changes)</option>
+<option value="uncommitted">Uncommitted only (changes not yet committed)</option>
+</select></label>
+<label><input type="checkbox" id="ws" autocomplete="off"> Hide whitespace changes</label>
+<span class="note">As of loading; reload for new changes.</span>
+</div>
+</header>
+<main><nav id="side" aria-label="Changed files">
+<div class="legend"><span class="badge st-N" title="New, also untracked">N</span> new
+<span class="badge st-M" title="Modified">M</span> modified
+<span class="badge st-D" title="Deleted">D</span> deleted
+<span class="badge st-R" title="Renamed: hover a file for its old name">R</span> renamed</div>
+<div id="tree"></div></nav><section id="diffs"></section></main>
+<script type="application/json" id="data">{diff_json(data)}</script>
+<script src="/diff2html.min.js"></script>
+<script src="/app.js"></script>
+</body></html>
+"""
+
+
+def diff_handler(host_port, assets, app_dir):
+    """The request handler class for diff-serve, bound to the allowed host port and file places."""
+    import http.server
+    import threading
+    allowed_hosts = {f"127.0.0.1:{host_port}", f"localhost:{host_port}"}
+    allowed_origins = {f"http://{h}" for h in allowed_hosts}
+    builds = threading.BoundedSemaphore(DIFF_BUILDS)
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        server_version = "omarig-diffview"
+        timeout = 10  # an idle connection (a browser's preconnect, another process) ends after this
+        sys_version = ""
+
+        def log_message(self, fmt, *args):  # no request log: paths name seats
+            return
+
+        def send(self, code, body=b"", ctype="text/plain; charset=utf-8"):
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Content-Security-Policy", DIFF_CSP)
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def refuse(self, code):
+            self.send(code, f"{code}\n".encode())
+
+        def do_GET(self):
+            # A38 (A20's measure, for this port): a foreign Host or Origin (DNS rebinding, another site) is 403
+            # before anything else runs.
+            if self.headers.get("Host", "") not in allowed_hosts:
+                return self.refuse(403)
+            origin = self.headers.get("Origin")
+            if origin is not None and origin not in allowed_origins:
+                return self.refuse(403)
+            # A cross-site page's <img> or <script> sends no Origin; the browser's Sec-Fetch-Site still
+            # says where it comes from. Only the page itself (same-origin) or the link (none) passes.
+            site = self.headers.get("Sec-Fetch-Site")
+            if site is not None and site not in ("same-origin", "none"):
+                return self.refuse(403)
+            path, _, query = self.path.partition("?")
+            for table, base in ((DIFF_BUNDLES, assets), (DIFF_APP, app_dir)):
+                if path in table and not query:
+                    name, ctype = table[path]
+                    try:
+                        with open(os.path.join(base, name), "rb") as fh:
+                            return self.send(200, fh.read(), ctype)
+                    except OSError:
+                        return self.refuse(404)
+            m = DIFF_PAGE_RE.fullmatch(path)
+            if not m or (query and not m.group(2)):
+                return self.refuse(404)
+            mode, ws, status = diff_query(query)
+            if status:
+                return self.refuse(status)
+            seat = m.group(1).replace("%40", "@")
+            if len(seat) > SEAT_NAME_MAX or not SEAT_RE.fullmatch(seat):
+                return self.refuse(404)
+            cwd = diff_seat_cwd(seat)  # checked on every request: a seat that ended is gone
+            if cwd is None:
+                return self.refuse(404)
+            with builds:
+                data = diff_data(seat, cwd, ws, mode)
+            if m.group(2):
+                return self.send(200, diff_json(data).encode(), "application/json; charset=utf-8")
+            return self.send(200, diff_page(seat, data).encode(), "text/html; charset=utf-8")
+
+        def do_HEAD(self):
+            return self.refuse(405)
+
+        def do_POST(self):
+            return self.refuse(405)
+
+        do_PUT = do_DELETE = do_PATCH = do_OPTIONS = do_POST
+
+    return Handler
+
+
+def cmd_diff_serve(args):
+    """Runs the diff view's server (omarig-diffview.service): 127.0.0.1:DIFF_PORT, until stopped."""
+    import socketserver
+    if args:
+        die("diff-serve: no arguments expected")
+    env = load_vm_env()
+    host_port = env.get("DIFF_HOST_PORT", "")
+    if not re.fullmatch(r"[0-9]{4,5}", host_port):
+        die("diff-serve: DIFF_HOST_PORT missing in vm.env; run omarig setup")
+    version = env.get("DIFF2HTML_VERSION", "")
+    assets = os.environ.get("OMARIG_DIFF_ASSETS", os.path.join(DIFF_ASSETS, version))
+    port = int(os.environ.get("OMARIG_DIFF_PORT", DIFF_PORT))
+    app_dir = os.path.dirname(os.path.realpath(__file__))
+
+    # A thread per connection, so one idle or slow client doesn't hold the others up.
+    class Server(socketserver.ThreadingMixIn, socketserver.TCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+
+        def handle_error(self, request, client_address):
+            # A client that left is no error; anything else goes to the journal (no request line in it).
+            if not isinstance(sys.exc_info()[1], ConnectionError):
+                super().handle_error(request, client_address)
+
+    with Server(("127.0.0.1", port), diff_handler(host_port, assets, app_dir)) as srv:
+        srv.serve_forever()
+
+
+def cmd_fetch_pinned(args):
+    """fetch-pinned <url> <sha256> <file>: downloads the url and moves it to file only if its SHA-256
+    is the pinned one; else one line and exit 1, the file untouched (provision-system.sh, AC6)."""
+    import hashlib
+    import urllib.request
+    if len(args) != 3 or not re.fullmatch(r"[0-9a-f]{64}", args[1]):
+        die("usage: omarig-vm fetch-pinned <url> <sha256> <file>")
+    url, want, dest = args
+    data, err = None, ""
+    for _ in range(3):
+        try:
+            with urllib.request.urlopen(url, timeout=30) as res:
+                data = res.read(50 * 1024 * 1024)
+            break
+        except (OSError, ValueError) as e:
+            err = str(e)[:200]
+    if data is None:
+        die(f"{os.path.basename(dest)}: download failed ({err}); check the VM's network, then run omarig setup")
+    got = hashlib.sha256(data).hexdigest()
+    if got != want:
+        die(f"{os.path.basename(dest)}: checksum {got} is not the pinned {want}; nothing installed. "
+            "Run omarig setup again; if it persists, turn the add-on off: omarig addon disable diff")
+    tmp = dest + ".tmp"
+    with open(tmp, "wb") as fh:
+        fh.write(data)
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, dest)
+
+
 def main():
     cmds = {
         "rigs-pull": cmd_rigs_pull,
@@ -2813,6 +3457,8 @@ def main():
         "firewall-allow": cmd_firewall_allow,
         "attach": cmd_attach,
         "resume-seat": cmd_resume_seat,
+        "diff-serve": cmd_diff_serve,
+        "fetch-pinned": cmd_fetch_pinned,
     }
     queries = {
         "rig-count": cmd_rig_count,
@@ -2844,7 +3490,7 @@ def main():
     name, args = argv[0], argv[1:]
     if name in ("rigs-pull", "rigs-up", "rigs-root", "forge-login", "git-access", "ui-labels",
                 "secret-set", "secret-get", "secret-remove", "firewall-allow", "attach",
-                "resume-seat"):
+                "resume-seat", "diff-serve", "fetch-pinned"):
         cmds[name](args)
     elif args:
         die(f"{name}: no arguments expected")
