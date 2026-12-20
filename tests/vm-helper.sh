@@ -1153,7 +1153,7 @@ hq() { HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" python3 -I "$WORK/opt/om
 expect_empty() { if [ ! -s "$2" ]; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; else FAIL=$((FAIL + 1)); printf '  FAIL  %s (not empty: %s)\n' "$1" "$(head -c 200 "$2")"; fi; }
 # Model of the menu's and open's checks on seat names (valid_seat and the rig, A10/A21).
 host_seats() { grep -E "^[A-Za-z0-9][A-Za-z0-9._-]*@$1\$" | LC_ALL=C sort -u; }
-# Model of menu::load_rigs's checks: plain names, the counts only when both are whole numbers.
+# Model of load_rigs's checks (lib/common.sh): plain names, the counts only when both are whole numbers.
 host_rigs() { awk -F '\t' '$1 ~ /^[A-Za-z0-9][A-Za-z0-9._-]*$/ { i = ($2 $3 ~ /^[0-9]+$/) ? $2 " of " $3 : ""; print $1 "|" i }' | LC_ALL=C sort; }
 ps3='[{"name":"kernel","status":"running","runningCount":4,"nodeCount":4},{"name":"example-team","status":"running","runningCount":3,"nodeCount":6},{"name":"my-team","status":"stopped","runningCount":0,"nodeCount":2}]'
 printf '%s\n' "$ps3" >"$HQ/ps.json"

@@ -161,7 +161,8 @@ menu::restore_terminal() {
 
 # Runs the entry with this key on this page; fails if there is none.
 # Globals:
-#   M_ARGS, M_CONF, M_KEY, M_MODE, M_PAGE, PICKED (read)
+#   M_ARGS, M_CONF, M_KEY, M_MODE, M_PAGE (read)
+#   PICKED (read; changed for a digits-only team in open)
 #   MENU_NEXT (changed)
 # Arguments:
 #   $1: the page
@@ -193,8 +194,9 @@ menu::dispatch() {
       esac
       case ${args} in *"<rig>"*)
         menu::pick_rig "Which team?" || return 0
-        args=${args//<rig>/${PICKED}}
         name=${PICKED}
+        case ${args} in open\ *) menu::open_arg ;; esac
+        args=${args//<rig>/${PICKED}}
         ;;
       esac
       conf=${M_CONF[${i}]}

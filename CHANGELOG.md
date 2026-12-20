@@ -21,6 +21,8 @@ its date, and the tag carries its text.
   repos in their own group (`omarig addon enable diff`, then `omarig setup`).
 - The diff view's reading view: a changed `.md` file can be read as formatted text (headings,
   lists, tables, code, quotes, links) with the **Read** switch.
+- `omarig open` lists your teams with numbers, sorted by name, and the commands to open one;
+  `omarig open 2` opens the team with number 2. `omarig menu` lists the teams in the same order.
 
 ## 0.3.0 – 2026-12-16
 

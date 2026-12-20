@@ -111,6 +111,8 @@ rig() {
     d="{\"entries\":[{\"canonicalSessionName\":\"dev-lead@example-team\"},{\"canonicalSessionName\":\"reviewer-a@example-team\"},{\"canonicalSessionName\":\"reviewer-b@example-team\"},{\"canonicalSessionName\":\"architecture-dev@example-team\"},{\"canonicalSessionName\":\"architecture-lead@example-team\"},{\"canonicalSessionName\":\"architecture-reviewer@example-team\"}]}"
     d=${d//@example-team/@${4:-example-team}}
     printf "%s\n" "${RIG_NODES:-$d}"
+  # Plain `rig ps` ends with a drill: line, as OpenRig prints it: commands for the VM, not the host.
+  elif [ "$*" = ps ]; then printf "argv: <ps>\ndrill: rig ps --nodes\n"
   else printf "argv:"; printf " <%s>" "$@"; echo; fi
 }
 omarig-vm() {
@@ -644,6 +646,117 @@ expect "open: seat without a member refused" 'invalid rig or seat name'
 o attach $'dev-lead@lab-team\nevil'
 expect "attach: a seat name with a newline refused" 'Usage: omarig attach'
 
+echo "open with team numbers (OMARIG-101, A21)"
+# rig_json <name>…: the JSON `rig ps --json` answers, with these rig names (RIG_JSON); 3 of 4 run.
+rig_json() { python3 -c 'import json, sys; print(json.dumps([{"name": n, "status": "running", "runningCount": 3, "nodeCount": 4} for n in sys.argv[1:]]))' "$@"; }
+# open_fresh <args…>: omarig open without herdr-app state from earlier cases.
+open_fresh() { rm -f "$HERDR_STATE" "$WORK"/state/omarig/herdr-*.json; : >"$HERDR_LOG"; o open "$@"; }
+TEAMS=$(rig_json zeta alpha kernel)
+RIG_JSON=$TEAMS o open
+expect "list: header" '^ Nr\.  Team    Agents$'
+expect "list: sorted by name, alpha is 1" '^   1  alpha   3 of 4 agents running$'
+expect "list: zeta is 2" '^   2  zeta    3 of 4 agents running$'
+expect "list: the kernel last, without a number" "^      kernel  OpenRig's own team\$"
+expect "list: hint to open a team" '^Open a team: omarig open 1$'
+expect "list: hint with the first team's name" "^See a team's agents: omarig rig ps --nodes --rig alpha\$"
+expect_not "list: no raw rig ps, no drill: line" 'drill:|argv: <ps>'
+expect_not "list: no usage line" 'Usage:'
+expect "list: exit 0" '^exit=0$'
+expect "list: the order of the table" '^alpha zeta kernel $' <(grep -oE '^ +[0-9]*  [a-z]+' "$OUT" | awk '{printf "%s ", $NF}'; echo)
+RIG_JSON='[]' o open
+expect "no teams: says so and how to start them" '^No teams yet\. Start them with: omarig rigs up$'
+expect "no teams: exit 0" '^exit=0$'
+RIG_JSON=$(rig_json kernel) o open
+expect "only the kernel: its row" "^      kernel  OpenRig's own team\$"
+expect_not "only the kernel: no team to open by number" 'Open a team'
+expect "only the kernel: the hint names it" "^See a team's agents: omarig rig ps --nodes --rig kernel\$"
+expect "only the kernel: exit 0" '^exit=0$'
+RIG_JSON=$TEAMS open_fresh zeta
+cp "$HERDR_LOG" "$WORK/herdr-by-name.log"
+RIG_JSON=$TEAMS open_fresh 2
+expect "number: says which team it is" '^==> team 2: zeta$'
+check "number: the same herdr-app calls as the name" cmp -s "$HERDR_LOG" "$WORK/herdr-by-name.log"
+expect "number: exit 0" '^exit=0$'
+RIG_JSON=$TEAMS open_fresh 02
+expect "number with a leading zero: decimal" '^==> team 2: zeta$'
+RIG_JSON=$TEAMS open_fresh 1 --read-only
+expect "number, read-only: alpha's tabs with (ro)" '"(name|tab)":"dev-lead \(ro\)"' "$HERDR_LOG"
+expect "number, read-only: alpha's space" 'alpha@omarig' "$HERDR_LOG"
+RIG_JSON=$TEAMS open_fresh --panes 2
+expect "number, panes: one tab all" '"(name|tab)":"all"' "$HERDR_LOG"
+expect "number, panes: zeta's space" 'zeta@omarig' "$HERDR_LOG"
+for n in 0 3 99999 00000; do
+  RIG_JSON=$TEAMS open_fresh "$n"
+  expect "bad number $n: one error line" "^omarig: no team number $n\$"
+  expect "bad number $n: the table again" '^   2  zeta '
+  expect "bad number $n: exit 1" '^exit=1$'
+  expect_not "bad number $n: opens nothing" '.' "$HERDR_LOG"
+done
+# The table to stdout, the error to stderr: o joins them, so this runs omarig itself.
+HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" XDG_CONFIG_HOME="$WORK/home/.config" \
+  GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" PATH="$WORK/bin:$WORK/tools" RIG_JSON=$TEAMS \
+  bash "$REPO/bin/omarig" open 3 >"$WORK/open-stdout" 2>"$WORK/open-stderr"
+expect "bad number: the table on stdout" '^   1  alpha ' "$WORK/open-stdout"
+expect_not "bad number: no error on stdout" 'no team number' "$WORK/open-stdout"
+expect "bad number: only the error on stderr" '^1$' <(wc -l <"$WORK/open-stderr" | tr -d ' ')
+RIG_JSON=$(rig_json 7 alpha) open_fresh 7
+expect "a rig named 7: 7 is a number, not its name" '^omarig: no team number 7$'
+RIG_JSON=$(rig_json 7 alpha) o open
+expect "a rig named 7: it has number 1" '^   1  7 '
+# Names a VM may send (passed on unchecked, raw-query.py): shell syntax, a space, an escape
+# sequence; and a valid name of 201 characters, which is numbered and shown cut.
+LONG=$(head -c 201 /dev/zero | tr '\0' a)
+RIG_JSON=$(rig_json 'a;rm -rf x' '$(id)' $'x\e]0;pwn\ay' 'b c' good-b "$LONG" good-a kernel) o open
+expect "hostile names: the good ones numbered from 1" '^   1  aaaa'
+expect "hostile names: good-a is 2" '^   2  good-a  '
+expect "hostile names: good-b is 3" '^   3  good-b  '
+expect "hostile names: the long name cut to 40 characters" "^   1  $(head -c 39 /dev/zero | tr '\0' a)…  3 of 4"
+expect "hostile names: counted, not printed" 'skipped 4 rig name\(s\) from the VM that are not valid'
+expect_not "hostile names: none reaches the output" 'rm -rf|\$\(id\)|pwn|b c'
+expect_not "hostile names: no escape byte" $'\033'
+expect_not "hostile names: 4 is not a team" '^   4 '
+RIG_JSON=$(rig_json 'a;b' good-a) open_fresh 2
+expect "hostile names: a skipped name takes no number" '^omarig: no team number 2$'
+HELPER_EXIT=78 o open
+expect "helper out of date: names the fix" 'The VM helper is out of date .*Run: omarig setup'
+expect "helper out of date: exit 1" '^exit=1$'
+HELPER_EXIT=78 open_fresh 1
+expect "helper out of date, number: names the fix" 'The VM helper is out of date'
+expect_not "helper out of date, number: opens nothing" '.' "$HERDR_LOG"
+HELPER_EXIT=127 o open
+expect "failed query: one line" '^omarig: could not list the teams from the VM; run: omarig doctor$'
+expect_not "failed query: not 'no teams'" 'No teams yet'
+expect "failed query: exit 1" '^exit=1$'
+o open --help-me
+expect "open: an unknown option is still refused" 'unknown option: --help-me'
+o open 'a;b'
+expect "open: a name with shell syntax is still refused" 'invalid rig or seat name'
+o open 12@lab-team
+expect_not "open: a seat with digits is not a number" 'no team number'
+o --help
+expect "help: the list form" '^  open  +List your teams with their numbers'
+expect "help: the number form" '^  open <nr> \[--read-only\] \[--panes\]$'
+RIG_JSON=$TEAMS m 'o'
+expect "menu: alpha first, as in open" '1  alpha'
+expect "menu: zeta second, as in open" '2  zeta'
+expect "menu: the kernel after the teams" '3  kernel'
+RIG_JSON=$TEAMS m 'o2'
+expect "menu: 2 opens the team open calls 2" "herdr space 'zeta@omarig'"
+# A rig named with digits only: the menu hands open its number, not its name.
+DIGITS=$(rig_json 2 alpha)
+RIG_JSON=$DIGITS m 'o'
+expect "menu, a rig named 2: listed first" '1  2 '
+RIG_JSON=$DIGITS m 'o1'
+expect "menu, a rig named 2: opens that rig" "herdr space '2@omarig'"
+expect_not "menu, a rig named 2: not alpha" "herdr space 'alpha@omarig'"
+RIG_JSON=$DIGITS m 'o2'
+expect "menu, beside a rig named 2: alpha opens alpha" "herdr space 'alpha@omarig'"
+RIG_JSON=$(rig_json 7 alpha) m 'o1'
+expect "menu, a rig named 7: opens that rig" "herdr space '7@omarig'"
+expect_not "menu, a rig named 7: no number error" 'no team number'
+RIG_JSON=$DIGITS m 'tp1'
+expect "menu side by side, a rig named 2: opens that rig" "herdr space '2@omarig'"
+
 echo "open --panes grid (OMARIG-37)"
 # grid_calls: the pane.split calls of $HERDR_LOG, one line each: direction, the
 # pane split, the seat.
@@ -1009,6 +1122,9 @@ vx work 'echo "file=$CONFIG_FILE vm=$VM_NAME default=$DEFAULT_VM"; render_lima_y
 expect "--vm work: its own settings file" "^file=$VMC/work\.env vm=work default=omarig$"
 expect "--vm work: its port in its own Lima file" '"hostPort": 17434' "$REPO/.state/work.yaml"
 expect_not "--vm work: not the default VM's port" '"hostPort": 17433' "$REPO/.state/work.yaml"
+RIG_JSON=$(rig_json zeta alpha) o --vm work open
+expect "open's list, --vm work: open hint with --vm" '^Open a team: omarig --vm work open 1$'
+expect "open's list, --vm work: rig ps hint with --vm" "^See a team's agents: omarig --vm work rig ps --nodes --rig alpha\$"
 set_cfg VM_MEMORY 6GiB
 vx work 'echo "mem=$VM_MEMORY"'
 expect "--vm work: not layered, a setting the default VM changed doesn't reach it" '^mem=8GiB$'
@@ -2624,6 +2740,8 @@ expect "resumed and bound: one line" "^dev-lead@example-team: Claude is running 
 expect "resumed and bound: exit 0" '^exit=0$'
 expect "the VM gets the seat as its one argument" '^2 resume-seat dev-lead@example-team $' <(tr '\n' ' ' <"$GH_STATE/resume_argv"; echo)
 expect "one call into the VM" '^1$' <(grep -c 'omarig-vm resume-seat' "$GH_STATE/ssh_argv")
+r dev-lead@2
+expect "resumed, a rig named with digits: the hint goes through its number" "so run omarig open, then omarig open <the team's number>, to attach to it again\$"
 for a in '' 'a;id@example-team' '$(id)@example-team' 'noat' '-x@example-team' "$(head -c 201 /dev/zero | tr '\0' a)@t"; do
   r "$a"
   expect "a bad seat name: usage" '^omarig: Usage: omarig resume <seat@rig>  \(seats: omarig rig ps --nodes --rig <rig>\)$'
@@ -3411,7 +3529,7 @@ echo "the menu's pickers leave the keyboard alone (R1-1)"
 pre 'vm_ssh() { cat >/dev/null; printf "%s\n" "$ANSWER"; }'
 printf 'abc\n' | dc 'menu::load_seats lab-team; read -r k; echo "left=$k"' ANSWER=dev-lead@lab-team
 expect "load_seats: the typed keys are left" '^left=abc$'
-printf 'abc\n' | dc 'menu::load_rigs; read -r k; echo "left=$k"' ANSWER=$'lab-team\t1\t2'
+printf 'abc\n' | dc 'load_rigs; read -r k; echo "left=$k"' ANSWER=$'lab-team\t1\t2'
 expect "load_rigs: the typed keys are left" '^left=abc$'
 # The helper leaves the rig to the host (R1-2), so the picker's own same-rig check keeps another
 # rig's seat out (A21, R2-1).

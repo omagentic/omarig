@@ -2,16 +2,19 @@
 # omarig open: its arguments, the seats of a rig (A10), the front end, and the
 # state file helpers that the herdr-app and cmux parts share.
 
-# Reads open's arguments into its locals target, ro and panes; without a target
-# it lists the rigs and stops with the usage.
+# Reads open's arguments into its locals target, ro and panes. Without a target
+# it lists the teams with their numbers and exits 0; a target of digits only is
+# a team's number (open::list_rigs) and becomes that team's name.
 # Globals:
+#   PICK_NAME, RIGS_TEAMS (read)
 #   panes, ro, target (changed; open::main's locals)
 # Arguments:
-#   $@: <rig> or <seat@rig>, and --read-only or --panes
+#   $@: <nr>, <rig> or <seat@rig>, and --read-only or --panes
 # Outputs:
-#   The error it stops with to stderr.
+#   The table and the team a number stands for to stdout, the error it stops
+#   with to stderr.
 open::parse_args() {
-  local a
+  local a n=0
   for a in "$@"; do
     case ${a} in
       --read-only) ro=1 ;;
@@ -20,10 +23,25 @@ open::parse_args() {
       *) target=${a} ;;
     esac
   done
-  [[ -n "${target}" ]] || {
-    vm_ssh 'rig ps'
-    die "Usage: omarig open <rig>|<seat@rig> [--read-only] [--panes]"
-  }
+  if [[ -z "${target}" ]]; then
+    open::load_teams
+    open::list_rigs
+    exit 0
+  fi
+  case ${target} in
+    *[!0-9]*) ;;
+    *)
+      open::load_teams
+      # A21, 10#: 08 is 8, not octal; more than 4 digits is no team's number.
+      [[ "${#target}" -gt 4 ]] || n=$((10#${target}))
+      if [[ "${n}" -lt 1 ]] || [[ "${n}" -gt "${RIGS_TEAMS}" ]]; then
+        open::list_rigs
+        die "no team number ${target}"
+      fi
+      target=${PICK_NAME[n - 1]}
+      info "team ${n}: ${target}"
+      ;;
+  esac
   case ${target} in
     *[!A-Za-z0-9@._-]*)
       die "invalid rig or seat name: ${target}"
@@ -138,6 +156,9 @@ open::json_str() {
 open::help() {
   local text
   IFS= read -r -d '' text <<'EOF' || true
+  open               List your teams with their numbers, the kernel last
+  open <nr> [--read-only] [--panes]
+                     Open the team with that number, the same as its name
   open <rig> [--read-only] [--panes]
                      Open all seats of a rig in the herdr space "<rig>@omarig",
                      one tab per seat, named after the seat (longer than 16
@@ -161,7 +182,8 @@ EOF
 # Globals:
 #   PYTHON3_HINT (read)
 # Arguments:
-#   $@: <rig> or <seat@rig>, and --read-only or --panes
+#   $@: <nr>, <rig> or <seat@rig>, and --read-only or --panes; none lists the
+#   teams
 # Outputs:
 #   The error it stops with to stderr.
 open::main() {

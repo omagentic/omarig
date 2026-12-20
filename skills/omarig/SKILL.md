@@ -50,7 +50,7 @@ command in the table. Read the smaller source first.
 Every time you use an omarig command, put the exact command in your reply as a code block, so the
 user learns it. Then act according to its class in [references/commands.md](references/commands.md):
 
-- **Read-only** (`status`, `doctor`, `bridge status`, `ssh-config`, `secret list`, `shell <read-only command>`): run it.
+- **Read-only** (`status`, `doctor`, `open` without an argument, `bridge status`, `ssh-config`, `secret list`, `shell <read-only command>`): run it.
 - **Changes state** (`up`, `down`, `setup`, `rigs pull|push|up`, `open`, `resume`, `bridge start|stop`, `ui`, `secret remove`):
   run it when the user asked for that outcome; otherwise show it and ask.
 - **Interactive** (`menu`, `login`, `login --token`, `git-setup`, `forge-login`, `git-token`, `secret set`, `self-destroy`, `uninstall`): never run it
