@@ -44,6 +44,8 @@ command in the table. Read the smaller source first.
 | Security model, why something isn't allowed | only the matching section of `$OMARIG_ROOT/docs/security.md`: `sed -n '/^## Principles/,/^## /p' "$OMARIG_ROOT/docs/security.md"`, or `sed -n '/^## Known limits/,/^## /p' "$OMARIG_ROOT/docs/security.md"`, or `sed -n '/^## Threat model/,/^## /p' "$OMARIG_ROOT/docs/security.md"`; one attack pattern by its ID, e.g. `grep '^. A26 ' "$OMARIG_ROOT/docs/security.md"` (one row) |
 | Something doesn't work (DNS on macOS, SSH hangs, sign-in, no access to the team repo, daemon reported as not running) | only the "Troubleshooting" section: `sed -n '/^## Troubleshooting/,/^## /p' "$OMARIG_ROOT/README.md"` |
 | Team rigs repo format | `$OMARIG_ROOT/templates/team-rigs/README.md` first, then only the "Team rigs repo" section: `sed -n '/^## Team rigs repo/,/^## /p' "$OMARIG_ROOT/README.md"`; the template is `$OMARIG_ROOT/templates/team-rigs/` |
+| Team layout: `team_home`, `project_dirs`, `repos`, `rig_agents_md_additional`, top-level or per rig | `$OMARIG_ROOT/docs/team-layout.md` |
+| Tabs and panes for `omarig open <rig> --panes` (herdr layout) | `$OMARIG_ROOT/templates/team-rigs/README.md` and `$OMARIG_ROOT/templates/team-rigs/rigs/example-team/layout.yaml` |
 
 ## Running commands: show, then run
 
@@ -141,7 +143,7 @@ then `rig handover … --source rebuild`): show it to the user, don't run it. Wh
 one already runs, set `team_home`, `project_dirs`, `repos` (and `rig_agents_md_additional`, a file added to
 `team-home/AGENTS.md`, never instead of it) under the new rig instead: per key the rig's own
 value replaces the top-level one, so the other team keeps its layout and neither gets the other's folders.
-Details: `docs/team-layout.md`.
+Details: `$OMARIG_ROOT/docs/team-layout.md`.
 
 ## Giving agents a directory
 
