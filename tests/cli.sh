@@ -2649,6 +2649,15 @@ expect "vm.env: the VM reads the same exceptions (IPv6)" '^allow6 2001:db8::/32$
 set_cfg PRIVATE_NET_ALLOW '""'
 vme
 expect "vm.env: empty by default" "^PRIVATE_NET_ALLOW=''$"
+vme
+expect "vm.env: the update hint names omarig (OMARIG-113)" "^OMARIG_CMD='omarig'$"
+# A second VM is selected with --vm (SELECTED_VM), with its own settings file.
+mkdir -p "$WORK/home/.config/omarig/vm-config"
+printf 'VM_NAME=work\nUI_HOST_PORT=17499\n' >"$WORK/home/.config/omarig/vm-config/work.env"
+export SELECTED_VM=work
+vme
+unset SELECTED_VM
+expect "vm.env: the update hint names the VM's omarig command (OMARIG-113)" "^OMARIG_CMD='omarig --vm work'$"
 
 echo "seat compaction (SEAT_COMPACT_PERCENT)"
 vme

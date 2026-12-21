@@ -4263,6 +4263,115 @@ h fetch-pinned "file://$DV/src.js" not-a-sum "$DV/out2.js"
 expect "fetch-pinned, a malformed checksum: the usage line" 'usage: omarig-vm fetch-pinned'
 rm -f "$WORK/opt/vm.env" "$WORK/bin/tmux"
 
+echo "Claude Code update (vm/update-claude.sh, stubbed claude)"
+# The update step runs against a stub claude whose version is in $UC/version and whose
+# `update` behaviour is in $UC/mode: bump (2.1.355), same, fail (exit 1, an error line), hang
+# (sleeps past the time limit). Every `update` call is logged in $UC/calls.
+UC="$WORK/uc"
+mkdir -p "$UC/bin" "$UC/none"
+cat >"$UC/bin/claude" <<'STUB'
+#!/bin/sh
+case "$1" in
+  --version) printf '%s (Claude Code)\n' "$(cat "$UC_DIR/version")" ;;
+  update)
+    echo update >>"$UC_DIR/calls"
+    case "$(cat "$UC_DIR/mode")" in
+      bump) echo 2.1.355 >"$UC_DIR/version"; echo "Updated Claude Code to version 2.1.355" ;;
+      same) echo "Claude Code is up to date (2.1.355)" ;;
+      fail) echo "Checking for updates"; echo "Error: could not reach the update server" >&2; exit 1 ;;
+      fail-ctl) printf 'Error: \033[31mdenied\033[0m \302\233 done\n' >&2; exit 1 ;;
+      fail-long) echo "Error: $(printf '%0300d' 0 | tr 0 x)" >&2; exit 1 ;;
+      hang) exec sleep 30 ;;
+    esac ;;
+esac
+STUB
+chmod +x "$UC/bin/claude"
+# uc [VAR=value …]: run the step with the stub; output in $OUT (with exit=), calls in $UC/calls
+uc() {
+  : >"$UC/calls"
+  env -u OMARIG_CMD -u OMARIG_NO_HINT -u UPDATE_CLAUDE_SECONDS UC_DIR="$UC" \
+    PATH="$UC/bin:/usr/bin:/bin" UPDATE_CLAUDE_SECONDS=5 "$@" \
+    bash "$REPO_ROOT/vm/update-claude.sh" >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- update-claude: $*"; cat "$OUT" "$UC/calls"; }
+  return 0
+}
+echo 2.1.350 >"$UC/version"; echo bump >"$UC/mode"
+uc
+expect "changed: the result line" '^==> Claude Code 2\.1\.350 → 2\.1\.355$'
+expect "changed: the hint says the running seats keep the old version" '^    Running seats keep using 2\.1\.350 until they restart\. At a quiet moment, for each team:$'
+expect "changed: the restart commands for each team" '^      omarig rig down <team> && omarig rig up <team> --existing$'
+expect "changed: exit 0" '^exit=0$'
+expect "changed: the stub's update ran once" '^update$' "$UC/calls"
+echo 2.1.350 >"$UC/version"; echo bump >"$UC/mode"
+uc OMARIG_CMD='omarig --vm work'
+expect "changed, a second VM: the hint names its command" '^      omarig --vm work rig down <team> && omarig --vm work rig up <team> --existing$'
+echo 2.1.355 >"$UC/version"; echo same >"$UC/mode"
+uc
+expect "unchanged: the line says so" '^==> Claude Code 2\.1\.355 \(unchanged\)$'
+expect_not "unchanged: no restart hint" 'until they restart'
+expect "unchanged: exit 0" '^exit=0$'
+echo 2.1.350 >"$UC/version"; echo fail >"$UC/mode"
+uc
+expect "failed: the warning names the version that stays, and the reason from claude" '^==> Warning: could not update Claude Code \(it stays at 2\.1\.350\): Error: could not reach the update server$'
+expect "failed: the fix" '^Run omarig setup again when the network is back\.$'
+expect_not "failed: no result line, no restart hint" '→|rig down'
+expect "failed: exit 0, setup goes on" '^exit=0$'
+echo 2.1.350 >"$UC/version"; echo fail-ctl >"$UC/mode"
+uc
+expect "failed, control characters: the reason keeps its text, without ESC and the C1 byte" '^==> Warning: could not update Claude Code \(it stays at 2\.1\.350\): Error: \[31mdenied\[0m  done$'
+# check_no_ctl <file>: succeeds when the file has no ESC and no C1 byte (UTF-8 C2 9B).
+check_no_ctl() { ! LC_ALL=C grep -q "$(printf '\033')" "$1" && ! LC_ALL=C grep -q "$(printf '\302\233')" "$1"; }
+if check_no_ctl "$OUT"; then PASS=$((PASS + 1)); echo "  ok    failed, control characters: no ESC and no C1 byte in the output"
+else FAIL=$((FAIL + 1)); echo "  FAIL  failed, control characters: no ESC and no C1 byte in the output"; fi
+echo 2.1.350 >"$UC/version"; echo fail-long >"$UC/mode"
+uc
+expect "failed, a long last line: the reason is cut to 200 characters" '^==> Warning: could not update Claude Code \(it stays at 2\.1\.350\): Error: x{193}$'
+expect_not "failed, a long last line: no 201st character of the reason" 'x{194}'
+# The temp log of the update is removed on exit, also after a failure.
+mkdir -p "$WORK/tmpd"
+echo 2.1.350 >"$UC/version"; echo fail >"$UC/mode"
+env -u OMARIG_CMD TMPDIR="$WORK/tmpd" UC_DIR="$UC" PATH="$UC/bin:/usr/bin:/bin" UPDATE_CLAUDE_SECONDS=5 \
+  bash "$REPO_ROOT/vm/update-claude.sh" >"$OUT" 2>&1
+if [ -z "$(ls -A "$WORK/tmpd")" ]; then PASS=$((PASS + 1)); echo "  ok    failed: the temp log is removed on exit"
+else FAIL=$((FAIL + 1)); echo "  FAIL  failed: the temp log is removed on exit"; fi
+echo 2.1.350 >"$UC/version"; echo hang >"$UC/mode"
+uc UPDATE_CLAUDE_SECONDS=1
+expect "timeout: the warning says timed out, with the limit" '^==> Warning: could not update Claude Code \(it stays at 2\.1\.350\): timed out after 1 s$'
+expect "timeout: exit 0" '^exit=0$'
+echo 2.1.350 >"$UC/version"; echo bump >"$UC/mode"
+env -u OMARIG_CMD -u OMARIG_NO_HINT UC_DIR="$UC" PATH="$UC/none:/usr/bin:/bin" \
+  bash "$REPO_ROOT/vm/update-claude.sh" >"$OUT" 2>&1; echo "exit=$?" >>"$OUT"
+expect "no claude: nothing printed" '^exit=0$'
+# check_no_lines <file>: succeeds when the file has exactly one non-empty line.
+check_no_lines() { [ "$(grep -c . "$1")" = 1 ]; }
+if check_no_lines "$OUT"; then PASS=$((PASS + 1)); echo "  ok    no claude: no output line (only exit=)"
+else FAIL=$((FAIL + 1)); echo "  FAIL  no claude: no output line (only exit=)"; fi
+echo 2.1.350 >"$UC/version"; echo bump >"$UC/mode"
+uc OMARIG_NO_HINT=1
+expect "OMARIG_NO_HINT: the result line" '^==> Claude Code 2\.1\.350 → 2\.1\.355$'
+expect_not "OMARIG_NO_HINT: no hint" 'until they restart|rig down'
+echo garbage >"$UC/version"; echo same >"$UC/mode"
+uc
+expect "a version that is not x.y.z: the line says it is unknown" '^==> Claude Code \(version unknown\)$'
+expect "a version that is not x.y.z: exit 0" '^exit=0$'
+# A second run right after a change: nothing changes, the stub is called once for it.
+echo 2.1.350 >"$UC/version"; echo bump >"$UC/mode"
+uc
+cp "$UC/version" "$UC/version.first"
+uc
+expect "second run: unchanged, the same line" '^==> Claude Code 2\.1\.355 \(unchanged\)$'
+expect "second run: the stub's update called once in this run" '^update$' "$UC/calls"
+if cmp -s "$UC/version" "$UC/version.first"; then PASS=$((PASS + 1)); echo "  ok    second run: the installed version is untouched"
+else FAIL=$((FAIL + 1)); echo "  FAIL  second run: the installed version is untouched"; fi
+# A wrong call: any argument is usage, status 2.
+env -u OMARIG_CMD UC_DIR="$UC" PATH="$UC/bin:/usr/bin:/bin" bash "$REPO_ROOT/vm/update-claude.sh" now >"$OUT" 2>&1; echo "exit=$?" >>"$OUT"
+expect "an argument: usage, exit 2" '^usage: update-claude\.sh \(takes no arguments\)$'
+expect "an argument: exit 2" '^exit=2$'
+expect "provision-user.sh runs the update script" '^bash "\$\{here\}/update-claude\.sh"$' <(grep -E '^bash ' "$REPO_ROOT/vm/provision-user.sh")
+expect_not "provision-user.sh no longer prints the old 'present' line for Claude Code" 'Claude Code .*present' "$REPO_ROOT/vm/provision-user.sh"
+expect "provision-user.sh exports the omarig command for the hint" '^export OMARIG_CMD=' "$REPO_ROOT/vm/provision-user.sh"
+
 echo
 echo "vm-helper: $PASS ok, $FAIL failed"
 [ "$FAIL" = 0 ]

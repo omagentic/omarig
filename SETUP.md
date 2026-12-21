@@ -4,7 +4,8 @@ The one-line installer (`install.sh`, see the README quick start) clones omarig 
 `~/.local/share/omarig`, creates `config.env` and runs `host/install.sh`.
 
 Everything needed **on the host**. Everything else (Node, OpenRig, Claude Code, git, tmux,
-sqlite3 …) is installed inside the VM. `host/install.sh` installs the host dependencies on Linux
+sqlite3 …) is installed inside the VM. Every `omarig setup` also brings Claude Code in the VM to the
+latest release. `host/install.sh` installs the host dependencies on Linux
 and macOS, and `bin/omarig setup` runs it automatically.
 
 ```bash
