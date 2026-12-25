@@ -3949,6 +3949,47 @@ expect_not "piped stdin: no pseudo-terminal warning" 'Pseudo-terminal'
 o --help
 expect "help: several words are passed on word for word" 'several are passed on word for word'
 
+echo "editor: the warning before VS Code or Zed opens (OMARIG-97, A41)"
+cp "$REPO/config.example.env" "$REPO/config.env"
+# The editor stubs print what they open, to the same output as the warning, so the order shows.
+stub code 'echo "code-opened $*"'
+stub zed 'echo "zed-opened $*"'
+o editor
+expect "editor: the warning names the risk and the checkout's docs/security.md" "^WARNING: the editor connects as the agents. user: an agent in the VM can make VS Code or Zed run commands on this computer as you. Read $REPO/docs/security\.md \(A41\) first\.$"
+check "editor: the warning comes before the editor opens" awk '/^WARNING: the editor/ { w = NR } /^code-opened/ { c = NR } END { exit !(w && c && w < c) }' "$OUT"
+expect "editor: VS Code still opens, at the VM folder" '^code-opened --remote ssh-remote\+[^ ]+ /home/[^ ]+/work$'
+o editor zed
+expect "editor zed: the warning" '^WARNING: the editor connects as the agents. user'
+expect "editor zed: Zed still opens, at the VM folder" '^zed-opened ssh://[^ ]+/home/[^ ]+/work$'
+o editor nope
+expect "editor: an unknown app is the usage error" 'Usage: omarig editor \[vscode\|zed\] \[dir\]'
+expect_not "editor: an unknown app warns about nothing" 'WARNING'
+rm -f "$WORK/bin/code"
+o editor
+expect "editor: no code command: the error, no warning" "VS Code's 'code' command is missing"
+expect_not "editor: no code command opens nothing and warns about nothing" 'WARNING|code-opened'
+stub code 'echo "code-opened $*"'
+m 'vc'
+expect "menu: VS Code warns before it opens" '^WARNING: the editor connects as the agents. user'
+expect "menu: VS Code opens after the warning" '^code-opened --remote'
+m 'vz'
+expect "menu: Zed warns before it opens" '^WARNING: the editor connects as the agents. user'
+expect "menu: Zed opens after the warning" '^zed-opened ssh://'
+# OMARIG-97 round 1: the hotkey's popup runs a `take` entry in a window that closes at once,
+# so the two editor rows run inline (show) and the warning stays readable until a key is pressed.
+stub omarchy-launch-tui 'printf "launch-tui:" >>"$LAUNCH_LOG"; printf " <%s>" "$@" >>"$LAUNCH_LOG"; echo >>"$LAUNCH_LOG"'
+rm -f "$LAUNCH_LOG"
+m 'vc' --popup
+expect "menu popup: VS Code warns, opens and waits for a key in the menu" '^WARNING: the editor connects.*$'
+expect "menu popup: VS Code opens after the warning" '^code-opened --remote'
+expect "menu popup: the menu waits for a key after VS Code" 'Press any key to return to the menu'
+check "menu popup: VS Code is not started in a new window" test ! -s "$LAUNCH_LOG"
+m 'vz' --popup
+expect "menu popup: Zed warns, opens and waits for a key in the menu" '^WARNING: the editor connects.*$'
+expect "menu popup: the menu waits for a key after Zed" 'Press any key to return to the menu'
+check "menu popup: Zed is not started in a new window" test ! -s "$LAUNCH_LOG"
+rm -f "$WORK/bin/omarchy-launch-tui"
+
 echo
 echo "cli: $PASS ok, $FAIL failed"
 [ "$FAIL" = 0 ]

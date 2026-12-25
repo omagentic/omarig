@@ -412,6 +412,12 @@ rig spec. omarig doesn't preinstall the others yet
 any terminal, and VS Code or Zed work over Remote-SSH. `host/install.sh` installs herdr-app only if
 it is missing and never updates an existing installation.
 
+**Editors are a risk, not a front end.** VS Code and Zed log in as the agents' user, so the
+agents can make them run code on your computer. The editor stays (`omarig editor`), with a
+warning before it opens and the risk in [`docs/security.md`](security.md), A41; the `diff`
+add-on (`omarig diff`) shows the agents' work without that path. Not a confirmation prompt: the choice
+is the user's, and the warning says what it costs.
+
 ## Seat status in herdr-app: a relay in the VM, not tmux passthrough
 
 herdr-app tells you when an agent in another tab is done or needs you, from the status the agent

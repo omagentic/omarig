@@ -137,8 +137,8 @@ v|u|Start the VM|show||up
 v|d|Stop the VM|show|Stop the VM?|down
 v|s|Shell in the VM|take||shell
 v|a|Admin shell|take||shell --admin
-v|c|VS Code|take||editor
-v|z|Zed|take||editor zed
+v|c|VS Code|show||editor
+v|z|Zed|show||editor zed
 m|s|Setup, re-provision the VM|take||setup
 m|u|Update omarig|take||self-update
 m|c|Check everything|show||doctor
