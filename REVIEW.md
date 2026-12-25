@@ -27,6 +27,9 @@ Isolation rules:
   validated strictly before use, never passed to a shell, never expanded unquoted, and bounded in
   size where the VM controls it.
 - The `agent` user gets no sudo and no admin group.
+- Node packages are installed with pnpm: a new `npm install`, `npm ls` or `npm root` in omarig's
+  code is a finding, and so is a global `ignore-scripts` switch. Install scripts are allowed per
+  package (`--allow-build`) or per project (`pnpm-workspace.yaml`), never wholesale.
 - `omarig doctor` stays green and still checks what the change touches.
 
 ## 2. Nothing from the development machine

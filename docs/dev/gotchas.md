@@ -60,10 +60,31 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
   liveness check (`VM_DAEMON_CHECK`).
 - **The kernel shows `auth_blocked` until Claude Code is signed in**; the daemon unit is only
   enabled by provisioning and started by `omarig login`.
-- **npm 11 still runs every dependency's install scripts.** `--allow-scripts=@openrig/cli` (in
-  `provision-user.sh`) only marks OpenRig's postinstall as reviewed; other packages' scripts run
-  with a notice unless `--strict-allow-scripts` is set (npm 11.19, `npm help config`). Planned:
-  installing OpenRig with pnpm, which blocks dependency scripts unless they are allowed.
+- **OpenRig is installed with pnpm** (`provision-user.sh`; pnpm 12.29.0, OpenRig 0.7.13):
+  - `pnpm add -g --allow-build=@openrig/cli` lets only OpenRig's own `postinstall` run ("1
+    dependency was built"); nothing else needs an approval.
+  - `pnpm add -g`, `pnpm root -g` and `pnpm bin -g` fail with `ERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH`
+    while pnpm's bin directory isn't on the PATH (measured; pnpm's docs don't say so). omarig sets
+    `global-bin-dir` to `~/.local/bin` (`pnpm config set --global`, written to
+    `~/.config/pnpm/config.yaml`), which is on every PATH.
+  - `pnpm root -g` prints pnpm's global store (`…/pnpm/global/v11`), **not** a `node_modules`
+    directory; the package sits below a hash that changes with every install. Ask
+    `pnpm ls -g --depth=0 --json` instead: it prints a **list**,
+    `[{"dependencies": {"@openrig/cli": {"version": …, "path": <package dir>}}}]`, with
+    `"dependencies": {}` when nothing is installed.
+  - Every install prints "1 peer dependency has issues: `@hono/node-server`" (`@hono/node-ws`
+    1.3.2 wants `^2.1.6`). The npm copy had the same pair and npm just didn't say so; it is
+    harmless, and adding packages to silence it would change OpenRig.
+  - `pnpm remove -g` doesn't see a package npm installed (`ERR_PNPM_GLOBAL_PKG_NOT_FOUND`); the
+    migration removes the old npm copy with `npm uninstall -g`, which leaves the empty
+    `lib/node_modules/@openrig` folder in mise's Node behind.
+  - `pmOnFail` (default `download`) makes pnpm download and run the version a project names in
+    `packageManager`. Measured with pnpm 12.29.0: the global config (`pm-on-fail ignore`, written
+    as `pmOnFail: ignore`) loses to a project's `pnpm-workspace.yaml` (which needs a `packages:`
+    list, or pnpm stops with "packages field missing"); `pnpm_config_pm_on_fail` in the
+    environment wins over both. A project's `.npmrc` can't set it back.
+  - pnpm's release archive holds the `pnpm` binary and `dist/` at its root; a symlink to the
+    binary works (`--version` follows it).
 - **`CLAUDE_CODE_OAUTH_TOKEN` reaches seats only if it is on
   `recovery.provider_auth_env_allowlist`.** Never put tokens into a rig spec's `env:` (it ends up
   in the DB, snapshots and exports).

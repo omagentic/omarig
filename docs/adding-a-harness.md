@@ -14,7 +14,8 @@ through for OpenCode; Codex and Pi appear only as precedents.
 <https://opencode.ai/docs/>, read on 2026-11-28 (they describe OpenCode 2; the newest release on
 <https://github.com/anomalyco/opencode/releases> was v2.4.2 of 2026-11-26, while GitHub's "Latest"
 marker still pointed to the maintained 1.19.x line, v1.19.6). OpenRig paths below are
-relative to the installed package, `$(npm root -g)/@openrig/cli/daemon/`. Re-check the parts you
+relative to the installed package's `daemon/` folder (its directory: `pnpm ls -g --depth=0 --json`,
+`.[0].dependencies["@openrig/cli"].path`). Re-check the parts you
 rely on when any of these versions moves.
 
 Contents:

@@ -80,8 +80,14 @@ smoke test. There is no build step.
 - **Agents in the VM have no root.** Never add sudo to `agent`; system needs go into
   `provision-system.sh` or `VM_EXTRA_PACKAGES`.
 - **Pin versions** (`versions.env`; Lima and image digest in `lib/common.sh` and the template); only Claude Code
-  tracks latest. Downloads omarig adds itself are checksum-verified (Lima, Herdr logo, and
+  tracks latest. Downloads omarig adds itself are checksum-verified (Lima, pnpm, Herdr logo, and
   shellcheck, shfmt and gitleaks for `--dev`; mise verifies gh, glab and Herdr).
+- **Node packages are installed with pnpm, never npm.** Install scripts of dependencies run only
+  where a project allows them (`pnpm-workspace.yaml`; for OpenRig itself `--allow-build`). No global
+  switch blocks them (no `ignore-scripts` in `~/.npmrc`): pnpm reads it too, and the per-project
+  allowance would stop working. mise's `npm:` backend is the exception: it runs on aube, which runs
+  no dependency scripts either and checks the package's provenance. The migration's one
+  `npm uninstall -g` in `vm/provision-user.sh` removes what an earlier omarig installed.
 - **No secrets and no personal data** in the repo. Credentials reach the VM only via SSH stdin.
   Commits carry a GitHub noreply address, never a private one: the commit hook (`.githooks/`) and CI
   check it and run gitleaks; don't skip them (`--no-verify`) to get a change through.

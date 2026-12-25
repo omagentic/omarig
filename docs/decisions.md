@@ -37,6 +37,7 @@ in the [README](../README.md#the-idea).
 - [Access: SSH with ControlMaster](#access-ssh-with-controlmaster)
 - [Autostart: systemd user unit with linger](#autostart-systemd-user-unit-with-linger)
 - [Node.js version management: mise](#nodejs-version-management-mise)
+- [Node packages: pnpm, not npm](#node-packages-pnpm-not-npm)
 - [Default harness: Claude Code](#default-harness-claude-code)
 - [Host front end: herdr-app (optional)](#host-front-end-herdr-app-optional)
 - [Web UI open buttons: a cmux stand-in, a Herdr watcher and a host-side bridge](#web-ui-open-buttons-a-cmux-stand-in-a-herdr-watcher-and-a-host-side-bridge)
@@ -381,8 +382,8 @@ Teams have to work with git discipline. omarig makes that a feature rather than 
 
 **Why**
 - **Exact pinning.** `NODE_VERSION=24.22.3`, not just a major version.
-- **Shims.** `rig` is on the PATH without a login shell. That's required for `ssh lima-omarig rig …`
-  and for the systemd unit.
+- **Shims.** Node, pnpm and the team's tools are on the PATH without a login shell. That's required
+  for `ssh lima-omarig …` and for the systemd units.
 - It installs as a single binary at a pinned version, without root.
 
 **Alternatives considered**
@@ -391,6 +392,61 @@ Teams have to work with git discipline. omarig makes that a feature rather than 
 - *NodeSource apt repo.* Pins only the major version.
 - *nvm.* A shell function that only works in interactive shells, which breaks non-login SSH and
   systemd.
+
+## Node packages: pnpm, not npm
+
+OpenRig, and the Node packages the agents install for their projects, come with pnpm
+(`PNPM_VERSION` in `versions.env`).
+
+**Why**
+- **Install scripts run only where they are allowed.** npm runs every dependency's install
+  scripts, so one compromised package anywhere in the tree runs with the agent's rights as soon as
+  it is installed. pnpm (from version 10) runs none unless a project allows them in
+  `pnpm-workspace.yaml`, or a global install names the package (`--allow-build`). OpenRig gets
+  exactly that: only its own `postinstall` runs (the Node version and SQLite binding check).
+- **No global switch.** `ignore-scripts` in `~/.npmrc` would block scripts too, but pnpm reads it
+  as well, and the per-project allowance would stop working.
+- **Download:** one standalone binary from pnpm's GitHub release, 28.1 MB (linux-x64) or 25.5 MB
+  (linux-arm64) as tar.gz. MIT licence. omarig downloads it itself and checks it against a sha256
+  pinned per architecture in `versions.env` (`PNPM_SHA256_X64`, `PNPM_SHA256_ARM64`); on any
+  other file `setup` stops and installs nothing. It lands in `~/.local/share/omarig/pnpm/<version>`,
+  linked as `~/.local/bin/pnpm`.
+- **Not through mise:** mise's `aqua` backend checks pnpm only by the release's GitHub attestation,
+  and goes on without any check when GitHub has none for the file or the API call fails (mise
+  2026.11.10, `src/backend/aqua.rs`). A replaced release asset would install. A mise lockfile
+  could hold the checksum, but the global one locks every global mise tool, a team's `tools:`
+  as well.
+- **pnpm stays at the pinned version:** a project can name another pnpm (`packageManager`,
+  `devEngines.packageManager` in `package.json`), and pnpm downloads and runs it by default
+  (`pmOnFail: download`). omarig sets `pm-on-fail` to `ignore` in pnpm's global config, and as
+  `pnpm_config_pm_on_fail=ignore` in the `~/.bashrc` block and the OpenRig daemon's unit,
+  because a project's `pnpm-workspace.yaml` beats the global config and the variable beats the
+  project file (measured with pnpm 12.29.0). `ignore` keeps the running pnpm without a message;
+  pnpm's docs name it for version management by an external tool.
+- **Where `rig` lands:** pnpm's `global-bin-dir` is set to `~/.local/bin`, which is already on the
+  PATH of the `~/.bashrc` block, the systemd units and every running seat. pnpm refuses a global
+  install while its bin directory isn't on the PATH (`ERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH`,
+  measured with pnpm 12.29.0); this way no PATH has to change, and a VM set up
+  before pnpm needs no migration of its shell setup.
+- **Moving an existing VM:** `omarig setup` installs OpenRig with pnpm and then removes the copy an
+  earlier omarig installed with npm. That one `npm uninstall -g` stays, because pnpm can't remove a
+  package npm installed (it doesn't see it: `ERR_PNPM_GLOBAL_PKG_NOT_FOUND`).
+
+**mise's `npm:` backend stays on aube.** A team's `npm:` tools from `rigs.yaml` are installed by
+mise. Without a setting (`npm.package_manager = auto`) mise uses its built-in installer aube, not
+npm: aube runs no dependency's install scripts either, and it is the only installer for which mise
+checks the package's Sigstore provenance (`npm.provenance`). Switching it to pnpm would lose that
+check, so omarig doesn't set `npm.package_manager` (the maintainer's decision, 2026-12-13).
+
+**Alternatives considered**
+- *npm with `--allow-scripts` for OpenRig.* npm 11 still runs every other dependency's install
+  scripts and only prints a notice.
+- *`ignore-scripts=true` in `~/.npmrc`.* A global switch: see above.
+- *`PNPM_HOME` on the PATH (pnpm's own default).* Needs the `~/.bashrc` block and the units changed
+  on every existing VM, and seats started before the change would lose `rig`.
+- *pnpm through mise (`aqua:pnpm/pnpm`).* Only a best-effort attestation check, see above.
+- *`pm-on-fail` `error` instead of `ignore`.* It would stop every install in a project that
+  names another pnpm, for a version pin the project only meant as a hint.
 
 ## Default harness: Claude Code
 
@@ -1247,4 +1303,4 @@ These are not omarig's choices but requirements of OpenRig, listed for completen
 |---|---|
 | tmux | OpenRig runs every seat as a tmux session |
 | SQLite ≥ 3.33 | OpenRig's state database |
-| Node.js | OpenRig is an npm package |
+| Node.js | OpenRig is a Node package |

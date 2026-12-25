@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # User provisioning in the VM. Runs as the agent user (no sudo), idempotent, no
 # prompts. Expects the variables from vm.env in the same directory:
-#   NODE_VERSION OPENRIG_VERSION MISE_VERSION GH_VERSION GLAB_VERSION
-#   HERDR_VERSION TASK_VERSION
+#   NODE_VERSION OPENRIG_VERSION PNPM_VERSION PNPM_SHA256_X64
+#   PNPM_SHA256_ARM64 MISE_VERSION GH_VERSION GLAB_VERSION HERDR_VERSION
+#   TASK_VERSION
 #   GIT_USER_NAME GIT_USER_EMAIL
 #   DIFF_PORT_FORWARD (the diff view's server)
 # shellcheck disable=SC2016 # for the whole file: the PATH line goes into ~/.bashrc unexpanded
@@ -11,7 +12,8 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=/dev/null
 . "${here}/vm.env"
-: "${NODE_VERSION:?}" "${OPENRIG_VERSION:?}" "${MISE_VERSION:?}" \
+: "${NODE_VERSION:?}" "${OPENRIG_VERSION:?}" "${PNPM_VERSION:?}" \
+  "${PNPM_SHA256_X64:?}" "${PNPM_SHA256_ARM64:?}" "${MISE_VERSION:?}" \
   "${GH_VERSION:?}" "${GLAB_VERSION:?}" "${HERDR_VERSION:?}" "${TASK_VERSION:?}"
 
 export PATH="${HOME}/.local/share/mise/shims:${HOME}/.local/bin:${PATH}"
@@ -38,6 +40,29 @@ if ! grep -qF "${marker}" "${HOME}/.bashrc" 2>/dev/null; then
   mv "${tmp}" "${HOME}/.bashrc"
 fi
 
+# ── pnpm keeps its own version in every shell (A40) ─────────────────────────
+# A project's pnpm-workspace.yaml can turn pmOnFail back to download; this
+# variable wins over it (measured with pnpm 12.29.0). Own block, so a VM whose
+# ~/.bashrc already has the PATH block gets it as well.
+marker="# >>> omarig-vm pnpm >>>"
+pnpm_note=0
+if ! grep -qF "${marker}" "${HOME}/.bashrc" 2>/dev/null; then
+  echo "==> ~/.bashrc: adding the pnpm block at the top"
+  # Seats that already run keep their environment: setup says so at the end.
+  systemctl --user is-active --quiet openrig-daemon 2>/dev/null && pnpm_note=1
+  tmp=$(mktemp)
+  {
+    echo "${marker}"
+    echo "# Managed by omarig: pnpm stays at the pinned version, also where a"
+    echo "# project names another one (packageManager)."
+    echo "export pnpm_config_pm_on_fail=ignore"
+    echo "# <<< omarig-vm pnpm <<<"
+    cat "${HOME}/.bashrc" 2>/dev/null || true
+  } >"${tmp}"
+  mv "${tmp}" "${HOME}/.bashrc"
+fi
+export pnpm_config_pm_on_fail=ignore
+
 # ── mise ────────────────────────────────────────────────────────────────────
 have_mise=$(mise version 2>/dev/null | cut -d' ' -f1 || true)
 if [[ "${have_mise}" != "${MISE_VERSION}" ]]; then
@@ -58,19 +83,100 @@ mise use -g --yes "gh@${GH_VERSION}" "glab@${GLAB_VERSION}" \
 echo "==> herdr ${HERDR_VERSION}"
 mise use -g --yes "herdr@${HERDR_VERSION}" >/dev/null
 
-# ── OpenRig ─────────────────────────────────────────────────────────────────
-have_rig=$(npm ls -g --depth=0 --json 2>/dev/null \
-  | jq -r '.dependencies["@openrig/cli"].version // empty')
+# ── pnpm (pinned; omarig checks the release's sha256 itself) ─────────────
+# A39: mise would check only the GitHub attestation, and goes on without a
+# check when there is none, so a replaced release asset would install.
+echo "==> pnpm ${PNPM_VERSION}"
+case "$(uname -m)" in
+  x86_64) pnpm_arch=x64 pnpm_sha256=${PNPM_SHA256_X64} ;;
+  aarch64 | arm64) pnpm_arch=arm64 pnpm_sha256=${PNPM_SHA256_ARM64} ;;
+  *)
+    echo "pnpm has no Linux release for $(uname -m); omarig supports x86_64" \
+      "and aarch64" >&2
+    exit 1
+    ;;
+esac
+pnpm_root="${HOME}/.local/share/omarig/pnpm"
+pnpm_dir="${pnpm_root}/${PNPM_VERSION}"
+# .sha256 names the archive the directory came from: a new pin downloads again.
+pnpm_have=$(cat "${pnpm_dir}/.sha256" 2>/dev/null || true)
+if [[ ! -x "${pnpm_dir}/pnpm" || "${pnpm_have}" != "${pnpm_sha256}" ]]; then
+  mkdir -p "${pnpm_root}"
+  pnpm_tmp=$(mktemp -d "${pnpm_root}/.download.XXXXXX")
+  # long-line: one URL
+  if ! curl -fsSL --connect-timeout 15 --retry 3 -o "${pnpm_tmp}/pnpm.tar.gz" "https://github.com/pnpm/pnpm/releases/download/v${PNPM_VERSION}/pnpm-linux-${pnpm_arch}.tar.gz"; then
+    rm -rf "${pnpm_tmp}"
+    echo "pnpm ${PNPM_VERSION} could not be downloaded from GitHub; check" \
+      "the VM's network and run omarig setup again" >&2
+    exit 1
+  fi
+  pnpm_got=$(sha256sum "${pnpm_tmp}/pnpm.tar.gz" | cut -d' ' -f1)
+  if [[ "${pnpm_got}" != "${pnpm_sha256}" ]]; then
+    rm -rf "${pnpm_tmp}"
+    echo "pnpm ${PNPM_VERSION} (${pnpm_arch}): the download's sha256 is" \
+      "${pnpm_got}, versions.env pins ${pnpm_sha256}; nothing installed" >&2
+    exit 1
+  fi
+  mkdir "${pnpm_tmp}/pnpm"
+  tar -xzf "${pnpm_tmp}/pnpm.tar.gz" -C "${pnpm_tmp}/pnpm"
+  [[ -x "${pnpm_tmp}/pnpm/pnpm" ]] || {
+    rm -rf "${pnpm_tmp}"
+    echo "pnpm ${PNPM_VERSION}: the archive holds no pnpm binary" >&2
+    exit 1
+  }
+  echo "${pnpm_sha256}" >"${pnpm_tmp}/pnpm/.sha256"
+  rm -rf "${pnpm_dir}"
+  mv "${pnpm_tmp}/pnpm" "${pnpm_dir}"
+  rm -rf "${pnpm_tmp}"
+fi
+ln -sfn "${pnpm_dir}/pnpm" "${HOME}/.local/bin/pnpm"
+# Older versions and broken downloads go.
+find "${pnpm_root}" -mindepth 1 -maxdepth 1 ! -name "${PNPM_VERSION}" \
+  -exec rm -rf {} +
+# Global commands (rig, openrig-tui) go to ~/.local/bin, which is on every PATH
+# here already: the ~/.bashrc block, the units and running seats. pnpm refuses
+# a global install while its bin directory isn't on PATH.
+pnpm config set --global global-bin-dir "${HOME}/.local/bin"
+# A40: no project may swap in another pnpm (packageManager, devEngines); the
+# environment variable above also beats a project's pnpm-workspace.yaml.
+pnpm config set --global pm-on-fail ignore
+
+# ── OpenRig (with pnpm: only its own install script runs) ──────────────────
+# pnpm ls -g prints a list: [{"dependencies": {"@openrig/cli": {"version":
+# ..., "path": <package directory>}}}], with no dependencies when none is
+# installed.
+rig_changed=0
+have_rig=$(pnpm ls -g --depth=0 --json 2>/dev/null \
+  | jq -r '.[0].dependencies["@openrig/cli"].version // empty' || true)
 if [[ "${have_rig}" != "${OPENRIG_VERSION}" ]]; then
   echo "==> Installing @openrig/cli@${OPENRIG_VERSION} (present:" \
     "${have_rig:-none})"
-  # --allow-scripts: run only OpenRig's own postinstall check (Node version,
+  # --allow-build: run only OpenRig's own postinstall check (Node version,
   # SQLite binding).
-  npm install -g --no-fund --no-audit --allow-scripts=@openrig/cli \
-    "@openrig/cli@${OPENRIG_VERSION}"
-  mise reshim
+  pnpm add -g --allow-build=@openrig/cli "@openrig/cli@${OPENRIG_VERSION}"
+  rig_changed=1
 else
   echo "==> @openrig/cli ${have_rig} present"
+fi
+
+# Migration: an omarig before 0.4 installed OpenRig with npm into mise's
+# Node. That copy goes only once pnpm's rig runs the pinned version (set -e
+# stops this script earlier when the install failed). The one npm call left
+# in omarig: pnpm can't remove a package that npm installed. A later omarig
+# can drop this block.
+npm_rig="$(mise where "node@${NODE_VERSION}")/lib/node_modules/@openrig/cli"
+if [[ -f "${npm_rig}/package.json" ]]; then
+  pnpm_rig=$("${HOME}/.local/bin/rig" --version 2>/dev/null || true)
+  if [[ "${pnpm_rig%% *}" = "${OPENRIG_VERSION}" ]]; then
+    echo "==> Removing the npm copy of OpenRig (now installed with pnpm)"
+    npm uninstall -g --no-fund --no-audit @openrig/cli
+    # Drops mise's rig shim, which pointed at the npm copy.
+    mise reshim
+    rig_changed=1
+  else
+    echo "note: kept the npm copy of OpenRig: pnpm's rig answers" \
+      "'${pnpm_rig:-nothing}', not ${OPENRIG_VERSION}; run omarig setup again"
+  fi
 fi
 
 # ── Claude Code (latest, native installer into ~/.local/bin) ───────────────
@@ -202,9 +308,12 @@ elif [[ -e "${unit_dir}/omarig-diffview.service" ]]; then
   systemctl --user daemon-reload
 fi
 
-if [[ "${ui_changed}" = 1 ]] \
+# A new OpenRig (another version, or the move from npm) needs a restart too:
+# the running daemon still has the old copy's code.
+if [[ "${ui_changed}" = 1 || "${rig_changed}" = 1 ]] \
   && systemctl --user is-active --quiet openrig-daemon; then
-  echo "==> Restarting the OpenRig daemon (web UI: ${ui_want})"
+  echo "==> Restarting the OpenRig daemon (web UI: ${ui_want}," \
+    "OpenRig ${OPENRIG_VERSION})"
   systemctl --user restart openrig-daemon
 fi
 
@@ -212,12 +321,17 @@ fi
 ln -sfn "${here}/omarig-vm" "${HOME}/.local/bin/omarig-vm"
 
 # Stable path to OpenRig's bundled specs (e.g. agents/shared). Agent specs can
-# only import `local:` or absolute `path:` refs; the npm path contains the Node
-# version, so migrated specs use this link instead (see
+# only import `local:` or absolute `path:` refs; pnpm's path contains a hash
+# that changes with every install, so migrated specs use this link instead (see
 # skills/omarig/references/migrate-openrig.md).
 mkdir -p "${HOME}/.local/share/omarig"
-ln -sfn "$(npm root -g)/@openrig/cli/daemon/specs" \
-  "${HOME}/.local/share/omarig/openrig-specs"
+rig_dir=$(pnpm ls -g --depth=0 --json \
+  | jq -r '.[0].dependencies["@openrig/cli"].path // empty' || true)
+[[ -n "${rig_dir}" ]] || {
+  echo "OpenRig is not installed with pnpm (pnpm ls -g)" >&2
+  exit 1
+}
+ln -sfn "${rig_dir}/daemon/specs" "${HOME}/.local/share/omarig/openrig-specs"
 
 # ── Web UI: label the cmux buttons after OPEN_IN (see omarig-vm ui-labels) ──
 # The Herdr logo comes from the pinned Herdr release (Apache-2.0),
@@ -248,4 +362,8 @@ if [[ "$(readlink "${HOME}/.local/bin/cmux" \
   curl -fsS -o /dev/null --max-time 10 "http://127.0.0.1:7433/api/adapters/cmux/status" 2>/dev/null || true
 fi
 
+if [[ "${pnpm_note}" = 1 ]]; then
+  echo "note: seats that were already running get pnpm's pinned-version" \
+    "setting (A40) after: omarig down && omarig up"
+fi
 echo "==> User provisioning done"

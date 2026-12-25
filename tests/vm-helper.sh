@@ -903,6 +903,234 @@ GET_FAIL=1 pc "SEAT_COMPACT_PERCENT='40'"
 expect "rig config get fails: provisioning goes on" '^exit=0$'
 expect "rig config get fails: both keys set" '^rig config set policies\.claude_compaction\.enabled true$' "$CALLS"
 
+echo "OpenRig with pnpm, and the move from npm (vm/provision-user.sh, stubbed pnpm, npm, mise; OMARIG-74)"
+# The pnpm and OpenRig blocks of provision-user.sh against stubs in their own bin directory: pnpm
+# keeps its global list in $PN/ls.json (the shape pnpm 12 prints) and `add -g` installs a rig into
+# ~/.local/bin that answers $RIG_ANSWER (default: the version added); PNPM_ADD_FAIL makes add
+# fail. npm's copy is $PN/node/lib/node_modules/@openrig/cli, which `npm uninstall -g` removes.
+# The pnpm stub also comes as pnpm's release: curl serves $PN/rel/<file> (CURL_FAIL: fails),
+# uname -m answers $UNAME_M (default x86_64).
+PN="$WORK/pnpm-case"
+sed -n '/^# ── pnpm (pinned/,/^# ── Claude Code/p' "$REPO_ROOT/vm/provision-user.sh" >"$WORK/pnpm-block.sh"
+sed -n '/^# Stable path to OpenRig/,/^# ── Web UI/p' "$REPO_ROOT/vm/provision-user.sh" >"$WORK/specs-block.sh"
+sed -n '/^# ── pnpm keeps its own version/,/^# ── mise/p' "$REPO_ROOT/vm/provision-user.sh" >"$WORK/pmof-block.sh"
+expect "the pnpm block was found in provision-user.sh" 'pnpm add -g --allow-build=@openrig/cli' "$WORK/pnpm-block.sh"
+expect "the specs link block was found" 'openrig-specs' "$WORK/specs-block.sh"
+expect "the .bashrc pnpm block was found (A40)" 'omarig-vm pnpm' "$WORK/pmof-block.sh"
+mkdir -p "$PN/bin" "$PN/rel"
+# pn_stub <name> <body>: a stub in the case's own bin directory (the suite's mise stub stays).
+pn_stub() { printf '#!/bin/sh\n%s\n' "$2" >"$PN/bin/$1"; chmod +x "$PN/bin/$1"; }
+pn_stub mise "echo \"mise \$*\" >> '$CALLS'
+[ \"\$1\" = where ] && echo '$PN/node'
+exit 0"
+pn_stub npm "echo \"npm \$*\" >> '$CALLS'
+[ \"\$1\" = uninstall ] && rm -rf '$PN/node/lib/node_modules/@openrig/cli'
+exit 0"
+pn_stub pnpm "echo \"pnpm \$*\" >> '$CALLS'
+case \"\$1\" in
+  ls) [ -z \"\${PNPM_LS_FAIL:-}\" ] || exit 1; cat '$PN/ls.json' ;;
+  add) [ -z \"\${PNPM_ADD_FAIL:-}\" ] || { echo 'ERR_PNPM_FETCH_404' >&2; exit 1; }
+    for a in \"\$@\"; do v=\${a#@openrig/cli@}; done
+    mkdir -p '$PN/pkg/daemon/specs' \"\$HOME/.local/bin\"
+    printf '[{\"path\":\"g\",\"dependencies\":{\"@openrig/cli\":{\"version\":\"%s\",\"path\":\"%s\"}}}]\n' \"\$v\" '$PN/pkg' >'$PN/ls.json'
+    printf '#!/bin/sh\necho \"%s (b69cc929)\"\n' \"\${RIG_ANSWER:-\$v}\" >\"\$HOME/.local/bin/rig\"; chmod +x \"\$HOME/.local/bin/rig\" ;;
+esac
+exit 0"
+pn_stub curl "echo \"curl \$*\" >> '$CALLS'
+[ -z \"\${CURL_FAIL:-}\" ] || { echo 'curl: (6) Could not resolve host' >&2; exit 6; }
+while [ \$# -gt 0 ]; do case \"\$1\" in -o) o=\$2; shift ;; https://*) u=\$1 ;; esac; shift; done
+cp \"\${PN_REL:-$PN/rel}/\${u##*/}\" \"\$o\""
+pn_stub uname "echo \"\${UNAME_M:-x86_64}\""
+pn_stub systemctl "[ -n \"\${DAEMON_ACTIVE:-}\" ]"
+# The releases: pnpm (this stub) and dist/ at the archive's root, as in pnpm's own; an empty one.
+mkdir -p "$PN/relsrc/dist" "$PN/relempty/dist" "$PN/rel-nobin"
+cp "$PN/bin/pnpm" "$PN/relsrc/pnpm"
+echo dist >"$PN/relsrc/dist/x.js"
+tar -czf "$PN/rel/pnpm-linux-x64.tar.gz" -C "$PN/relsrc" pnpm dist
+tar -czf "$PN/rel/pnpm-linux-arm64.tar.gz" -C "$PN/relsrc" dist pnpm
+tar -czf "$PN/rel-nobin/pnpm-linux-x64.tar.gz" -C "$PN/relempty" dist
+PN_X64=$(sha256sum "$PN/rel/pnpm-linux-x64.tar.gz" | cut -d' ' -f1)
+PN_ARM64=$(sha256sum "$PN/rel/pnpm-linux-arm64.tar.gz" | cut -d' ' -f1)
+PN_NOBIN=$(sha256sum "$PN/rel-nobin/pnpm-linux-x64.tar.gz" | cut -d' ' -f1)
+# pn_fresh: a VM without OpenRig.
+pn_fresh() { rm -rf "${PN:?}/home" "$PN/node" "$PN/pkg"; mkdir -p "$PN/home/.local/bin"; printf '[{"path":"g","private":true,"dependencies":{}}]\n' >"$PN/ls.json"; }
+# pn_npm: a VM with an earlier omarig's npm copy of OpenRig.
+pn_npm() { pn_fresh; mkdir -p "$PN/node/lib/node_modules/@openrig/cli"; echo '{"version":"0.7.13"}' >"$PN/node/lib/node_modules/@openrig/cli/package.json"; }
+# pp: run the block (OpenRig 0.7.13, pnpm $PN_VER or 12.29.0, the pins $PN_SHA_X64/$PN_SHA_ARM64 or
+# the stub releases' own) with ~/.local/bin first on the PATH, as provision-user.sh has it; output
+# in $OUT with rig_changed, calls in $CALLS.
+pp() {
+  : >"$CALLS"
+  HOME="$PN/home" PATH="$PN/home/.local/bin:$PN/bin:/usr/bin:/bin" bash -c "set -euo pipefail
+    NODE_VERSION=24.22.3 OPENRIG_VERSION=0.7.13 PNPM_VERSION=${PN_VER:-12.29.0}
+    PNPM_SHA256_X64=${PN_SHA_X64:-$PN_X64} PNPM_SHA256_ARM64=${PN_SHA_ARM64:-$PN_ARM64}
+    . '$WORK/pnpm-block.sh'; echo rig_changed=\$rig_changed" >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- pnpm block"; cat "$OUT" "$CALLS"; }
+  return 0
+}
+PNS="$PN/home/.local/share/omarig/pnpm"
+pn_fresh; pp
+expect "fresh VM: runs" '^exit=0$'
+expect "fresh VM: pnpm from its GitHub release, pinned (A39)" '^curl -fsSL --connect-timeout 15 --retry 3 -o .* https://github\.com/pnpm/pnpm/releases/download/v12\.29\.0/pnpm-linux-x64\.tar\.gz$' "$CALLS"
+expect_not "fresh VM: pnpm not through mise" '^mise use' "$CALLS"
+expect "fresh VM: pnpm unpacked into omarig's folder, the archive's dist/ beside it" '^ok$' <([ -x "$PNS/12.29.0/pnpm" ] && [ -f "$PNS/12.29.0/dist/x.js" ] && echo ok)
+expect "fresh VM: ~/.local/bin/pnpm links to it" "^$PNS/12\\.29\\.0/pnpm\$" <(readlink "$PN/home/.local/bin/pnpm")
+expect "fresh VM: the archive's checksum is noted beside it" "^$PN_X64\$" "$PNS/12.29.0/.sha256"
+expect "fresh VM: no download left behind" '^0$' <(find "$PNS" -name '.download*' | wc -l | tr -d ' ')
+expect "fresh VM: global commands into ~/.local/bin" "^pnpm config set --global global-bin-dir $PN/home/\\.local/bin\$" "$CALLS"
+expect "fresh VM: a project can't swap in another pnpm (A40)" '^pnpm config set --global pm-on-fail ignore$' "$CALLS"
+expect "fresh VM: OpenRig with exactly these arguments" '^pnpm add -g --allow-build=@openrig/cli @openrig/cli@0\.7\.13$' "$CALLS"
+expect "fresh VM: pnpm before OpenRig" '^curl ' <(grep -E '^curl|pnpm add' "$CALLS" | head -n 1)
+expect_not "fresh VM: npm never called" '^npm ' "$CALLS"
+expect_not "fresh VM: nothing to reshim" 'mise reshim' "$CALLS"
+expect "fresh VM: the daemon is due a restart (if it runs)" '^rig_changed=1$'
+pp
+expect "second run: runs" '^exit=0$'
+expect_not "second run: pnpm not downloaded again" '^curl ' "$CALLS"
+expect "second run: says it is present" '==> @openrig/cli 0\.7\.13 present'
+expect_not "second run: nothing installed" 'pnpm add' "$CALLS"
+expect_not "second run: npm never called" '^npm ' "$CALLS"
+expect "second run: no restart" '^rig_changed=0$'
+echo 0000 >"$PNS/12.29.0/.sha256"; pp
+expect "a folder from another archive: downloaded again" '^curl ' "$CALLS"
+expect "a folder from another archive: noted again" "^$PN_X64\$" "$PNS/12.29.0/.sha256"
+rm -f "$PNS/12.29.0/pnpm"; pp
+expect "a folder without the binary: downloaded again" '^curl ' "$CALLS"
+pn_npm; PN_SHA_X64=0000000000000000000000000000000000000000000000000000000000000000 pp
+expect "checksum mismatch: setup stops (A39)" '^exit=1$'
+expect "checksum mismatch: one line with both sums" "^pnpm 12\\.29\\.0 \\(x64\\): the download's sha256 is $PN_X64, versions\\.env pins 0{64}; nothing installed\$"
+expect "checksum mismatch: nothing unpacked or linked" '^none$' <([ -e "$PNS/12.29.0" ] || [ -L "$PN/home/.local/bin/pnpm" ] || echo none)
+expect "checksum mismatch: no download left behind" '^0$' <(find "$PNS" -mindepth 1 | wc -l | tr -d ' ')
+expect_not "checksum mismatch: no pnpm call, no OpenRig install" '^pnpm ' "$CALLS"
+expect "checksum mismatch: the npm copy stays" '^kept$' <([ -f "$PN/node/lib/node_modules/@openrig/cli/package.json" ] && echo kept)
+pn_fresh; pp; PN_SHA_X64=1111111111111111111111111111111111111111111111111111111111111111 pp
+expect "a new pin, the old archive: setup stops" '^exit=1$'
+expect "a new pin, the old archive: the installed pnpm stays" "^$PN_X64\$" "$PNS/12.29.0/.sha256"
+pn_fresh; CURL_FAIL=1 pp
+expect "download fails: setup stops" '^exit=1$'
+expect "download fails: one line that names the fix" "^pnpm 12\\.29\\.0 could not be downloaded from GitHub; check the VM's network and run omarig setup again\$"
+expect "download fails: nothing left behind" '^0$' <(find "$PNS" -mindepth 1 | wc -l | tr -d ' ')
+pn_fresh; PN_REL="$PN/rel-nobin" PN_SHA_X64=$PN_NOBIN pp
+expect "an archive without pnpm: setup stops" '^exit=1$'
+expect "an archive without pnpm: says so" '^pnpm 12\.29\.0: the archive holds no pnpm binary$'
+expect "an archive without pnpm: nothing installed" '^none$' <([ -e "$PNS/12.29.0" ] || echo none)
+pn_fresh; UNAME_M=aarch64 pp
+expect "arm64 VM: runs" '^exit=0$'
+expect "arm64 VM: the arm64 archive, against its own pin" 'releases/download/v12\.29\.0/pnpm-linux-arm64\.tar\.gz$' "$CALLS"
+expect "arm64 VM: noted with the arm64 sum" "^$PN_ARM64\$" "$PNS/12.29.0/.sha256"
+pn_fresh; UNAME_M=riscv64 pp
+expect "another architecture: setup stops" '^exit=1$'
+expect "another architecture: one line" '^pnpm has no Linux release for riscv64; omarig supports x86_64 and aarch64$'
+expect_not "another architecture: nothing downloaded" '^curl ' "$CALLS"
+pn_fresh; pp; PN_VER=12.30.0 pp
+expect "pnpm bump: the new release" 'releases/download/v12\.30\.0/pnpm-linux-x64\.tar\.gz$' "$CALLS"
+expect "pnpm bump: linked" "^$PNS/12\\.30\\.0/pnpm\$" <(readlink "$PN/home/.local/bin/pnpm")
+expect "pnpm bump: the old version is removed" '^gone$' <([ -e "$PNS/12.29.0" ] || echo gone)
+pn_npm; pp
+expect "npm copy: runs" '^exit=0$'
+expect "npm copy: removed with npm, after the pnpm install" 'pnpm add -g.*npm uninstall -g --no-fund --no-audit @openrig/cli.*mise reshim' <(tr '\n' ' ' <"$CALLS")
+expect "npm copy: gone" '^gone$' <([ -e "$PN/node/lib/node_modules/@openrig/cli" ] || echo gone)
+expect "npm copy: says so" 'Removing the npm copy of OpenRig'
+expect "npm copy: restart due" '^rig_changed=1$'
+pp
+expect_not "after the move, a second run: no npm, no install" '^npm |pnpm add' "$CALLS"
+expect "after the move, a second run: no restart" '^rig_changed=0$'
+pn_npm; PNPM_ADD_FAIL=1 pp
+expect "pnpm install fails: setup stops" '^exit=1$'
+expect "pnpm install fails: the npm copy stays" '^kept$' <([ -f "$PN/node/lib/node_modules/@openrig/cli/package.json" ] && echo kept)
+expect_not "pnpm install fails: npm not called" '^npm ' "$CALLS"
+pn_npm; RIG_ANSWER=0.7.12 pp
+expect "pnpm's rig answers another version: the npm copy stays" '^kept$' <([ -f "$PN/node/lib/node_modules/@openrig/cli/package.json" ] && echo kept)
+expect "pnpm's rig answers another version: a note" "note: kept the npm copy of OpenRig: pnpm's rig answers '0\\.7\\.12"
+expect_not "pnpm's rig answers another version: npm not called" '^npm ' "$CALLS"
+pn_npm; RIG_ANSWER=0.7.130 pp
+expect "a version that only starts with the pin: the npm copy stays" '^kept$' <([ -f "$PN/node/lib/node_modules/@openrig/cli/package.json" ] && echo kept)
+pn_fresh; pp
+sed -i.bak 's/"version":"0.7.13"/"version":"0.7.12"/' "$PN/ls.json"
+pp
+expect "version bump: installed again with pnpm" '^pnpm add -g --allow-build=@openrig/cli @openrig/cli@0\.7\.13$' "$CALLS"
+expect "version bump: the old version is named" 'present: 0\.7\.12'
+expect_not "version bump: no npm" '^npm ' "$CALLS"
+expect "version bump: restart due" '^rig_changed=1$'
+expect "the daemon restarts for a new OpenRig too" '"\$\{rig_changed\}" = 1' "$REPO_ROOT/vm/provision-user.sh"
+expect "the daemon unit runs pnpm's rig" '^ExecStart=-%h/\.local/bin/rig start --last$' "$REPO_ROOT/vm/openrig-daemon.service"
+expect "the daemon unit stops with pnpm's rig" '^ExecStop=%h/\.local/bin/rig daemon stop$' "$REPO_ROOT/vm/openrig-daemon.service"
+expect "the daemon unit and its seats keep pnpm's version (A40)" '^Environment=pnpm_config_pm_on_fail=ignore$' "$REPO_ROOT/vm/openrig-daemon.service"
+expect "the pins reach the VM: all checked before anything runs" '"\$\{PNPM_SHA256_X64:\?\}" "\$\{PNPM_SHA256_ARM64:\?\}"' "$REPO_ROOT/vm/provision-user.sh"
+expect "versions.env pins pnpm's x64 archive (GitHub's digest)" '^PNPM_SHA256_X64=a53b536f534d100d1b1d7e7409495910bd52b2014a73156ae1dd463db8b61eaf$' "$REPO_ROOT/versions.env"
+expect "versions.env pins pnpm's arm64 archive (GitHub's digest)" '^PNPM_SHA256_ARM64=62da1af9a1f23233c9871b5501cfc5ba380d985f9e584018871314d7359780e2$' "$REPO_ROOT/versions.env"
+# pmof <bashrc>: the ~/.bashrc pnpm block with that ~/.bashrc; then what a shell from it exports.
+pmof() {
+  rm -rf "$PN/rc"; mkdir -p "$PN/rc"
+  [ -z "$1" ] || printf '%s\n' "$1" >"$PN/rc/.bashrc"
+  HOME="$PN/rc" PATH="$PN/bin:/usr/bin:/bin" bash -c "set -euo pipefail; . '$WORK/pmof-block.sh'
+    echo \"script=\${pnpm_config_pm_on_fail:-unset} note=\$pnpm_note\"" >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  HOME="$PN/rc" env -u pnpm_config_pm_on_fail bash -c ". '$PN/rc/.bashrc'; echo \"shell=\${pnpm_config_pm_on_fail:-unset}\"" >>"$OUT" 2>&1
+}
+pmof "case \$- in *i*) ;; *) return ;; esac
+echo interactive-only"
+expect ".bashrc pnpm block: runs (A40)" '^exit=0$'
+expect ".bashrc pnpm block: provisioning's own pnpm calls keep the version" '^script=ignore '
+expect ".bashrc pnpm block, no daemon running (a new VM): no note" ' note=0$'
+expect ".bashrc pnpm block: every shell keeps the version, ssh commands too" '^shell=ignore$'
+expect ".bashrc pnpm block: at the top, before the interactive check" '^# >>> omarig-vm pnpm >>>$' <(head -n 1 "$PN/rc/.bashrc")
+expect ".bashrc pnpm block: the user's lines stay" '^echo interactive-only$' "$PN/rc/.bashrc"
+cp "$PN/rc/.bashrc" "$WORK/bashrc-once"
+HOME="$PN/rc" PATH="$PN/bin:/usr/bin:/bin" DAEMON_ACTIVE=1 bash -c "set -euo pipefail; . '$WORK/pmof-block.sh'; echo note=\$pnpm_note" >"$OUT" 2>&1
+expect ".bashrc pnpm block, a second run with the daemon running: no note" '^note=0$'
+expect ".bashrc pnpm block: a second run changes nothing" '^same$' <(cmp -s "$PN/rc/.bashrc" "$WORK/bashrc-once" && echo same)
+expect_not ".bashrc pnpm block: a second run says nothing" 'adding' "$OUT"
+pmof ""
+expect ".bashrc pnpm block: no ~/.bashrc yet" '^shell=ignore$'
+DAEMON_ACTIVE=1 pmof "echo old"
+expect ".bashrc pnpm block added while the daemon runs: note due" ' note=1$'
+sed -n '/^if \[\[ "\${pnpm_note}" = 1 \]\]; then/,/^fi/p' "$REPO_ROOT/vm/provision-user.sh" >"$WORK/pmof-note.sh"
+pnpm_note=1 bash -c ". '$WORK/pmof-note.sh'" >"$OUT" 2>&1
+expect "setup names the exact command for running seats (A40)" '^note: seats that were already running get pnpm.s pinned-version setting \(A40\) after: omarig down && omarig up$'
+pnpm_note=0 bash -c ". '$WORK/pmof-note.sh'" >"$OUT" 2>&1
+expect_not "no note when nothing was added" 'note:'
+expect "the .bashrc pnpm block comes before omarig's first pnpm call" '^ok$' <(awk '/^marker="# >>> omarig-vm pnpm/{m=NR} /^pnpm config set/{p=NR; exit} END{if (m && p && m < p) print "ok"}' "$REPO_ROOT/vm/provision-user.sh")
+# ps_specs: the specs link block; the link in $OUT.
+ps_specs() {
+  HOME="$PN/home" PATH="$PN/bin:/usr/bin:/bin" bash -c "set -euo pipefail; . '$WORK/specs-block.sh'
+    readlink \"\$HOME/.local/share/omarig/openrig-specs\"" >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+}
+pn_fresh; pp; ps_specs
+expect "specs link: points into pnpm's package directory" "^$PN/pkg/daemon/specs\$"
+pn_fresh; ps_specs
+expect "specs link without OpenRig: one line" '^OpenRig is not installed with pnpm \(pnpm ls -g\)$'
+expect "specs link without OpenRig: stops" '^exit=1$'
+pn_fresh; pp; PNPM_LS_FAIL=1 ps_specs
+expect "specs link, pnpm ls fails: the same line" '^OpenRig is not installed with pnpm \(pnpm ls -g\)$'
+expect "specs link, pnpm ls fails: stops" '^exit=1$'
+# ui-labels finds the bundle through pnpm (openrig_package_dir).
+pn_fresh; pp
+mkdir -p "$PN/pkg/ui/dist/assets"
+printf '%s' 'x("Open in cmux")' >"$PN/pkg/ui/dist/assets/index-abc.js"
+HPATH="$PN/bin:/usr/bin:/bin" h ui-labels herdr
+expect "ui-labels: labels pnpm's bundle" 'web UI buttons labelled for herdr'
+expect "ui-labels: the bundle carries the new label" '"Open in herdr"' "$PN/pkg/ui/dist/assets/index-abc.js"
+expect "ui-labels: the original is kept next to it" 'Open in cmux' "$PN/pkg/ui/dist/assets/index-abc.js.omarig-orig"
+expect_not "ui-labels: no npm" '^npm ' "$CALLS"
+cp "$PN/pkg/ui/dist/assets/index-abc.js" "$WORK/bundle-once"
+HPATH="$PN/bin:/usr/bin:/bin" h ui-labels herdr
+expect "ui-labels: a second run changes nothing" '^same$' <(cmp -s "$PN/pkg/ui/dist/assets/index-abc.js" "$WORK/bundle-once" && echo same)
+for ans in '[{"path":"g","dependencies":{}}]' '[]' 'not json' '{"dependencies":{"@openrig/cli":{"path":"/"}}}' '[{"dependencies":{"@openrig/cli":{"path":"/nonexistent"}}}]'; do
+  printf '%s\n' "$ans" >"$PN/ls.json"
+  HPATH="$PN/bin:/usr/bin:/bin" h ui-labels herdr
+  expect "ui-labels, pnpm answers '${ans:0:24}': one line" 'OpenRig is not installed \(pnpm ls -g lists no @openrig/cli\)'
+  expect "ui-labels, pnpm answers '${ans:0:24}': exit 1" '^exit=1$'
+done
+# The rule (AGENTS.md): omarig installs and asks with pnpm; the migration's npm uninstall is the
+# one npm command left in what ships.
+grep -rnE '(^|[;&|(]|[[:space:]])npm[[:space:]]+[a-z-]' "$REPO_ROOT"/vm "$REPO_ROOT"/lib "$REPO_ROOT"/bin "$REPO_ROOT"/host "$REPO_ROOT"/install.sh \
+  | grep -vE ':[0-9]+:[[:space:]]*#' | grep -vE 'echo ' >"$WORK/npm-calls" || true
+expect "npm in vm/ lib/ bin/ host/: only the migration's uninstall" '^1$' <(wc -l <"$WORK/npm-calls" | tr -d ' ')
+expect "npm in vm/ lib/ bin/ host/: that one is npm uninstall -g @openrig/cli" 'provision-user\.sh:[0-9]+: +npm uninstall -g --no-fund --no-audit @openrig/cli$' "$WORK/npm-calls"
+
 echo "compact-check (A28)"
 # A rig stub that answers from files in $CC: config-<key>, ps.json for `rig ps --nodes`, status-<seat>
 # for `rig seat status`; PS_FAIL makes `rig ps` fail like a stopped daemon, SLOW makes `rig seat status`

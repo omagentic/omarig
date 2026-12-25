@@ -11,12 +11,17 @@ After=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 Environment=PATH=%h/.local/share/mise/shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+# A40 (docs/security.md): pnpm in the seats stays at the pinned version, also
+# where a project names another one; the seats' tmux inherits this.
+Environment=pnpm_config_pm_on_fail=ignore
 # Optional: token from `omarig login --token` (file 0600, inside the VM only).
 EnvironmentFile=-%h/.config/omarig/claude.env
 # "-": a partially failed restore (exit 1) must not take the daemon down
 # with the unit. Check the state afterwards with `rig status`.
-ExecStart=-%h/.local/share/mise/shims/rig start --last
-ExecStop=%h/.local/share/mise/shims/rig daemon stop
+# rig is pnpm's command in ~/.local/bin (provision-user.sh); it runs node from
+# the PATH above.
+ExecStart=-%h/.local/bin/rig start --last
+ExecStop=%h/.local/bin/rig daemon stop
 TimeoutStartSec=600
 
 [Install]

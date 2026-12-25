@@ -2798,14 +2798,26 @@ UI_TEXTS = [
 UI_ICON_RE = re.compile(r'(\w)==="cmux"\?(\w+)\.jsx\(([$\w]+),\{className:(\w+),title:(\w+),decorative:(\w+)\}\)')
 
 
+def openrig_package_dir():
+    """The directory of the installed @openrig/cli package, from `pnpm ls -g` (its path contains
+    a hash that changes with every install). Dies when pnpm doesn't list it."""
+    try:
+        r = subprocess.run(["pnpm", "ls", "-g", "--depth=0", "--json"], capture_output=True, text=True)
+        path = json.loads(r.stdout)[0]["dependencies"]["@openrig/cli"]["path"]
+    except (OSError, ValueError, LookupError, TypeError):
+        path = None
+    if not isinstance(path, str) or not os.path.isdir(path):
+        die("OpenRig is not installed (pnpm ls -g lists no @openrig/cli)")
+    return path
+
+
 def cmd_ui_labels(args):
     import base64
     import glob
     if not args or args[0] not in ("herdr", "cmux"):
         die("usage: omarig-vm ui-labels <herdr|cmux> [logo.svg]")
     target, logo = args[0], (args[1] if len(args) > 1 else "")
-    root = subprocess.run(["npm", "root", "-g"], capture_output=True, text=True, check=True).stdout.strip()
-    bundles = glob.glob(os.path.join(root, "@openrig", "cli", "ui", "dist", "assets", "index-*.js"))
+    bundles = glob.glob(os.path.join(openrig_package_dir(), "ui", "dist", "assets", "index-*.js"))
     if not bundles:
         die("web UI bundle not found")
     for path in bundles:

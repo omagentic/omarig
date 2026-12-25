@@ -44,7 +44,7 @@ readonly PYTHON3_HINT="python3 is needed on the host for this. Install it with h
 # Versions of what runs in the VM: pinned in versions.env (part of omarig, so
 # self-update brings new pins); a line in config.env overrides one.
 # long-line: one quoted value
-readonly PIN_VARS="OPENRIG_VERSION NODE_VERSION MISE_VERSION GH_VERSION GLAB_VERSION TASK_VERSION HERDR_VERSION"
+readonly PIN_VARS="OPENRIG_VERSION PNPM_VERSION PNPM_SHA256_X64 PNPM_SHA256_ARM64 NODE_VERSION MISE_VERSION GH_VERSION GLAB_VERSION TASK_VERSION HERDR_VERSION"
 
 # The daemon runs if `rig ps` works (`rig daemon status` exits 0 even when
 # stopped).
