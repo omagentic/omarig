@@ -58,7 +58,7 @@ doctor::web_ui() {
   if [[ "${OPEN_IN}" = herdr ]]; then
     # shellcheck disable=SC2016 # $ in single quotes is expanded inside the VM, not here
     # long-line: one quoted grep program
-    if vm_ssh 'head -c 20 "$(npm root -g)"/@openrig/cli/ui/dist/assets/index-*.js | grep -q omarig-ui-labels'; then
+    if vm_ssh 'head -c 20 "$(pnpm ls -g --depth=0 --json | jq -r '"'"'.[0].dependencies["@openrig/cli"].path'"'"')"/ui/dist/assets/index-*.js | grep -q omarig-ui-labels'; then
       doctor::ok "web UI buttons labelled \"Open in herdr\""
     else doctor::hint \
       "web UI buttons still say \"Open in cmux\" (omarig setup; after an" \

@@ -2640,6 +2640,8 @@ set_cfg PRIVATE_NET_ALLOW '" 10.1.2.3,,192.0.2.0/24 ,  2001:db8::/32 "'
 vme
 expect "vm.env: PRIVATE_NET_ALLOW normalized to single spaces" "^PRIVATE_NET_ALLOW='10\.1\.2\.3 192\.0\.2\.0/24 2001:db8::/32'$"
 expect "vm.env: VM_TYPE for the firewall's DNS rule (A3; qemu on Linux)" "^VM_TYPE='qemu'$"
+expect "vm.env: pnpm's x64 archive checksum from versions.env (A39)" "^PNPM_SHA256_X64='a53b536f534d100d1b1d7e7409495910bd52b2014a73156ae1dd463db8b61eaf'$"
+expect "vm.env: pnpm's arm64 archive checksum from versions.env (A39)" "^PNPM_SHA256_ARM64='62da1af9a1f23233c9871b5501cfc5ba380d985f9e584018871314d7359780e2'$"
 mkdir -p "$WORK/vmside" && cp "$REPO/vm/omarig-vm" "$WORK/vmside/" && cp "$OUT" "$WORK/vmside/vm.env"
 python3 -I "$WORK/vmside/omarig-vm" firewall-allow >"$OUT" 2>&1
 expect "vm.env: the VM reads the same exceptions (IPv4)" '^allow4 10\.1\.2\.3, 192\.0\.2\.0/24$'
@@ -3253,6 +3255,23 @@ dc() {
 pre() { printf '%s\n' "$1" >"$WORK/dc-pre"; }
 # Passes if the check printed no FAIL line and counted nothing.
 dc_ok() { expect_not "$1: no failure" '^  FAIL'; expect "$1: nothing counted" '^fails=0$'; }
+
+echo "doctor: the web UI labels through pnpm (OMARIG-74)"
+# The command doctor sends for the labels, run in a shell with a stub pnpm: it finds the bundle in
+# pnpm's package directory and never calls npm.
+mkdir -p "$WORK/pn/bin" "$WORK/pn/pkg/ui/dist/assets"
+printf '#!/bin/sh\necho "$*" >>"%s/pn/calls"\nprintf %s\n' "$WORK" "'[{\"dependencies\":{\"@openrig/cli\":{\"path\":\"$WORK/pn/pkg\"}}}]\n'" >"$WORK/pn/bin/pnpm"
+chmod +x "$WORK/pn/bin/pnpm"
+printf '#!/bin/sh\necho npm >>"%s/pn/calls"\n' "$WORK" >"$WORK/pn/bin/npm" && chmod +x "$WORK/pn/bin/npm"
+pre 'vm_ssh() { case $1 in *omarig-ui-labels*) printf "%s\n" "$1" >"'"$WORK"'/pn/cmd"; PATH="'"$WORK"'/pn/bin:$PATH" bash -c "$1" ;; *) return 1 ;; esac; }'
+printf '/*omarig-ui-labels*/x' >"$WORK/pn/pkg/ui/dist/assets/index-a.js"
+dc 'doctor::web_ui 0' OPEN_IN=herdr UI_PORT_FORWARD=off
+expect "doctor, labelled bundle: ok" 'web UI buttons labelled "Open in herdr"'
+expect "doctor: asks pnpm for OpenRig's directory" '^ls -g --depth=0 --json$' "$WORK/pn/calls"
+expect_not "doctor: never npm" '^npm' "$WORK/pn/calls"
+printf 'x("Open in cmux")' >"$WORK/pn/pkg/ui/dist/assets/index-a.js"
+dc 'doctor::web_ui 0' OPEN_IN=herdr UI_PORT_FORWARD=off
+expect "doctor, bundle without labels: the hint" 'web UI buttons still say "Open in cmux"'
 mkdir -p "$WORK/home/.config/omarig/ssh" && touch "$WORK/home/.config/omarig/ssh/omarig.conf"
 pre ':'
 dc doctor::check_host

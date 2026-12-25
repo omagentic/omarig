@@ -105,6 +105,8 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
   does that itself, within the hard rules (no root for agents, no change to host state without
   asking, credentials only over SSH stdin). The docs don't ask users to repeat such a step.
 - Versions are pinned, downloads omarig adds itself are checksum-verified.
+- Node packages are installed with pnpm, not npm, so that dependencies' install scripts run only
+  where they are allowed (AGENTS.md, Hard rules).
 - Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), e.g.
   `feat(open): label herdr tabs with the VM name` or `fix(installer): detect an outdated pacman
   database`. Types and scopes are listed in [AGENTS.md](AGENTS.md#conventions); breaking changes

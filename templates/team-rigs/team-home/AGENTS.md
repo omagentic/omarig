@@ -25,3 +25,4 @@ Your startup note from omarig lists the folders you may use, with your access to
    any time.
 5. Never put OpenRig or team instructions into a project repo: no rules, roles or culture in its
    files or commits.
+6. pnpm instead of npm; allow install scripts only per project in `pnpm-workspace.yaml`.

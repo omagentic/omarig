@@ -81,7 +81,7 @@ Nothing here is pruned by omarig today:
 | `~/.openrig/` in the VM | OpenRig's database, transcripts, daemon log |
 | systemd journal in the VM | the user units' logs (systemd's default limit) |
 | `~/.local/state/omarig/rigs/<rig>` in the VM | one copy of the team rigs repo per rig started (`stage()`) |
-| `~/.cache`, mise and npm caches in the VM | tool installs and builds |
+| `~/.cache`, mise, pnpm and npm caches in the VM | tool installs and builds |
 | `bridge-<vm>.log` on the host | every request the bridge handles or ignores |
 
 Space in the VM: `omarig shell df -h /`.
@@ -161,7 +161,8 @@ web UI ─▶ daemon ─▶ cmux CLI ─────▶ vm/omarig-cmux ───
 ## Web UI labels (`omarig-vm ui-labels`)
 
 With `OPEN_IN=herdr`, provisioning rewrites strings in OpenRig's built bundle
-`$(npm root -g)/@openrig/cli/ui/dist/assets/index-*.js`: the texts in `UI_TEXTS` (button labels,
+`<package dir>/ui/dist/assets/index-*.js`, the package directory from `pnpm ls -g --depth=0 --json`
+(`openrig_package_dir()`): the texts in `UI_TEXTS` (button labels,
 tooltips, error texts, and cmux's tool name `label:"CMUX"`, which is also the icon's tooltip) and
 the cmux icon (regex `UI_ICON_RE` on the tool-icon component) → an `<img>` with the Herdr logo as
 a data URI. The logo comes from the pinned Herdr release, checksum-verified in

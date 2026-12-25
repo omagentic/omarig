@@ -36,6 +36,17 @@ its date, and the tag carries its text.
   seat that is off shows a plain terminal in the tabs `omarig open` makes: no status, no notice, no
   sound. Without the key every seat reports, as before (OMARIG-96).
 
+### Changed
+
+- OpenRig is installed in the VM with pnpm (pinned) instead of npm, so none of its dependencies'
+  install scripts run, only OpenRig's own check. `omarig setup` moves an existing VM over and
+  restarts the OpenRig daemon once; running seats keep working. `omarig setup` downloads pnpm,
+  about 28 MB, from pnpm's GitHub release and checks it against a pinned checksum. pnpm stays at
+  that version even where a project names another one (`packageManager`); seats get this after
+  `omarig down && omarig up`.
+- The team rules in the template's `team-home/AGENTS.md` ask the agents to use pnpm instead of
+  npm. This reaches new teams; an existing team adds the rule to its own `team-home/AGENTS.md`.
+
 ### Security
 
 - `omarig editor` and the VS Code and Zed entries of `omarig menu` warn before the editor opens:

@@ -126,8 +126,10 @@ cat "$d/home/.local/state/omarig/cmux-calls.log"
 
 ## Upgrading OpenRig, Herdr or Lima
 
-1. Change the pin (`versions.env`; Lima and its checksums in `lib/common.sh`). To try a version
-   without changing the repo, set it in your `config.env`.
+1. Change the pin (`versions.env`; Lima and its checksums in `lib/common.sh`). A new
+   `PNPM_VERSION` also needs `PNPM_SHA256_X64` and `PNPM_SHA256_ARM64`: the sha256 of
+   `pnpm-linux-x64.tar.gz` and `pnpm-linux-arm64.tar.gz`, which GitHub shows as each release
+   asset's digest. To try a version without changing the repo, set it in your `config.env`.
 2. `omarig setup`, `omarig doctor`. Check that the screenshots in `docs/images/` still match
    OpenRig's web UI and herdr-app; retake them if not (example team only, nothing from your machine).
 3. Re-check the OpenRig internals listed in `docs/dev/internals.md`. In particular:
