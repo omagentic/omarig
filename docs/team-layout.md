@@ -124,6 +124,24 @@ the read rule doesn't stop it (the rules guide the tools, they are no barrier: s
 [security](security.md)). If your lead should write specifications too, give `orch.lead`
 `access: read-write` on `specs`.
 
+## Which seats report to herdr-app
+
+Next to `seat_shared_dirs`, a rig can choose which of its seats tell you in herdr-app that they
+work, wait for you or are done. If you only talk to the lead, let only the lead report:
+
+```yaml
+    seat_herdr_status:
+      default: off          # every seat not named below; without this line: on
+      orch.lead: on         # <pod>.<member>, as the spec names it
+```
+
+For all but one seat, name that seat alone (`dev.impl: off`). Status, notices and sound go
+together: herdr-app plays its sound for every seat that shows a status or for none, so a seat can't
+keep its status and lose only the sound (mute every sound in herdr-app's Settings > Alerts). A seat
+that is off never notices you, not even when it is stuck. A change counts for the tabs
+`omarig open` makes, from their next opening after `omarig rigs pull && omarig rigs up`. More in
+the README, "Which seats report to herdr-app".
+
 ## The team rules
 
 Your team repo's `team-home/AGENTS.md` holds the rules for every seat and project. omarig hands

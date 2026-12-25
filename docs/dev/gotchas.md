@@ -139,6 +139,13 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
   never hears a status and never shows its notices. `omarig-vm attach` adds the status from the
   OpenRig daemon instead. Don't switch on tmux's `allow-passthrough` for it: every seat could then
   send any sequence to the host terminal (A25 in `docs/security.md`).
+- **herdr-app's sound follows the status; it has no mute per terminal.** `Model::alert` turns a
+  changed 7501 state into "needs you" or "finished", and `fn alert` plays the sound for it when
+  `settings.sounds.enabled` is on, for every terminal alike (herdr-app 0.1.21: `src/model.rs`,
+  `src/window.rs`; the `app` value only picks the name and icon). So a seat can only be quiet with
+  its status off (`seat_herdr_status`). herdr-app 0.1.21's source has no handling of BEL (0x07);
+  whether a bell sounds there is unverified, and `attach` drops it for an off seat anyway. Herdr's
+  own `[ui.sound]` settings are for its TUI in the VM; herdr-app doesn't read them.
 - **herdr-app drops empty strings from `argv`.** Pass optional arguments only when set.
 
 ## SSH and shell

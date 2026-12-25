@@ -36,7 +36,8 @@ OUT="$WORK/out"
 # h <args…>: run the helper; output in $OUT, calls in $CALLS
 h() {
   : >"$CALLS"
-  HOME="$WORK/home" PATH="${HPATH:-$WORK/bin:/usr/bin:/bin}" python3 -I "$WORK/opt/omarig-vm" "$@" >"$OUT" 2>&1
+  HOME="$WORK/home" PATH="${HPATH:-$WORK/bin:/usr/bin:/bin}" ${HTIMEOUT:+timeout "$HTIMEOUT"} \
+    python3 -I "$WORK/opt/omarig-vm" "$@" >"$OUT" 2>&1
   echo "exit=$?" >>"$OUT"
   [ "$VERBOSE" = 1 ] && { echo "--- omarig-vm $*"; cat "$OUT" "$CALLS"; }
   return 0
@@ -354,6 +355,8 @@ cat >"$ATT/daemon.py" <<'EOF'
 import http.server, json, sys
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        with open(sys.argv[1] + ".log", "a") as f:
+            f.write(self.path + "\n")
         if self.path == "/api/ps":
             body = [{"name": "my-team", "rigId": "R1"}]
         elif self.path == "/api/rigs/R1/nodes":
@@ -388,9 +391,10 @@ case "\$1 \$2" in
 esac
 EOF
 chmod +x "$ATT/bin/rig"
-# at <args…>: the helper's attach in a terminal (pty.spawn); its bytes as a Python literal in $OUT
+# at <args…>: the helper's attach in a terminal (pty.spawn); its bytes as a Python literal in $OUT.
+# ATT_BIN names another fake rig.
 at() {
-  HOME="$WORK/home" PATH="$ATT/bin:/usr/bin:/bin" OMARIG_ATTACH_POLL=0.2 python3 -c \
+  HOME="$WORK/home" PATH="${ATT_BIN:-$ATT/bin}:/usr/bin:/bin" OMARIG_ATTACH_POLL=0.2 python3 -c \
     'import pty, sys; sys.exit(pty.spawn(sys.argv[1:]) >> 8)' \
     python3 -I "$WORK/opt/omarig-vm" attach "$@" </dev/null >"$ATT/raw" 2>&1
   echo "exit=$?" >>"$ATT/raw"
@@ -406,6 +410,187 @@ expect "attach: waiting only after the cut character is complete" '\\xc3\\xa9\\x
 expect_not "attach: an unknown activity sends nothing" 'state=unknown'
 expect "attach: the status is cleared at the end" '\\x1b\]7501;state=clear\\x1b.*exit=3'
 expect_not "attach: no traceback" 'Traceback'
+echo "herdr-app status per seat (OMARIG-96, A25)"
+# herdr_team <lines>: team-a's entry in rigs.yaml gets the lines (seat_herdr_status and its entries).
+herdr_team() { team ''; printf '%s\n' "$1" >>"$WORK/home/rigs/rigs.yaml"; }
+REC="$WORK/home/.local/state/omarig/herdr-seats"
+# refused <name> <lines> <pattern>: rigs up stops with the message and makes nothing
+refused() {
+  rm -rf "$REC"
+  herdr_team "$2"
+  h rigs-up
+  expect "$1: refused, names the rig and the fix" "$3"
+  expect_not "$1: nothing starts" 'rig up' "$CALLS"
+  expect_not "$1: no record" . <(ls "$REC" 2>/dev/null)
+}
+refused "unknown seat" $'    seat_herdr_status:\n      nope.x: off' \
+  '^omarig-vm: rigs\.yaml: rig team-a: seat_herdr_status has a key that is no seat of rigs/example-team/rig\.yaml; use <pod>\.<member> as the spec names them$'
+refused "maybe" $'    seat_herdr_status:\n      dev.impl: maybe' 'rig team-a: seat_herdr_status: dev\.impl must be on or off$'
+refused "1" $'    seat_herdr_status:\n      dev.impl: 1' 'rig team-a: seat_herdr_status: dev\.impl must be on or off$'
+refused "a list" $'    seat_herdr_status:\n      dev.impl: [off]' 'rig team-a: seat_herdr_status: dev\.impl must be on or off$'
+refused "not a map" '    seat_herdr_status: off' \
+  'rig team-a: seat_herdr_status: must map <pod>\.<member> \(or default\) to on or off$'
+SOUND="rig team-a: herdr-app can't mute sounds per seat: it plays them for every seat that shows a status, or for none\. Set the seat to off, or mute all sounds in herdr-app \(Settings > Alerts\)$"
+refused "a sound key" $'    seat_herdr_status:\n      sound: off' "$SOUND"
+refused "status and sound for a seat" $'    seat_herdr_status:\n      dev.impl: {status: on, sound: off}' "$SOUND"
+# rec <name> <lines> <record>: rigs up writes the record (or none for -)
+rec() {
+  herdr_team "$2"
+  h rigs-up
+  expect "$1: rigs up runs" '^exit=0$'
+  if [ "$3" = - ]; then expect_not "$1: no record" . <(ls "$REC" 2>/dev/null)
+  else expect "$1: the record" "^$(printf '%s' "$3" | sed 's/[].[]/\\&/g')\$" "$REC/team-a.json"; fi
+}
+rm -rf "$REC"
+rec "only the lead" $'    seat_herdr_status:\n      default: off\n      orch.lead: on' \
+  '["dev-impl@team-a", "dev-review@team-a", "spec-req@team-a"]'
+h rigs-up
+expect "a second rigs up: the same record" '^\["dev-impl@team-a", "dev-review@team-a", "spec-req@team-a"\]$' "$REC/team-a.json"
+expect_not "a second rigs up: no temp file left" . <(find "$REC" -name "*.new")
+# planted <name> <make>: something an agent put at the record's path (sec-itsec S1); rigs up
+# replaces it without opening it, within 10 s, and the rigs still start
+planted() {
+  rm -rf "$REC" && mkdir -p "$REC"
+  (cd "$REC" && eval "$2")
+  HTIMEOUT=10 h rigs-up
+  expect "$1: rigs up runs" '^exit=0$'
+  expect "$1: the rig starts" 'rig up' "$CALLS"
+  local kind
+  kind=$(python3 -c 'import os, stat, sys; print(stat.S_ISREG(os.lstat(sys.argv[1]).st_mode))' "$REC/team-a.json")
+  expect "$1: a plain file now" '^True$' <(echo "$kind")
+  # read only a plain file: a test that opened a FIFO would hang itself
+  [ "$kind" = True ] && expect "$1: the record" '^\["dev-impl@team-a"\]$' "$REC/team-a.json"
+  expect_not "$1: no note" "can't write"
+  expect_not "$1: no traceback" Traceback
+}
+herdr_team $'    seat_herdr_status:\n      dev.impl: off'
+planted "a FIFO at the record" 'mkfifo team-a.json'
+planted "a FIFO at the old temp name" 'mkfifo team-a.json.new'
+planted "an empty directory at the record" 'mkdir team-a.json'
+planted "a link to a FIFO" 'mkfifo ../fifo && ln -s ../fifo team-a.json'
+planted "a link to a directory" 'mkdir -p ../dir && ln -s ../dir team-a.json'
+rm -rf "$REC" && mkdir -p "$REC/team-a.json/x"
+HTIMEOUT=10 h rigs-up
+expect "a full directory at the record: rigs up runs" '^exit=0$'
+expect "a full directory at the record: the rig starts" 'rig up' "$CALLS"
+expect "a full directory at the record: one note" \
+  "^Note: team-a: can't write .*/herdr-seats/team-a\.json \(Directory not empty\); its seats report to herdr-app as before\.$"
+expect_not "a full directory at the record: no temp file left" . <(find "$REC" -name "*.new")
+expect_not "a full directory at the record: no traceback" Traceback
+rm -rf "$REC" && mkdir -p "$(dirname "$REC")" && : >"$REC"
+HTIMEOUT=10 h rigs-up
+expect "a file at the folder: rigs up runs" '^exit=0$'
+expect "a file at the folder: one note" "^Note: team-a: can't write .*/herdr-seats/team-a\.json \(.*\); its seats"
+expect_not "a file at the folder: no traceback" Traceback
+rm -f "$REC" && mkdir -p "$REC" && mkfifo "$REC/team-a.json"
+herdr_team ''
+HTIMEOUT=10 h rigs-up
+expect "no seat off, a FIFO at the record: rigs up runs" '^exit=0$'
+expect_not "no seat off, a FIFO at the record: removed" . <(ls -A "$REC")
+rm -rf "$REC" && mkdir -p "$REC/team-a.json"
+h rigs-up
+expect "no seat off, a directory at the record: rigs up runs" '^exit=0$'
+expect_not "no seat off, a directory at the record: no traceback" Traceback
+rm -rf "$REC" "$WORK/home/.local/state/omarig/fifo" "$WORK/home/.local/state/omarig/dir"
+rec "all but one, unquoted off" $'    seat_herdr_status:\n      dev.impl: off' '["dev-impl@team-a"]'
+rec "quoted \"off\", on for another" $'    seat_herdr_status:\n      dev.review: "off"\n      dev.impl: on' '["dev-review@team-a"]'
+rec "default only" $'    seat_herdr_status:\n      default: off' \
+  '["dev-impl@team-a", "dev-review@team-a", "orch-lead@team-a", "spec-req@team-a"]'
+rec "everything on: the record goes" $'    seat_herdr_status:\n      default: on' -
+rec "default only" $'    seat_herdr_status:\n      default: off' \
+  '["dev-impl@team-a", "dev-review@team-a", "orch-lead@team-a", "spec-req@team-a"]'
+rec "the key removed: the record goes" '' -
+herdr_team $'    seat_herdr_status:\n      dev.impl: off\n  - name: team-b\n    spec: rigs/example-team/rig.yaml\n    seat_herdr_status:\n      orch.lead: off'
+h rigs-up
+expect "two rigs: the first's record" '^\["dev-impl@team-a"\]$' "$REC/team-a.json"
+expect "two rigs: the second's record" '^\["orch-lead@team-b"\]$' "$REC/team-b.json"
+rm -rf "$REC"
+stub rig "echo \"rig \$*\" >> '$CALLS'
+[ \"\$1 \$2\" = 'ps --json' ] && echo '[{\"name\":\"kernel\",\"status\":\"running\"},{\"name\":\"team-a\",\"status\":\"running\"}]'
+exit 0"
+herdr_team $'    seat_herdr_status:\n      dev.impl: off'
+h rigs-up
+expect "a running rig: skipped" '==> team-a: already running, skipped'
+expect "a running rig: its record is written too" '^\["dev-impl@team-a"\]$' "$REC/team-a.json"
+stub rig "echo \"rig \$*\" >> '$CALLS'
+[ \"\$1 \$2\" = 'ps --json' ] && echo '[{\"name\":\"kernel\",\"status\":\"running\"}]'
+exit 0"
+rm -rf "$WORK/home/rigs" "$REC"
+# The attach: a fake seat that rings, sets a window title ended by BEL (cut between two writes)
+# and writes a CSI, then waits long enough for a status to arrive if one is sent.
+mkdir -p "$ATT/bell"
+cat >"$ATT/bell/rig" <<EOF
+#!/bin/sh
+case "\$1 \$2" in
+  "status --json") echo '{"daemon":{"port":'"\$(cat '$ATT/port')"'}}' ;;
+  "terminal attach")
+    printf 'a\007b\033]0;tit'; sleep 0.3; printf 'le\007c\033[1mX\033[0m\007d'; sleep 1.5; printf ' end'; exit 0 ;;
+esac
+EOF
+chmod +x "$ATT/bell/rig"
+echo running >"$ATT/state"
+mkdir -p "$REC"
+printf '["dev@my-team"]' >"$REC/my-team.json"
+: >"$ATT/state.log"
+ATT_BIN="$ATT/bell" at dev@my-team
+expect_not "attach, status off: not one OSC 7501 byte, no state=clear" '7501'
+expect "attach, status off: the bell at ground is gone, the title and CSI arrive whole" \
+  "'ab\\\\x1b\]0;title\\\\x07c\\\\x1b\[1mX\\\\x1b\[0md endexit=0"
+expect_not "attach, status off: the daemon isn't asked" . "$ATT/state.log"
+ATT_BIN="$ATT/bell" at other@my-team
+expect "attach, another seat of the rig: its status as before" '\\x1b\]7501;state=working\\x1b'
+# no7501: the attach's bytes without the status sequences, which may come between any two writes
+no7501() { sed -E 's/\\x1b\]7501;[^\\]*\\x1b\\\\//g' "$OUT"; }
+expect "attach, status on: every byte arrives, the bells too" \
+  'a\\x07b\\x1b\]0;title\\x07c\\x1b\[1mX\\x1b\[0m\\x07d end' <(no7501)
+rm -f "$REC/my-team.json"
+ATT_BIN="$ATT/bell" at dev@my-team
+expect "attach, no record: the status as before" '\\x1b\]7501;state=working:app=claude-code\\x1b'
+expect "attach, no record: the bells as before" 'a\\x07b' <(no7501)
+python3 -c 'import json; print(json.dumps(["dev@my-team"] + ["x%05d@my-team" % i for i in range(5000)]))' >"$WORK/big.json"
+python3 -c 'print("[" * 60000)' >"$WORK/deep.json"
+for bad in 'not json' '{"dev@my-team": true}' '["dev@my-team", "dev@my-team;id"]' big deep; do
+  case "$bad" in
+    big | deep) cp "$WORK/$bad.json" "$REC/my-team.json" ;;
+    *) printf '%s' "$bad" >"$REC/my-team.json" ;;
+  esac
+  ATT_BIN="$ATT/bell" at dev@my-team
+  expect "attach, damaged record ($bad): the status as before" '\\x1b\]7501;state=working:app=claude-code\\x1b'
+  expect_not "attach, damaged record ($bad): no traceback" 'Traceback'
+done
+# A FIFO at the record's path: read without waiting for a writer, so it counts as no record.
+rm -f "$REC/my-team.json" && mkfifo "$REC/my-team.json"
+HOME="$WORK/home" python3 - "$WORK/opt/omarig-vm" <<'PY' >"$WORK/check.txt"
+import importlib.machinery, sys, threading
+vm = importlib.machinery.SourceFileLoader("omarig_vm", sys.argv[1]).load_module()
+got = []
+t = threading.Thread(target=lambda: got.append(vm.herdr_seats_off("my-team")), daemon=True)
+t.start()
+t.join(5)
+print("fifo " + ("no record" if got == [set()] else "hangs" if t.is_alive() else repr(got)))
+PY
+expect "attach, a FIFO as the record: no wait, counts as no record" '^fifo no record$' "$WORK/check.txt"
+rm -rf "$REC"
+# The bell filter alone: one chunk and every split into two give the same bytes.
+python3 - "$WORK/opt/omarig-vm" <<'PY' >"$WORK/check.txt"
+import importlib.machinery, sys
+vm = importlib.machinery.SourceFileLoader("omarig_vm", sys.argv[1]).load_module()
+data = b"a\x07b\x1b]0;title\x07c\x1b[31m\x07d\x1bP q\x1b\\\xc3\xa9\x07\x1b]8;;x\x1b\\\x07e"
+want = b"ab\x1b]0;title\x07c\x1b[31md\x1bP q\x1b\\\xc3\xa9\x1b]8;;x\x1b\\e"
+whole = vm.EscapeTracker().strip_bell(data)
+bad = []
+for i in range(len(data) + 1):
+    t = vm.EscapeTracker()
+    if t.strip_bell(data[:i]) + t.strip_bell(data[i:]) != whole:
+        bad.append(i)
+plain = b"no bell \x1b]0;t"
+print("whole " + ("right" if whole == want else repr(whole)))
+print("splits " + ("same" if not bad else repr(bad)))
+print("plain " + ("unchanged" if vm.EscapeTracker().strip_bell(plain) is plain else "changed"))
+PY
+expect "bell filter: only the bells at ground go" '^whole right$' "$WORK/check.txt"
+expect "bell filter: the same in every split into two reads" '^splits same$' "$WORK/check.txt"
+expect "bell filter: output without a bell is passed as it is" '^plain unchanged$' "$WORK/check.txt"
 kill "$DAEMON_PID" 2>/dev/null
 h attach 'dev@my-team;id'
 expect "attach: invalid seat name refused" 'usage: omarig-vm attach <seat@rig>'
@@ -422,6 +607,14 @@ rm -rf "$WORK/home/rigs" && cp -R "$REPO_ROOT/templates/team-rigs" "$WORK/home/r
 sed -i.bak -e 's/^# secrets:$/secrets:/' -e 's/^#  - \([A-Z][A-Z0-9_]*\).*/  - \1/' "$WORK/home/rigs/rigs.yaml"
 h rigs-up
 expect "template's secrets example is valid" '^Note: secret [A-Z_]+ is not set'
+rm -rf "$WORK/home/rigs" && cp -R "$REPO_ROOT/templates/team-rigs" "$WORK/home/rigs"
+sed -i.bak -e 's/^    # seat_herdr_status:$/    seat_herdr_status:/' \
+  -e 's/^    #   \(default: off\)/      \1/' -e 's/^    #   \(orch\.lead: on\)/      \1/' "$WORK/home/rigs/rigs.yaml"
+h rigs-up
+expect "template's seat_herdr_status example: only the lead reports" \
+  '^\["dev-impl@example-team", "dev-review@example-team", "spec-req@example-team"\]$' \
+  "$WORK/home/.local/state/omarig/herdr-seats/example-team.json"
+rm -rf "$WORK/home/.local/state/omarig/herdr-seats"
 
 echo "Firewall exceptions (A4)"
 # allow <value>: vm.env with PRIVATE_NET_ALLOW=<value> next to the helper, as setup writes it.
@@ -3076,6 +3269,13 @@ expect "success: team rigs ready" '^==> Team rigs ready'
 h rigs-pull
 expect "success: the fetch as before" '^==> Team rigs ready'
 expect "success: exit 0" '^exit=0$'
+# A pulled rigs.yaml with a sound entry under seat_herdr_status: rigs pull stops (OMARIG-96).
+printf '    seat_herdr_status:\n      sound: off\n' >>"$WORK/src/rigs.yaml"
+/usr/bin/git -C "$WORK/src" -c user.name=t -c user.email=t@example.invalid commit -qam sound \
+  && /usr/bin/git -C "$WORK/src" push -q "$WORK/bare.git" main
+h rigs-pull
+expect "pull: a sound entry under seat_herdr_status is refused" "rig example-team: herdr-app can't mute sounds per seat"
+expect "pull: and fails" '^exit=1$'
 rm -rf "$WORK/home/rigs" "$WORK/home/work" "$WORK/bare.git" "$WORK/src" "$WORK/opt/vm.env"
 
 echo "diff view server (OMARIG-67, A38)"
