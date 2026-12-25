@@ -31,6 +31,10 @@ its date, and the tag carries its text.
   clone of a rig without one (or such a clone lies in a home's `projects/` or `seats/`), or when a
   rig's rules file is missing, lies outside the team repo or in a dot folder, or the rig has no
   team home.
+- Choose which seats report to herdr-app: `seat_herdr_status` under a rig in `rigs.yaml`
+  (`default: off`, `orch.lead: on` lets only the lead tell you when it works, waits or is done). A
+  seat that is off shows a plain terminal in the tabs `omarig open` makes: no status, no notice, no
+  sound. Without the key every seat reports, as before (OMARIG-96).
 
 ### Security
 

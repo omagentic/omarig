@@ -56,6 +56,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -110,6 +111,14 @@ EXCLUDE_DIR_RE = re.compile(r"[A-Za-z0-9._/-]{1,200}")   # what a CLAUDE.md line
 # team_home path (OpenRig wants a cwd for every member; it would resolve this one in the rig root).
 SEAT_CWD = "@seat"
 SHARED_STATE = os.path.join(HOME, ".local", "state", "omarig", "shared-dirs")
+# The seats whose herdr-app status is off, per rig (OMARIG-96, A25): written by `rigs up` from rigs.yaml's
+# seat_herdr_status, read by `attach`. A JSON list of canonical seat names, at most HERDR_SEATS_MAX bytes.
+HERDR_SEATS = os.path.join(HOME, ".local", "state", "omarig", "herdr-seats")
+HERDR_SEATS_MAX = 64 * 1024
+# What a seat_herdr_status entry that tries to set the sound alone is told: herdr-app plays its sound with
+# a status change, behind one global switch (herdr-app 0.1.21: src/window.rs `fn alert`, settings.sounds).
+HERDR_SOUND_TEXT = ("herdr-app can't mute sounds per seat: it plays them for every seat that shows a status, "
+                    "or for none. Set the seat to off, or mute all sounds in herdr-app (Settings > Alerts)")
 # Who `rig seat set-permissions` records as the operator: outside a seat OpenRig 0.7.13 requires one
 # (`rig seat set-permissions --help`: "--operator <address>", recorded on the audit event when no session
 # identity is present). OpenRig's daemon/dist/routes/seat.js (setPermissionsHandler) takes the sender's
@@ -568,7 +577,8 @@ def load_manifest(root):
         layouts = {None: top}
     refuse_overlaps(layouts)
     shared = manifest_shared(data, root, rigs, layouts, top["home"])
-    return rigs, [str(t) for t in tools], secrets, shared, layouts
+    herdr_off = manifest_herdr_status(root, rigs)
+    return rigs, [str(t) for t in tools], secrets, shared, layouts, herdr_off
 
 
 def spec_link(root, spec):
@@ -843,6 +853,42 @@ def manifest_shared(data, root, rigs, layouts, team_home=None):
     return team, restrictions
 
 
+def manifest_herdr_status(root, rigs):
+    """A rig's `seat_herdr_status` (OMARIG-96, A25), validated: which seats report to herdr-app.
+
+    Maps `default` and `<pod>.<member>` to on or off; a seat without an entry takes `default`, and
+    without that it is on (as before the key). PyYAML reads an unquoted on/off as a bool, so a bool and
+    the words on/off are accepted, nothing else. Returns {rig name: sorted canonical names of the seats
+    that are off}, `<pod>-<member>@<rig>` as `attach` gets them."""
+    out = {}
+    for rig in rigs:
+        name, raw = rig["name"], rig.get("seat_herdr_status")
+        if raw is None:
+            out[name] = []
+            continue
+        where = f"rigs.yaml: rig {name}"
+        if not isinstance(raw, dict):
+            die(f"{where}: seat_herdr_status: must map <pod>.<member> (or default) to on or off")
+        seats = spec_seat_names(os.path.join(root, rig["spec"]))
+        status = {}
+        for key, value in raw.items():
+            key = str(key)
+            if key == "sound" or isinstance(value, dict):
+                die(f"{where}: {HERDR_SOUND_TEXT}")
+            if key != "default" and key not in seats:
+                die(f"{where}: seat_herdr_status has a key that is no seat of {rig['spec']}; "
+                    "use <pod>.<member> as the spec names them")
+            if isinstance(value, bool):
+                status[key] = value
+            elif value in ("on", "off"):
+                status[key] = value == "on"
+            else:
+                die(f"{where}: seat_herdr_status: {key} must be on or off")
+        default = status.get("default", True)
+        out[name] = sorted(f"{seats[k]}@{name}" for k in seats if not status.get(k, default))
+    return out
+
+
 def unlisted(path, team_home):
     """Why a seat_shared_dirs path is refused that the team's list doesn't have; with a team home, the
     message names it, since its folders are where the paths usually point."""
@@ -946,8 +992,14 @@ def load_state(path):
 
 def spec_seats(spec_path):
     """The `<pod>.<member>` keys of a rig spec, as seat_shared_dirs names them."""
+    return set(spec_seat_names(spec_path))
+
+
+def spec_seat_names(spec_path):
+    """A rig spec's seats: `<pod>.<member>` (as rigs.yaml names them) mapped to `<pod>-<member>`."""
     data = load_spec(spec_path)
-    return {f"{pod.get('id')}.{m.get('id')}" for pod in data.get("pods") or [] for m in pod.get("members") or []}
+    return {f"{pod.get('id')}.{m.get('id')}": f"{pod.get('id')}-{m.get('id')}"
+            for pod in data.get("pods") or [] for m in pod.get("members") or []}
 
 
 def member_runtime(member, spec_dir):
@@ -1225,6 +1277,38 @@ def write_state(rig, state):
     os.makedirs(SHARED_STATE, exist_ok=True)
     with open(path, "w") as fh:
         json.dump(state, fh, sort_keys=True)
+
+
+def write_herdr_seats(rig, off):
+    """Records the seats of a rig whose herdr-app status is off (A25); none removes the record.
+
+    The folder is the agents' to write, so the record is never opened: a new temp file replaces whatever
+    sits at its path (a FIFO, a link, an empty directory). A record that can't be written is named in
+    one line and rigs up goes on; its seats then report as before."""
+    path = os.path.join(HERDR_SEATS, rig + ".json")
+    tmp = None
+    try:
+        isdir = os.path.lexists(path) and stat.S_ISDIR(os.lstat(path).st_mode)
+        if not off:
+            if os.path.lexists(path) and not isdir:
+                os.remove(path)
+            return
+        os.makedirs(HERDR_SEATS, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=HERDR_SEATS, prefix="." + rig + ".", suffix=".new")
+        with os.fdopen(fd, "w") as fh:
+            fh.write(json.dumps(off))
+        if isdir:
+            os.rmdir(path)
+        os.replace(tmp, path)
+        tmp = None
+    except OSError as e:
+        say(f"Note: {rig}: can't write {path} ({e.strerror or e}); its seats report to herdr-app as before.")
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
 def launched_state(rig, rig_entry):
@@ -1784,7 +1868,7 @@ def cmd_rigs_up(args=()):
         die("usage: omarig-vm rigs-up [--example]")
     else:
         root = rigs_root()
-    rigs, tools, secrets, shared, layouts = load_manifest(root)
+    rigs, tools, secrets, shared, layouts, herdr_off = load_manifest(root)
     team, restrictions = shared
     refuse_seat_cwd([r for r in rigs if not layouts[r["name"]]["home"]], root,
                     any(lay["home"] for lay in layouts.values()))
@@ -1805,6 +1889,7 @@ def cmd_rigs_up(args=()):
     for rig in rigs:
         name = rig["name"]
         team_home = layouts[name]["home"]
+        write_herdr_seats(name, herdr_off[name])   # running rigs too: attach reads it at the next opening
         if team_home:
             outside_note(name, root, rig, team_home)
         st = states.get(name)
@@ -2775,7 +2860,8 @@ def cmd_attach(args):
 
     The seat's Claude Code runs in tmux, which doesn't answer Claude's OSC 7501 probe, so the
     status never reaches the host. This runs the attach in its own terminal, passes every byte
-    through, and adds the seat's activity from the OpenRig daemon between escape sequences."""
+    through, and adds the seat's activity from the OpenRig daemon between escape sequences.
+    A seat whose status rigs.yaml turns off (seat_herdr_status) gets no sequence and no bell."""
     flags = [a for a in args if a.startswith("-")]
     rest = [a for a in args if not a.startswith("-")]
     if len(rest) != 1 or set(flags) - {"--read-only"} or not SEAT_RE.fullmatch(rest[0]):
@@ -2791,11 +2877,39 @@ def cmd_attach(args):
             os.execvp(cmd[0], cmd)
         finally:
             os._exit(127)
-    sys.exit(attach_relay(pid, master, SeatActivity(seat)))
+    activity = None if seat in herdr_seats_off(seat.split("@", 1)[1]) else SeatActivity(seat)
+    sys.exit(attach_relay(pid, master, activity))
+
+
+def herdr_seats_off(rig):
+    """The seats of a rig whose herdr-app status is off, from the record `rigs up` writes (A25).
+
+    Read, never run, with a fixed shape: a JSON list of seat names. Anything else (missing, not
+    a regular file, too big, not JSON, too deep, another shape, a name that isn't a seat's)
+    counts as no record: the seats report their status as before. The attach never fails or
+    waits because of it."""
+    try:
+        # Non-blocking, and only a regular file: a FIFO at the path must not hold the attach.
+        fd = os.open(os.path.join(HERDR_SEATS, rig + ".json"), os.O_RDONLY | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as fh:
+            if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                return set()
+            raw = fh.read(HERDR_SEATS_MAX + 1)
+        if len(raw) > HERDR_SEATS_MAX:
+            return set()
+        data = json.loads(raw)
+    except (OSError, ValueError, RecursionError):  # RecursionError: a deeply nested list
+        return set()
+    if not isinstance(data, list) or not all(isinstance(s, str) and SEAT_RE.fullmatch(s) for s in data):
+        return set()
+    return set(data)
 
 
 def attach_relay(pid, master, activity):
-    """Copies between this terminal and the attach until either ends; returns its exit code."""
+    """Copies between this terminal and the attach until either ends; returns its exit code.
+
+    activity None: the seat's status is off (A25). Not one OSC 7501 byte is written, and a bell
+    (BEL at the parser's ground state) is dropped; everything else passes unchanged."""
     import select
     import signal
     import termios
@@ -2812,10 +2926,13 @@ def attach_relay(pid, master, activity):
     signal.signal(signal.SIGWINCH, resize)
     out = EscapeTracker()
     sent = None
-    activity.start()
+    watch = [0, master]
+    if activity:
+        activity.start()
+        watch.append(activity.wake)
     try:
         while True:
-            ready = select.select([0, master, activity.wake], [], [])[0]
+            ready = select.select(watch, [], [])[0]
             if master in ready:
                 try:
                     data = os.read(master, 65536)
@@ -2823,14 +2940,19 @@ def attach_relay(pid, master, activity):
                     data = b""
                 if not data:
                     break
-                write_all(1, data)
-                out.feed(data)
+                if activity:
+                    write_all(1, data)
+                    out.feed(data)
+                else:
+                    write_all(1, out.strip_bell(data))
             if 0 in ready:
                 data = os.read(0, 65536)
                 if not data:  # ssh is gone
                     os.kill(pid, signal.SIGHUP)
                     break
                 write_all(master, data)
+            if not activity:
+                continue
             if activity.wake in ready:
                 os.read(activity.wake, 512)
             want = activity.state
@@ -2879,23 +3001,46 @@ class EscapeTracker:
         else:
             start = 0
         for b in data[start:]:
-            st = self.state
-            if b == 0x1b:
-                self.state = "esc"
-            elif st == "esc":
-                if b == 0x5b:
-                    self.state = "csi"
-                elif b in (0x5d, 0x50, 0x5f, 0x5e, 0x58):  # OSC, DCS, APC, PM, SOS
-                    self.state = "string"
-                elif not 0x20 <= b <= 0x2f:  # anything but an intermediate byte ends it
-                    self.state = "ground"
-            elif st == "csi":
-                if 0x40 <= b <= 0x7e:
-                    self.state = "ground"
-            elif st == "string":
-                if b == 0x07:
-                    self.state = "ground"
+            self._step(b)
         self.tail = data[-3:]
+
+    def strip_bell(self, data):
+        """Follows data like feed and returns it without the bells: a BEL (0x07) at ground (A25).
+
+        A BEL that ends an OSC or another string is kept, also when the string began in an earlier
+        chunk. Output without a BEL comes back as it is. The parser is smaller than a terminal's (a BEL
+        inside an ESC or CSI sequence rings there); that holds because the attach reads tmux's output,
+        which sends a seat's bell as a lone BEL at ground."""
+        if b"\x07" not in data:
+            self.feed(data)
+            return data
+        out = bytearray()
+        for b in data:
+            if b == 0x07 and self.state == "ground":
+                continue
+            self._step(b)
+            out.append(b)
+        self.tail = (self.tail + bytes(out))[-3:]
+        return bytes(out)
+
+    def _step(self, b):
+        """Moves the state on by one byte of output."""
+        st = self.state
+        if b == 0x1b:
+            self.state = "esc"
+        elif st == "esc":
+            if b == 0x5b:
+                self.state = "csi"
+            elif b in (0x5d, 0x50, 0x5f, 0x5e, 0x58):  # OSC, DCS, APC, PM, SOS
+                self.state = "string"
+            elif not 0x20 <= b <= 0x2f:  # anything but an intermediate byte ends it
+                self.state = "ground"
+        elif st == "csi":
+            if 0x40 <= b <= 0x7e:
+                self.state = "ground"
+        elif st == "string":
+            if b == 0x07:
+                self.state = "ground"
 
     def at_ground(self):
         if self.state != "ground":
@@ -3175,7 +3320,7 @@ def diff_manifest_repos():
         return []
     try:
         with contextlib.redirect_stderr(io.StringIO()):  # its errors are for rigs up, not this log
-            _, _, _, _, layouts = load_manifest(rigs_root())
+            _, _, _, _, layouts, _ = load_manifest(rigs_root())
     except (SystemExit, Exception):  # a broken rigs.yaml must not take the view down
         return []
     return [dest for _r, dest in clone_places(layouts)]

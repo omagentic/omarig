@@ -89,6 +89,14 @@ rigs:
         - path: projects/example-project/specs
         - path: projects/example-project/reviews
           access: read-write
+    # Which seats report to herdr-app: their status, the notices and the sounds go together (herdr-app
+    # can't mute one seat's sounds alone). Without this, every seat reports. Here only the lead tells
+    # you when it works, waits for you or is done; the others show a plain terminal and never notice
+    # you, not even when they are stuck. Counts for the tabs `omarig open` makes, from their next
+    # opening after `omarig rigs pull && omarig rigs up`.
+    # seat_herdr_status:
+    #   default: off                # every seat not named below (without this line: on)
+    #   orch.lead: on               # <pod>.<member>, as the spec names it
 
   # A second team in this VM with its own layout: under its entry, team_home, project_dirs and repos
   # each replace the top-level value for that rig; without them the top-level one applies.

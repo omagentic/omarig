@@ -142,6 +142,7 @@ choice is justified in [docs/decisions.md](docs/decisions.md).
 | Culture, role descriptions, context packs | team rigs repo (`CULTURE.md`, `agents/`, `context/`) |
 | Seat permissions (`permission_policy`) | `rigs.yaml` or rig spec |
 | Directories the seats may read or write without asking (`shared_dirs`) | `rigs.yaml` (`shared_dirs:`), granted to every seat in its harness's own format |
+| Which seats report their status to herdr-app (`seat_herdr_status`) | `rigs.yaml`, under the rig; without it every seat reports |
 | Project repos the teams work on | `rigs.yaml` (`repos:`) |
 | VM size | `config.env` |
 | Front end on the host | herdr-app, any terminal, VS Code or Zed via Remote-SSH (the editors carry a risk: [docs/security.md](docs/security.md), A41) |
@@ -847,7 +848,7 @@ with a mount, always with git.
 Template: [`templates/team-rigs/`](templates/team-rigs/).
 
 ```
-rigs.yaml              manifest: the team home (team_home) and its project folders (project_dirs), project repos, tools, secrets (names only), shared directories, and rigs (order, name, spec, permission_policy, and their own team_home, project_dirs and repos)
+rigs.yaml              manifest: the team home (team_home) and its project folders (project_dirs), project repos, tools, secrets (names only), shared directories, and rigs (order, name, spec, permission_policy, their own team_home, project_dirs and repos, and which seats report to herdr-app)
 team-home/AGENTS.md    optional, with team_home: the team rules, handed to every seat at its start (a rig's own rig_agents_md_additional: file is added to it for that rig)
 rigs/<name>/rig.yaml   rig spec in the format of `rig export` / `rig up` (RigSpec 0.2)
 rigs/<name>/CULTURE.md
@@ -957,6 +958,36 @@ shared_dirs:
   and Codex seats get shared directories; OpenRig has no permission field for other harnesses.
 - **Two traps:** the Claude rule needs the `//` form (`Read(//home/…/**)`, not `Read(/home/…/**)`). With
   `blockReadsOutsideWorkingDirectories` on in Claude Code's settings, no rule helps; then the seat asks as before.
+
+### Which seats report to herdr-app
+
+In the tabs `omarig open` makes, every seat shows herdr-app whether it works, waits for you or is
+done, and herdr-app tells you with a notice and a sound. With many seats that is a lot of noise
+when you only talk to the lead. Choose the seats that report, in `rigs.yaml` under the rig:
+
+```yaml
+rigs:
+  - name: my-team
+    spec: rigs/my-team/rig.yaml
+    seat_herdr_status:
+      default: off          # every seat not named below; without this line: on
+      orch.lead: on         # <pod>.<member>, as the spec names it
+```
+
+- **Only the lead reports** with the example above. For **all but one**, name that seat alone:
+  `seat_herdr_status: {dev.impl: off}`. Without `seat_herdr_status`, every seat reports, as before.
+- **Status, notices and sound go together.** A seat that is off shows a plain terminal: no status,
+  no notice, no sound, and a bell it rings is dropped. herdr-app plays its sound for every seat that
+  shows a status, or for none, so a seat can't keep its status and lose only the sound; `rigs.yaml`
+  refuses a `sound` entry with that reason. To mute every sound, use herdr-app's Settings > Alerts.
+- **An off seat never notices you**, not even when it is stuck and waits for an answer. Keep the
+  seats on that ask you things.
+- **When it counts:** after `omarig rigs pull && omarig rigs up`, from the next time a tab opens
+  (`omarig open`); a tab that is open keeps what it had. No VM restart. `omarig attach` never
+  reports a status, so it isn't affected.
+- **Values:** `on` or `off` (`true`/`false` work too). An unknown seat or another value stops
+  `rigs pull` and `rigs up` with the fix. `rigs up` then starts and changes nothing; `rigs pull`
+  has already fetched the change into the VM, so fix it in the team repo and pull again.
 
 ### Getting the repo into the VM
 
@@ -1340,6 +1371,10 @@ conveniences, and the others are [planned](#next-steps).
 - run for real on 2026-12-02 (see the section on #6 to #17 below): 26 sessions on the shared
   connection without ssh messages from `doctor`, `status` and `logs`; not yet run for real:
   `open` with 20 or more tabs, `omarig doctor` on macOS (`ps -axww`)
+
+**Tested with stubs on Linux (x86_64, no real VM, no real herdr-app), 2026-12-16: which seats report to herdr-app (`seat_herdr_status`, OMARIG-96):**
+- `tests/vm-helper.sh`: every refused entry (an unknown seat, `maybe`, `1`, a list, a value that isn't a map, a `sound` key, `{status: on, sound: off}`) stops `rigs up` and `rigs pull` with the rig and the fix, `rigs up` before anything starts; the record per rig (only the lead, all but one, `default` alone, quoted and unquoted `off`, everything on and the key removed take the file away, a second run writes the same record, two rigs, a running rig); a FIFO, a link to a FIFO or a directory, or an empty directory at the record's path (also a FIFO at the old temp name) is replaced within 10 s and the rigs start, a full directory there and a file at the folder give one note and the rigs start; `omarig-vm attach` of an off seat writes not one OSC 7501 byte and asks the daemon nothing, drops a bare bell and keeps a title's bell cut between two reads; another seat and a seat without a record as before; a damaged record (not JSON, a map, a bad name, over 64 KiB) as before, no traceback; the bell filter gives the same bytes in one read and in every split into two; the template's example is valid
+- Not yet run for real: `omarig setup` twice, `doctor`, `tests/smoke.sh --herdr --restart`; a team with `{default: off, orch.lead: on}` in a real herdr-app (only the lead's tab shows a status, notices and sounds; the others none); a seat switched back on after `rigs pull && rigs up` and a reopened tab; whether a seat's bell (`printf '\a'`) sounds in herdr-app at all
 
 **Tested with stubs on Linux (x86_64, no real VM, real git), 2026-12-16: `omarig self-update` on a release tag (OMARIG-87):**
 - `tests/cli.sh` in throwaway git repos: a tag clone without a local `main` (fetched from `origin`, then switched to), a fresh tag clone with a local change (stops, names the way out, HEAD unchanged), a clone on `main` (up to date, no switch), a detached HEAD with a local `main` (switched, one new commit pulled, `setup` on `main`), a branch tracking `origin/main` (not switched), a detached commit that is no tag (not switched, the pull stops), a tag with a commit of its own (not switched, the commit kept), a single-branch tag clone (fetches `origin/main`, then switches)

@@ -84,6 +84,7 @@ guessing.
 | `OMARIG_MENU_KEY` | `omarig setup` (on Omarchy it asks before adding the hotkey; interactive, the user runs it); to take the hotkey or bar icon out: `omarig hotkey remove`, `omarig bar-icon remove`. Only the default VM (`VM_NAME` in `config.env`) has a hotkey and a bar icon; another VM's setting is not used |
 | `RIGS_LOCAL_PATH` | nothing; used by the next `omarig rigs push` |
 | `team_home:`, `project_dirs:` or `repos:` in the team's `rigs.yaml`, at the top or under a rig, or a rig's `rig_agents_md_additional:` | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; running rigs keep their directories (see "A team home") |
+| `seat_herdr_status:` under a rig in the team's `rigs.yaml` | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; it counts for the tabs `omarig open` makes from their next opening (an open tab keeps what it had), no VM restart (see "Which seats report to herdr-app") |
 | `secrets:` in the team's `rigs.yaml` (names only) | the user stores each value: `! omarig secret set <NAME>`; `omarig rigs up` and `doctor` name the missing ones |
 | `VM_DISK`, `VM_NAME` | only for a new VM; explain and don't apply silently. A second VM: `omarig vm add <vm>` (the user runs it; it calls `setup`), or by hand a settings file `~/.config/omarig/vm-config/<vm>.env` (a full copy of `config.example.env` with its own `VM_NAME` and `UI_HOST_PORT`), then `omarig --vm <vm> setup` (README, "A second VM") |
 
@@ -154,6 +155,17 @@ directory, written `~/…`), `access: read` (the default) or `read-write`. Then 
 it is; a path it can't create stops the run with the reason. A seat can be restricted under its rig (`seat_shared_dirs`). Running seats need a restart (`omarig rig
 down <rig>`, then `omarig rigs up`; conversations are kept). Refused paths: `~`, `/`, dot directories, the team
 repo. Don't edit the seats' settings by hand.
+
+## Which seats report to herdr-app
+
+When the user wants fewer notices from herdr-app (for example only from the lead), set
+`seat_herdr_status` under the rig in the team's `rigs.yaml`: `default: off` and `orch.lead: on` for "only
+the lead", or one seat `off` alone for "all but one" (keys `default` and `<pod>.<member>`; values `on` or
+`off`). Without it every seat reports. Status, notices and sound go together: herdr-app has no sound
+switch per seat, so a `sound` entry is refused; to mute every sound, point the user to herdr-app's Settings
+> Alerts (don't edit herdr-app's settings). An off seat never notices the user, even when it is stuck: say
+so. It counts for `omarig open` tabs after `omarig rigs push` (or `rigs pull`) and `omarig rigs up`, from the
+next opening of the tab. Details: README, "Which seats report to herdr-app".
 
 omarig also tells each Claude Code and Codex seat with directories about them: a startup note, sent to the seat when
 it starts, so no role file needs editing. A new rig gets it at its first start. For an existing rig, `rigs up` rewrites
