@@ -103,6 +103,12 @@ A fixed value of a documented interface is fine when its source is cited next to
   for its kind (Added, Changed, Fixed, Security), is a finding; chores, tests and refactors need
   none. A user-visible bullet that does not open with a bold sentence on what the change does for
   users, or that stands apart from the bullets of its own feature, is a finding.
+- A CHANGELOG bullet without its row in
+  `skills/omarig-host-test/references/changelog-cases/Unreleased.tsv`, or a row whose
+  host-relevant or not, reason or steps don't fit the change, is a finding. The release renames the file
+  with the section.
+- A new command also gets a row in `skills/omarig-host-test/references/features.tsv`; one without it, or
+  whose steps or `no case:` reason don't fit the command, is a finding.
 - The four doc rules (AGENTS.md, Conventions, "User docs speak to the reader"): a bullet's bold
   sentence says what the feature does for the user ("**The new diff add-on shows the file changes
   the agents made in a browser window.**"); no technical term or tool option opens a sentence;

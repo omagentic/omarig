@@ -1,0 +1,17 @@
+bullet	host	reason	cases
+omarig version shows the installed version	yes	reads the git tags of the checkout	H10-version
+omarig uninstall removes what omarig put on your computer	yes	no case: it removes every VM of its checkout, and no safe target is known yet	-
+The installer and omarig setup end with the next step	yes	the installer's output on this host	H03
+omarig rigs up names rigs running in the VM	no	happens in the VM	-
+The web UI is an opt-in add-on	yes	the port forward on 127.0.0.1 differs by host	C-webui-forward,H04
+omarig git-setup gitlab gives the agents' git the token	no	needs an account and is the same everywhere; covered by stubs	-
+The Claude Code skill reads only the parts of the docs	no	a document	-
+omarig rigs up with running rigs no longer warns	no	happens in the VM	-
+omarig setup no longer prints the VM's SSH key	no	a text	-
+omarig rigs pull no longer fails with a 403	no	depends on the git host, not on this computer	-
+omarig shell with several words passes each word on unchanged	yes	ssh and the shell's quoting on the host	C-shell-words
+macOS: names resolve in the VM	yes	DNS on vz and the firewall rule	C-dns,H05,H06
+Troubleshooting explains a daemon that runs	no	a document	-
+omarig self-update on a release-tag checkout	yes	git on the host	C-self-update-detached,H11
+omarig rigs up stops when your team repo's rules	no	happens in the VM	-
+omarig self-destroy, omarig vm remove and omarig uninstall show the list	yes	sed and tr differ between BSD and GNU	H02

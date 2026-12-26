@@ -1,0 +1,50 @@
+feature	kind	host	reason	steps	basic
+install	install	yes	the package manager, the shell and the architecture of the downloads	H03	yes
+setup	command	yes	Lima and the SSH include line, then Claude Code and pnpm in the VM	H04,H05,C-claude-pnpm	yes
+config	command	yes	the host's sed and files under ~/.config	H10-config,C-config-roundtrip	no
+addon	command	yes	port forwards on 127.0.0.1	H10-addon,C-webui-forward,C-diff-forward	no
+hotkey	command	yes	no case: only on Omarchy and only for the default VM; its stubs run in H02	-	no
+bar-icon	command	yes	no case: only on Omarchy and only for the default VM; its stubs run in H02	-	no
+desktop	command	yes	no case: only on Omarchy and only for the default VM; its stubs run in H02	-	no
+menu	command	yes	the host's terminal	C-menu	no
+up	command	yes	Lima on this host	H10-downup	yes
+down	command	yes	Lima on this host	H10-downup	yes
+status	command	yes	Lima's state and ssh on this host	H10-status	no
+shell	command	yes	ssh, shell quoting and DNS	H10-shell,C-shell-words,C-dns	no
+editor	command	yes	the editor on the host	C-editor-warning	no
+vm	command	yes	VM names and state files; vm remove is the person's last step	H04,H10-vm-list	no
+rig	command	yes	ssh and the quoting of what is passed on	H10-rig	no
+attach	command	yes	the host's terminal	C-attach	no
+dashboard	command	yes	the host's terminal	C-dashboard	no
+resume	command	yes	ssh and the host's bash; restarting a seat that was quit is not tested	C-resume	no
+restart	command	yes	ssh, and herdr-app with H09	H10-restart,H09	no
+update-claude	command	yes	the network and the Claude Code install	C-update-claude	no
+logs	command	yes	ssh on this host	H10-logs	no
+ui	command	yes	the browser	C-ui	no
+login	command	yes	the terminal and the browser of the sign-in	H07	no
+git-setup	command	yes	no case: needs a git account of its own	-	no
+forge-login	command	yes	ssh on this host; signing in is not tested, it needs an account	C-forge-status	no
+git-token	command	yes	no case: needs a git account of its own	-	no
+secret	command	yes	the value goes through the host's stdin and ssh	H10-secret,C-secret-roundtrip	no
+rigs	command	yes	ssh and git; push and pull are not tested, they replace ~/rigs in the VM	H08	yes
+put	command	yes	the host's tar and dd, file names and sizes	H10-put,C-put-name,C-put-big	no
+open	command	yes	herdr-app	H10-open,C-open-list,C-open-panes,C-herdr-status,H09	yes
+bridge	command	yes	herdr-app	H10-bridge	no
+diff	command	yes	a port forward and the browser	C-diff-forward,C-diff-page	no
+doctor	command	yes	Lima, the firewall and the host's networks	H06	yes
+ssh-config	command	yes	the host's SSH config	H10-ssh-config	no
+version	command	yes	git and the checkout's tags	H10-version	no
+self-update	command	yes	git on the host	H11,C-self-update-detached	no
+self-destroy	command	yes	no case: it deletes the VM; removing the test VM is the person's last step	-	no
+uninstall	command	yes	no case: it would remove the omarig that is installed	-	no
+help	command	yes	the host's bash	H10-help	no
+No file sharing, without exceptions	isolation	yes	the mount types depend on QEMU or vz	I-no-mounts	no
+Your own credentials stay on the host	isolation	yes	the host's SSH config and agent	I-no-agent	no
+One port, bound to localhost, switchable	isolation	yes	the port forward on this host	I-ports-localhost,C-webui-forward	no
+No path back to the host or its networks	isolation	yes	the firewall, the host's networks and its terminal	I-no-path-back,C-osc52	no
+Agents run without root	isolation	yes	the image Lima starts on this host	I-no-root	no
+Credentials inside the VM are minimal and revocable	isolation	no	a policy, the same everywhere	-	no
+Agents have their own identity, never yours	isolation	no	a policy, the same everywhere	-	no
+Small attack surface	isolation	no	what is installed in the VM, the same everywhere	-	no
+Disposable environment	isolation	yes	no case: it is vm remove and self-destroy, the person's last step	-	no
+No secrets in the repo	isolation	no	the repository, not the computer	-	no

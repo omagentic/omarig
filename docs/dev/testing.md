@@ -92,7 +92,11 @@ goes into the VM.
 are tested on their own: the Python scripts in `tests/py.sh`, `swap.sh` in a sandbox `HOME` in
 `tests/cli.sh`, "omarig doesn't install it" in `tests/installer.sh`, and in `tests/smoke.sh` the skill's
 header, the files its text names, and that `test-list.tsv` and `scope-map.tsv` fit together and cover every
-module of `lib/cmd`.
+module of `lib/cmd`. `tests/smoke.sh` also runs `scope.py check-cases`: every CHANGELOG bullet has one row in
+`references/changelog-cases/<section>.tsv`, and every step it names exists. If it fails after you reworded a
+bullet, change the row's opening words too. `scope.py check-features` does the same for `references/features.tsv`: a
+row for the installer, every command of `omarig --help`, every module and every principle of `docs/security.md`, and a feature
+for every `C-` and `I-` step, a basic one for each of the verdict's basic steps. The verdict's rule is tested in `tests/py.sh`.
 
 To run it for real, copy it as the README says and start `/omarig-host-test all`. After a change to
 `swap.sh`, compare `ls -l ~/.local/bin/omarig` and `sha256sum ~/.ssh/config` before and after a run that you

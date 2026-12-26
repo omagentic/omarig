@@ -691,6 +691,19 @@ reads failures and writes fixes; what has to be exact is in six scripts next to 
   run killed with SIGKILL recoverable.
 - **Scopes from git, chosen by the person:** changed files since a release tag select the steps through a
   table. An unknown file selects the core steps, so a gap in the table tests more, not less.
+- **A verdict from a fixed rule:** a script derives it from the results, so it can't depend on how Claude
+  reads them. If a basic fails, omarig does not work there: the installer, the VM, `doctor`, the example
+  team, `open`, or `down` and `up`. The last two check the effect, not only the exit code. There is no
+  verdict only when no step needs a VM, or the VM was not made or `doctor` never ran.
+- **Cases from the CHANGELOG:** its bullets are what omarig promises, so each one is marked as host-relevant
+  or not, with the steps that test it, in a file per version. Git's changed files still select steps, for
+  what has no bullet. The bullet's opening words are the key: numbers would shift when the release sorts
+  the bullets, and nobody can read a hash. `tests/smoke.sh` fails when a bullet has no row.
+- **A feature list for everything:** the CHANGELOG doesn't name every feature, so a run of everything follows
+  `features.tsv`. Its keys come from `omarig --help`, `lib/cmd` and the principles of `security.md`, and
+  `tests/smoke.sh` fails when one has no row, so nobody has to remember the list.
+- **The person answers what only they can see:** a page, a tab, a paste. The skill prints the address or the
+  command and asks; it opens no browser and no editor.
 - **Argument lists for git, gh and glab:** a branch name or a title never reaches a shell.
 
 **Rejected**
@@ -698,7 +711,9 @@ reads failures and writes fixes; what has to be exact is in six scripts next to 
 - Offering it in `host/install.sh` like the `omarig` skill: `setup` would ask about it and refresh it.
 - Moving the checkout away for the test: it breaks `self-update`, and a killed run leaves no omarig.
 - Tests on the default VM: they stop and restart the user's team.
-- The CHANGELOG as the source of what changed: it leaves out refactorings, which can break a command.
+- The CHANGELOG as the only source of what changed: it leaves out refactorings, which can break a command.
+- A second throwaway VM to test `vm add` and `vm remove`: another long setup per run. H04 runs `vm add`, and
+  removing the test VM is the person's last step.
 - Links to the "new pull request" page of Bitbucket, Gitea or Forgejo: not taken from their docs, so not
   guessed; the skill pushes the branch and names the repository's address.
 

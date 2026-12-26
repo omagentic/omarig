@@ -257,8 +257,8 @@ that ask for input (`login`, `git-setup`, `forge-login`, `git-token`, `secret se
 ### Test omarig on your computer (opt-in)
 
 A second Claude Code skill, **omarig-host-test**, tests the omarig you have installed: it runs a fixed
-list of steps, writes a report of what failed, and, if you agree, tests a fix and opens a draft pull
-request. omarig never installs it; you copy it yourself, from the checkout your `omarig` command uses:
+list of steps, writes a report that opens with a verdict on whether omarig works on your computer, and, if
+you agree, tests a fix and opens a draft pull request. omarig never installs it; you copy it yourself, from the checkout your `omarig` command uses:
 
 ```bash
 mkdir -p ~/.claude/skills
@@ -274,6 +274,16 @@ Then start it in Claude Code. You choose how much it tests:
 | `/omarig-host-test last 3` | what changed over the last 3 versions (any number from 1 to 99) |
 | `/omarig-host-test` | it asks you which of the three |
 
+- **The verdict:** omarig works, works with limits or does not work on your system, by a fixed rule. It
+  does not work if a basic fails: the installer, the VM, `omarig doctor`, the example team, `open`, or `down`
+  and `up`. Without herdr-app `open` can't be checked, so omarig works with limits at best. There
+  is no verdict if nothing in the chosen versions needs a VM, or the VM or `omarig doctor` never ran. The
+  report then lists what it checked, each with its result, and what could not be checked. For `all` that is
+  a [list of omarig's features](skills/omarig-host-test/references/features.tsv): the basics first,
+  then every other command and every isolation promise, with its steps or the reason why it has none. For `previous` and `last 3` it is what
+  the [changelog](CHANGELOG.md) names and can differ from computer to computer. A case is one step of the list; some ask
+  you what you see, for example in herdr-app, in your browser or after a paste. For `previous` and `last 3`
+  the verdict is about those changes only.
 - **What it creates:** a folder per run in `~/.local/state/omarig-host-test/` (a copy of omarig, logs, the
   report) and, if a step needs one, a VM of its own named `omarig-host-test`. That VM takes CPU, memory
   and disk like any other, and its example team uses your Claude plan. At the end it asks whether to
@@ -1737,8 +1747,9 @@ pushes the branch and names the address where you open the pull request.
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-26: the opt-in skill `omarig-host-test` (OMARIG-131):**
 - `tests/py.sh`: the platform, the repository and its case, the three scopes and the steps each selects, the runner (goes on after a failure, time limits, pauses), the redaction, the commands for a push and a pull request
 - `tests/cli.sh`: backup and restore of the protected files, also when the test fails, is stopped or was killed; nothing in omarig installs or names the skill; `tests/smoke.sh`: the skill's text, its test list and its map cover every command
+- The verdict and the cases from the changelog (OMARIG-133): `tests/py.sh` has every row of the verdict's table, the steps each scope takes from the changelog, and the answers to the questions; `tests/smoke.sh` checks that every changelog bullet has its row, that the installer and every command, module and isolation principle has its row in the feature list, and that every `omarig` call of the list names the test VM. Stubbed on Ubuntu 24.04 (x86_64), 2026-12-26: `tests/smoke.sh` 272 ok, 0 failed; `tests/cli.sh` 2795 ok, 0 failed; `tests/py.sh` 904 ok, 0 failed. The new cases have not run on a real computer yet.
 - `tests/py.sh`: 741 ok, 0 failed; `tests/cli.sh`: 2794 ok, 0 failed; `tests/smoke.sh`: 264 ok, 0 failed (VM checks and the `host/install.sh` cases skipped); `tests/installer.sh` without its KVM checks: 107 ok, 0 failed
-- Not yet run for real: a run of the skill on Omarchy or macOS, its test VM, the restore on a real computer, a pull request on GitHub or GitLab, the stop on Windows (the commands are in the pull request)
+- Not yet run for real: a run of the skill on Omarchy, macOS or another Linux distro, its test VM, the cases and their questions, the restore on a real computer, a pull request on GitHub or GitLab, the stop on Windows (the commands are in the pull request)
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-26: `MIGRATIONS.md` for every version and the skill that applies it (OMARIG-110):**
 - `tests/cli.sh`: sections 0.4, 0.3 and 0.2 each with `config.env`, `rigs.yaml`, `Your team repo` and `By hand` in that order, a section for every release of `CHANGELOG.md` but the first; the rule in `AGENTS.md`, `CONTRIBUTING.md` and `REVIEW.md` word for word; the skill's procedure (a diff first, no `git commit`), its link and rename row, and the hint's Claude Code sentence in the skill's description

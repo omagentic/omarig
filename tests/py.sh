@@ -733,11 +733,17 @@ base previous tags10 off; expect "tags count by number: v0.10.0 is newer than v0
 base previous none off; expect "no release tag: exit 4" '^4$' "$WORK/rc"
 expect "no release tag: says what is left" 'choose all or stop' "$WORK/err"
 base ask tags on; expect "ask is no scope: exit 2" '^2$' "$WORK/rc"
-# plan <scope> <changed file…>: the plan at v0.3.0; ids in $S/ids, one per line.
+# A CHANGELOG whose sections have a bullet each, and case files that choose no step.
+printf '# Changelog\n\n## Unreleased\n\n- new\n\n## 0.3.0 – 2026-01-03\n\n- three\n\n## 0.1.0\n\n- one\n' >"$S/CHANGELOG.md"
+mkdir -p "$S/no-cases"
+for v in Unreleased 0.3.0 0.1.0; do printf 'bullet\thost\treason\tcases\n' >"$S/no-cases/$v.tsv"; done
+# plan <scope> <changed file…>: the plan at v0.3.0; ids in $S/ids, one per line. LOG and CASES name
+# another CHANGELOG and other case files.
 plan() {
   local scope=$1; shift
   printf '%s\n' "$@" >"$S/changed"
-  h scope.py plan --scope "$scope" --tags "$S/tags" --head-tags "$S/on" --describe v0.3.0 --changed "$S/changed"
+  h scope.py plan --scope "$scope" --tags "$S/tags" --head-tags "$S/on" --describe v0.3.0 --changed "$S/changed" \
+    --changelog "${LOG:-$S/CHANGELOG.md}" --cases "${CASES:-$S/no-cases}"
   cp "$OUT" "$S/plan.json"
   python3 -I -c 'import json, sys; print("\n".join(s["id"] for s in json.load(sys.stdin)["steps"]))' <"$OUT" >"$S/ids" 2>/dev/null
 }
@@ -748,14 +754,15 @@ plan previous README.md docs/dev/testing.md
 picked "docs only: the steps that always run" H01 H02 H12
 expect "docs only: no VM" '"needs_vm": false'
 plan previous lib/cmd/restart.sh
-picked "restart.sh: its step and the prerequisites" H01 H02 H04 H06 H07 H08 H10-restart H12
+picked "restart.sh: its step and the prerequisites" H01 H02 H03 H04 H06 H07 H08 H10-open H10-restart H10-downup H12
 expect "restart.sh: H04 is named as a prerequisite" '"reason": "prerequisite of H0[678]"'
+expect "restart.sh: the installer is a basic" '"reason": "basic"'
 expect "restart.sh: a VM" '"needs_vm": true'
 plan previous lib/cmd/open-grid.sh
-picked "open-grid.sh is a part of open" H01 H02 H04 H06 H07 H08 H10-open H12
+picked "open-grid.sh is a part of open" H01 H02 H03 H04 H06 H07 H08 H10-open H10-downup H12
 plan previous lib/common.sh
 # shellcheck disable=SC2086 # one id per word
-picked "lib/common.sh: the core set" H01 H02 H04 H05 H06 H07 H08 $CORE_H10 H12
+picked "lib/common.sh: the core set" H01 H02 H03 H04 H05 H06 H07 H08 $CORE_H10 H12
 expect "lib/common.sh is mapped" '"unmapped": \[\]'
 cp "$S/ids" "$S/core"
 plan previous some/new/file
@@ -770,14 +777,174 @@ plan last:3 README.md
 expect "more versions than there are: a note" 'only 3 versions exist'
 plan all
 expect "all: every step" '^same$' <(tail -n +2 "$HT/references/test-list.tsv" | cut -f1 | cmp -s - "$S/ids" && echo same)
-h scope.py plan --scope all --tags "$S/none" --head-tags "$S/none" --describe x --changed "$S/none"
+h scope.py plan --scope all --tags "$S/none" --head-tags "$S/none" --describe x --changed "$S/none" --changelog "$S/CHANGELOG.md"
 expect "all works without a release tag" '^0$' "$WORK/rc"
-printf '# Changelog\n\n## Unreleased\n\n- new\n\n## 0.3.0 – 2026-01-03\n\n- three\n\n## 0.1.0\n\n- one\n' >"$S/CHANGELOG.md"
 h scope.py changelog "$S/CHANGELOG.md" --base v0.1.0 --tags "$S/tags"
 expect "changelog: the sections of the range" '^- three$'
 expect "changelog: Unreleased is in it" '^- new$'
 expect_not "changelog: the base's section is not" '^- one$'
 expect "changelog: a missing section is a note" '^Note: the CHANGELOG has no section for 0\.2\.0\.$'
+
+echo "scope.py (the cases of the CHANGELOG, OMARIG-133)"
+cat >"$S/log.md" <<'LOG'
+# Changelog
+
+- a bullet before the first section
+
+## Unreleased
+
+### Added
+
+- **The `diff` view shows
+  the changes.** And more
+  - a nested bullet
+- **Seats compact later by default.** Text
+
+## 0.3.0 – 2026-01-03
+
+- `omarig shell` passes each word on
+
+## 0.1.0
+
+- OpenRig agent teams in a VM
+LOG
+# cases <dir>: writes good case files for log.md into a new folder.
+cases() {
+  rm -rf "${S:?}/$1"; mkdir -p "$S/$1"
+  printf 'bullet\thost\treason\tcases\nThe diff view shows the changes.\tyes\tthe port\tC-diff-page\nSeats compact later by\tno\ta setting\t-\n' >"$S/$1/Unreleased.tsv"
+  printf 'bullet\thost\treason\tcases\nomarig shell passes each\tyes\tquoting\tC-shell-words\n' >"$S/$1/0.3.0.tsv"
+  printf 'bullet\thost\treason\tcases\nOpenRig agent teams in\tyes\tno case: later\t-\n' >"$S/$1/0.1.0.tsv"
+}
+{ head -1 "$HT/references/test-list.tsv"; grep -E '^(H|C-diff-page|C-shell-words)' "$HT/references/test-list.tsv"; } >"$S/list.tsv"
+# good <name>: check-cases accepts the folder c.
+good() { h scope.py check-cases "$S/log.md" "$S/c" "$S/list.tsv"; expect "check-cases: $1" '^0$' "$WORK/rc"; }
+# bad <name> <expected problem>: check-cases refuses the folder c and names the problem.
+bad() {
+  h scope.py check-cases "$S/log.md" "$S/c" "$S/list.tsv"
+  expect "check-cases: $1: exit 2" '^2$' "$WORK/rc"
+  expect "check-cases: $1: named" "$2"
+}
+# edit <file> <sed script>: good files with one change.
+edit() { cases c; sed "$2" "$S/c/$1.tsv" >"$S/edited"; mv "$S/edited" "$S/c/$1.tsv"; }
+cases c; good "bullets over several lines, bold and backticks"
+cases c; rm "$S/c/0.3.0.tsv"; bad "a section without a file" '^the CHANGELOG section 0\.3\.0 has no file 0\.3\.0\.tsv$'
+cases c; cp "$S/c/0.3.0.tsv" "$S/c/0.2.0.tsv"; bad "a file without a section" '^0\.2\.0\.tsv has no section'
+edit Unreleased '/^Seats/d'; bad "a bullet without a row" '^Unreleased: no rows for the bullet: Seats compact later by default\. Text$'
+edit Unreleased 's/^Seats compact later by/Seats compact much later/'; bad "a reworded bullet" '^Unreleased: no bullets start with: Seats compact much later$'
+edit Unreleased '/^Seats/{p;s/by/by default/;}'; bad "two rows for one bullet" '^Unreleased: 2 rows for the bullet: Seats'
+edit Unreleased 's/^Seats compact later by/Seats/'; bad "opening words too short" 'fewer than 20 characters: Seats$'
+edit Unreleased 's/\tno\t/\tmaybe\t/'; bad "another word than yes or no" 'host is yes or no'
+edit Unreleased 's/a setting/ /'; bad "an empty reason" 'no reason: Seats'
+edit Unreleased 's/C-diff-page/C-diff-page,H99/'; bad "an unknown step" 'H99 is not in the test list'
+edit Unreleased 's/C-diff-page/$(id)/'; bad "a step id with other characters" 'is not in the test list'
+edit Unreleased 's/a setting\t-/a setting\tH02/'; bad "not host-relevant, but with steps" 'host is no, but it has cases'
+edit 0.1.0 's/no case: later/later/'; bad "host-relevant, no steps, no reason for it" 'must start with no case: OpenRig'
+edit 0.3.0 's/C-shell-words/H02/'; good "a case no bullet names is the feature list's business"
+edit 0.3.0 '1s/cases/steps/'; bad "other columns" 'needs the columns bullet, host, reason, cases'
+h scope.py check-cases "$S/no-such-file" "$S/c" "$S/list.tsv"
+expect "check-cases: no CHANGELOG: exit 2" '^2$' "$WORK/rc"
+cases c; LOG="$S/log.md" CASES="$S/c"
+plan previous README.md
+picked "previous: the cases of its sections, their needs and the basics" H01 H02 H03 H04 H06 H07 H08 H10-open C-shell-words C-diff-forward C-diff-page H10-downup H12
+expect "previous: a case says which bullet chose it" '"reason": "CHANGELOG 0\.3\.0: omarig shell passes each"'
+expect "previous: the features of the sections in range" '"section": "0\.3\.0"'
+expect_not "previous: not those of older sections" '"section": "0\.1\.0"'
+sed 's/no case: later/the stack\tH05/; s/H05\t-/H05/' "$S/c/0.1.0.tsv" >"$S/edited"; mv "$S/edited" "$S/c/0.1.0.tsv"
+plan last:2 README.md
+expect_not "last 2: the base's own section is not in range" '^H05$' "$S/ids"
+plan last:3 README.md
+expect "last 3: the first section's cases too" '^H05$' "$S/ids"
+plan all
+expect "all: the features of every section" '"section": "0\.1\.0"'
+rm "$S/c/0.3.0.tsv"
+plan previous README.md
+expect "a section without a case file: the core steps" '^H10-status$' "$S/ids"
+expect "a section without a case file: a note" 'no case file for the CHANGELOG section 0\.3\.0'
+cases c; sed 's/C-diff-page/H99/' "$S/c/Unreleased.tsv" >"$S/edited"; mv "$S/edited" "$S/c/Unreleased.tsv"
+plan previous README.md
+expect "plan: a case that is not in the list: exit 2" '^2$' "$WORK/rc"
+unset LOG CASES
+plan previous README.md
+expect "the plan and the verdict have the same basics" '^1$' <(grep -hoE '^BASICS = \([^)]*\)' "$HT/scripts/scope.py" "$HT/scripts/run_list.py" | sort -u | wc -l | tr -d ' ')
+expect "no case: no basics and no VM" '"needs_vm": false'
+expect_not "previous: not the feature list" 'feature_rows'
+plan all
+expect "all: the feature list" '"feature": "self-update"'
+
+echo "scope.py (the feature list, OMARIG-133)"
+F="$S/features"; mkdir -p "$F/cmd"
+touch "$F/cmd/open.sh" "$F/cmd/open-grid.sh" "$F/cmd/ui.sh" "$F/cmd/help.sh"
+printf 'Usage: omarig <command>\n\nTeams\n  open               List\n  open <nr> [--panes]\n                     more text\n  ui                 The web UI\n  bar-icon\n' >"$F/help"
+printf '## Goals\n\n### 1. A heading of another part\n\n## Principles\n\n### 1. No file sharing, without exceptions\n\n### 2. Small attack surface\n\n## More\n\n### 3. Not a principle at all, really\n' >"$F/security.md"
+{ head -1 "$HT/references/test-list.tsv"; grep -E '^(H|C-ui|I-no-mounts)' "$HT/references/test-list.tsv"; } >"$F/list.tsv"
+# features [sed script]: the good list with one change; check-features reads it.
+features() {
+  printf 'feature\tkind\thost\treason\tsteps\tbasic\ninstall\tinstall\tyes\tthe shell\tH03\tyes\nopen\tcommand\tyes\therdr-app\tH04,H06,H08,H10-open,H10-downup\tyes\nui\tcommand\tyes\tthe browser\tC-ui\tno\nbar-icon\tcommand\tyes\tno case: Omarchy only\t-\tno\nhelp\tcommand\tyes\tbash\tH10-help\tno\nNo file sharing, without\tisolation\tyes\tthe mounts\tI-no-mounts\tno\nSmall attack surface\tisolation\tno\ta policy\t-\tno\n' | sed "${1:-}" >"$F/features.tsv"
+  h scope.py check-features "$F/features.tsv" --help-text "${HELP:-$F/help}" --modules "$F/cmd" --security "${SECURITY:-$F/security.md}" --list "$F/list.tsv"
+}
+# lacks <name> <sed script> <expected problem>: check-features refuses the changed list and names why.
+lacks() {
+  features "$2"
+  expect "check-features: $1: exit 2" '^2$' "$WORK/rc"
+  expect "check-features: $1: named" "$3"
+}
+features; expect "check-features: complete, open-grid belongs to open" '^0$' "$WORK/rc"
+lacks "a command without a row" '/^bar-icon/d' '^the command bar-icon has no row$'
+lacks "a module without a row" '/^help/d' '^the module help\.sh has no row$'
+lacks "a principle without a row" '/^Small/d' '^no rows for the principle: Small attack surface$'
+lacks "two rows for a command" '/^ui/p' 'more than one row: ui$'
+lacks "two rows for a principle" '/^Small/p' '^2 rows for the principle: Small'
+lacks "an unknown step" 's/H10-open/H10-open,H99/' 'H99 is not in the test list: open$'
+lacks "another kind" 's/^ui\tcommand/ui\tthing/' 'kind is install, command or isolation: ui$'
+lacks "another word than yes or no" 's/\tno\ta/\tmaybe\ta/' 'host is yes or no: Small'
+lacks "an empty reason" 's/the browser/ /' 'no reason: ui$'
+lacks "not host-relevant, but with steps" 's/a policy\t-/a policy\tH02/' 'host is no, but it has cases: Small'
+lacks "no steps, no reason for it" 's/no case: Omarchy/Omarchy/' 'must start with no case: bar-icon$'
+lacks "a C- step no feature names" 's/C-ui/H02/' '^no feature names the step C-ui$'
+lacks "an I- step no feature names" 's/I-no-mounts/H06/' '^no feature names the step I-no-mounts$'
+lacks "a row for a command that is gone" 's/^ui\t\(.*\)/&\nold\t\1/' 'no command and no module is called: old$'
+lacks "opening words too short" 's/^No file sharing, without/No file/' 'fewer than 20 characters: No file$'
+lacks "no row for the installer" '/^install/d' 'the installer needs one row, called install$'
+lacks "another word than yes or no for basic" 's/-\tno$/-\tmaybe/' 'basic is yes or no: bar-icon$'
+lacks "a basic feature without a basic step" '/^ui/s/no$/yes/' "basic, but no step of the verdict's basics: ui\$"
+lacks "a basic step only another feature names" '/^open/s/yes$/no/' '^no basic feature names the step H10-downup$'
+features '1s/steps/cases/'; expect "check-features: other columns: exit 2" '^2$' "$WORK/rc"
+expect "check-features: other columns: named" 'needs the columns feature, kind, host, reason, steps, basic' "$WORK/err"
+sed 's/No file sharing, without exceptions/Nothing is ever shared/' "$F/security.md" >"$F/reworded.md"
+SECURITY="$F/reworded.md" lacks "a reworded principle" '' '^no rows for the principle: Nothing is ever shared$'
+expect "check-features: a reworded principle: its old row" 'no principle starts with: No file sharing, without$'
+HELP="$S/none" features; expect "check-features: a help text without commands: exit 2" '^2$' "$WORK/rc"
+expect "check-features: a help text without commands: named" 'no command found' "$WORK/err"
+
+echo "C-forge-status (no account and no git host in its log, OMARIG-133)"
+mkdir -p "$S/forge/bin"
+printf '#!/usr/bin/env bash\n[ "$*" = "--vm test-vm forge-login --status" ] && cat "$RUN/answer"\n' >"$S/forge/bin/omarig"
+chmod +x "$S/forge/bin/omarig"
+# forge <answer of forge-login --status>: runs the list's command as the runner does; output and errors in $OUT.
+forge() {
+  printf '%b' "$1" >"$S/forge/answer"
+  WORK="$S/forge" RUN="$S/forge" VM=test-vm bash -o pipefail -c "$(grep '^C-forge-status' "$HT/references/test-list.tsv" | cut -f9)" >"$OUT" 2>&1
+  echo $? >"$WORK/rc"
+}
+forge 'gh github.com: someone\nglab git.example: someone\n'
+expect "C-forge-status: signed in: passes" '^0$' "$WORK/rc"
+expect "C-forge-status: only the tools are left" '^same$' <(printf 'gh\nglab\n' | cmp -s - "$OUT" && echo same)
+forge ''; expect "C-forge-status: nobody is signed in: passes" '^0$' "$WORK/rc"
+forge 'glab git.example: someone\ngit.example someone\n'
+expect "C-forge-status: another line: fails" '^1$' "$WORK/rc"
+expect_not "C-forge-status: another line is not printed" 'someone|git\.example'
+
+echo "host_facts.py (the distro)"
+# dist <name> <expected> <args…>: the distro line of tools.
+dist() { local n=$1 want=$2; shift 2; h host_facts.py tools "$@"; expect "distro: $n" "^distro: $want\$"; }
+printf 'NAME="Arch Linux"\nID=arch\nBUILD_ID=rolling\n' >"$S/arch"
+printf 'PRETTY_NAME="Debian"\nVERSION_ID="12"\nID=debian\n' >"$S/debian"
+printf "ID='x|<b>\$(id)'\nVERSION_ID=1\n" >"$S/hostile"
+dist "no version" arch --uname Linux --os-release "$S/arch"
+dist "with a version" 'debian 12' --uname Linux --os-release "$S/debian"
+dist "only plain characters" 'xbid 1' --uname Linux --os-release "$S/hostile"
+dist "no os-release" unknown --uname Linux --os-release "$S/no-such-file"
+dist "macOS" '15\.2' --uname Darwin --product-version 15.2
 
 echo "run_list.py (the runner)"
 # A list with one step per case; the real one is in references/test-list.tsv.
@@ -813,7 +980,7 @@ expect "a step over its limit is ended" '^T4 fail .*\(over its limit of 1s\)$'
 expect "a missing tool: skipped, named" '^T5 skip \(no-such-tool is missing\)$'
 expect "a failure inside a pipe counts" '^T6 fail'
 expect "a step outside the plan is out" '^T7 out'
-expect "a step for another system is skipped" '^T8 skip \(not on (linux|macos)\)$'
+expect "a step for another system is out" '^T8 out \(not for this host\)$'
 expect "a user step pauses the run: exit 3" '^3$' "$WORK/rc"
 expect "a user step prints the whole command" "^! $R/work/omarig/bin/omarig --vm omarig-host-test login; echo \"exit=\\\$\\?\"\$"
 h run_list.py record --run "$R" --id T2 --status 0
@@ -840,6 +1007,139 @@ expect "report: the last line" '^Original restored: yes$' <(tail -1 "$OUT")
 h run_list.py report --run "$R" --plan "$R/plan.json" --values "$R/no-such-file"
 expect "report without the values: exit 2" '^2$' "$WORK/rc"
 expect_empty "report without the values: nothing printed"
+
+echo "run_list.py (questions and the verdict, OMARIG-133)"
+Q="$WORK/questions"; mkdir -p "$Q"
+{
+  printf 'id\tlabel\tplatforms\tmode\tneeds\tmodules\tprerequisite\tlimit\tcommand\texpected\n'
+  printf 'L1\ta look\tlinux,macos\tlook\t-\t-\t-\t30\tprintf "\\033[1mopen this\\033[0m\\n"\tIs it there\n'
+  printf 'L2\ta broken look\tlinux,macos\tlook\t-\t-\t-\t30\tfalse\tIs it there\n'
+  printf 'U1\tperson\tlinux,macos\tuser\t-\t-\t-\t0\ttrue\texit 0\n'
+  printf 'A1\tafter person\tlinux,macos\tauto\tU1\t-\t-\t30\ttrue\texit 0\n'
+  printf 'B1\tbrowser\tlinux,macos\tauto\t-\t-\tbrowser\t30\ttrue\texit 0\n'
+  printf 'B2\teditor\tlinux,macos\tauto\t-\t-\teditor\t30\ttrue\texit 0\n'
+} >"$Q/list.tsv"
+export OMARIG_HOST_TEST_LIST="$Q/list.tsv"
+echo '{"scope": "all", "steps": [{"id":"L1"},{"id":"L2"},{"id":"U1"},{"id":"A1"},{"id":"B1"},{"id":"B2"}]}' >"$Q/plan.json"
+# q <args…>: one call of the runner; run with the plan when it is run.
+q() { local w=$1; shift; if [ "$w" = run ]; then h run_list.py run --run "$Q" --plan "$Q/plan.json" "$@"; else h run_list.py "$w" --run "$Q" "$@"; fi; }
+q record --id L1 --answer yes
+expect "no answer before the question: exit 2" '^2$' "$WORK/rc"
+q run
+expect "a look step pauses: exit 3" '^3$' "$WORK/rc"
+expect "a look step prints its output without escapes" '^open this$'
+expect "a look step prints its question" '^Ask: Is it there\?$'
+q run
+expect "without an answer it asks again" '^Ask: Is it there\?$'
+expect_not "without an answer the command doesn't run again" '^L1 a look'
+q record --id L1 --answer maybe
+expect "another word than yes, no, cannot: exit 2" '^2$' "$WORK/rc"
+q record --id L1 --answer yes --status 0
+expect "an answer and a status: exit 2" '^2$' "$WORK/rc"
+q record --id U1 --answer yes
+expect "an answer to a step that asks nothing: exit 2" '^2$' "$WORK/rc"
+q record --id L1 --status skip
+expect "a look step can't be declined with a status: exit 2" '^2$' "$WORK/rc"
+q record --id L1 --answer cannot; expect "cannot: skip" '^L1 skip \(the person could not check\)$'
+q run --only L1; q record --id L1 --answer no; expect "no: fail" '^L1 fail \(the person said no\)$'
+q run --only L1; q record --id L1 --answer yes; expect "yes: ok" '^L1 ok \(the person said yes\)$'
+q run
+expect "a look step whose command fails asks nothing" '^L2 fail'
+expect "then the person's step" '^paused: U1 '
+q record --id U1 --status skip; expect "a declined step: skip" '^U1 skip \(the person declined\)$'
+q run
+expect "what needs a declined step is skipped" '^A1 skip \(needs U1\)$'
+if ! PATH="$WORK/bin:/usr/bin:/bin" command -v xdg-open open >/dev/null; then
+  expect "no browser: skipped" '^B1 skip \(a browser is missing\)$'
+fi
+if ! PATH="$WORK/bin:/usr/bin:/bin" command -v code zed >/dev/null; then
+  expect "no editor: skipped" '^B2 skip \(an editor is missing'
+fi
+
+{
+  printf 'id\tlabel\tplatforms\tmode\tneeds\tmodules\tprerequisite\tlimit\tcommand\texpected\n'
+  for i in H01 H03 H04 H06 H07 H08 H10-open H10-downup C-a C-b; do printf '%s\tx\tlinux,macos\tauto\t-\t-\t-\t30\ttrue\texit 0\n' "$i"; done
+} >"$Q/list.tsv"
+printf 'os: Linux arch (like x)\ndistro: arch\narch: x86_64\n' >"$Q/logs/H01.log"
+# judge <results> [scope] [ids]: the report for results such as "C-a=fail H08=skip"; the rest is ok.
+# An id without a status has no result.
+judge() {
+  python3 -I - "$Q" "$1" "${2:-all}" "${3:-H01 H03 H04 H06 H07 H08 H10-open H10-downup C-a C-b}" <<'PYJUDGE'
+import json, sys
+folder, given, scope, chosen = sys.argv[1], dict(w.partition("=")[::2] for w in sys.argv[2].split()), sys.argv[3], sys.argv[4].split()
+results = {i: {"status": given.get(i, "ok"), "exit": 0, "seconds": 1, "reason": "why " + i} for i in chosen if given.get(i, "ok")}
+bullets = [{"bullet": "omarig put <file> a|b", "host": "yes", "reason": "tar", "cases": ["C-a", "C-b"]},
+           {"bullet": "Nothing tests this", "host": "yes", "reason": "no case: at /home/annasmith/x", "cases": []},
+           {"bullet": "A document", "host": "no", "reason": "a text", "cases": []}]
+plan = {"scope": scope, "base": None if scope == "all" else "v0.3.0", "steps": [{"id": i} for i in chosen],
+        "features": [{"section": "Unreleased", "bullets": bullets}]}
+json.dump(results, open(folder + "/results.json", "w"))
+json.dump(plan, open(folder + "/plan.json", "w"))
+PYJUDGE
+  h run_list.py report --run "$Q" --plan "$Q/plan.json" --values "$R/values.json"
+}
+judge ""
+expect "verdict: all ok: works" '^Verdict: omarig works on Linux arch x86_64\.$' <(sed -n 3p "$OUT")
+expect "report: a feature with its cases, escaped for the table" '^\| omarig put &lt;file> a\\\|b … \| C-a, C-b \| ok \|$'
+expect "report: a feature without a case" '^\| Nothing tests this … \| - \| no case yet \|$'
+expect "report: No case yet, redacted" '^- Nothing tests this …: at ~/x$'
+expect_not "report: a bullet that is not host-relevant is left out" 'A document'
+expect_not "report: nothing under Could not check" '^## Could not check'
+for i in H03 H04 H06 H08 H10-open H10-downup; do
+  judge "$i=fail"; expect "verdict: $i failed: does not work" '^Verdict: omarig does not work on Linux arch x86_64\.$'
+done
+expect "report: the failed steps under the verdict" '^Failed: H10-downup\.$'
+for s in fail skip asked ""; do
+  judge "C-a=$s"; expect "verdict: a case is ${s:-not run}: with limits" '^Verdict: omarig works with limits on Linux arch x86_64\.$'
+done
+judge "H10-open=skip"; expect "verdict: no herdr-app: with limits" '^Verdict: omarig works with limits on '
+judge "C-a="
+expect "report: a case that did not run" '^- C-a: not run$'
+judge "C-a=skip"; expect "report: a skipped case and its reason" '^- C-a: why C-a$'
+expect "report: its feature could not be checked" 'C-a, C-b \| could not check \|$'
+judge "C-a=fail"; expect "report: a feature with a failed case" 'C-a, C-b \| fail \|$'
+judge "C-a=out"; expect "verdict: a case not for this host changes nothing" '^Verdict: omarig works on '
+expect "report: its feature stands on the other case" 'C-a, C-b \| ok \|$'
+judge "C-a=out C-b=out"; expect "report: a feature that is not for this host" 'C-a, C-b \| not for this host \|$'
+judge "H07=skip H08=skip H10-open=skip H10-downup=skip C-a=skip C-b=skip"; expect "verdict: the sign-in was declined: with limits" '^Verdict: omarig works with limits on '
+judge "H04=skip H06=skip H08=skip"; expect "verdict: no test VM: none" '^Verdict: none for this computer: the test VM was not created\. Run `all`'
+judge "H06="; expect "verdict: no doctor: none" '^Verdict: none for this computer: omarig doctor did not run\.'
+judge "" previous "H01 C-a"; expect "verdict: a scope without a VM: none" '^Verdict: none for this computer: no step of this scope needs a VM\.'
+judge "" previous; expect "verdict: a narrow scope names itself" '^Verdict: the changes since v0\.3\.0 work on Linux arch x86_64\. omarig as a whole is judged by an `all` run\.$'
+judge "C-b=skip" previous; expect "verdict: a narrow scope with limits" '^Verdict: the changes since v0\.3\.0 work with limits on '
+judge "H06=fail" previous; expect "verdict: a narrow scope, doctor failed" '^Verdict: the changes since v0\.3\.0 do not work on '
+rm "$Q/logs/H01.log"
+expect_not "report: no feature list in the plan, no word of it" 'Judged on the feature list'
+# listed <results>: as judge for everything, with a feature list in the plan.
+listed() {
+  judge "$1"
+  python3 -I - "$Q/plan.json" <<'PYLISTED'
+import json, sys
+plan = json.load(open(sys.argv[1]))
+plan["feature_rows"] = [
+    {"feature": "put", "kind": "command", "host": "yes", "reason": "tar", "steps": ["C-a"], "basic": "no"},
+    {"feature": "rigs", "kind": "command", "host": "yes", "reason": "ssh", "steps": ["C-b", "H08"], "basic": "yes"},
+    {"feature": "git-token", "kind": "command", "host": "yes", "reason": "no case: an account", "steps": [], "basic": "no"},
+    {"feature": "Agents run without root", "kind": "isolation", "host": "yes", "reason": "the image", "steps": ["H06"], "basic": "no"},
+    {"feature": "No secrets in the repo", "kind": "isolation", "host": "no", "reason": "the repo", "steps": [], "basic": "no"}]
+json.dump(plan, open(sys.argv[1], "w"))
+PYLISTED
+  h run_list.py report --run "$Q" --plan "$Q/plan.json" --values "$R/values.json"
+}
+listed ""
+expect "feature list: no case yet changes no verdict" '^Verdict: omarig works on '
+expect "feature list: what the verdict stands on" '^Judged on the feature list: 3 features checked, 0 could not be checked, 1 have no case yet\.$'
+expect "feature list: a command by its name" '^\| `omarig rigs` \| C-b, H08 \| ok \|$'
+expect "feature list: the basics first" '^\| `omarig rigs`' <(grep -A2 '^| Feature | Steps' "$OUT" | tail -1)
+expect "feature list: an isolation promise" '^\| Agents run without root \| H06 \| ok \|$'
+expect "feature list: a feature without a case" '^- `omarig git-token`: an account$'
+expect "feature list: the rest is counted" '^1 more features are the same on every computer'
+expect_not "feature list: not the changelog's bullets" 'Nothing tests this'
+listed "C-a=fail C-b=skip"
+expect "feature list: a failure counts as checked, a skip does not" '^Judged on the feature list: 2 features checked, 1 could not be checked, 1 have no case yet\.$'
+listed "H04=skip H06=skip H08=skip"
+expect_not "feature list: no verdict, no word of it" 'Judged on the feature list'
+judge ""; expect "verdict: without H01's facts" '^Verdict: omarig works on this computer\.$'
 unset OMARIG_HOST_TEST_LIST
 
 echo "redact.py (nothing of the computer in a report)"

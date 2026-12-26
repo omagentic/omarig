@@ -31,7 +31,11 @@ python3 -I "<skill folder>/scripts/run_list.py" report --run "<RUN>" --plan "<RU
   --values "<RUN>/values.json" --facts "<RUN>/facts.json" > "<RUN>/report.md"
 ```
 
-It holds the facts, the table of all steps, one section per failure, what is not covered, the steps out
+It starts with the verdict on this computer ([test-list.md](test-list.md), "The verdict"). Don't change
+that line or soften it: it comes from a fixed rule. For the scope
+`all` the next line counts the features of the [feature list](test-list.md#the-feature-list) it stands on. Then it
+holds the features it checked (for `all` those of the list, the basics first, otherwise the CHANGELOG's bullets), what could not
+be checked, the features without a case, the facts, the table of all steps, one section per failure, what is not covered, the steps out
 of scope, and the last line `Original restored: yes` or `no`. Print it before you retest a fix: a retest
 replaces the result of its step.
 
@@ -59,4 +63,4 @@ Exit 1 names the lines where something is left. Run the text through `redact.py 
 use that one, and check again. Then read the report yourself: the script knows this computer's values and
 common patterns, not a project's or a customer's name.
 
-Show the report to the person, with the failures and the last line first.
+Show the report to the person: the verdict first, then the failures and the last line.

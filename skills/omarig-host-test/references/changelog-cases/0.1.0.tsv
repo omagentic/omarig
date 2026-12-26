@@ -1,0 +1,6 @@
+bullet	host	reason	cases
+OpenRig agent teams in an isolated Lima VM	yes	the whole stack: installer, VM, doctor, sign-in and team	H03,H04,H06,H07,H08
+Seats as tabs in herdr-app	yes	herdr-app and the key menu; the Omarchy hotkey and bar icon only with stubs, in H02	H10-open,C-open-list,C-menu
+The agents' own git account	yes	no case: it needs an account of its own	-
+Secrets for the agents (omarig secret)	yes	the blocked networks depend on the host's network	H10-secret,H06
+Several VMs (--vm, omarig vm add|list|remove)	yes	VM names and state files on the host	H10-vm-list,H10-config

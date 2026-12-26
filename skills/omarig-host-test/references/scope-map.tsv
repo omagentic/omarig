@@ -17,17 +17,10 @@ lima/**	H04,H05,H06,H08,H09	-
 versions.env	H04,H05,H06,H08,H09	-
 host/desktop.sh	H02	the real hotkey and bar icon
 host/omarchy/**	H02	the real hotkey and bar icon
-lib/cmd/menu*.sh	H02	omarig menu
 lib/cmd/desktop.sh	H02	omarig hotkey, bar-icon and desktop
-lib/cmd/ui.sh	H02	omarig ui (opens a browser)
-lib/cmd/editor.sh	H02	omarig editor (opens an editor)
-lib/cmd/attach.sh	H02	omarig attach and dashboard (need a terminal)
-lib/cmd/resume.sh	H02	omarig resume
-lib/cmd/diff.sh	H02	omarig diff (an add-on that is off)
 lib/cmd/git-setup*.sh	H02	omarig git-setup (needs an account)
 lib/cmd/git-token.sh	H02	omarig git-token (needs an account)
-lib/cmd/forge-login.sh	H02	omarig forge-login (needs an account)
-lib/cmd/update-claude.sh	H02	omarig update-claude (updates Claude Code and restarts every seat)
+lib/cmd/forge-login.sh	H02	omarig forge-login with a token (needs an account)
 lib/cmd/uninstall*.sh	H02	omarig uninstall
 lib/cmd/self-destroy.sh	H02	omarig self-destroy
 tests/**	H02	-

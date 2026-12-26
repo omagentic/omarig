@@ -548,10 +548,12 @@ ht_links() {
 check "every file the skill's text names exists" ht_links "$ht"
 # Succeeds if the list and the map ($1, a folder with both) fit together: every step of the map and of
 # needs is in the list, every step but the ones that always run is reached by a rule or a module, and
-# every module of lib/cmd has a step or a rule of its own. Prints what is wrong.
+# every module of lib/cmd has a step or a rule of its own. Every omarig call in a command names the
+# test VM, so no step reaches the person's own VM (A47). Only the VM is checked, not whether the call is
+# the work clone's or the run folder's. Prints what is wrong.
 ht_tables() {
   python3 -I - "$ht/scripts/scope.py" "$1" "$REPO_ROOT/lib/cmd" <<'PYTABLES'
-import importlib.util, os, sys
+import importlib.util, os, re, sys
 sys.dont_write_bytecode = True  # no __pycache__ in the skill's folder
 spec = importlib.util.spec_from_file_location("scope", sys.argv[1])
 scope = importlib.util.module_from_spec(spec)
@@ -567,6 +569,9 @@ for r in rules:
     names = scope.ids(r["steps"])
     bad += [f"{r['glob']} names {i}" for i in names if i != "core" and i not in known]
     reached |= {i for i in names if i != "core"}
+# A case is reached through a CHANGELOG bullet or the feature list; check-features below fails when no
+# feature names it.
+reached |= {i for i in known if i.startswith(("C-", "I-"))}
 for m in modules:
     hits, gaps = scope.file_steps(f"lib/cmd/{m}.sh", rules, steps)
     reached |= set(hits)
@@ -574,6 +579,18 @@ for m in modules:
         bad.append(f"lib/cmd/{m}.sh has no step and is not listed as not covered")
 # ssh-config has no module: bin/omarig answers it, so only the core set reaches it.
 bad += [f"no rule selects {i}" for i in known if i not in reached and i != "H10-ssh-config"]
+# The calls without --vm, by what follows bin/omarig: H03 only compares the link's target.
+no_vm = {"H03": ('")" = ', '" && {'), "H04": ('" vm add "$VM"',), "H10-version": ('" version',),
+         "H10-help": ('" --help',), "H10-vm-list": ('" vm list',)}
+for s in steps:
+    command = s["command"]
+    good = ('" --vm "$VM" ',) + no_vm.get(s["id"], ())
+    if "%q --vm %q " in command:  # printed for the person: the VM is printf's next argument
+        good += ('" "$VM"',)
+    if any(not command[c.end():].startswith(good) for c in re.finditer("bin/omarig", command)):
+        bad.append(f"{s['id']} calls omarig without the test VM")
+    if re.search(r"(^|[;&|({!]|\b(do|then|else))\s*omarig\s", command):
+        bad.append(f"{s['id']} calls the installed omarig")
 print("\n".join(bad))
 sys.exit(bool(bad))
 PYTABLES
@@ -581,10 +598,46 @@ PYTABLES
 check "test list and scope map fit together and cover every command module" ht_tables "$ht/references"
 htdir=$(mktemp -d)
 cp "$ht"/references/*.tsv "$htdir/"
-grep -v '^lib/cmd/editor' "$ht/references/scope-map.tsv" >"$htdir/scope-map.tsv"
-# Succeeds if ht_tables fails on the folder ($1).
-ht_tables_fail() { ! ht_tables "$1"; }
-check "the check catches a command module nobody listed" ht_tables_fail "$htdir"
+grep -v '^lib/cmd/git-token' "$ht/references/scope-map.tsv" >"$htdir/scope-map.tsv"
+# Succeeds if ht_tables fails on the folder ($1) and names $2.
+ht_tables_fail() { ! ht_tables "$1" >"$htdir/out" && grep -qF -- "$2" "$htdir/out"; }
+check "the check catches a command module nobody listed" ht_tables_fail "$htdir" "lib/cmd/git-token.sh has no step"
+# One call without --vm, one that is only printed, and one of the installed omarig.
+sed -e '/^C-update-claude/s/ --vm "$VM" update-claude --check/ update-claude --check/' \
+  -e '/^C-menu/s/%q --vm %q menu/%q menu/' -e '/^C-dns/s/"$WORK\/bin\/omarig"/omarig/' \
+  "$ht/references/test-list.tsv" >"$htdir/test-list.tsv"
+check "the check catches a step that calls omarig without the test VM" \
+  ht_tables_fail "$htdir" "C-update-claude calls omarig without the test VM"
+check "the check catches a printed line without the test VM" \
+  ht_tables_fail "$htdir" "C-menu calls omarig without the test VM"
+check "the check catches a step that calls the installed omarig" \
+  ht_tables_fail "$htdir" "C-dns calls the installed omarig"
+# Checks the case files ($2, a folder) against the CHANGELOG ($1) and the real test list (OMARIG-133).
+ht_cases() { python3 -I "$ht/scripts/scope.py" check-cases "$1" "$2" "$ht/references/test-list.tsv"; }
+# Succeeds if ht_cases fails on the CHANGELOG ($1) and the case files ($2) and names $3.
+ht_cases_fail() { ! ht_cases "$1" "$2" >"$htdir/out" && grep -qF -- "$3" "$htdir/out"; }
+check "every CHANGELOG bullet has its row in changelog-cases" \
+  ht_cases "$REPO_ROOT/CHANGELOG.md" "$ht/references/changelog-cases"
+awk '{ print } /^## Unreleased/ { print "\n- **A new bullet nobody classified.** More." }' \
+  "$REPO_ROOT/CHANGELOG.md" >"$htdir/new-bullet.md"
+check "the check catches a CHANGELOG bullet without a row" \
+  ht_cases_fail "$htdir/new-bullet.md" "$ht/references/changelog-cases" "A new bullet nobody classified."
+awk '/^## 0\.3\.0/ { print "## 9.9.9 – 2026-01-01\n" } { print }' "$REPO_ROOT/CHANGELOG.md" >"$htdir/release.md"
+check "the check catches a release without a case file" \
+  ht_cases_fail "$htdir/release.md" "$ht/references/changelog-cases" "9.9.9 has no file"
+# Checks the feature list against a help text ($1), the modules, docs/security.md and the test list.
+ht_features() {
+  python3 -I "$ht/scripts/scope.py" check-features "$ht/references/features.tsv" --help-text "$1" \
+    --modules "$REPO_ROOT/lib/cmd" --security "$REPO_ROOT/docs/security.md" --list "$ht/references/test-list.tsv"
+}
+# Succeeds if ht_features fails on the help text ($1) and names $2.
+ht_features_fail() { ! ht_features "$1" >"$htdir/out" && grep -qF -- "$2" "$htdir/out"; }
+"$REPO_ROOT/bin/omarig" --help >"$htdir/help"
+check "every command, module and isolation principle has its row in features.tsv, and every case its feature" \
+  ht_features "$htdir/help"
+{ cat "$htdir/help"; echo "  brand-new <x>      A command nobody listed"; } >"$htdir/new-help"
+check "the check catches a new command without a feature row" \
+  ht_features_fail "$htdir/new-help" "the command brand-new has no row"
 rm -rf "$htdir"
 
 # ── 4. VM ────────────────────────────────────────────────────────────────────
