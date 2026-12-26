@@ -39,6 +39,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `rig` | `rig.sh` | `rig` in the VM |
 | `attach`, `dashboard` | `attach.sh` | `rig terminal attach` in the VM |
 | `resume` | `resume.sh` | `omarig-vm resume-seat` |
+| `restart` | `restart.sh`, `restart-wait.sh`, `restart-seats.sh`, `restart-report.sh` | `load_rigs` (`omarig-vm rig-list`), `omarig-vm restart-status`, `restart-seat` |
 | `logs` | `logs.sh` | |
 | `ui` | `ui.sh` | |
 | `diff` | `diff.sh` | nothing: it prints the link to the diff view (`omarig-vm diff-serve` in the VM, `vm/omarig-diffview.service`); no `ssh` or `limactl` |

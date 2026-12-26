@@ -35,6 +35,11 @@ its date, and the tag carries its text.
   (`default: off`, `orch.lead: on` lets only the lead tell you when it works, waits or is done). A
   seat that is off shows a plain terminal in the tabs `omarig open` makes: no status, no notice, no
   sound. Without the key every seat reports, as before (OMARIG-96).
+- `omarig restart <team>` and `omarig restart --all` restart a team's Claude seats, or those of
+  every team and the kernel, in the same conversations once the team is quiet. This helps when all
+  seats need a restart, for example after a Claude Code update or after a seat's model was changed
+  with `rig seat set-model` in the VM. Then they show each seat's Claude Code version and model.
+  `--now` doesn't wait.
 
 ### Changed
 

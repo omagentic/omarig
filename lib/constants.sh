@@ -60,6 +60,16 @@ readonly DOCTOR_COMPACT_MARGIN=20
 # The longest seat name doctor prints (the VM's limit too).
 readonly DOCTOR_SEAT_NAME_MAX=200
 
+# omarig restart (A42): how long it waits for a quiet team and how often it
+# asks the VM meanwhile, in seconds; the most seats per rig it reads.
+readonly RESTART_WAIT_SECONDS=600
+readonly RESTART_POLL_SECONDS=15
+readonly RESTART_SEATS_MAX=200
+# What the host accepts from omarig-vm restart-status: a Claude Code version
+# and a model (the same patterns as in vm/omarig-vm).
+readonly RESTART_VERSION_RE='^[0-9]+(\.[0-9]+){1,3}$'
+readonly RESTART_MODEL_RE='^[A-Za-z0-9][]A-Za-z0-9._[-]{0,99}$'
+
 # The key that goes back one page in the menu (Backspace or a lone Esc).
 readonly KEY_BACK=back
 # Other VMs the menu's main page lists; the rest are behind key V.

@@ -1303,6 +1303,17 @@ valid_seat() {
   [[ $1 =~ ${re} ]]
 }
 
+# Succeeds if the argument looks like a rig name, the <rig> half of valid_seat.
+# Matches the whole string; LC_ALL=C keeps the classes to ASCII (A10, A42).
+# Arguments:
+#   $1: the name
+# Returns:
+#   0 if the argument looks like a rig name, 1 otherwise.
+valid_rig() {
+  local LC_ALL=C re='^[A-Za-z0-9][A-Za-z0-9._-]*$'
+  [[ $1 =~ ${re} ]]
+}
+
 # Prints a command line for the VM's shell: the arguments, each quoted (ssh
 # joins them into one string).
 # Arguments:

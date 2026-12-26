@@ -53,7 +53,7 @@ Every time you use an omarig command, put the exact command in your reply as a c
 user learns it. Then act according to its class in [references/commands.md](references/commands.md):
 
 - **Read-only** (`status`, `doctor`, `open` without an argument, `bridge status`, `ssh-config`, `secret list`, `shell <read-only command>`): run it.
-- **Changes state** (`up`, `down`, `setup`, `rigs pull|push|up`, `open`, `resume`, `bridge start|stop`, `ui`, `secret remove`):
+- **Changes state** (`up`, `down`, `setup`, `rigs pull|push|up`, `open`, `resume`, `restart`, `bridge start|stop`, `ui`, `secret remove`):
   run it when the user asked for that outcome; otherwise show it and ask.
 - **Interactive** (`menu`, `login`, `login --token`, `git-setup`, `forge-login`, `git-token`, `secret set`, `self-destroy`, `uninstall`): never run it
   yourself, they read secrets or confirmations from a terminal. Tell the user to type it with the
@@ -77,11 +77,12 @@ guessing.
 |---|---|
 | `VM_CPUS`, `VM_MEMORY`, `UI_PORT_FORWARD`, `UI_HOST_PORT`, `DIFF_PORT_FORWARD`, `DIFF_HOST_PORT` | `omarig setup` (asks before restarting the VM: interactive, the user runs it). `UI_PORT_FORWARD` is the web-ui add-on, `DIFF_PORT_FORWARD` the diff add-on: `omarig addon enable\|disable web-ui\|diff` changes them (off for a new install; turn an add-on on only when the user asks for it), then the same `omarig setup` |
 | versions, `VM_EXTRA_PACKAGES`, `GIT_USER_*`, `OPEN_IN` | `omarig setup` |
-| Claude Code in the VM (not a setting): a new release | `omarig setup` updates it on every run; running seats switch after `omarig rig down <team>` and `omarig rig up <team> --existing`, which setup prints |
+| Claude Code in the VM (not a setting): a new release | `omarig setup` updates it on every run; running seats switch after `omarig restart --all` (or `omarig restart <team>`), which setup prints |
 | `OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB` | nothing to run: the next `omarig open <rig> --panes` uses it; an open `all` tab keeps its layout until it is closed |
 | `PRIVATE_NET_ALLOW` (IP addresses or CIDR networks, no host names) | `omarig setup` (no VM restart: re-provisions and reloads the firewall); `omarig doctor` lists the loaded exceptions |
 | `SEAT_COMPACT_PERCENT` (`0` or 1 to 100) | `omarig setup` (no restart; applies to Claude seats on their next context sample, Codex seats compact by themselves; `0` leaves OpenRig's values as they are and doesn't switch an earlier setting off) |
 | `RIGS_REPO_URL`, `RIGS_REPO_REF` | `omarig setup`, then `omarig rigs pull` |
+| All Claude seats need a restart, e.g. after a Claude Code update (`omarig shell claude update`) or a model change (`rig seat set-model`) | `omarig restart --all` (or `omarig restart <team>`): restarts the Claude seats in the same conversations once the team is quiet and prints each seat's version and model. Show it and ask first: it restarts running seats. `--now` only when the user accepts losing a turn in progress |
 | `OMARIG_MENU_KEY` | `omarig setup` (on Omarchy it asks before adding the hotkey; interactive, the user runs it); to take the hotkey or bar icon out: `omarig hotkey remove`, `omarig bar-icon remove`. Only the default VM (`VM_NAME` in `config.env`) has a hotkey and a bar icon; another VM's setting is not used |
 | `RIGS_LOCAL_PATH` | nothing; used by the next `omarig rigs push` |
 | `team_home:`, `project_dirs:` or `repos:` in the team's `rigs.yaml`, at the top or under a rig, or a rig's `rig_agents_md_additional:` | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; running rigs keep their directories (see "A team home") |

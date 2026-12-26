@@ -150,6 +150,22 @@ omarig-vm() {
     # RESUME_ANSWER (printf %b) and RESUME_EXIT replace its answer and status.
     resume-seat) printf "%s\n" "$#" "$@" >"$GH_STATE/resume_argv"; printf "%b" "${RESUME_ANSWER-resumed-bound\n}"
       return "${RESUME_EXIT:-0}" ;;
+    # restart-status and restart-seat (OMARIG-114): each call goes to $GH_STATE/restart_log. restart-status
+    # answers the lines of RESTART_STATUS (printf %b) whose seat is in the asked rig; the n-th call answers
+    # $GH_STATE/rstatus.<n> instead if that file exists, RESTART_STATUS_RAW (printf %b) unfiltered;
+    # RESTART_STATUS_EXIT replaces its status.
+    # restart-seat answers RESTART_SEAT_ANSWER, and RESTART_SEAT_FAIL=<seat>=<answer> (printf %b) with
+    # exit 1 for that one seat.
+    restart-status) printf "status %s\n" "$*" >>"$GH_STATE/restart_log"
+      n=$(( $(cat "$GH_STATE/rstatus_n" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$GH_STATE/rstatus_n"
+      if [ -n "${RESTART_STATUS_RAW+x}" ]; then printf "%b" "$RESTART_STATUS_RAW"
+      elif [ -f "$GH_STATE/rstatus.$n" ]; then grep -F "@$2 " "$GH_STATE/rstatus.$n"
+      else printf "%b" "${RESTART_STATUS-$RESTART_STATUS_DEFAULT}" | grep -aF -- "@$2 "; fi
+      return "${RESTART_STATUS_EXIT:-0}" ;;
+    restart-seat) printf "seat %s\n" "$*" >>"$GH_STATE/restart_log"
+      if [ -n "${RESTART_SEAT_FAIL:-}" ] && [ "$2" = "${RESTART_SEAT_FAIL%%=*}" ]; then
+        printf "%b" "${RESTART_SEAT_FAIL#*=}"; return 1; fi
+      printf "%b" "${RESTART_SEAT_ANSWER-resumed-bound\n}"; return 0 ;;
     # FORGE_STATUS (printf %b) replaces the answer of forge-status.
     forge-status) printf "%b" "${FORGE_STATUS-}"; return ;;
     # git-access: the real helper, against the git config of the VM in $WORK/home (OMARIG-78); its arguments
@@ -2829,6 +2845,173 @@ RESUME_ANSWER='unknown\n' RESUME_EXIT=1 o --vm work resume dev-lead@example-team
 expect "--vm work: the hint names work's command" '\(attach with omarig --vm work attach dev-lead@example-team and look\)$'
 o --vm work rigs pull
 expect "--vm work: rigs pull names work's command to the VM (OMARIG-46)" "lima-work OMARIG_CMD='omarig --vm work' omarig-vm rigs-pull\$" "$GH_STATE/ssh_argv"
+
+echo "restart (OMARIG-114, A42)"
+export RESTART_STATUS_DEFAULT='seat dev-lead@example-team claude quiet 0 2.1.358 opus\nseat reviewer-a@example-team claude quiet 0 2.1.358 -\nseat codex-a@example-team other quiet 0 - -\nseat dev-lead@my-team claude quiet 0 2.1.358 claude-opus-5-5\nseat operator-human@kernel claude quiet 0 2.1.358 sonnet\n'
+KERNEL_JSON='[{"name":"kernel","runningCount":2,"nodeCount":2},{"name":"my-team","runningCount":1,"nodeCount":1},{"name":"example-team","runningCount":3,"nodeCount":3}]'
+ONE_JSON='[{"name":"example-team","runningCount":3,"nodeCount":3}]'
+# rr <args…>: omarig restart with a fresh log of the helper's calls
+rr() { rm -f "$GH_STATE/restart_log" "$GH_STATE/rstatus_n" "$GH_STATE"/rstatus.*; : >"$GH_STATE/restart_log"; : >"$GH_STATE/ssh_argv"; o restart "$@"; }
+# r_seats: the restart-seat calls, one line
+r_seats() { grep '^seat ' "$GH_STATE/restart_log" | tr '\n' '|'; echo; }
+o --help
+expect "help: restart under OpenRig" '^  restart \[<team> \| --all\] \[--now\]$'
+RIG_JSON=$ONE_JSON rr example-team
+expect "quiet: exit 0" '^exit=0$'
+expect "quiet: one line for the team" '^Restarting example-team: 2 Claude seats, all quiet\.$'
+expect "quiet: each Claude seat restarted" '^  dev-lead@example-team: restarted$'
+expect "quiet: a Codex seat is named, not restarted" '^  codex-a@example-team: not restarted: not a Claude seat$'
+expect "quiet: the Claude seats, in order, each as one argument" '^seat restart-seat dev-lead@example-team\|seat restart-seat reviewer-a@example-team\|$' <(r_seats)
+expect "quiet: the status first, then again for the report" '^status restart-status example-team$' <(head -1 "$GH_STATE/restart_log")
+expect "quiet: asked again after the restarts" '^status restart-status example-team$' <(tail -1 "$GH_STATE/restart_log")
+expect "the table's header" '^SEAT +CLAUDE CODE +MODEL +RESULT$'
+expect "the table: version, model, result" '^dev-lead@example-team +2\.1\.358 +opus +restarted$'
+expect "the table: a Codex seat" '^codex-a@example-team +- +- +not a Claude seat$'
+expect "no model set: a note" '^Note: reviewer-a@example-team has no model set; it continues with the model its conversation was saved on\.$'
+expect_not "an alias: no note" '^Note: dev-lead@example-team'
+expect "the hint to attach again" '^Attach again: omarig open example-team$'
+# Models with a context suffix: the host's pattern takes [ and ]; an alias with one gets no note.
+RIG_JSON=$ONE_JSON RESTART_STATUS='seat dev-lead@example-team claude quiet 0 2.1.358 opus[1m]\nseat reviewer-a@example-team claude quiet 0 2.1.358 claude-opus-5-5[1m]\n' rr example-team
+expect "a model with [1m]: restarted" '^  dev-lead@example-team: restarted$'
+expect "a model with [1m]: both seats restarted" '^seat restart-seat dev-lead@example-team\|seat restart-seat reviewer-a@example-team\|$' <(r_seats)
+expect "a model with [1m]: in the table" '^dev-lead@example-team +2\.1\.358 +opus\[1m\] +restarted$'
+expect_not "an alias with [1m]: no note" '^Note: dev-lead@example-team'
+expect "a full model ID with [1m]: its note" '^Note: reviewer-a@example-team is set to the full model ID claude-opus-5-5\[1m\]; a restart keeps that model'
+rr example-team
+expect "the team named among two: restarted" '^Restarting example-team: 2 Claude seats, all quiet\.$'
+expect_not "the team named: no other team asked" 'my-team' "$GH_STATE/restart_log"
+RIG_JSON=$ONE_JSON rr
+expect "no argument, one team: that team" '^Restarting example-team: 2 Claude seats, all quiet\.$'
+rr
+expect "no argument, two teams: the list" '^  omarig restart example-team$'
+expect "no argument, two teams: my-team too" '^  omarig restart my-team$'
+expect "no argument, two teams: says what to do" '^omarig: Name the team to restart, or --all for every team and the kernel\.$'
+expect "no argument, two teams: exit 1" '^exit=1$'
+expect_not "no argument, two teams: nothing asked or restarted" '.' "$GH_STATE/restart_log"
+rr nope
+expect "unknown team: says so" '^omarig: No team named nope runs in this VM\.$'
+expect "unknown team: lists the teams" '^  omarig restart my-team$'
+expect "unknown team: exit 1" '^exit=1$'
+expect_not "unknown team: nothing asked or restarted" '.' "$GH_STATE/restart_log"
+for bad in 'a;id' '$(id)' 'a b' 'team@x' '.team' "$(head -c 201 /dev/zero | tr '\0' a)" -x 'example-team --all' '--all example-team' 'a b c'; do
+  # shellcheck disable=SC2086 # some cases are two arguments on purpose
+  rr $bad
+  expect "bad arguments ($bad): usage" '^omarig: Usage: omarig restart \[<team> \| --all\] \[--now\]'
+  expect_not "bad arguments ($bad): nothing reaches the VM" 'omarig-vm' "$GH_STATE/ssh_argv"
+done
+rr 'nl
+x'
+expect "a team name with a newline: usage" '^omarig: Usage: omarig restart'
+LIMA_STATUS=Stopped rr example-team
+expect "VM stopped: says so" 'is not running'
+expect_not "VM stopped: nothing reaches the VM" 'omarig-vm' "$GH_STATE/ssh_argv"
+
+# Busy: the wait shortened to 2 s, polls every second, in the copy; restored afterwards.
+cp "$REPO/lib/constants.sh" "$WORK/constants.bak"
+sed -i -e 's/^readonly RESTART_WAIT_SECONDS=600$/readonly RESTART_WAIT_SECONDS=2/' \
+  -e 's/^readonly RESTART_POLL_SECONDS=15$/readonly RESTART_POLL_SECONDS=1/' "$REPO/lib/constants.sh"
+check "the wait was shortened" grep -q '^readonly RESTART_WAIT_SECONDS=2$' "$REPO/lib/constants.sh"
+busy='seat dev-lead@example-team claude working 0 2.1.358 opus\nseat reviewer-a@example-team claude rows 2 2.1.358 -\nseat r3@example-team claude input 0 2.1.358 opus\nseat r4@example-team claude unknown - 2.1.358 opus\nseat r5@example-team claude rows 1 - opus\nseat codex-a@example-team other working 0 - -\nseat gone@example-team claude stopped 0 - -\n'
+RESTART_STATUS=$busy rr example-team
+expect "busy: exit 1" '^exit=1$'
+expect "busy: the wait line, with the count" '^Waiting for a quiet team \(5 busy: dev-lead@example-team is working; reviewer-a@example-team has 2 rows in progress; r3@example-team is waiting for an answer; OpenRig can.t tell whether r4@example-team is working; r5@example-team has 1 row in progress\); Ctrl-C to cancel$'
+expect "busy: the wait line once (the list didn't change)" '^1$' <(grep -c '^Waiting' "$OUT")
+expect "busy: who and why, in the host's words" '^omarig: example-team is not quiet: dev-lead@example-team is working; reviewer-a@example-team has 2 rows in progress; '
+expect "busy: nothing restarted, and how to anyway" 'Nothing was restarted\. Run it again later, or restart anyway: omarig restart example-team --now$'
+expect_not "busy: a Codex or a stopped seat is not busy" 'codex-a|gone@'
+expect_not "busy: no seat restarted" '^seat ' "$GH_STATE/restart_log"
+expect "busy: asked again while waiting" '^[3-9]$' <(grep -c '^status ' "$GH_STATE/restart_log")
+rm -f "$GH_STATE"/rstatus.*
+# rr_wait <args…>: omarig restart with a fresh log, keeping the prepared rstatus.<n> answers
+rr_wait() { rm -f "$GH_STATE/restart_log" "$GH_STATE/rstatus_n"; : >"$GH_STATE/restart_log"; o restart "$@"; }
+printf '%b' "$busy" >"$GH_STATE/rstatus.1"
+RIG_JSON=$ONE_JSON rr_wait example-team
+expect "quiet at the second poll: exit 0" '^exit=0$'
+expect "quiet at the second poll: one wait line" '^1$' <(grep -c '^Waiting' "$OUT")
+expect "quiet at the second poll: restarted" '^  dev-lead@example-team: restarted$'
+rm -f "$GH_STATE"/rstatus.*
+RESTART_STATUS=$busy rr example-team --now
+expect "--now: the warning, once" '^1$' <(grep -cxF 'WARNING: --now: restarting seats that are busy; a turn in progress is lost (their conversations continue)' "$OUT")
+expect_not "--now: no wait" '^Waiting|not quiet'
+expect "--now: every running Claude seat, with --now" '^seat restart-seat dev-lead@example-team --now\|seat restart-seat reviewer-a@example-team --now\|seat restart-seat r3@example-team --now\|seat restart-seat r4@example-team --now\|seat restart-seat r5@example-team --now\|$' <(r_seats)
+expect "--now: a stopped seat is named" '^  gone@example-team: not restarted: OpenRig shows no live session for it$'
+expect "--now: no line says all quiet" '^Restarting example-team: 5 Claude seats\.$'
+expect "--now: a version not known is unknown in the table" '^r5@example-team +unknown +opus +restarted$'
+expect "--now: a stopped seat: no version, no note" '^gone@example-team +- +- +not running$'
+expect_not "--now: a stopped seat: no model note" '^Note: gone@'
+# --all with the kernel busy: every rig is checked before the first seat, so no team is restarted.
+kbusy=$(printf '%b' "$RESTART_STATUS_DEFAULT" | sed 's/operator-human@kernel claude quiet/operator-human@kernel claude working/')
+RIG_JSON=$KERNEL_JSON RESTART_STATUS=$kbusy rr --all
+expect "--all, the kernel busy: waits" '^Waiting for a quiet team \(1 busy: operator-human@kernel is working\)'
+expect "--all, the kernel busy: stops, how to anyway" 'restart anyway: omarig restart --all --now$'
+expect_not "--all, the kernel busy: no team restarted" '^seat ' "$GH_STATE/restart_log"
+mv "$WORK/constants.bak" "$REPO/lib/constants.sh"
+
+# A seat that isn't restarted: named, the others go on, exit 1.
+for w in 'resumed-fresh\n|started again, but in a new conversation: OpenRig had no conversation to resume for it in its snapshot|new conversation' \
+  'no-snapshot\n|not restarted: OpenRig has no snapshot to resume it from|not restarted' \
+  'no-conversation\n|not restarted: OpenRig has no saved conversation for it|not restarted' \
+  'launch-failed\n|stopped, but it did not start again; its conversation is kept: omarig rig ps --nodes --rig example-team, then omarig rig launch example-team <logical id>|stopped' \
+  'resumed-unbound\n|restarted in the same conversation, but OpenRig does not show it as bound yet; wait a moment and run omarig doctor|restarted, not bound yet' \
+  'busy\nworking\n|not restarted: it became busy \(dev-lead@example-team is working\); omarig restart example-team --now restarts it anyway|not restarted' \
+  'busy\nevil;id\n|not restarted: it became busy \(busy\); omarig restart example-team --now restarts it anyway|not restarted' \
+  'no-seat\n|not restarted: OpenRig no longer lists it|not restarted' \
+  'no-daemon\n|not restarted: the OpenRig daemon did not answer \(omarig doctor\)|not restarted' \
+  'RESUMED-BOUND\n|not restarted: the VM.s answer was not understood \(omarig setup, then omarig doctor\)|not restarted' \
+  '\033]0;PWNED\007resumed-bound\n|not restarted: the VM.s answer was not understood|not restarted'; do
+  IFS='|' read -r ans line res <<<"$w"
+  RIG_JSON=$ONE_JSON RESTART_SEAT_FAIL="dev-lead@example-team=$ans" rr example-team
+  expect "restart-seat ${ans%%\\*}: named" "^  dev-lead@example-team: $line"
+  expect "restart-seat ${ans%%\\*}: the next seat goes on" '^  reviewer-a@example-team: restarted$'
+  expect "restart-seat ${ans%%\\*}: the table says it" "^dev-lead@example-team +2\.1\.358 +opus +$res\$"
+  expect "restart-seat ${ans%%\\*}: exit 1" '^exit=1$'
+done
+expect_not "an answer not understood: never printed" 'PWNED|RESUMED'
+RIG_JSON=$ONE_JSON RESTART_SEAT_FAIL='dev-lead@example-team=stop-failed\nSeat busy:\033]0;PWNED\007 now\n' rr example-team
+expect "stop-failed: OpenRig's reason, cleaned" '^  dev-lead@example-team: not restarted: OpenRig could not stop it, nothing was launched\. OpenRig said: Seat busy:\]0;PWNED now$'
+if LC_ALL=C grep -q "$(printf '\033')" "$OUT"; then FAIL=$((FAIL + 1)); echo "  FAIL  restart: no ESC byte in the output"
+else PASS=$((PASS + 1)); echo "  ok    restart: no ESC byte in the output"; fi
+long="stop-failed\\n$(head -c 300 /dev/zero | tr '\0' b)\\n"
+RIG_JSON=$ONE_JSON RESTART_SEAT_FAIL="dev-lead@example-team=$long" rr example-team
+expect "stop-failed: the reason cut at 200 characters" "OpenRig said: $(head -c 200 /dev/zero | tr '\0' b)\$"
+
+# --all: every team and the kernel last; all checked before the first seat is restarted.
+RIG_JSON=$KERNEL_JSON rr --all
+expect "--all: exit 0" '^exit=0$'
+expect "--all: the teams by name, the kernel last" '^status restart-status example-team\|status restart-status my-team\|status restart-status kernel\|$' <(head -3 "$GH_STATE/restart_log" | tr '\n' '|'; echo)
+expect "--all: the kernel's seat restarted last" '^seat restart-seat operator-human@kernel$' <(grep '^seat ' "$GH_STATE/restart_log" | tail -1)
+expect "--all: a line per rig, one seat" '^Restarting kernel: 1 Claude seat, all quiet\.$'
+expect "--all: a full model ID gets a note" '^Note: dev-lead@my-team is set to the full model ID claude-opus-5-5; a restart keeps that model \(an alias such as opus follows new models\)\.$'
+expect "--all: attach again to each" '^Attach again: omarig open kernel$'
+
+# Answers the host must not trust.
+hostile='seat dev-lead@example-team claude quiet 0 2.1.358 opus\nseat a;id@example-team claude quiet 0 - -\nseat $(id)@example-team claude quiet 0 - -\n'
+hostile="${hostile}seat esc\033]0;PWNED\007@example-team claude quiet 0 - -\nseat $(head -c 201 /dev/zero | tr '\0' a)@example-team claude quiet 0 - -\n"
+hostile="${hostile}seat x@example-team claude quiet 0 - - extra\nseat y@example-team claude QUIET 0 - -\nseat z@example-team claude quiet 0 2.1.x -\n"
+hostile="${hostile}seat w@example-team claude quiet 0 - opus;id\nseat v@example-team claude quiet 01x - -\nseat u@other-team claude quiet 0 - -\nevil line@example-team \n"
+RIG_JSON=$ONE_JSON RESTART_STATUS_RAW=$hostile rr example-team
+expect "hostile status lines: the good seat restarted" '^  dev-lead@example-team: restarted$'
+expect "hostile status lines: only the good seat" '^seat restart-seat dev-lead@example-team\|$' <(r_seats)
+expect_not "hostile status lines: never printed" 'a;id|\$\(id\)|PWNED|aaaa|x@|y@|z@|w@|v@|u@|evil'
+RESTART_STATUS_RAW='no-daemon\n' RESTART_STATUS_EXIT=1 rr example-team
+expect "daemon down: one line" '^omarig: The OpenRig daemon did not answer; nothing changed \(omarig doctor\)$'
+for st in 127 2; do
+  RESTART_STATUS_RAW='bash: omarig-vm: command not found\n' RESTART_STATUS_EXIT=$st rr example-team
+  expect "an old or missing helper ($st): run setup" "^omarig: The VM's helper is out of date; run omarig setup\$"
+  expect_not "an old or missing helper ($st): no raw error" 'command not found'
+done
+RESTART_STATUS_RAW='Traceback (most recent call last):\n' RESTART_STATUS_EXIT=1 rr example-team
+expect "an answer not understood: one line" "^omarig: The VM's answer was not understood; run omarig setup"
+expect_not "an answer not understood: not printed" 'Traceback'
+RESTART_STATUS='seat dev-lead@example-team claude stopped 0 - -\nseat codex-a@example-team other quiet 0 - -\n' rr example-team
+expect "no Claude seat running: says what to do" '^omarig: No Claude seat is running in example-team: omarig rigs up$'
+expect_not "no Claude seat running: nothing restarted" '^seat ' "$GH_STATE/restart_log"
+SSH_EXIT=255 rr example-team
+expect "VM unreachable: one line" '^omarig: Could not list the VM.s teams \(omarig doctor\)$'
+: >"$GH_STATE/ssh_argv"
+RIG_JSON=$ONE_JSON o --vm work restart example-team
+expect "--vm work: to work's VM" 'lima-work' "$GH_STATE/ssh_argv"
+expect "--vm work: the hint names work's command" '^Attach again: omarig --vm work open example-team$'
 
 echo "doctor: seats whose Claude was quit (OMARIG-36, A33)"
 COMPACT_CHECK='setting enabled true\nsetting threshold 40\npane dev-lead@example-team gone\npane reviewer-a@example-team gone\n' o doctor
