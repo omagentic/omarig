@@ -67,6 +67,7 @@ The VM user is `agent`, home `/home/agent`. Go through every rule; report each c
 | agent `imports: - ref: path:…/@openrig/cli/daemon/specs/<rest>` | `ref: path:/home/agent/.local/share/omarig/openrig-specs/<rest>` (stable link to OpenRig's bundled specs in the VM) |
 | other `path:` refs to host files | copy the target into the repo and use `local:<relative path>` |
 | `runtime:` other than `claude-code`/`terminal` | flag it: only Claude Code is installed in the VM |
+| `model:` with a full model name on a Claude Code member | keep it if the user wants that seat pinned; otherwise offer the alias (`model: opus`), which follows Claude Code's newest Opus after an update and a restart (README, "Models"). Ask, don't change it silently |
 | `permission_policy` | keep what the spec has. None set means OpenRig's default floor; changing it (e.g. `builtin:auto` per rig in `rigs.yaml`) is the user's decision, so ask |
 
 Then check that no host path is left:

@@ -33,6 +33,9 @@ Set `team_home: ~/work` in your team's `rigs.yaml` and run `omarig rigs up`. Wit
   place keeps it, for a seat that must start in a repo; `rigs up` names such seats in one note per rig,
   so a path left over from another `team_home` doesn't go unnoticed. `@seat` without `team_home` stops
   `rigs up` with a message.
+- Each member of the template has `model: opus`, an alias that follows Claude Code's newest Opus;
+  a full ID pins a seat. How an update and a running team handle it: the README,
+  [Models](../README.md#models).
 - The rig is part of the folder, so two rigs with the same seat ids get a folder each. Inside one rig,
   two seats whose ids join to the same name (pod `a-b` with member `c`, and pod `a` with member
   `b-c`) are refused; rename one.

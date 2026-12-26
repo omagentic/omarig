@@ -190,6 +190,11 @@ When the user has no team rigs repo yet ("Create my first omarig team rigs repo"
 - Ask only for the team's name and its project repos, then change in `rigs.yaml` the rig's `name` and
   `spec`, `repos:`, and the `seat_shared_dirs` paths (`projects/<repo>/…`); in `rigs/<team>/rig.yaml` the
   `name`. No questionnaire. Commit with `git commit -m "First omarig team rigs repo"`.
+- Keep the template's `model: opus` on each member: an alias that follows Claude Code's newest Opus
+  after an update and a restart. Write Claude Code's full model name only to pin a seat.
+  A changed `model:` doesn't reach a team that runs; move its seats with
+  `omarig rig seat set-model <seat@rig> --model opus --reason "…"`, then `omarig restart <team>`
+  (README, "Models": `sed -n '/^### Models/,/^## /p' "$OMARIG_ROOT/README.md"`).
 
 ## Moving an existing OpenRig setup into omarig
 

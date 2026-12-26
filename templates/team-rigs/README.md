@@ -6,7 +6,7 @@ This repository holds our team's OpenRig rigs for [omarig](https://github.com/om
 |---|---|
 | `rigs.yaml` | manifest: the team home (`team_home`) and its project folders (`project_dirs`), project repos (cloned to `<team_home>/projects/<name>/repo` in the VM), tools for the agents (installed with mise) and rigs in start order |
 | `team-home/AGENTS.md` | the team rules for every seat and project; omarig hands them to every seat at its start (Claude Code and Codex) |
-| `rigs/<name>/rig.yaml` | rig spec (RigSpec 0.2, `rig export` format) and its `CULTURE.md` |
+| `rigs/<name>/rig.yaml` | rig spec (RigSpec 0.2, `rig export` format) and its `CULTURE.md`; each member's `model: opus` is an alias that follows Claude Code's newest Opus, a full ID pins it (omarig's README, [Models](https://github.com/omagentic/omarig#models)) |
 | `rigs/<name>/layout.yaml` | optional: the tabs and panes of `omarig open <name> --panes` |
 | `agents/<role>/` | agent specs, referenced as `agent_ref: "local:…"` (they may also live next to a rig, e.g. `rigs/<name>/agents/`) |
 | `context/` | optional context packs |

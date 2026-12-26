@@ -615,6 +615,18 @@ expect "template's seat_herdr_status example: only the lead reports" \
   '^\["dev-impl@example-team", "dev-review@example-team", "spec-req@example-team"\]$' \
   "$WORK/home/.local/state/omarig/herdr-seats/example-team.json"
 rm -rf "$WORK/home/.local/state/omarig/herdr-seats"
+# Every Claude Code member of the example team names a model (an alias such as opus), OMARIG-112.
+python3 -c '
+import sys, yaml
+spec = yaml.safe_load(open(sys.argv[1]))
+for pod in spec["pods"]:
+    for m in pod["members"]:
+        if m.get("runtime") == "claude-code" and not str(m.get("model") or "").strip():
+            print("template member %s.%s has no model" % (pod["id"], m["id"]))
+print("checked")
+' "$REPO_ROOT/templates/team-rigs/rigs/example-team/rig.yaml" >"$OUT" 2>&1
+expect "template: every Claude member has a model" '^checked$'
+expect_not "template: no member without a model" 'has no model|Traceback'
 
 echo "Firewall exceptions (A4)"
 # allow <value>: vm.env with PRIVATE_NET_ALLOW=<value> next to the helper, as setup writes it.
