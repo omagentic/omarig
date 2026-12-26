@@ -141,7 +141,7 @@ choice is justified in [docs/decisions.md](docs/decisions.md).
 | Harness per seat (`runtime: claude-code`, `codex`, `pi` …) | rig spec. Only Claude Code is preinstalled, see [next steps](#next-steps) |
 | Culture, role descriptions, context packs | team rigs repo (`CULTURE.md`, `agents/`, `context/`) |
 | Seat permissions (`permission_policy`) | `rigs.yaml` or rig spec |
-| Directories the seats may read or write without asking (`shared_dirs`) | `rigs.yaml` (`shared_dirs:`), granted to every seat in its harness's own format |
+| Directories the seats may read or write without asking (`vm_shared_dirs`) | `rigs.yaml` (`vm_shared_dirs:`), granted to every seat in its harness's own format |
 | Which seats report their status to herdr-app (`seat_herdr_status`) | `rigs.yaml`, under the rig; without it every seat reports |
 | Project repos the teams work on | `rigs.yaml` (`repos:`) |
 | VM size | `config.env` |
@@ -551,9 +551,9 @@ settings that are easy to miss. omarig sets them, and `omarig doctor` checks the
 | Token for seats | a token in a rig spec's `env:` ends up in the database, snapshots and exports | the token goes into a 0600 file loaded by the daemon unit, plus OpenRig's `provider_auth_env_allowlist`, the path OpenRig intends |
 | `rig` over SSH | a non-login SSH command doesn't find `rig` or `claude` | PATH set for non-interactive shells, so `ssh lima-omarig rig ps` and herdr tabs just work |
 | Node version | requires Node 22 or 24; other versions break the SQLite binding | Node pinned via mise; OpenRig is installed with pnpm, which runs only OpenRig's own install check (`--allow-build`) and no dependency's install script |
-| Seat permissions | set per spec | `permission_policy` from `rigs.yaml` is applied to a working copy of the spec; the repo stays unchanged. `shared_dirs` from `rigs.yaml` grants the same directories to every seat (Claude rules, Codex writable roots) |
+| Seat permissions | set per spec | `permission_policy` from `rigs.yaml` is applied to a working copy of the spec; the repo stays unchanged. `vm_shared_dirs` from `rigs.yaml` grants the same directories to every seat (Claude rules, Codex writable roots) |
 | Context compaction | automatic compaction of Claude seats is off (`policies.claude_compaction`); switched on, it waits until 80 % of a context window of up to 1M tokens | on at 40 % (`SEAT_COMPACT_PERCENT`), so idle seats don't carry hundreds of thousands of tokens into every turn |
-| Team folders | every seat starts where its spec's `cwd` says; folders for results and a place of its own for each seat are yours to make and grant | one `team_home` entry in `rigs.yaml` lays out a team home: a folder per seat to start in, and per project the folders `project_dirs` names (the template: specs, spikes and reviews, shown to you as Documents in the diff add-on), shared with every seat of its rigs; set under a rig, it gives that team its own layout beside the others; every Claude Code and Codex seat gets the team rules at its start ([team layout](docs/team-layout.md)) |
+| Team folders | every seat starts where its spec's `cwd` says; folders for results and a place of its own for each seat are yours to make and grant | one `team_home` entry in `rigs.yaml` lays out a team home: a folder per seat to start in, and per project the folders `repo_dirs` names (the template: specs, spikes and reviews, shown to you as Documents in the diff add-on), shared with every seat of its rigs; set under a rig, it gives that team its own layout beside the others; every Claude Code and Codex seat gets the team rules at its start ([team layout](docs/team-layout.md)) |
 | Restoring rigs | `rig up <spec>` for an existing name archives the old rig | `omarig rigs up` restores existing rigs with `--existing` and only launches new ones from their spec |
 | Isolation | runs wherever you install it, with your user's rights | VM without mounts, firewall against the host's localhost, agents without root, their own git identity |
 
@@ -574,7 +574,7 @@ time goes into the work your agents do, not into their plumbing.
     [team rigs repo](#team-rigs-repo): teammates get the same team with `omarig rigs pull`,
     without forking or changing omarig
   - a team home from one `team_home` entry in `rigs.yaml`: each seat gets a folder of its own,
-    each project shared folders for its results (`project_dirs`, which you read in the diff
+    each project shared folders for its results (`repo_dirs`, which you read in the diff
     view), and every seat the team rules;
     several teams in one VM can each have their own ([team layout](docs/team-layout.md))
 
@@ -831,28 +831,28 @@ project repo. A seat writes a Markdown file into the folder its startup note nam
 template: `specs/`, `spikes/`, `reviews/`, under `projects/<project>/` in the team home), the lead
 names it in its report, and you open it: `omarig diff <seat@rig>`, **Documents**, the file. Why: a
 file stays when a conversation ends, reads the same for every seat and needs no editor in the VM.
-You decide which folders count: `docs: true` on a `shared_dirs` entry, or nothing with the
-template's `project_dirs`. Every seat's page shows all of them, of every team, each once. Skipped:
+You decide which folders count: `docs: true` on a `vm_shared_dirs` entry, or nothing with the
+template's `repo_dirs`. Every seat's page shows all of them, of every team, each once. Skipped:
 names starting with a dot, symbolic links, anything that is not a file or a folder. A file over
 64 KiB is shown with its size only. Put one topic in a file, name it after the task, the result
 first. Who may write to a folder is your team's decision: the `access` of that folder in each
-seat's `seat_shared_dirs` (the template lets the implementer seat write `spikes/` and the other
+seat's `seat_access` (the template lets the implementer seat write `spikes/` and the other
 seats read it).
 
 **Switch a folder off, or add your own.** With the template, `specs`, `spikes` and `reviews` of
-every project are shown. To hide one, write its path under `shared_dirs` without `docs` (your entry
+every project are shown. To hide one, write its path under `vm_shared_dirs` without `docs` (your entry
 wins over the one omarig adds):
 
 ```yaml
-shared_dirs:
+vm_shared_dirs:
   - path: projects/example-project/reviews
     access: read-write
 ```
 
-To show a folder of your own, write it under `shared_dirs` with `docs: true`:
+To show a folder of your own, write it under `vm_shared_dirs` with `docs: true`:
 
 ```yaml
-shared_dirs:
+vm_shared_dirs:
   - path: ~/work/notes
     access: read-write
     docs: true
@@ -893,7 +893,7 @@ with a mount, always with git.
 Template: [`templates/team-rigs/`](templates/team-rigs/).
 
 ```
-rigs.yaml              manifest: the team home (team_home) and its project folders (project_dirs), project repos, tools, secrets (names only), shared directories (`docs: true` marks the ones you read), and rigs (order, name, spec, permission_policy, and their own team_home, project_dirs and repos, and which seats report to herdr-app)
+rigs.yaml              manifest: the team home (team_home) and its project folders (repo_dirs), project repos, tools, secrets (names only), shared directories (`docs: true` marks the ones you read), and rigs (order, name, spec, permission_policy, and their own team_home, repo_dirs and repos, and which seats report to herdr-app)
 team-home/AGENTS.md    optional, with team_home: the team rules, handed to every seat at its start (a rig's own rig_agents_md_additional: file is added to it for that rig)
 rigs/<name>/rig.yaml   rig spec in the format of `rig export` / `rig up` (RigSpec 0.2)
 rigs/<name>/CULTURE.md
@@ -965,7 +965,7 @@ Seats ask for approval whenever they read or write outside their working directo
 directory once, in `rigs.yaml`, and every seat gets it:
 
 ```yaml
-shared_dirs:
+vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
     docs: true                  # the seats are told to put what you read here; the diff add-on shows it
@@ -976,19 +976,19 @@ shared_dirs:
 - **Documents in the diff add-on:** `docs: true` marks a folder for the documents the seats write for you
   (specs, spike results, reviews, reports). Each seat's note names these folders and says what goes
   there, and the [diff add-on](#documents-how-specs-and-spike-results-reach-you) shows them. It
-  belongs on the team's entry; a seat's entry in `seat_shared_dirs` takes it from there. A change
+  belongs on the team's entry; a seat's entry in `seat_access` takes it from there. A change
   of `docs` alone changes only the notes, not the permissions.
 - **What it solves:** nobody approves single accesses any more. Each harness gets its own grant: Claude Code
   gets allow rules (`Read` for both access values, `Edit` for `read-write`; a `read` directory also gets
   a deny on `Edit`), Codex gets the `read-write` directories as writable roots.
 - **Every seat inherits the list**, including seats added to the spec later. A seat can be restricted in
-  `rigs.yaml` under the rig: `seat_shared_dirs: {spec.req: [ … ]}` replaces the list for that seat (`[]` gives it
+  `rigs.yaml` under the rig: `seat_access: {spec.req: [ … ]}` replaces the list for that seat (`[]` gives it
   none). A seat can keep or lower a directory's access, never add one.
-- **Folders from `project_dirs`** are shared read-write with every seat of the rigs whose layout has the project; `repo` is read-only. To make one
-  read-only for everyone, list it under `shared_dirs` with `access: read`; your entry wins over the one omarig
+- **Folders from `repo_dirs`** are shared read-write with every seat of the rigs whose layout has the project; `repo` is read-only. To make one
+  read-only for everyone, list it under `vm_shared_dirs` with `access: read`; your entry wins over the one omarig
   adds. They count as `docs: true`, so they are shown as **Documents**; an entry of yours without `docs`
   switches one off ([Documents](#documents-how-specs-and-spike-results-reach-you)).
-- **The inbox** (`<team_home>/inbox/<rig>/`, where `omarig put` stores files): every seat of that rig gets it to read, no other rig's seats. A seat with its own `seat_shared_dirs` list gets it only if the list names it.
+- **The inbox** (`<team_home>/inbox/<rig>/`, where `omarig put` stores files): every seat of that rig gets it to read, no other rig's seats. A seat with its own `seat_access` list gets it only if the list names it.
 - **With a team home** (`team_home`), a path without `~/` or `/` is relative to it
   (`path: projects/<name>/specs`), so it moves with `team_home`; see
   [docs/team-layout.md](docs/team-layout.md).
@@ -1073,7 +1073,7 @@ if the file exists.
 - **Repeats:** it runs on every pull and push, so it must be idempotent: `mkdir -p`, not `mkdir`. A file it
   adds or changes in `~/rigs` makes the next pull or push stop with "has local changes". Write outside
   `~/rigs`, or into a path git ignores.
-- **Not for:** directories listed in `shared_dirs` or `project_dirs`; `rigs up` creates those itself. The hook
+- **Not for:** directories listed in `vm_shared_dirs` or `repo_dirs`; `rigs up` creates those itself. The hook
   is for what omarig doesn't know about. For example, a folder a seat starts in:
 
 ```bash
@@ -1098,7 +1098,7 @@ mkdir -p "${HOME}/work/notes"
 1. Clones the project repos from `rigs.yaml` into `~/work/<name>`. Existing clones are left
    untouched so no team work is overwritten.
    - **With a team home** (`team_home: ~/work` in `rigs.yaml`, as in the template) the repos go to
-     `~/work/projects/<name>/repo` instead, each project gets the folders `project_dirs` names beside
+     `~/work/projects/<name>/repo` instead, each project gets the folders `repo_dirs` names beside
      it (the template: `specs/` and `reviews/`), and each seat starts in its own
      `~/work/seats/<rig>/<pod>-<member>`. The team rules from your team repo's `team-home/AGENTS.md`
      (and, after them, a rig's own `rig_agents_md_additional` file) reach every seat at its start, Claude Code and Codex alike: omarig adds them to the working copy
@@ -1128,9 +1128,9 @@ Notes:
   follows `team_home`.
 - The **kernel rig** is created by `rig start` itself. It does not belong in the team repo.
 - `rigs up` never replaces an existing rig. Spec changes therefore only affect rigs that are started
-  for the first time (see [next steps](#next-steps)). The exception is `shared_dirs`, which is applied to
+  for the first time (see [next steps](#next-steps)). The exception is `vm_shared_dirs`, which is applied to
   existing rigs with `rig seat set-permissions` (see [Shared directories](#shared-directories-for-the-agents)).
-- `shared_dirs` is applied to each seat of the rig, in its harness's format, in the working copy of the spec too.
+- `vm_shared_dirs` is applied to each seat of the rig, in its harness's format, in the working copy of the spec too.
 
 ### Seat compaction
 
@@ -1220,7 +1220,7 @@ with "Could not resolve host"): check with `omarig shell getent hosts github.com
 nothing when DNS fails. Run `omarig setup`: it gives a vz VM its firewall rule for DNS and
 reloads the firewall. The VM on Linux (QEMU) doesn't need that rule.
 
-**Seats keep asking for approval to read or write a directory:** list it under `shared_dirs` in the
+**Seats keep asking for approval to read or write a directory:** list it under `vm_shared_dirs` in the
 team repo's `rigs.yaml`, then `omarig rigs push` and `omarig rigs up`, and restart the seats
 ([Shared directories](#shared-directories-for-the-agents)).
 
@@ -1528,14 +1528,14 @@ conveniences, and the others are [planned](#next-steps).
 - `tests/cli.sh`: `vm.env` gets `OMARIG_CMD='omarig'` for the default VM and `OMARIG_CMD='omarig --vm work'` for `--vm work`
 - Not yet run for real: `omarig setup` twice on Omarchy (the second run changes nothing), an update with the VM firewall on, and `omarig doctor` green. A real `claude update` against Anthropic's server from an omarig VM is not run either
 
-**Tested with stubs on Linux (Ubuntu x86_64, no real seats), 2026-12-15: `shared_dirs` on running rigs (OMARIG-81):**
-- `tests/vm-helper.sh`, with a `rig` stub that refuses `set-permissions` without `--operator` like OpenRig 0.7.13: the state is written when a rig is launched; a second `rigs up` of a running rig calls nothing and warns nothing; a changed list calls `set-permissions` with `--operator omarig`, says it applies at the next launch and exits 0; a failed call is named as `shared_dirs not applied`, not as a rig that didn't start; a running rig without a state file takes its staged spec as the baseline (no call while unchanged, the changed seats only after a change); a launch without a list removes an old state file
+**Tested with stubs on Linux (Ubuntu x86_64, no real seats), 2026-12-15: `vm_shared_dirs` on running rigs (OMARIG-81):**
+- `tests/vm-helper.sh`, with a `rig` stub that refuses `set-permissions` without `--operator` like OpenRig 0.7.13: the state is written when a rig is launched; a second `rigs up` of a running rig calls nothing and warns nothing; a changed list calls `set-permissions` with `--operator omarig`, says it applies at the next launch and exits 0; a failed call is named as `vm_shared_dirs not applied`, not as a rig that didn't start; a running rig without a state file takes its staged spec as the baseline (no call while unchanged, the changed seats only after a change); a launch without a list removes an old state file
 - `--operator`: checked in OpenRig 0.7.13's `rig seat set-permissions --help` and `daemon/dist/routes/seat.js` (any non-empty address when no seat session sends the call)
 - Not yet run for real: a second `omarig rigs up` with running rigs and an unchanged list, and a changed list on a running rig, against a real OpenRig
 
-**Tested with stubs on Linux (Ubuntu 24.04, x86_64, no real VM, no real seats), 2026-11-28: shared directories (`shared_dirs`):**
+**Tested with stubs on Linux (Ubuntu 24.04, x86_64, no real VM, no real seats), 2026-11-28: shared directories (`vm_shared_dirs`):**
 - `tests/vm-helper.sh`: every refused entry (relative, `..`, `/`, `/etc`, the home directory itself, dot directories, a symlink into one, the team repo, spaces, `)`, `*`, a newline, an ESC, 201 characters, an unknown `access` or key, a duplicate, 17 entries, a string entry): refused before anything starts, the entry named by its number, no value echoed
-- seat notes: each Claude and Codex seat with directories gets its note (with the access per directory) in its startup, a pi seat none; `seat_shared_dirs` restricts a seat's note; the note is gone from the next staged copy after the list is emptied; an existing rig's team repo is not written into
+- seat notes: each Claude and Codex seat with directories gets its note (with the access per directory) in its startup, a pi seat none; `seat_access` restricts a seat's note; the note is gone from the next staged copy after the list is emptied; an existing rig's team repo is not written into
 - a missing directory is created (owner only) before anything else starts, and an existing one keeps its content and mode; a path that can't be created (a file in the way, or a file at the path) stops with one message, no traceback, no `rig` call
 - the Claude rules for read and read-write directories in the staged spec, merged with the seat's own rules; the `--example` team is unchanged
 - restriction per seat: `[]` gives none, a subset gives only its paths; a path outside the team's list, a raised access and an unknown seat key are refused
@@ -1576,8 +1576,8 @@ conveniences, and the others are [planned](#next-steps).
 - Run for real on 2026-12-02 (see the section on #6 to #17 below): `omarig setup` twice, `rig config get policies.claude_compaction.threshold_percent`, `omarig doctor` and its run time, a manual `rig compact`. Not yet run for real: an automatic compaction of an idle seat above the threshold
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM, real git), 2026-12-01: the team home (`team_home`):**
-- `tests/vm-helper.sh` with the template: the folders (`projects/<name>/repo` and the template's `project_dirs`, `specs` and `reviews`; `seats/<rig>/<pod>-<member>`), each owner only; the clone in `projects/<name>/repo`; the team rules as a rig startup file in the staged spec (merged as guidance, required), copied beside it, and no team file in the team home; each seat's `cwd` in the staged spec; the Claude rules per seat as the template's table says, and a Codex seat's writable roots
-- `project_dirs`: other names make other folders and shares; without the key a project has only `repo`; refused before anything is made: without `team_home`, not a list, a name with `/`, `..` or a leading dot, `repo`, a duplicate, too many
+- `tests/vm-helper.sh` with the template: the folders (`projects/<name>/repo` and the template's `repo_dirs`, `specs` and `reviews`; `seats/<rig>/<pod>-<member>`), each owner only; the clone in `projects/<name>/repo`; the team rules as a rig startup file in the staged spec (merged as guidance, required), copied beside it, and no team file in the team home; each seat's `cwd` in the staged spec; the Claude rules per seat as the template's table says, and a Codex seat's writable roots
+- `repo_dirs`: other names make other folders and shares; without the key a project has only `repo`; refused before anything is made: without `team_home`, not a list, a name with `/`, `..` or a leading dot, `repo`, a duplicate, too many
 - a second run changes no folder, mode or file; a changed team text updates the staged copy of a running or existing rig, one launched without the rules is named with the way to get them at every run, and a team repo without `team-home/AGENTS.md` gets a note; a symlink or a folder at the rules' name in the team repo is not written through
 - share paths relative to `team_home`: the template under `team_home: ~/team` needs no other edit; absolute paths give the same staged spec; a seat's path outside the list names `team_home`; `..`, `~x`, a dot part and a relative path without `team_home` are refused
 - a member's own `cwd` wins and is named in one note; `cwd: "@seat"` follows another `team_home` (`~/team`) and is refused without one; two rigs from one spec get a folder each; two seat ids that join to one name are refused; an old `~/work/<name>` clone gets one note and its exclude line; a running rig gets the moving note and no seat call
@@ -1659,9 +1659,15 @@ conveniences, and the others are [planned](#next-steps).
 - `install.sh` ends with `omarig setup`, then the sentence for Claude Code (`Create my first omarig team rigs repo`), without the omarig skill the command that installs it (on its own line) and the template, without Claude Code only the template; `omarig setup` names the same as its first step without a team rigs repo, and its first-run note matches (`tests/installer.sh`, `tests/cli.sh`)
 - Not yet run for real: the installer from scratch and `omarig setup` on a new computer
 
-**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-21: `team_home`, `project_dirs` and `repos` per rig (OMARIG-49):**
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-21: `team_home`, `repo_dirs` and `repos` per rig (OMARIG-49):**
 - two rigs side by side, one with its own team home: the other's staged spec and `rig` calls are the same as without it; two rigs with their own homes: no path of one in the other's staged spec, seat notes or recorded permissions, both on launch and when the rigs exist (stopped or running), and a seat path into the other's layout is refused; one repo in two rigs (two homes: two clones; one home or none: one); each key falls back to the top level; refused with nothing made: one clone folder with two urls, a team home inside another's `projects/` or `seats/`, a team home in or at the `~/work` clone of a rig without one, such a clone in or at a home's `projects/` or `seats/`; a rig's own `rig_agents_md_additional`, added to the shared rules: both files delivered in order (shared first), without the key only the shared one, without `team-home/AGENTS.md` only the rig's own, both refreshed in a running rig, each stale entry in the team's spec kept once, the shared file named as the rig's delivered once, a folder at either staged name refused; refused when missing, with `..`, through a symlink out of the repo, with a part that starts with `.` or through a symlink into a dot directory, or without a team home (`tests/vm-helper.sh`: 1595 ok, 0 failed, on main addddcc)
 - Not yet run for real: `omarig rigs up` with two teams in one VM (the commands are in the pull request)
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-26: new names for the folder keys of `rigs.yaml` (`vm_shared_dirs`, `repo_dirs`, `seat_access`, OMARIG-108):**
+- `tests/vm-helper.sh`: the names before 0.4 give the same `rigs up` (output, staged spec, folders, rig calls) as the new ones; both names at one place stop it with nothing made; error texts name a key as the file writes it, also in a file that mixes old and new names; `omarig-vm legacy-keys` prints only names from its table, in order and once, and nothing for a missing, broken or new-style file;
+- `tests/cli.sh`: the hint (see [MIGRATIONS.md](MIGRATIONS.md)) after `rigs pull` and `rigs up`, none after a failure, for `--example` or with an out-of-date helper; a forged answer prints nothing of its own; `doctor` warns and stays "all good"; `setup` prints it last; no doc, template or skill file names an old key;
+- `tests/vm-helper.sh`: 2079 ok, 0 failed; `tests/cli.sh`: 2050 ok, 0 failed; `tests/smoke.sh`: 213 ok, 0 failed
+- Not yet run for real: `omarig rigs pull`, `rigs up` and `doctor` with a team repo that uses the old names and after renaming them, both names at one place, `omarig setup` twice, `doctor`, `tests/smoke.sh --herdr --restart`
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM, no browser), 2026-12-25: document folders in the diff view (`docs: true`, OMARIG-100):**
 - `tests/vm-helper.sh`, the configuration and the seats' note: `docs` refused when not `true`/`false` and on a seat's entry, no way past the path checks (a dot, the home, a symlink to a dot directory); without `docs` the note byte for byte as before; the marker and the paragraph for read-write and read-only folders, a restricted seat, a seat without the folder; a `docs` change alone rewrites only the staged note (no permission call, record and staged permissions unchanged); the template's `specs`, `spikes`, `reviews` per project marked, the repo not, a folder switched off and one of the team's own, two rigs with their own folders
@@ -1910,6 +1916,8 @@ Features omarig works on next, in order. Ideas and requests are welcome as
 
 What each release brought, and what is coming: [CHANGELOG.md](CHANGELOG.md). `omarig version`
 shows which one you have.
+What to change in your team rigs repo after an update: [MIGRATIONS.md](MIGRATIONS.md).
+`omarig rigs pull`, `rigs up`, `setup` and `doctor` tell you when something there is left to do.
 
 ---
 

@@ -217,7 +217,7 @@ Pitfalls that were hit and verified while building omarig. Check here before deb
 - **Avoid `A && B || C`** (shellcheck SC2015); use if/else.
 - **Apostrophes inside `${VAR:?message}`** break the parse in some contexts; keep messages plain.
 - **Claude's allow rules for a path outside the working directory need `//`.** `Read(//home/…/**)` works;
-  `Read(/home/…/**)` is project-relative and refused (verified, Claude Code 2.1.332). `shared_dirs` uses `//`.
+  `Read(/home/…/**)` is project-relative and refused (verified, Claude Code 2.1.332). `vm_shared_dirs` uses `//`.
 - **`blockReadsOutsideWorkingDirectories`** in Claude Code's settings refuses reads outside the working
   directory even with an allow rule. Rules can't fix that; the setting is not omarig's to change.
 - **`rig seat set-permissions --rules` replaces the seat's recorded rules**, so omarig sends the seat's own

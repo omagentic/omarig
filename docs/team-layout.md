@@ -9,7 +9,7 @@ no team instructions land in a project repo, whatever harness a seat runs.
 ## The layout
 
 Set `team_home: ~/work` in your team's `rigs.yaml` and run `omarig rigs up`. With the template's
-`project_dirs: [specs, spikes, reviews]`, omarig creates:
+`repo_dirs: [specs, spikes, reviews]`, omarig creates:
 
 ```
 ~/work/                         the team home
@@ -18,9 +18,9 @@ Set `team_home: ~/work` in your team's `rigs.yaml` and run `omarig rigs up`. Wit
 ├── projects/
 │   └── <project>/              one per repo in rigs.yaml
 │       ├── repo/               the checkout, for reading (cloned here instead of ~/work/<name>)
-│       ├── specs/              specifications, ticket exports (from project_dirs)
-│       ├── spikes/             spike and research documents, the result first (from project_dirs)
-│       └── reviews/            reviews, security and legal notes (from project_dirs)
+│       ├── specs/              specifications, ticket exports (from repo_dirs)
+│       ├── spikes/             spike and research documents, the result first (from repo_dirs)
+│       └── reviews/            reviews, security and legal notes (from repo_dirs)
 └── seats/
     └── <rig>/                  one per rig in rigs.yaml
         └── <pod>-<member>/     one per seat: where it starts; a developer's own clone goes here
@@ -43,41 +43,41 @@ Set `team_home: ~/work` in your team's `rigs.yaml` and run `omarig rigs up`. Wit
   two seats whose ids join to the same name (pod `a-b` with member `c`, and pod `a` with member
   `b-c`) are refused; rename one.
 - `repo` is the only project folder omarig always makes. The others are yours to choose:
-  `project_dirs` in `rigs.yaml` lists them by name (`project_dirs: [specs, spikes, reviews]`, or
+  `repo_dirs` in `rigs.yaml` lists them by name (`repo_dirs: [specs, spikes, reviews]`, or
   `[drafts, sources, notes]` for a team that writes a book), and each is made in every project.
   Without the line a project has only its `repo`. With other names than the template's, change two
-  things to match: the paths in `seat_shared_dirs` and the folder each role writes to (the
+  things to match: the paths in `seat_access` and the folder each role writes to (the
   template's requirements, implementer and reviewer roles); the team rules and the culture name no
   folder. A
   name is a plain folder name (letters, digits,
   `.`, `_`, `-`, not starting with a dot), not `repo`, and listed once; anything else stops
   `rigs up` before it makes a folder.
-- Each project's `repo` (read) and its `project_dirs` folders (read and write) become shared
-  directories for every seat of the rigs whose layout has the project, the same way as `shared_dirs` entries. Restrict them per seat with
-  `seat_shared_dirs`. Write such paths relative to the team home (`path: projects/<project>/specs`,
+- Each project's `repo` (read) and its `repo_dirs` folders (read and write) become shared
+  directories for every seat of the rigs whose layout has the project, the same way as `vm_shared_dirs` entries. Restrict them per seat with
+  `seat_access`. Write such paths relative to the team home (`path: projects/<project>/specs`,
   without `~/` or `/`), as the template does: they follow `team_home` like the seat folders, so
   `team_home` is the only place that names it. An absolute path (`~/work/projects/…`) works too, but
   stays as written. A seat's path the team's list doesn't have is refused with a message that names
   the team home and its project folders.
-- A seat without an entry under `seat_shared_dirs` gets the whole list: every project's `repo` to
-  read and its `project_dirs` folders to read and write. To make a `project_dirs` folder read-only
-  for everyone, list it under `shared_dirs` with `access: read`; your entry wins over the one omarig
+- A seat without an entry under `seat_access` gets the whole list: every project's `repo` to
+  read and its `repo_dirs` folders to read and write. To make a `repo_dirs` folder read-only
+  for everyone, list it under `vm_shared_dirs` with `access: read`; your entry wins over the one omarig
   adds:
 
   ```yaml
-  project_dirs: [specs, spikes, reviews]
-  shared_dirs:
+  repo_dirs: [specs, spikes, reviews]
+  vm_shared_dirs:
     - path: projects/example-project/specs
       access: read
   ```
 
 Without `team_home`, nothing of this happens: repos clone to `~/work/<name>` and seats start where
 their spec says, exactly as before. Delete the line to get that; an empty `team_home:` or an
-unquoted `~` (which YAML reads as empty) is refused, and so is `project_dirs` without `team_home`.
+unquoted `~` (which YAML reads as empty) is refused, and so is `repo_dirs` without `team_home`.
 
 ## Several teams in one VM
 
-`team_home`, `project_dirs` and `repos` can also be set under a rig in `rigs.yaml`. Per key, the
+`team_home`, `repo_dirs` and `repos` can also be set under a rig in `rigs.yaml`. Per key, the
 rig's own value replaces the top-level one for that rig; without it, the top-level one applies.
 Nothing is merged. So a team that runs without a team home keeps its layout while a new one gets its
 own:
@@ -92,19 +92,19 @@ rigs:
   - name: new-team
     spec: rigs/new-team/rig.yaml
     team_home: ~/team-new     # ~/team-new/projects/new-project/…, ~/team-new/seats/new-team/…
-    project_dirs: [specs]
+    repo_dirs: [specs]
     repos:
       - name: new-project
 ```
 
 - A rig's seats get the project folders of its own layout only, never another rig's. A path in
-  its `seat_shared_dirs` follows its own team home, and one into another rig's layout is refused.
+  its `seat_access` follows its own team home, and one into another rig's layout is refused.
 - The same repo may be listed under several rigs: with different team homes each gets its own
   clone, with the same one (or none) they share one. A top-level repo that no rig uses isn't cloned.
 - `rig_agents_md_additional` under a rig adds rules of its own to the shared team rules (see
   [The team rules](#the-team-rules)).
-- Top-level `shared_dirs` reach the seats of every rig; a relative path there follows the top-level
-  `team_home`. To keep such a folder from a rig's seats, give them `seat_shared_dirs`.
+- Top-level `vm_shared_dirs` reach the seats of every rig; a relative path there follows the top-level
+  `team_home`. To keep such a folder from a rig's seats, give them `seat_access`.
 - `rigs up` stops before it makes anything when two entries give the same clone folder with a
   different `url` or `ref`, or when a team home is, or lies inside, another team home's
   `projects/` or `seats/` (its seats would reach the other team's folders). The same holds for
@@ -114,7 +114,7 @@ rigs:
 
 ## Who reads and writes what
 
-What the template's `seat_shared_dirs` give each seat:
+What the template's `seat_access` gives each seat:
 
 | Seat | `repo` | `specs` | `spikes` | `reviews` | own seat folder |
 |---|---|---|---|---|---|
@@ -134,17 +134,17 @@ template has the implementer write it, because a spike is usually a developer's 
 
 ## Documents
 
-The `project_dirs` folders are the documents you read: each seat's startup note marks them ("the
+The `repo_dirs` folders are the documents you read: each seat's startup note marks them ("the
 person you work for reads this folder") and says that specifications, spikes, plans, reviews and
 reports go there, and the diff add-on shows them in a group **Documents** on every seat's page.
 They count as `docs: true` by themselves; the `repo` does not (its changes are a diff). A
-`shared_dirs` entry of your own with `docs: true` adds a folder; one without `docs` for a
-`project_dirs` path switches that folder off. Both are shown in the README:
+`vm_shared_dirs` entry of your own with `docs: true` adds a folder; one without `docs` for a
+`repo_dirs` path switches that folder off. Both are shown in the README:
 [Documents](../README.md#documents-how-specs-and-spike-results-reach-you).
 
 ## Which seats report to herdr-app
 
-Next to `seat_shared_dirs`, a rig can choose which of its seats tell you in herdr-app that they
+Next to `seat_access`, a rig can choose which of its seats tell you in herdr-app that they
 work, wait for you or are done. If you only talk to the lead, let only the lead report:
 
 ```yaml
@@ -170,7 +170,7 @@ template ships these:
    it's that one; if it's unclear, ask the sender.
 2. Before you work in a project, read its own `AGENTS.md` and `CLAUDE.md`. They are not loaded for
    you (see below).
-3. Work results go only into the project's result folders (the ones `project_dirs` names; each
+3. Work results go only into the project's result folders (the ones `repo_dirs` names; each
    role says which one is its own), never into a seat folder. Write them for the person you work
    for to read: Markdown, a clear title, what and why first; the startup note marks the folders
    that person reads.
@@ -179,7 +179,7 @@ template ships these:
 
 Rule 1 is what makes a fresh team route its work without anyone writing project names into
 roles: the lead's role says to name the project in each task, and the culture and roles speak of
-`projects/<project>/`. For your own project you change `repos:` and the `seat_shared_dirs` paths in
+`projects/<project>/`. For your own project you change `repos:` and the `seat_access` paths in
 `rigs.yaml`, nothing else.
 
 These are guidance, not enforcement. A seat can still write results into its own folder, and

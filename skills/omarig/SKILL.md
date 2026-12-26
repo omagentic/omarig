@@ -44,7 +44,7 @@ command in the table. Read the smaller source first.
 | Security model, why something isn't allowed | only the matching section of `$OMARIG_ROOT/docs/security.md`: `sed -n '/^## Principles/,/^## /p' "$OMARIG_ROOT/docs/security.md"`, or `sed -n '/^## Known limits/,/^## /p' "$OMARIG_ROOT/docs/security.md"`, or `sed -n '/^## Threat model/,/^## /p' "$OMARIG_ROOT/docs/security.md"`; one attack pattern by its ID, e.g. `grep '^. A26 ' "$OMARIG_ROOT/docs/security.md"` (one row) |
 | Something doesn't work (DNS on macOS, SSH hangs, sign-in, no access to the team repo, daemon reported as not running) | only the "Troubleshooting" section: `sed -n '/^## Troubleshooting/,/^## /p' "$OMARIG_ROOT/README.md"` |
 | Team rigs repo format | `$OMARIG_ROOT/templates/team-rigs/README.md` first, then only the "Team rigs repo" section: `sed -n '/^## Team rigs repo/,/^## /p' "$OMARIG_ROOT/README.md"`; the template is `$OMARIG_ROOT/templates/team-rigs/` |
-| Team layout: `team_home`, `project_dirs`, `repos`, `rig_agents_md_additional`, top-level or per rig | `$OMARIG_ROOT/docs/team-layout.md` |
+| Team layout: `team_home`, `repo_dirs`, `repos`, `rig_agents_md_additional`, top-level or per rig | `$OMARIG_ROOT/docs/team-layout.md` |
 | Tabs and panes for `omarig open <rig> --panes` (herdr layout) | `$OMARIG_ROOT/templates/team-rigs/README.md` and `$OMARIG_ROOT/templates/team-rigs/rigs/example-team/layout.yaml` |
 
 ## Running commands: show, then run
@@ -85,9 +85,10 @@ guessing.
 | All Claude seats need a restart, e.g. after a Claude Code update (`omarig shell claude update`) or a model change (`rig seat set-model`) | `omarig restart --all` (or `omarig restart <team>`): restarts the Claude seats in the same conversations once the team is quiet and prints each seat's version and model. Show it and ask first: it restarts running seats. `--now` only when the user accepts losing a turn in progress |
 | `OMARIG_MENU_KEY` | `omarig setup` (on Omarchy it asks before adding the hotkey; interactive, the user runs it); to take the hotkey or bar icon out: `omarig hotkey remove`, `omarig bar-icon remove`. Only the default VM (`VM_NAME` in `config.env`) has a hotkey and a bar icon; another VM's setting is not used |
 | `RIGS_LOCAL_PATH` | nothing; used by the next `omarig rigs push` |
-| `team_home:`, `project_dirs:` or `repos:` in the team's `rigs.yaml`, at the top or under a rig, or a rig's `rig_agents_md_additional:` | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; running rigs keep their directories (see "A team home") |
+| `team_home:`, `repo_dirs:` or `repos:` in the team's `rigs.yaml`, at the top or under a rig, or a rig's `rig_agents_md_additional:` | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; running rigs keep their directories (see "A team home") |
 | `seat_herdr_status:` under a rig in the team's `rigs.yaml` | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; it counts for the tabs `omarig open` makes from their next opening (an open tab keeps what it had), no VM restart (see "Which seats report to herdr-app") |
-| `docs:` on a `shared_dirs` entry in the team's `rigs.yaml` (`true` marks a folder the user reads) | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; the diff add-on's page shows it after a reload, and running seats read the new note at their next fresh start. A `docs` change alone changes no permission |
+| `docs:` on a `vm_shared_dirs` entry in the team's `rigs.yaml` (`true` marks a folder the user reads) | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; the diff add-on's page shows it after a reload, and running seats read the new note at their next fresh start. A `docs` change alone changes no permission |
+| Rename the old folder keys of the team's `rigs.yaml` (omarig 0.4; `omarig rigs pull`, `rigs up`, `setup` or `doctor` names the ones still used) | read only section 0.4 of `$OMARIG_ROOT/MIGRATIONS.md` (`sed -n '/^## 0.4/,/^## /p' "$OMARIG_ROOT/MIGRATIONS.md"`); find the team rigs repo as `references/tools.md`, "2. Which team rigs repo", does; make the renames there as the section says (whole keys only), show the user the diff and leave the commit to them; then `omarig rigs push` (or commit and `omarig rigs pull`), `omarig rigs up` and `omarig doctor` |
 | `secrets:` in the team's `rigs.yaml` (names only) | the user stores each value: `! omarig secret set <NAME>`; `omarig rigs up` and `doctor` name the missing ones |
 | a file the agents should have (a spec, a log, an archive): "give the agents a file" | nothing to apply: `omarig put <file> <team>` stores it in `<team_home>/inbox/<team>/`, which the team's seats read (granted by `omarig rigs up`; a rig that is already running gets it at its next launch) |
 | `VM_DISK`, `VM_NAME` | only for a new VM; explain and don't apply silently. A second VM: `omarig vm add <vm>` (the user runs it; it calls `setup`), or by hand a settings file `~/.config/omarig/vm-config/<vm>.env` (a full copy of `config.example.env` with its own `VM_NAME` and `UI_HOST_PORT`), then `omarig --vm <vm> setup` (README, "A second VM") |
@@ -131,25 +132,25 @@ version, edit, apply.
 When the user wants results per project, seats that don't share a start folder, or no OpenRig files in
 their project repos, set `team_home: ~/work` in the team's `rigs.yaml` (the template does). Then `omarig rigs
 push` and `omarig rigs up`: omarig clones each repo to `~/work/projects/<name>/repo`, makes the folders
-`project_dirs` names beside it and `~/work/seats/<rig>/<pod>-<member>` per seat (where the seat starts; `cwd: "@seat"`
+`repo_dirs` names beside it and `~/work/seats/<rig>/<pod>-<member>` per seat (where the seat starts; `cwd: "@seat"`
 in the spec names it and follows `team_home`), shares them per
-seat (`seat_shared_dirs` restricts; with `team_home` write its paths relative to it, `path: projects/<name>/specs`,
+seat (`seat_access` restricts; with `team_home` write its paths relative to it, `path: projects/<name>/specs`,
 so they follow `team_home`), and hands the team rules from `team-home/AGENTS.md` to every Claude and Codex
-seat at its start (a startup file in the staged spec). `project_dirs` lists the result folders by plain
+seat at its start (a startup file in the staged spec). `repo_dirs` lists the result folders by plain
 name; without it a project has only `repo`. Teams start from the template, which sets `[specs, spikes, reviews]`
 (the implementer writes `spikes`);
 for a team that doesn't write software, ask which folders its work needs and set those, and change the
-`seat_shared_dirs` paths and the folder each role writes to (the requirements, implementer and reviewer roles) to match;
-the rules and the culture name no folder. A seat without an entry under `seat_shared_dirs` gets the whole
-list: every project of its rig, its `repo` to read and its `project_dirs` folders to read and write. To make a `project_dirs`
-folder read-only for everyone, list it under `shared_dirs` with `access: read`; that entry wins. The `project_dirs`
+`seat_access` paths and the folder each role writes to (the requirements, implementer and reviewer roles) to match;
+the rules and the culture name no folder. A seat without an entry under `seat_access` gets the whole
+list: every project of its rig, its `repo` to read and its `repo_dirs` folders to read and write. To make a `repo_dirs`
+folder read-only for everyone, list it under `vm_shared_dirs` with `access: read`; that entry wins. The `repo_dirs`
 folders count as `docs: true`: the seats' notes mark them as read by the user, and the diff add-on shows them as
 Documents; an entry of the user's without `docs` switches one off (README, "Documents: how specs and spike results
 reach you"). For the user's
-own project, change `repos:` and the `seat_shared_dirs` paths; the culture, roles and rules name no
+own project, change `repos:` and the `seat_access` paths; the culture, roles and rules name no
 project, and each task names its project. A running rig keeps its directories; `rigs up` prints how to move a seat (`rig seat set-cwd`,
 then `rig handover … --source rebuild`): show it to the user, don't run it. When a second team joins a VM where
-one already runs, set `team_home`, `project_dirs`, `repos` (and `rig_agents_md_additional`, a file added to
+one already runs, set `team_home`, `repo_dirs`, `repos` (and `rig_agents_md_additional`, a file added to
 `team-home/AGENTS.md`, never instead of it) under the new rig instead: per key the rig's own
 value replaces the top-level one, so the other team keeps its layout and neither gets the other's folders.
 Details: `$OMARIG_ROOT/docs/team-layout.md`.
@@ -157,11 +158,11 @@ Details: `$OMARIG_ROOT/docs/team-layout.md`.
 ## Giving agents a directory
 
 When the user says the seats keep asking for approval to read or write a directory (for example
-`~/work/specs`), add it to `shared_dirs` in the team rigs repo's `rigs.yaml`: `path` (under the home
+`~/work/specs`), add it to `vm_shared_dirs` in the team rigs repo's `rigs.yaml`: `path` (under the home
 directory, written `~/…`), `access: read` (the default) or `read-write`, and `docs: true` if the user reads
-documents there (only on that entry, never in `seat_shared_dirs`). Then `omarig rigs push` and
+documents there (only on that entry, never in `seat_access`). Then `omarig rigs push` and
 `omarig rigs up`. `rigs up` creates a missing directory itself (owner only) and leaves an existing one as
-it is; a path it can't create stops the run with the reason. A seat can be restricted under its rig (`seat_shared_dirs`). Running seats need a restart (`omarig rig
+it is; a path it can't create stops the run with the reason. A seat can be restricted under its rig (`seat_access`). Running seats need a restart (`omarig rig
 down <rig>`, then `omarig rigs up`; conversations are kept). Refused paths: `~`, `/`, dot directories, the team
 repo. Don't edit the seats' settings by hand.
 
@@ -195,7 +196,7 @@ When the user has no team rigs repo yet ("Create my first omarig team rigs repo"
 - Copy the whole template under a local path the user names, the example team included
   (`rigs/example-team/` as `rigs/<team>/`, and `agents/`): its roles, culture and team rules work as they are.
 - Ask only for the team's name and its project repos, then change in `rigs.yaml` the rig's `name` and
-  `spec`, `repos:`, and the `seat_shared_dirs` paths (`projects/<repo>/…`); in `rigs/<team>/rig.yaml` the
+  `spec`, `repos:`, and the `seat_access` paths (`projects/<repo>/…`); in `rigs/<team>/rig.yaml` the
   `name`. No questionnaire. Commit with `git commit -m "First omarig team rigs repo"`.
 - Keep the template's `model: opus` on each member: an alias that follows Claude Code's newest Opus
   after an update and a restart. Write Claude Code's full model name only to pin a seat.

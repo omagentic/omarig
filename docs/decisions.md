@@ -1036,20 +1036,24 @@ isn't a control character, and drops every other byte. It is an awk program that
 
 ## Shared directories: one list in `rigs.yaml`, native rules per harness
 
-**Choice:** the team lists the directories its seats may read or write in `rigs.yaml` (`shared_dirs`),
+**Choice:** the team lists the directories its seats may read or write in `rigs.yaml` (`vm_shared_dirs`),
 and `omarig rigs up` writes them into each seat's own permission format in the staged copy of the spec:
 Claude Code's `claude_permissions` (`Read(//…/**)`, `Edit(//…/**)`, a deny on `Edit` for read directories) and
 Codex's `codex_permissions.writable_roots`. Existing rigs get the change through `rig seat set-permissions`.
 
 **Why**
-- `rigs.yaml` and not the rig spec: OpenRig refuses unknown keys in `rig.yaml` (`shared_dirs` fails `rig spec
-  validate`), and `rigs.yaml` is already omarig's manifest, next to `tools`, `secrets` and `permission_policy`.
+- `rigs.yaml` and not the rig spec: OpenRig refuses unknown keys in `rig.yaml` (`rig spec validate` fails
+  on them), and `rigs.yaml` is already omarig's manifest, next to `tools`, `secrets` and `permission_policy`.
 - Native rules and not settings files: OpenRig exposes per-member `claude_permissions` and `codex_permissions`
   and appends them to the seat's launch; nothing is written to the user's or the project's settings.
 - Not the spec's `workspace` block: OpenRig validates it but doesn't read it at launch. Not
   `rig config workspace.root`: one machine-wide root, not a per-team list.
 - Tested with Claude Code 2.1.332 (`claude -p`): an absolute path needs the `//` form (`Read(/home/…/**)` is
   project-relative and refused); `Edit` allows writing; a `deny Edit` beats a broad `Edit` allow.
+- The names (omarig 0.4, OMARIG-108): three keys, because they say three things: `vm_shared_dirs` are
+  folders anywhere in the VM, `repo_dirs` the folders beside each project's `repo`, `seat_access` what one
+  seat keeps of them. The names before 0.4 keep working until omarig 1.0 (`MIGRATIONS.md`, section 0.4),
+  so a team renames them in its rigs repo when it chooses, not on the day of an update.
 
 **Alternatives considered**
 - `--add-dir` (Claude) or a per-seat settings file: not exposed by OpenRig's spec, and a file would be a second
@@ -1202,8 +1206,8 @@ pending. `--all` does every team, then the kernel, after checking all of them fi
 ## Team home: a folder per project and per seat
 
 **Choice:** an opt-in `team_home` in `rigs.yaml`. omarig lays out `projects/<name>/repo`, the folders
-`project_dirs` names beside it, and `seats/<rig>/<pod>-<member>` below it, starts each seat in its own
-folder (`cwd: "@seat"`), shares each project's folders per seat through the `shared_dirs` mechanism,
+`repo_dirs` names beside it, and `seats/<rig>/<pod>-<member>` below it, starts each seat in its own
+folder (`cwd: "@seat"`), shares each project's folders per seat through the `vm_shared_dirs` mechanism,
 and hands the team rules (`team-home/AGENTS.md`) to every seat as a rig startup file in the staged spec.
 
 **Why**
@@ -1211,7 +1215,7 @@ and hands the team rules (`team-home/AGENTS.md`) to every seat as a rig startup 
   file collects four seats' blocks, and none of them lands in a project repo.
 - Opt-in, because existing rigs must run unchanged: without the key nothing differs (tested against
   main's helper).
-- Only `repo` is fixed; the result folders come from `project_dirs`, because the way a team works is
+- Only `repo` is fixed; the result folders come from `repo_dirs`, because the way a team works is
   its own (the maintainer's decision): the template sets `specs` and `reviews`, a team that doesn't
   write software names others.
 - The rules as a startup file, not as a file in the team home: OpenRig delivers startup files to
@@ -1227,7 +1231,7 @@ OpenRig's own `workspace` (for Codex it makes the whole workspace writable for e
 for reviewers); a rules file in the team home (Claude only; a pointer in the culture for Codex is a hint,
 not a guarantee); an import in `CLAUDE.md` (not expanded unattended); a git repo as team home (Codex would
 read it, but OpenRig's hygiene check would then warn about the guidance files in it); fixed `specs` and
-`reviews` folders (fit only software teams); listing each result folder per project in `shared_dirs`
+`reviews` folders (fit only software teams); listing each result folder per project in `vm_shared_dirs`
 (repeats entries for every project).
 
 ## Bash and Python: what goes where

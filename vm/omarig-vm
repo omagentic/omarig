@@ -53,6 +53,8 @@ expects; another number exits 78):
   omarig-vm rig-list                 <name> TAB <running> TAB <seats> per rig (the menu)
   omarig-vm seat-names <rig>         One name per seat of the rig (open, the menu)
   omarig-vm rig-status               <name> TAB <status> TAB <running> TAB <seats> per rig (doctor)
+  omarig-vm legacy-keys              legacy TAB <old key name> per old folder key rigs.yaml uses
+                                     (rigs pull, rigs up, setup, doctor)
   omarig-vm layout <rig> <seat@rig>...
                                      The rig's layout.yaml as lines to build (open --panes)
   omarig-vm put                      A file on stdin behind a one-line header, stored in the
@@ -104,9 +106,19 @@ SECRET_NAME_RE = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 SECRET_VALUE_RE = re.compile(r"[\x21-\x7e]{8,8192}")
 SECRET_VALUE_RULE = "one line of 8 to 8192 printable ASCII characters, without spaces"
 POLICIES = {"builtin:locked", "builtin:standard", "builtin:open", "builtin:yolo", "builtin:auto", "none"}
-# shared_dirs (A26): paths the seats may read, or read and write, without asking each time.
+# The folder keys of rigs.yaml are named vm_shared_dirs, repo_dirs and seat_access since omarig 0.4
+# (OMARIG-108); the old names work until omarig 1.0. (old, new, the places where it is valid: the top
+# level, under a rig or both.) rename_keys moves an old name to the new one when rigs.yaml is read, so
+# every check after it sees only the new names.
+KEY_RENAMES = (("shared_dirs", "vm_shared_dirs", ("top",)),
+               ("project_dirs", "repo_dirs", ("top", "rig")),
+               ("seat_shared_dirs", "seat_access", ("rig",)))
+# (place, new name) -> the old name rigs.yaml used there; the place is None for the top level, else the
+# rig's name. Filled by load_manifest, so error texts name a key the way the user wrote it.
+LEGACY_KEYS = {}
+# vm_shared_dirs (A26): paths the seats may read, or read and write, without asking each time.
 SHARED_ACCESS = ("read", "read-write")
-# docs (OMARIG-100): true marks a folder the person reads; the seats' note says so, the diff add-on shows it.
+# The keys inside an entry. docs (OMARIG-100): true marks a folder the person reads; the seats' note says so, the diff add-on shows it.
 SHARED_KEYS = {"path", "access", "docs"}
 SHARED_PATH_RE = re.compile(r"[A-Za-z0-9._/~+@-]{1,200}")
 SHARED_MAX = 16
@@ -118,7 +130,7 @@ NOTE_DOCS_TEXT = (f'The folders marked "{NOTE_DOCS_MARK}" are where your documen
                   "the result first. That person reads them in a browser next to the diffs of your repos, so a "
                   "document that is not in one of these folders is not seen. Files and folders whose names start "
                   "with a dot, and symbolic links, are not shown. Never put a secret or a credential in these folders.")
-# project_dirs (A27): the folders omarig makes in every project beside its `repo`, by plain name.
+# repo_dirs (A27): the folders omarig makes in every project beside its `repo`, by plain name.
 PROJECT_DIRS_MAX = 16
 # The team rules: team-home/AGENTS.md in the team repo, copied beside a staged spec as RULES_FILE and
 # delivered by OpenRig as a rig startup file (see add_team_rules). A rig's own file
@@ -556,6 +568,8 @@ def load_manifest(root):
         data = yaml.safe_load(fh) or {}
     if data.get("version") != 1:
         die("rigs.yaml: `version: 1` expected.")
+    LEGACY_KEYS.clear()
+    rename_keys(data, None)
     repos, rigs, tools = data.get("repos") or [], data.get("rigs") or [], data.get("tools") or []
     secrets = manifest_secrets(data)
     for t in tools:
@@ -573,6 +587,7 @@ def load_manifest(root):
             die(f"rigs.yaml: a rig needs `name` and `spec`: {r}")
         if name == "kernel":
             die("rigs.yaml: `kernel` is created by `rig start` itself and does not belong in the team repo.")
+        rename_keys(r, name)
         if os.path.isabs(spec) or ".." in spec.split("/"):
             die(f"rigs.yaml: `spec` must be a relative path inside the repo: {spec}")
         link = spec_link(root, spec)
@@ -589,7 +604,7 @@ def load_manifest(root):
         seen.add(name)
     top = {"home": manifest_team_home(data), "repos": repos, "rules": None}
     layouts = {r["name"]: rig_layout(r, top, root) for r in rigs}
-    # The top-level project_dirs need a team home where they apply: the top-level one or a rig's.
+    # The top-level repo_dirs need a team home where they apply: the top-level one or a rig's.
     users = [lay for lay in layouts.values() if not lay["own_dirs"]]
     top["project_dirs"] = manifest_project_dirs(data, top["home"] or next((u["home"] for u in users if u["home"]), None))
     for lay in users:
@@ -600,6 +615,32 @@ def load_manifest(root):
     shared = manifest_shared(data, root, rigs, layouts, top["home"])
     herdr_off = manifest_herdr_status(root, rigs)
     return rigs, [str(t) for t in tools], secrets, shared, layouts, herdr_off
+
+
+def rename_keys(data, place):
+    """Moves the old folder keys (KEY_RENAMES) of one mapping of rigs.yaml to their new names, where
+    the old name is valid: the top level (place None) or a rig (place: its name, checked already).
+    Each old name used is noted in LEGACY_KEYS; both names at one place stop the run."""
+    kind = "top" if place is None else "rig"
+    for old, new, where in KEY_RENAMES:
+        if kind not in where or old not in data:
+            continue
+        if new in data:
+            at = "" if place is None else f" (rig {place}: under the rig)"
+            die(f"rigs.yaml: `{old}:` and `{new}:` are the same setting; keep `{new}:` and delete `{old}:`{at}")
+        data[new] = data.pop(old)
+        LEGACY_KEYS[(place, new)] = old
+
+
+def written_name(new, place=None):
+    """A folder key's name as rigs.yaml writes it at that place (None: the top level): the old name if
+    the file uses it there, else the new one."""
+    return LEGACY_KEYS.get((place, new), new)
+
+
+def written_anywhere(new):
+    """A folder key's name as rigs.yaml writes it: the old name if the file uses it at any place."""
+    return next((old for (_p, n), old in LEGACY_KEYS.items() if n == new), new)
 
 
 def spec_link(root, spec):
@@ -636,15 +677,15 @@ def rig_layout(rig, top, root):
     """A rig's layout (OMARIG-49, A27): per key, the rig's own team_home and repos replace the top-level
     ones, and without them the top-level ones apply; nothing is merged. Its own
     rig_agents_md_additional file (rules, else None) is added to team-home/AGENTS.md, not used instead
-    of it. project_dirs is set here only when the rig has its own (own_dirs); load_manifest fills in
-    the top-level list for the others."""
+    of it. project_dirs (the key repo_dirs) is set here only when the rig has its own (own_dirs);
+    load_manifest fills in the top-level list for the others."""
     name = rig["name"]
     home = manifest_team_home(rig, name) if "team_home" in rig else top["home"]
     repos = top["repos"]
     if rig.get("repos") is not None:
         repos = rig["repos"]
         check_repos(repos, f"rigs.yaml: rig {name}")
-    lay = {"home": home, "repos": repos, "own_dirs": rig.get("project_dirs") is not None,
+    lay = {"home": home, "repos": repos, "own_dirs": rig.get("repo_dirs") is not None,
            "rules": rig_rules(rig, home, root) if rig.get(RIG_RULES_KEY) is not None else None}
     if lay["own_dirs"]:
         lay["project_dirs"] = manifest_project_dirs(rig, home, name)
@@ -758,39 +799,41 @@ def manifest_team_home(data, rig=None):
 
 
 def manifest_project_dirs(data, team_home, rig=None):
-    """rigs.yaml's `project_dirs`, at the top or under a rig (A27): the folders made in every project beside
-    its `repo`, as plain names. None without the key; refused without a team home, as they go below it."""
-    raw = data.get("project_dirs")
+    """rigs.yaml's `repo_dirs` (until 1.0 also `project_dirs`), at the top or under a rig (A27): the
+    folders made in every project beside its `repo`, as plain names. None without the key; refused
+    without a team home, as they go below it. Messages name the key as the file writes it."""
+    raw = data.get("repo_dirs")
+    key = written_name("repo_dirs", rig)
     if raw is None:
         return []
     at = f"rig {rig}: " if rig else ""
     if not team_home:
-        die(f"rigs.yaml: {at}`project_dirs:` needs a team_home: the folders go into "
+        die(f"rigs.yaml: {at}`{key}:` needs a team_home: the folders go into "
             f"<team_home>/projects/<name>/. Add e.g. team_home: ~/work{' under the rig' if rig else ''}, or "
-            "delete project_dirs.")
+            f"delete {key}.")
     if not isinstance(raw, list):
-        die(f"rigs.yaml: {at}`project_dirs:` must be a list of folder names, e.g. project_dirs: [specs, reviews]")
+        die(f"rigs.yaml: {at}`{key}:` must be a list of folder names, e.g. {key}: [specs, reviews]")
     if len(raw) > PROJECT_DIRS_MAX:
-        die(f"rigs.yaml: {at}project_dirs: at most {PROJECT_DIRS_MAX} folders (got {len(raw)})")
+        die(f"rigs.yaml: {at}{key}: at most {PROJECT_DIRS_MAX} folders (got {len(raw)})")
     out = []
     for i, name in enumerate(raw, 1):
         if not isinstance(name, str) or len(name) > 64 or not NAME_RE.fullmatch(name):
-            die(f"rigs.yaml: {at}project_dirs: entry {i} must be a plain folder name: letters, digits and . _ -, "
+            die(f"rigs.yaml: {at}{key}: entry {i} must be a plain folder name: letters, digits and . _ -, "
                 "starting with a letter or digit, at most 64 characters, e.g. specs")
         if name == "repo":
-            die(f"rigs.yaml: {at}project_dirs: `repo` is the project's checkout, which omarig makes itself; "
+            die(f"rigs.yaml: {at}{key}: `repo` is the project's checkout, which omarig makes itself; "
                 "list only the other folders")
         if name in out:
-            die(f"rigs.yaml: {at}project_dirs: duplicate folder name: {name}")
+            die(f"rigs.yaml: {at}{key}: duplicate folder name: {name}")
         out.append(name)
     return out
 
 
 def team_home_shared(team_home, repos, project_dirs, rig):
     """The shared directories the team-home layout gives every seat, per project: its checkout to read and
-    the folders of project_dirs to write. Siblings, never projects/ itself: a read parent would deny writing
+    the folders of repo_dirs to write. Siblings, never projects/ itself: a read parent would deny writing
     them. And the rig's own inbox to read, where `omarig put` stores files (OMARIG-102, A44). The
-    project_dirs folders are document folders (docs: true); the inbox and the checkout are not, the
+    repo_dirs folders are document folders (docs: true); the inbox and the checkout are not, the
     checkout's changes show as a diff."""
     out = [{"path": inbox_dir(team_home, rig), "access": "read", "docs": False}] if rig else []
     for r in repos:
@@ -817,28 +860,30 @@ def manifest_secrets(data):
 
 
 def manifest_shared(data, root, rigs, layouts, team_home=None):
-    """`shared_dirs` (every rig's list) and `seat_shared_dirs` (a rig's restrictions), validated (A26, A27).
+    """`vm_shared_dirs` (every rig's list) and `seat_access` (a rig's restrictions), validated (A26, A27);
+    until omarig 1.0 also as `shared_dirs` and `seat_shared_dirs`, and the messages name them as written.
 
     Returns (team, restrictions): team maps a rig name to its list of {path, access, docs}: the top-level
     entries and the directories its own layout derives (team_home_shared; an entry the team writes for
     the same path wins), so no rig gets another's. restrictions maps a rig name to
     {"<pod>.<member>": [{path, access, docs}]}, checked against that rig's list; a seat's entry takes
     the team entry's docs flag. A path without ~/ or / is
-    relative to the top-level team home in shared_dirs and to the rig's in seat_shared_dirs
+    relative to the top-level team home in vm_shared_dirs and to the rig's in seat_access
     (projects/<name>/repo). Every error names the entry.
     """
-    raw = data.get("shared_dirs")
+    raw = data.get("vm_shared_dirs")
+    top = written_name("vm_shared_dirs")
     if raw is None:
         raw = []
     if not isinstance(raw, list):
-        die("rigs.yaml: `shared_dirs:` must be a list, e.g. - path: ~/work/specs")
+        die(f"rigs.yaml: `{top}:` must be a list, e.g. - path: ~/work/specs")
     if len(raw) > SHARED_MAX:
-        die(f"rigs.yaml: shared_dirs: at most {SHARED_MAX} entries (got {len(raw)})")
+        die(f"rigs.yaml: {top}: at most {SHARED_MAX} entries (got {len(raw)})")
     listed, seen = [], {}
     for i, entry in enumerate(raw, 1):
-        path, access, docs = normalize_shared_dir(entry, f"entry {i}", team_home)
+        path, access, docs = normalize_shared_dir(entry, f"entry {i}", team_home, key=top)
         if path in seen:
-            die(f"rigs.yaml: shared_dirs: entries {seen[path]} and {i} name the same directory; keep one")
+            die(f"rigs.yaml: {top}: entries {seen[path]} and {i} name the same directory; keep one")
         seen[path] = i
         listed.append({"path": path, "access": access, "docs": docs})
     team = {}
@@ -847,30 +892,32 @@ def manifest_shared(data, root, rigs, layouts, team_home=None):
         team[name] = listed + [d for d in derived if d["path"] not in seen]
     restrictions = {}
     for rig in rigs:
-        raw_seats = rig.get("seat_shared_dirs")
+        raw_seats = rig.get("seat_access")
         if raw_seats is None:
             continue
         name = rig["name"]
+        sk = written_name("seat_access", name)
         home = layouts[name]["home"]
         access_of = {d["path"]: d["access"] for d in team[name]}
         docs_of = {d["path"]: d["docs"] for d in team[name]}
         if not isinstance(raw_seats, dict):
-            die(f"rigs.yaml: rig {name}: `seat_shared_dirs:` must map <pod>.<member> to a list of shared directories")
+            die(f"rigs.yaml: rig {name}: `{sk}:` must map <pod>.<member> to a list of shared directories")
         seats = spec_seats(os.path.join(root, rig["spec"]))
         restrictions[name] = {}
         for key, entries in raw_seats.items():
             key = str(key)
             if key not in seats:
-                die(f"rigs.yaml: rig {name}: seat_shared_dirs has a key that is no seat of {rig['spec']}; "
+                die(f"rigs.yaml: rig {name}: {sk} has a key that is no seat of {rig['spec']}; "
                     "use <pod>.<member> as the spec names them")
             if not isinstance(entries, list):
-                die(f"rigs.yaml: rig {name}: seat_shared_dirs: {key} must be a list (empty = no shared directories)")
+                die(f"rigs.yaml: rig {name}: {sk}: {key} must be a list (empty = no shared directories)")
             lst = []
             for j, entry in enumerate(entries, 1):
                 where = f"rig {name}, seat {key}, entry {j}"
-                path, access, _ = normalize_shared_dir(entry, where, home, seat=True)
+                path, access, _ = normalize_shared_dir(entry, where, home, seat=True, key=sk)
                 if path not in access_of:
-                    die(f"rigs.yaml: {where}: {unlisted(path, home)}")
+                    why = unlisted(path, home, name, layouts[name]["own_dirs"])
+                    die(f"rigs.yaml: {where}: {why}")
                 if access == "read-write" and access_of[path] == "read":
                     die(f"rigs.yaml: {where}: the team lists this directory as read; a seat can't raise its access")
                 lst.append({"path": path, "access": access, "docs": docs_of[path]})
@@ -914,44 +961,47 @@ def manifest_herdr_status(root, rigs):
     return out
 
 
-def unlisted(path, team_home):
-    """Why a seat_shared_dirs path is refused that the team's list doesn't have; with a team home, the
-    message names it, since its folders are where the paths usually point."""
+def unlisted(path, team_home, rig=None, own_dirs=False):
+    """Why a seat_access path is refused that the team's list doesn't have; with a team home, the
+    message names it, since its folders are where the paths usually point. Keys as the file writes
+    them: repo_dirs as the rig writes it when it has its own (own_dirs), else as the top level."""
+    top = written_name("vm_shared_dirs")
     if not team_home:
-        return "the directory is not in the team's shared_dirs; a seat can only keep or restrict what the team lists"
+        return f"the directory is not in the team's {top}; a seat can only keep or restrict what the team lists"
     where = "inside" if path.startswith(team_home + os.sep) else "outside"
-    return (f"the directory is not in the team's shared_dirs (it lies {where} team_home, {shown(team_home)}). "
+    dirs = written_name("repo_dirs", rig if own_dirs else None)
+    return (f"the directory is not in the team's {top} (it lies {where} team_home, {shown(team_home)}). "
             "A seat can only keep or restrict what the team lists: the team home gives each project "
-            "projects/<name>/repo and the folders in project_dirs; write them relative to team_home, e.g. "
+            f"projects/<name>/repo and the folders in {dirs}; write them relative to team_home, e.g. "
             "path: projects/<name>/repo")
 
 
-def normalize_shared_dir(entry, where, team_home=None, seat=False):
-    """One shared_dirs entry, checked (A26): an absolute path (or, with a team home, one relative to it)
-    strictly below the agent's home, no dot components, not the team repo or the staging folder,
-    symlinks resolved. Returns (path, access, docs). `docs` is only for the team's entries; a
-    seat_shared_dirs entry (`seat`) that has it is refused. Messages name the entry by its number and
-    never echo the value."""
+def normalize_shared_dir(entry, where, team_home=None, seat=False, key="vm_shared_dirs"):
+    """One vm_shared_dirs or seat_access entry, checked (A26): an absolute path (or, with a team home,
+    one relative to it) strictly below the agent's home, no dot components, not the team repo or the
+    staging folder, symlinks resolved. Returns (path, access, docs). `docs` is only for the team's
+    entries; a seat_access entry (`seat`) that has it is refused. Messages name the key as the file
+    writes it (key), and the entry by its number; they never echo the value."""
     if not isinstance(entry, dict):
-        die(f"rigs.yaml: shared_dirs: {where} must be a mapping with `path` and optional `access`, "
+        die(f"rigs.yaml: {key}: {where} must be a mapping with `path` and optional `access`, "
             "e.g. path: ~/work/specs")
-    for key in entry:
-        if key not in SHARED_KEYS:
-            die(f"rigs.yaml: shared_dirs: {where} has an unknown key; allowed: path, access, docs")
+    for k in entry:
+        if k not in SHARED_KEYS:
+            die(f"rigs.yaml: {key}: {where} has an unknown key; allowed: path, access, docs")
     path = entry.get("path")
     if not isinstance(path, str):
-        die(f"rigs.yaml: shared_dirs: {where} needs a `path` (text), e.g. path: ~/work/specs")
+        die(f"rigs.yaml: {key}: {where} needs a `path` (text), e.g. path: ~/work/specs")
     access = entry.get("access", "read")
     if not isinstance(access, str) or access not in SHARED_ACCESS:
-        die(f"rigs.yaml: shared_dirs: {where}: access must be `read` (the default) or `read-write`")
+        die(f"rigs.yaml: {key}: {where}: access must be `read` (the default) or `read-write`")
     if seat and "docs" in entry:
-        die(f"rigs.yaml: {where}: `docs` belongs on the team's shared_dirs entry for this directory, "
-            "not on a seat's")
+        die(f"rigs.yaml: {where}: `docs` belongs on the team's {written_name('vm_shared_dirs')} entry for "
+            "this directory, not on a seat's")
     docs = entry.get("docs", False)
     if not isinstance(docs, bool):
-        die(f"rigs.yaml: shared_dirs: {where}: docs must be true or false")
+        die(f"rigs.yaml: {key}: {where}: docs must be true or false")
     example = "e.g. ~/work/specs, or with team_home: projects/<name>/specs"
-    return home_path(path, f"shared_dirs: {where}", example, team_home or ""), access, docs
+    return home_path(path, f"{key}: {where}", example, team_home or ""), access, docs
 
 
 def home_path(path, where, example, base=None):
@@ -970,8 +1020,8 @@ def home_path(path, where, example, base=None):
         absolute = base + "/" + path
     elif base == "" and not path.startswith("~"):
         die(f"rigs.yaml: {where}: the path must start with ~/ or be absolute ({example}); a path without "
-            "them is relative to team_home, and rigs.yaml has none (at the top for shared_dirs; under the rig "
-            "or at the top for seat_shared_dirs)")
+            f"them is relative to team_home, and rigs.yaml has none (at the top for {written_name('vm_shared_dirs')}; "
+            f"under the rig or at the top for {written_anywhere('seat_access')})")
     else:
         die(f"rigs.yaml: {where}: the path must start with ~/ ({example}) or be absolute")
     parts = absolute.split("/")[1:]
@@ -1023,7 +1073,7 @@ def load_state(path):
 
 
 def spec_seats(spec_path):
-    """The `<pod>.<member>` keys of a rig spec, as seat_shared_dirs names them."""
+    """The `<pod>.<member>` keys of a rig spec, as seat_access names them."""
     return set(spec_seat_names(spec_path))
 
 
@@ -1135,7 +1185,7 @@ def apply_shared(data, spec_dir, team, restrictions, keep=(), notes=None):
             if dirs and runtime in ("claude-code", "codex"):
                 add_seat_note(m, seat, dirs, notes)
     if other:
-        say(f"Note: shared_dirs apply to Claude Code and Codex seats only; not to: {', '.join(other)}")
+        say(f"Note: vm_shared_dirs apply to Claude Code and Codex seats only; not to: {', '.join(other)}")
     return plan
 
 
@@ -1185,7 +1235,7 @@ def ensure_shared_dirs(team):
         if os.path.isdir(path):
             continue
         if os.path.lexists(path):
-            die(f"shared_dirs: {path} exists and is not a directory. Move it, or change its path in rigs.yaml.")
+            die(f"vm_shared_dirs: {path} exists and is not a directory. Move it, or change its path in rigs.yaml.")
         missing, p = [], path
         while not os.path.lexists(p):
             missing.append(p)
@@ -1194,9 +1244,9 @@ def ensure_shared_dirs(team):
             for m in reversed(missing):
                 os.mkdir(m, 0o700)
         except OSError as e:
-            die(f"shared_dirs: can't create {path} ({e.strerror}). Use a path inside your home directory "
+            die(f"vm_shared_dirs: can't create {path} ({e.strerror}). Use a path inside your home directory "
                 "that the agent can write, then run `omarig rigs up` again.")
-        say(f"shared_dirs: created {path} (owner only)")
+        say(f"vm_shared_dirs: created {path} (owner only)")
 
 
 def neutral_note(seat):
@@ -1294,7 +1344,7 @@ def apply_existing(rig, root, rig_entry, team, restrictions):
     if ok:
         write_state(rig, now)
         names = ", ".join(d["path"] for d in team) or "none (the list is empty now)"
-        say(f"shared_dirs changed for {rig}: the permissions apply at its next launch "
+        say(f"vm_shared_dirs changed for {rig}: the permissions apply at its next launch "
             f"(omarig rig down {rig}, then omarig rigs up; conversations are kept). Directories: {names}")
     return ok
 
@@ -1559,7 +1609,7 @@ def exclude_claude_md(repo, shown, subs):
 
 def ensure_team_home(layouts, rigs, root):
     """Creates the team-home layouts (OMARIG-26, OMARIG-49): in each rig's team home projects/<name>/repo
-    and the folders of its project_dirs per repo, and seats/<rig>/<pod>-<member> per seat, owner only (0700),
+    and the folders of its repo_dirs per repo, and seats/<rig>/<pod>-<member> per seat, owner only (0700),
     existing folders left alone. Every folder already there, of every layout, is checked before the first
     one is made, and each new one after it exists: one reached through a symlink stops the run (A27)."""
     dirs = {}
@@ -1965,7 +2015,7 @@ def cmd_rigs_up(args=()):
     if failed:
         problems.append(f"not fully started: {', '.join(failed)} (details: rig ps --nodes --rig <name>)")
     if unapplied:
-        problems.append(f"shared_dirs not applied: {', '.join(unapplied)} (see the WARNING lines above; "
+        problems.append(f"vm_shared_dirs not applied: {', '.join(unapplied)} (see the WARNING lines above; "
                         "the next omarig rigs up tries again)")
     if problems:
         die("; ".join(problems))
@@ -2694,6 +2744,8 @@ def restart_seat(seat, now):
 # says to run `omarig setup`. Raise it in the commit that changes one of these output formats.
 # Lines added in a new shape don't raise it: rig-status's `unmanaged` lines (two fields) are skipped
 # by an older host, which reads only its four-field lines, and an older helper sends none.
+# legacy-keys is a new query, not a changed format: an older helper refuses it as a usage error, and
+# the host then prints no hint.
 HOST_API = 1
 API_MISMATCH = 78
 # A usage error of these queries (EX_USAGE): not 2, which a helper from before them answers --api with.
@@ -3117,6 +3169,26 @@ def cmd_rig_status():
         print(f"{name}\t{status}\t{counts[0]}\t{counts[1]}")
     for name in unmanaged_rigs(r.get("name") for r in rows if isinstance(r, dict)):
         print(f"unmanaged\t{name}")
+
+
+def cmd_legacy_keys():
+    """`legacy\t<old name>` per old folder key (KEY_RENAMES) the team's rigs.yaml uses at a place where
+    it is valid, in the table's order, once each (OMARIG-108, A27): the host prints its own hint for
+    them. Only names from the table are printed, never text from the file. No file, an unreadable or
+    invalid one, or no old keys: no output and exit 0; the real errors are for rigs pull and up."""
+    try:
+        with open(os.path.join(rigs_root(), "rigs.yaml"), encoding="utf-8") as fh:
+            data = yaml.safe_load(fh)
+    except (OSError, UnicodeError, yaml.YAMLError):
+        return
+    if not isinstance(data, dict):
+        return
+    rigs = data.get("rigs")
+    places = [("top", data)] + [("rig", r) for r in (rigs if isinstance(rigs, list) else [])
+                                if isinstance(r, dict)]
+    for old, _new, where in KEY_RENAMES:
+        if any(kind in where and old in m for kind, m in places):
+            print(f"legacy\t{old}")
 
 
 # ── Firewall exceptions ────────────────────────────────────────────────────
@@ -3544,7 +3616,7 @@ DIFF_BUILDS = 2  # diff builds at once, over all clients: no request can start u
 DIFF_REPOS_MAX = 40
 DIFF_BRANCH_MAX = 200
 DIFF_UNTRACKED_MAX = 500
-# Document folders (OMARIG-100, A38): the shared_dirs entries with docs: true, after all repos in the
+# Document folders (OMARIG-100, A38): the vm_shared_dirs entries with docs: true, after all repos in the
 # DIFF_REPOS_MAX total, one slot each. The walk looks at no more than DIFF_DOC_LOOKED entries per
 # folder (skipped ones count), and reads no more of a folder than that (one entry more, to tell that it
 # stopped), lists at most DIFF_DOC_FILES files and goes DIFF_DOC_DEPTH folders deep.
@@ -4666,6 +4738,7 @@ def main():
         "rig-list": cmd_rig_list,
         "seat-names": cmd_seat_names,
         "rig-status": cmd_rig_status,
+        "legacy-keys": cmd_legacy_keys,
         "layout": cmd_layout,
         "put": cmd_put,
     }
@@ -4673,7 +4746,7 @@ def main():
     if argv[:1] == ["--api"]:
         if len(argv) < 3 or argv[2] not in queries or not re.fullmatch(r"[0-9]{1,4}", argv[1]):
             die("usage: omarig-vm --api <number> rig-count|rig-list|seat-names <rig>|rig-status|"
-                "layout <rig> <seat@rig>...|put", QUERY_USAGE)
+                "legacy-keys|layout <rig> <seat@rig>...|put", QUERY_USAGE)
         if int(argv[1]) != HOST_API:
             die(f"this helper speaks API {HOST_API}, omarig on the host expects {int(argv[1])}: "
                 "run omarig setup", API_MISMATCH)

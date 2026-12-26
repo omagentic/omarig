@@ -1,6 +1,49 @@
 # shellcheck shell=bash
 # omarig rigs pull, push and up.
 
+# Prints which old folder keys the team's rigs.yaml still uses, with their new
+# names and how to rename them (OMARIG-108); nothing when it uses none, or when
+# the VM's helper can't answer. The VM's answer is untrusted (A27): only the
+# three exact lines of omarig-vm legacy-keys count, and the text is this
+# function's own.
+# Globals:
+#   REPO_ROOT, VM_LINES (read)
+# Arguments:
+#   $1: doctor (optional): the first line as doctor::warn, the others as
+#     doctor::hint
+# Outputs:
+#   Text to stdout.
+# Returns:
+#   0, also when there is nothing to print.
+rigs::legacy_keys() {
+  local style=${1:-} rc=0 line used=" " pair old LC_ALL=C
+  local re=$'^legacy\t(shared_dirs|project_dirs|seat_shared_dirs)$'
+  local -a out
+  vm_helper legacy-keys </dev/null || rc=$?
+  [[ "${rc}" = 0 ]] || return 0
+  while IFS= read -r line; do
+    [[ ! ${line} =~ ${re} ]] || used="${used}${BASH_REMATCH[1]} "
+  done <<<"${VM_LINES}"
+  [[ "${used}" != " " ]] || return 0
+  out=("rigs.yaml uses old key names; they stop working with omarig 1.0:")
+  for pair in shared_dirs:vm_shared_dirs project_dirs:repo_dirs \
+    seat_shared_dirs:seat_access; do
+    old=${pair%%:*}
+    [[ "${used}" != *" ${old} "* ]] \
+      || out+=("$(printf '  %-16s -> %s' "${old}" "${pair#*:}")")
+  done
+  # long-line: one line of the hint
+  out+=("Ask Claude Code on your computer (omarig skill): \"Rename the old folder keys in my team rigs repo for omarig 0.4\",")
+  # long-line: one line of the hint
+  out+=("or rename them by hand in your team rigs repo (steps and an example: ${REPO_ROOT}/MIGRATIONS.md, section 0.4)")
+  if [[ "${style}" = doctor ]]; then
+    doctor::warn "${out[0]}"
+    for line in "${out[@]:1}"; do doctor::hint "${line}"; done
+  else
+    printf '%s\n' "${out[@]}"
+  fi
+}
+
 # Pushes a local clone of the team rigs repo into the VM over git and SSH.
 # Globals:
 #   RIGS_DEV_REPO, RIGS_LOCAL_PATH, SSH_ALIAS, SSH_CONF (read)
@@ -64,6 +107,7 @@ rigs::up() {
     info "Open it with: omarig open example-team"
   else
     vm_ssh "OMARIG_CMD='$(omarig_cmd)' omarig-vm rigs-up"
+    rigs::legacy_keys
   fi
 }
 
@@ -93,7 +137,10 @@ EOF
 rigs::main() {
   require_running
   case "${1:-}" in
-    pull) vm_ssh "OMARIG_CMD='$(omarig_cmd)' omarig-vm rigs-pull" ;;
+    pull)
+      vm_ssh "OMARIG_CMD='$(omarig_cmd)' omarig-vm rigs-pull"
+      rigs::legacy_keys
+      ;;
     push)
       shift
       rigs::push "$@"
