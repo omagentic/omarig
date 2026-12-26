@@ -66,6 +66,8 @@ its date, and the tag carries its text.
 - `omarig --vm <name> doctor` names every command it suggests with `--vm <name>` (`login`,
   `setup`, `secret set …`, `git-setup …`), so a copied command reaches the VM that was checked
   (OMARIG-90).
+- `omarig --vm <name> setup` no longer creates a `config.env` for the default VM in a checkout that
+  has none; it uses the settings file of the VM you chose (OMARIG-94).
 
 ### Security
 

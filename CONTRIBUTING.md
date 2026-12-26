@@ -35,7 +35,7 @@ git clone https://github.com/omagentic/omarig.git && cd omarig
 host/install.sh --dev        # host dependencies plus shellcheck, shfmt and gitleaks, and the commit hook (no sudo)
 tests/smoke.sh               # static checks, installer and CLI tests; VM checks if a VM runs
 tests/smoke.sh --vm <name> --herdr --restart   # the full run against a second VM; the default VM is untouched
-bin/omarig setup             # creates config.env from the example, then the VM
+bin/omarig setup             # creates config.env from the example (default VM only), then the VM
 ```
 
 Run the checkout's `bin/omarig` directly while you work on it.

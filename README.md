@@ -232,7 +232,8 @@ your own team the sentence to give Claude Code. Read it first if you like:
 `OMARIG_REPO` (git URL, e.g. a fork), `OMARIG_YES=1`. Running it again updates the clone, like `omarig self-update`.
 
 Prefer git? `git clone https://github.com/omagentic/omarig.git && cd omarig && bin/omarig setup`
-works the same; `setup` creates `config.env`, and config and state stay in that clone.
+works the same; `setup` creates `config.env` for the default VM (`omarig --vm <name> setup` leaves it
+alone and uses that VM's own settings file), and config and state stay in that clone.
 
 You can run `omarig setup` as often as you like. [SETUP.md](SETUP.md) lists which host dependencies
 are installed and what changes on the host.
@@ -1776,6 +1777,10 @@ conveniences, and the others are [planned](#next-steps).
 - `tests/smoke.sh`: `smoke: 235 ok, 0 failed` (Linux, no VM; 22 of them new)
 - Not run for real: `tests/smoke.sh --vm work --herdr --restart` against a second VM while the
   default VM's team works, a checkout without `config.env`, a stopped chosen VM
+
+**Stubbed and static only, 2026-12-26: `omarig --vm <name> setup` in a checkout without `config.env` (OMARIG-94):**
+- another VM: no `config.env` is created or announced, its settings file is unchanged, and setup's checks pass up to the installer; without a settings file: the message that names it, and still no `config.env`; the default VM, also as `--vm omarig`: `config.env` is created from the example; an existing `config.env` stays byte for byte (`tests/cli.sh`)
+- Not run for real: `omarig --vm <name> setup` in a fresh clone without `config.env`, then `omarig setup` there, on Omarchy
 
 **Stubbed and static only, 2026-12-26: the suites leave the host's git config alone (OMARIG-95):**
 - `tests/vm-helper.sh`, `tests/cli.sh`, `tests/desktop.sh`, `tests/hooks.sh` and
