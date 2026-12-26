@@ -141,7 +141,7 @@ choice is justified in [docs/decisions.md](docs/decisions.md).
 | Harness per seat (`runtime: claude-code`, `codex`, `pi` …) | rig spec. Only Claude Code is preinstalled, see [next steps](#next-steps) |
 | Culture, role descriptions, context packs | team rigs repo (`CULTURE.md`, `agents/`, `context/`) |
 | Seat permissions (`permission_policy`) | `rigs.yaml` or rig spec |
-| Directories the seats may read or write without asking (`vm_shared_dirs`) | `rigs.yaml` (`vm_shared_dirs:`), granted to every seat in its harness's own format |
+| Directories the seats may read or write without asking (`vm_shared_dirs`, `rig_shared_dirs`) | `rigs.yaml` (`vm_shared_dirs:` for every rig, `rig_shared_dirs:` under a rig for that rig only), granted to its seats in their harness's own format |
 | Which seats report their status to herdr-app (`seat_herdr_status`) | `rigs.yaml`, under the rig; without it every seat reports |
 | Project repos the teams work on | `rigs.yaml` (`repos:`) |
 | VM size | `config.env` |
@@ -982,6 +982,21 @@ vm_shared_dirs:
 - **What it solves:** nobody approves single accesses any more. Each harness gets its own grant: Claude Code
   gets allow rules (`Read` for both access values, `Edit` for `read-write`; a `read` directory also gets
   a deny on `Edit`), Codex gets the `read-write` directories as writable roots.
+- **For one rig only:** `rig_shared_dirs` under a rig takes the same entries and gives them to that
+  rig's seats only, for example a spike folder no other team sees:
+
+  ```yaml
+  rigs:
+    - name: my-team
+      spec: rigs/my-team/rig.yaml
+      rig_shared_dirs:
+        - path: ~/work/my-team-spikes
+          access: read-write
+  ```
+
+  A path without `~/` or `/` follows that rig's `team_home`. A folder can't be in both
+  `vm_shared_dirs` and a rig's `rig_shared_dirs`: `rigs up` stops and names both entries. Two rigs
+  may each list the same folder, and then the seats of both get it.
 - **Every seat inherits the list**, including seats added to the spec later. A seat can be restricted in
   `rigs.yaml` under the rig: `seat_access: {spec.req: [ … ]}` replaces the list for that seat (`[]` gives it
   none). A seat can keep or lower a directory's access, never add one.
@@ -1668,6 +1683,11 @@ conveniences, and the others are [planned](#next-steps).
 - `tests/cli.sh`: sections 0.4, 0.3 and 0.2 each with `config.env`, `rigs.yaml`, `Your team repo` and `By hand` in that order, a section for every release of `CHANGELOG.md` but the first; the rule in `AGENTS.md`, `CONTRIBUTING.md` and `REVIEW.md` word for word; the skill's procedure (a diff first, no `git commit`), its link and rename row, and the hint's Claude Code sentence in the skill's description
 - `tests/cli.sh`: 2067 ok, 0 failed; `tests/smoke.sh`: 213 ok, 0 failed
 - Not yet run for real: Claude Code on a computer, given the sentence, loading the skill, showing the diff and asking before it changes a file (the commands are in the pull request)
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-26: `rig_shared_dirs`, folders for one rig's seats (OMARIG-109):**
+- `tests/vm-helper.sh`: a rig's folder in its own staged spec, seat notes and recorded list, nothing of it in the other rig's; a path relative to the rig's team home (its own over the top-level one), refused without one; a folder in both `vm_shared_dirs` and a rig's list refused, also written once absolute and once relative and with the old top-level name; twice in one list refused; one folder in two rigs' lists given to both; `seat_access` keeps, lowers or refuses as for the other folders; a derived folder once, the rig's entry wins; `docs: true` marks the note and shows the folder once in the diff view, refused on a seat's entry; every bad entry of `vm_shared_dirs`, not a list, 17 entries; the key at the top level refused; no `legacy-keys` line; a running rig that gains a folder gets one note and one permission call per seat, a second run none
+- `tests/vm-helper.sh`: 2192 ok, 0 failed; `tests/cli.sh`: 2067 ok, 0 failed; `tests/smoke.sh`: 213 ok, 0 failed
+- Not yet run for real: `omarig rigs up` with two rigs and a `rig_shared_dirs` folder under one (the commands are in the pull request)
 
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-26: new names for the folder keys of `rigs.yaml` (`vm_shared_dirs`, `repo_dirs`, `seat_access`, OMARIG-108):**
 - `tests/vm-helper.sh`: the names before 0.4 give the same `rigs up` (output, staged spec, folders, rig calls) as the new ones; both names at one place stop it with nothing made; error texts name a key as the file writes it, also in a file that mixes old and new names; `omarig-vm legacy-keys` prints only names from its table, in order and once, and nothing for a missing, broken or new-style file;

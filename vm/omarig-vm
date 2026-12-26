@@ -116,7 +116,8 @@ KEY_RENAMES = (("shared_dirs", "vm_shared_dirs", ("top",)),
 # (place, new name) -> the old name rigs.yaml used there; the place is None for the top level, else the
 # rig's name. Filled by load_manifest, so error texts name a key the way the user wrote it.
 LEGACY_KEYS = {}
-# vm_shared_dirs (A26): paths the seats may read, or read and write, without asking each time.
+# vm_shared_dirs and a rig's rig_shared_dirs (A26): paths the seats may read, or read and write,
+# without asking each time.
 SHARED_ACCESS = ("read", "read-write")
 # The keys inside an entry. docs (OMARIG-100): true marks a folder the person reads; the seats' note says so, the diff add-on shows it.
 SHARED_KEYS = {"path", "access", "docs"}
@@ -570,6 +571,9 @@ def load_manifest(root):
         die("rigs.yaml: `version: 1` expected.")
     LEGACY_KEYS.clear()
     rename_keys(data, None)
+    if "rig_shared_dirs" in data:
+        die("rigs.yaml: `rig_shared_dirs:` belongs under a rig (it is that rig's folders); "
+            "use `vm_shared_dirs:` for folders every rig gets.")
     repos, rigs, tools = data.get("repos") or [], data.get("rigs") or [], data.get("tools") or []
     secrets = manifest_secrets(data)
     for t in tools:
@@ -860,16 +864,18 @@ def manifest_secrets(data):
 
 
 def manifest_shared(data, root, rigs, layouts, team_home=None):
-    """`vm_shared_dirs` (every rig's list) and `seat_access` (a rig's restrictions), validated (A26, A27);
-    until omarig 1.0 also as `shared_dirs` and `seat_shared_dirs`, and the messages name them as written.
+    """`vm_shared_dirs` (every rig's list), a rig's `rig_shared_dirs` (that rig's only,
+    OMARIG-109) and `seat_access` (a rig's restrictions), validated (A26, A27); until omarig 1.0
+    also as `shared_dirs` and `seat_shared_dirs`, and the messages name them as written.
 
-    Returns (team, restrictions): team maps a rig name to its list of {path, access, docs}: the top-level
-    entries and the directories its own layout derives (team_home_shared; an entry the team writes for
-    the same path wins), so no rig gets another's. restrictions maps a rig name to
+    Returns (team, restrictions): team maps a rig name to its list of {path, access, docs}: the
+    top-level entries, the rig's own rig_shared_dirs, then the directories its own layout derives
+    (team_home_shared; an entry the team writes for the same path wins), so no rig gets another's.
+    restrictions maps a rig name to
     {"<pod>.<member>": [{path, access, docs}]}, checked against that rig's list; a seat's entry takes
     the team entry's docs flag. A path without ~/ or / is
-    relative to the top-level team home in vm_shared_dirs and to the rig's in seat_access
-    (projects/<name>/repo). Every error names the entry.
+    relative to the top-level team home in vm_shared_dirs and to the rig's in rig_shared_dirs and
+    seat_access (projects/<name>/repo). Every error names the entry.
     """
     raw = data.get("vm_shared_dirs")
     top = written_name("vm_shared_dirs")
@@ -886,10 +892,13 @@ def manifest_shared(data, root, rigs, layouts, team_home=None):
             die(f"rigs.yaml: {top}: entries {seen[path]} and {i} name the same directory; keep one")
         seen[path] = i
         listed.append({"path": path, "access": access, "docs": docs})
+    by_name = {r["name"]: r for r in rigs}
     team = {}
     for name, lay in layouts.items():
+        own, own_seen = rig_shared_dirs(by_name.get(name, {}), name, lay["home"], seen, top)
         derived = team_home_shared(lay["home"], lay["repos"], lay["project_dirs"], name) if lay["home"] else []
-        team[name] = listed + [d for d in derived if d["path"] not in seen]
+        team[name] = listed + own + [d for d in derived
+                                     if d["path"] not in seen and d["path"] not in own_seen]
     restrictions = {}
     for rig in rigs:
         raw_seats = rig.get("seat_access")
@@ -961,16 +970,46 @@ def manifest_herdr_status(root, rigs):
     return out
 
 
+def rig_shared_dirs(rig, name, home, seen, top):
+    """A rig's own `rig_shared_dirs` (OMARIG-109, A26): each entry checked as a vm_shared_dirs
+    entry, a path without ~/ or / relative to the rig's team home. seen maps the vm_shared_dirs
+    paths to their entry numbers, top is that key as written. Returns (entries, {path: entry
+    number}); a path twice in the list, or also in vm_shared_dirs, is refused."""
+    raw = rig.get("rig_shared_dirs")
+    if raw is None:
+        return [], {}
+    if not isinstance(raw, list):
+        die(f"rigs.yaml: rig {name}: `rig_shared_dirs:` must be a list, e.g. - path: ~/work/notes")
+    if len(raw) > SHARED_MAX:
+        die(f"rigs.yaml: rig {name}: rig_shared_dirs: at most {SHARED_MAX} entries "
+            f"(got {len(raw)})")
+    own, own_seen = [], {}
+    for j, entry in enumerate(raw, 1):
+        path, access, docs = normalize_shared_dir(entry, f"rig {name}, entry {j}", home,
+                                                  key="rig_shared_dirs")
+        if path in own_seen:
+            die(f"rigs.yaml: rig {name}: rig_shared_dirs: entries {own_seen[path]} and {j} "
+                "name the same directory; keep one")
+        if path in seen:
+            die(f"rigs.yaml: rig {name}: rig_shared_dirs entry {j} and {top} entry {seen[path]} "
+                "name the same directory; list it in one of them")
+        own_seen[path] = j
+        own.append({"path": path, "access": access, "docs": docs})
+    return own, own_seen
+
+
 def unlisted(path, team_home, rig=None, own_dirs=False):
     """Why a seat_access path is refused that the team's list doesn't have; with a team home, the
     message names it, since its folders are where the paths usually point. Keys as the file writes
     them: repo_dirs as the rig writes it when it has its own (own_dirs), else as the top level."""
     top = written_name("vm_shared_dirs")
     if not team_home:
-        return f"the directory is not in the team's {top}; a seat can only keep or restrict what the team lists"
+        return (f"the directory is not in the team's {top} or this rig's rig_shared_dirs; "
+                "a seat can only keep or restrict what the team lists")
     where = "inside" if path.startswith(team_home + os.sep) else "outside"
     dirs = written_name("repo_dirs", rig if own_dirs else None)
-    return (f"the directory is not in the team's {top} (it lies {where} team_home, {shown(team_home)}). "
+    return (f"the directory is not in the team's {top} or this rig's rig_shared_dirs "
+            f"(it lies {where} team_home, {shown(team_home)}). "
             "A seat can only keep or restrict what the team lists: the team home gives each project "
             f"projects/<name>/repo and the folders in {dirs}; write them relative to team_home, e.g. "
             "path: projects/<name>/repo")
@@ -995,20 +1034,24 @@ def normalize_shared_dir(entry, where, team_home=None, seat=False, key="vm_share
     if not isinstance(access, str) or access not in SHARED_ACCESS:
         die(f"rigs.yaml: {key}: {where}: access must be `read` (the default) or `read-write`")
     if seat and "docs" in entry:
-        die(f"rigs.yaml: {where}: `docs` belongs on the team's {written_name('vm_shared_dirs')} entry for "
-            "this directory, not on a seat's")
+        die(f"rigs.yaml: {where}: `docs` belongs on the team's {written_name('vm_shared_dirs')} or "
+            "rig_shared_dirs entry for this directory, not on a seat's")
     docs = entry.get("docs", False)
     if not isinstance(docs, bool):
         die(f"rigs.yaml: {key}: {where}: docs must be true or false")
     example = "e.g. ~/work/specs, or with team_home: projects/<name>/specs"
-    return home_path(path, f"{key}: {where}", example, team_home or ""), access, docs
+    home_at = None
+    if key == "rig_shared_dirs":
+        home_at = "under the rig or at the top for rig_shared_dirs"
+    return home_path(path, f"{key}: {where}", example, team_home or "", home_at), access, docs
 
 
-def home_path(path, where, example, base=None):
+def home_path(path, where, example, base=None, home_at=None):
     """A directory path from rigs.yaml, checked (A26, A27): letters, digits and . _ / ~ + @ - only, absolute,
     ~/ or (with a `base`, the team home) relative to the base, strictly below the agent's home, no dot
     components, not the team repo or the staging folder, symlinks resolved. Returns the real path.
-    Messages name `where` and never echo the value. `base` "" means relative paths need a team home."""
+    Messages name `where` and never echo the value. `base` "" means relative paths need a team home;
+    home_at says where that team home goes (default: for vm_shared_dirs and seat_access)."""
     if not SHARED_PATH_RE.fullmatch(path):
         die(f"rigs.yaml: {where}: the path may use only letters, digits and . _ / ~ + @ -, "
             "at most 200 characters")
@@ -1019,9 +1062,10 @@ def home_path(path, where, example, base=None):
     elif base and not path.startswith("~"):
         absolute = base + "/" + path
     elif base == "" and not path.startswith("~"):
+        home_at = home_at or (f"at the top for {written_name('vm_shared_dirs')}; "
+                              f"under the rig or at the top for {written_anywhere('seat_access')}")
         die(f"rigs.yaml: {where}: the path must start with ~/ or be absolute ({example}); a path without "
-            f"them is relative to team_home, and rigs.yaml has none (at the top for {written_name('vm_shared_dirs')}; "
-            f"under the rig or at the top for {written_anywhere('seat_access')})")
+            f"them is relative to team_home, and rigs.yaml has none ({home_at})")
     else:
         die(f"rigs.yaml: {where}: the path must start with ~/ ({example}) or be absolute")
     parts = absolute.split("/")[1:]

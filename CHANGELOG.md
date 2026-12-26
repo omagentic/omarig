@@ -51,6 +51,8 @@ its date, and the tag carries its text.
 - `MIGRATIONS.md` lists, for every version, what to change in `config.env`, `rigs.yaml` and your
   team repo when you update; ask Claude Code on your computer (omarig skill) and it shows the
   changes before it makes them.
+- `rig_shared_dirs` under a rig in `rigs.yaml` shares folders with the seats of that rig only,
+  with the same entries as `vm_shared_dirs` (`path`, `access`, `docs`).
 
 ### Changed
 

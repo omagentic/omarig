@@ -2536,7 +2536,7 @@ rigs:
 YAML
 h rigs-up
 expect "docs on a seat's entry: refused, names the entry and the team's entry" \
-  'rig team-a, seat dev.impl, entry 1: `docs` belongs on the team.s vm_shared_dirs entry for this directory'
+  'rig team-a, seat dev.impl, entry 1: `docs` belongs on the team.s vm_shared_dirs or rig_shared_dirs entry for this directory'
 expect_not "docs on a seat's entry: no traceback" 'Traceback'
 expect_not "docs on a seat's entry: nothing started" '^rig up' "$CALLS"
 # note_golden <seat>: the note of a seat with ~/work/specs (read-write) and ~/work/reviews (read) and no
@@ -3544,12 +3544,12 @@ expect_not "derived docs: the second rig has none of the first rig's folders" '/
 th_team
 set_manifest 'data["rigs"][0]["seat_access"]["dev.impl"] = [{"path": "~/elsewhere/specs"}]'
 h rigs-up
-expect "a seat's path outside team_home: the message names team_home" 'seat dev.impl, entry 1: the directory is not in the team.s vm_shared_dirs \(it lies outside team_home, ~/work\)\..*write them relative to team_home, e\.g\. path: projects/<name>/repo'
+expect "a seat's path outside team_home: the message names team_home" 'seat dev.impl, entry 1: the directory is not in the team.s vm_shared_dirs or this rig.s rig_shared_dirs \(it lies outside team_home, ~/work\)\..*write them relative to team_home, e\.g\. path: projects/<name>/repo'
 expect_not "a seat's path outside team_home: nothing started" '^rig up' "$CALLS"
 th_team
 set_manifest 'data["rigs"][0]["seat_access"]["dev.impl"] = [{"path": "projects/other/repo"}]'
 h rigs-up
-expect "a seat's path inside team_home but not listed: says inside" 'seat dev.impl, entry 1: the directory is not in the team.s vm_shared_dirs \(it lies inside team_home, ~/work\)'
+expect "a seat's path inside team_home but not listed: says inside" 'seat dev.impl, entry 1: the directory is not in the team.s vm_shared_dirs or this rig.s rig_shared_dirs \(it lies inside team_home, ~/work\)'
 for bad in "../x" "projects/../x" "~x" ".hidden"; do
   th_team
   set_manifest "data['rigs'][0]['seat_access']['dev.impl'] = [{'path': '$bad'}]"
@@ -3897,6 +3897,172 @@ h rigs-up
 expect "a clone in ~/work beside a home ~/work, outside its projects/ and seats/: allowed" '^exit=0$'
 rm -rf "$WORK/home/work" "$WORK/home/team-a" "$WORK/home/team-b" "$WORK/home/team-c" "$WORK/home/team-new"
 cp "$WORK/rig.keep49" "$WORK/bin/rig"
+echo "rig_shared_dirs: folders for the seats of one rig (OMARIG-109, A26)"
+cp "$WORK/bin/rig" "$WORK/rig.keep109"
+RA='R("a-team", team_home="~/team-a", repo_dirs=["specs"], repos=[{"name": "pa"}]'
+RB='R("b-team", team_home="~/team-b", repo_dirs=["specs"], repos=[{"name": "pb"}]'
+SA="$ST/a-team/rigs/example-team"
+SB="$ST/b-team/rigs/example-team"
+SHS="$WORK/home/.local/state/omarig/shared-dirs"
+# rs_refused <name> <pattern>: rigs up stopped with the message, before anything started, no traceback.
+rs_refused() {
+  h rigs-up
+  expect "$1" "$2"
+  expect_not "$1: nothing started" '^rig up' "$CALLS"
+  expect_not "$1: no traceback" 'Traceback'
+}
+# seat_rules <spec> <seat>: the Claude allow rules of one seat of a staged spec, one per line.
+seat_rules() {
+  python3 - "$1" "$2" <<'PY'
+import sys, yaml
+for pod in yaml.safe_load(open(sys.argv[1]))["pods"]:
+    for m in pod["members"]:
+        if f"{pod['id']}-{m['id']}" == sys.argv[2]:
+            print("\n".join((m.get("claude_permissions") or {}).get("allow") or []))
+PY
+}
+echo "  only the rig that lists it (AC 1)"
+m49 "data[\"rigs\"] = [$RA, rig_shared_dirs=[{\"path\": \"~/work/only-a\", \"access\": \"read-write\"}]), $RB)]"
+h rigs-up
+expect "own rig: exit 0" '^exit=0$'
+expect "own rig: a-team's spec has the folder, read-write" "Edit\(/$RH/work/only-a/\*\*\)" "$SA/rig.yaml"
+expect "own rig: a-team's seat notes list it" '[~]/work/only-a \(read and write' <(cat "$SA/shared-dirs/"*)
+expect "own rig: a-team's recorded list has it" '/work/only-a/' "$SHS/a-team.json"
+expect "own rig: b-team's spec is staged and recorded" '^ok$' <([ -f "$SB/rig.yaml" ] && [ -f "$SHS/b-team.json" ] && echo ok)
+expect_not "own rig: nothing of it in b-team's spec, notes or recorded list" 'only-a' \
+  <(cat "$SB/rig.yaml" "$SB/shared-dirs/"* "$SHS/b-team.json" 2>/dev/null)
+expect "own rig: the folder is made, owner only" '^700$' <(stat -c %a "$WORK/home/work/only-a" 2>&1)
+m49 "data[\"rigs\"] = [$RA, rig_shared_dirs=[{\"path\": \"~/work/only-a\"}]), $RB, rig_shared_dirs=[{\"path\": \"~/work/only-b\"}])]"
+h rigs-up
+expect "other rig: b-team gets only-b" "Read\(/$RH/work/only-b/\*\*\)" "$SB/rig.yaml"
+expect_not "other rig: a-team has nothing of only-b" 'only-b' <(cat "$SA/rig.yaml" "$SA/shared-dirs/"* "$SHS/a-team.json")
+expect_not "other rig: b-team has nothing of only-a" 'only-a' <(cat "$SB/rig.yaml" "$SB/shared-dirs/"* "$SHS/b-team.json")
+echo "  a path relative to the rig's team home (AC 2)"
+m49 "data[\"team_home\"] = \"~/work\"; data[\"rigs\"] = [$RA, rig_shared_dirs=[{\"path\": \"extra\"}])]"
+h rigs-up
+expect "relative: the rig's own team home" "Read\(/$RH/team-a/extra/\*\*\)" "$SA/rig.yaml"
+expect_not "relative: not the top-level one" 'work/extra' "$SA/rig.yaml"
+m49 'data["rigs"] = [R("a-team", "rigs/old-team/rig.yaml", rig_shared_dirs=[{"path": "extra"}])]'
+rs_refused "relative, no team home: refused, names the rig and the entry" \
+  'rigs\.yaml: rig_shared_dirs: rig a-team, entry 1: the path must start with ~/ or be absolute .*under the rig or at the top for rig_shared_dirs\)'
+m49 'data["rigs"] = [R("a-team", "rigs/old-team/rig.yaml", rig_shared_dirs=[{"path": "~/work/x"}])]'
+h rigs-up
+expect "no team home, ~/work/x: works" '^exit=0$'
+expect "no team home, ~/work/x: in the spec" "Read\(/$RH/work/x/\*\*\)" "$ST/a-team/rigs/old-team/rig.yaml"
+echo "  one folder in vm_shared_dirs and rig_shared_dirs (AC 3)"
+m49 "data[\"vm_shared_dirs\"] = [{\"path\": \"~/work/x\"}]; data[\"rigs\"] = [$RA, rig_shared_dirs=[{\"path\": \"~/work/y\"}, {\"path\": \"~/work/x\"}])]"
+rs_refused "both lists: refused, names both entries and the rig" \
+  'rigs\.yaml: rig a-team: rig_shared_dirs entry 2 and vm_shared_dirs entry 1 name the same directory; list it in one of them$'
+m49 'data["team_home"] = "~/team-t"; data["vm_shared_dirs"] = [{"path": "~/team-t/x"}]; data["rigs"] = [R("a-team", rig_shared_dirs=[{"path": "x"}])]'
+rs_refused "both lists, once absolute and once relative: still refused" \
+  'rig a-team: rig_shared_dirs entry 1 and vm_shared_dirs entry 1 name the same directory'
+m49 "data[\"shared_dirs\"] = [{\"path\": \"~/work/x\"}]; data[\"rigs\"] = [$RA, rig_shared_dirs=[{\"path\": \"~/work/x\"}])]"
+rs_refused "both lists, the top one under its old name: names shared_dirs" \
+  'rig a-team: rig_shared_dirs entry 1 and shared_dirs entry 1 name the same directory'
+echo "  twice in one list; one folder in two rigs"
+m49 "data[\"rigs\"] = [$RA, rig_shared_dirs=[{\"path\": \"~/work/x\"}, {\"path\": \"$WORK/home/work/x\"}])]"
+rs_refused "twice in one list: refused" \
+  'rigs\.yaml: rig a-team: rig_shared_dirs: entries 1 and 2 name the same directory; keep one$'
+m49 "data[\"rigs\"] = [$RA, rig_shared_dirs=[{\"path\": \"~/work/both\"}]), $RB, rig_shared_dirs=[{\"path\": \"~/work/both\"}])]"
+h rigs-up
+expect "two rigs list one folder: allowed" '^exit=0$'
+for r in a-team b-team; do
+  expect "two rigs list one folder: $r gets it" "Read\(/$RH/work/both/\*\*\)" "$ST/$r/rigs/example-team/rig.yaml"
+done
+echo "  seat_access restricts a rig's folders as the others (AC 4)"
+m49 "data[\"rigs\"] = [$RA, rig_shared_dirs=[{\"path\": \"~/work/keep\", \"access\": \"read-write\"}, {\"path\": \"~/work/drop\"}], seat_access={\"dev.impl\": [{\"path\": \"~/work/keep\", \"access\": \"read\"}]})]"
+h rigs-up
+expect "restricted: exit 0" '^exit=0$'
+expect "restricted: the seat keeps the one folder, lowered to read" "^Read\(/$RH/work/keep/\*\*\)" <(seat_rules "$SA/rig.yaml" dev-impl)
+expect_not "restricted: not the other one, no write" "work/drop|Edit\(/$RH/work/keep" <(seat_rules "$SA/rig.yaml" dev-impl)
+expect "restricted: another seat has both" "work/drop" <(seat_rules "$SA/rig.yaml" spec-req)
+m49 "data[\"rigs\"] = [$RA, rig_shared_dirs=[{\"path\": \"~/work/ro\"}], seat_access={\"dev.impl\": [{\"path\": \"~/work/ro\", \"access\": \"read-write\"}]})]"
+rs_refused "a seat can't raise a rig folder's access" 'rig a-team, seat dev\.impl, entry 1: the team lists this directory as read; a seat can.t raise its access'
+m49 "data[\"rigs\"] = [$RA, seat_access={\"dev.impl\": [{\"path\": \"~/work/only-b\"}]}), $RB, rig_shared_dirs=[{\"path\": \"~/work/only-b\"}])]"
+rs_refused "a seat path in another rig's rig_shared_dirs: refused" \
+  "rig a-team, seat dev\.impl, entry 1: the directory is not in the team's vm_shared_dirs or this rig's rig_shared_dirs"
+echo "  a folder omarig derives"
+m49 "data[\"rigs\"] = [$RA, rig_shared_dirs=[{\"path\": \"projects/pa/specs\", \"access\": \"read\"}])]"
+h rigs-up
+expect "derived: the rig's entry wins, read" "Read\(/$RH/team-a/projects/pa/specs/\*\*\)" "$SA/rig.yaml"
+expect_not "derived: no write from the derived entry" "Edit\(/$RH/team-a/projects/pa/specs/" <(seat_rules "$SA/rig.yaml" dev-impl)
+expect "derived: once in the seat note" '^1$' <(grep -c 'projects/pa/specs' "$SA/shared-dirs/dev-impl.md")
+echo "  docs: true"
+m49 "data[\"rigs\"] = [$RA, rig_shared_dirs=[{\"path\": \"~/work/d\", \"docs\": True}])]"
+h rigs-up
+expect "docs on a rig entry: the seat note marks it" '[~]/work/d \(read only, do not write there; the person you work for reads this folder\)' "$SA/shared-dirs/dev-impl.md"
+m49 "data[\"rigs\"] = [$RA, rig_shared_dirs=[{\"path\": \"~/work/d\"}], seat_access={\"dev.impl\": [{\"path\": \"~/work/d\", \"docs\": True}]})]"
+rs_refused "docs on a seat entry: refused, names both keys" \
+  'rig a-team, seat dev\.impl, entry 1: `docs` belongs on the team.s vm_shared_dirs or rig_shared_dirs entry for this directory'
+echo "  bad entries, as in vm_shared_dirs"
+# rs_bad <name> <entries, indented for a rig> <pattern>: rig a-team (old cwds, no team home) with this
+# rig_shared_dirs stops before anything starts, names the rig and the entry, and echoes no value.
+rs_bad() {
+  shared_rigs ""
+  printf '    rig_shared_dirs:\n%s\n' "$2" >>"$WORK/home/rigs/rigs.yaml"
+  rs_refused "$1" "$3"
+  expect_not "$1: no value echoed" '[$][(]id[)]|my specs' "$OUT"
+}
+# shellcheck disable=SC2088 # the ~ is YAML text that omarig expands, not a shell tilde
+{
+  rs_bad "rig: a relative path, no home" "      - path: work/specs" 'rig_shared_dirs: rig team-a, entry 1: the path must start with ~/'
+  rs_bad "rig: a .." "      - path: ~/work/../x" 'rig_shared_dirs: rig team-a, entry 1: write the path plainly: no `\.\.`'
+  rs_bad "rig: /etc" "      - path: /etc" 'rig team-a, entry 1: the directory must be strictly below your home'
+  rs_bad "rig: a dot part" "      - path: ~/work/.hidden" 'rig team-a, entry 1: no part of the path may start with'
+  rs_bad "rig: home itself" "      - path: $WORK/home" 'rig team-a, entry 1: the directory must be strictly below your home'
+  rs_bad "rig: the team repo" "      - path: ~/rigs" 'rig team-a, entry 1: .*overlaps the team repo'
+  rs_bad "rig: a space, a \$(id)" "      - path: \"~/work/my specs\$(id)\"" 'rig team-a, entry 1: the path may use only letters'
+  rs_bad "rig: an unknown key" "      - path: ~/work/specs
+        colour: red" 'rig_shared_dirs: rig team-a, entry 1 has an unknown key'
+  rs_bad "rig: a bad access" "      - path: ~/work/specs
+        access: write" 'rig team-a, entry 1: access must be `read`'
+  rs_bad "rig: a string entry" "      - ~/work/specs" 'rig_shared_dirs: rig team-a, entry 1 must be a mapping'
+  rs_bad "rig: docs: yes" "      - path: ~/work/specs
+        docs: \"yes\"" 'rig team-a, entry 1: docs must be true or false'
+}
+shared_rigs ""
+printf '    rig_shared_dirs: ~/work/specs\n' >>"$WORK/home/rigs/rigs.yaml"
+rs_refused "rig: not a list" 'rigs\.yaml: rig team-a: `rig_shared_dirs:` must be a list'
+shared_rigs ""
+{ printf '    rig_shared_dirs:\n'; for i in $(seq 1 17); do printf '      - path: ~/work/d%s\n' "$i"; done; } >>"$WORK/home/rigs/rigs.yaml"
+rs_refused "rig: 17 entries" 'rigs\.yaml: rig team-a: rig_shared_dirs: at most 16 entries \(got 17\)'
+shared_rigs ""
+{ printf '    rig_shared_dirs:\n'; for i in $(seq 1 16); do printf '      - path: ~/work/d%s\n' "$i"; done; } >>"$WORK/home/rigs/rigs.yaml"
+h rigs-up
+expect "rig: 16 entries: allowed" '^exit=0$'
+echo "  the key at the top level; no old name"
+shared_rigs 'rig_shared_dirs:
+  - path: ~/work/specs'
+rs_refused "at the top level: refused" 'rigs\.yaml: `rig_shared_dirs:` belongs under a rig'
+hq legacy-keys >"$HQ/lk"
+expect_empty "legacy-keys: nothing for rig_shared_dirs at the top" "$HQ/lk"
+shared_rigs ""
+printf '    rig_shared_dirs:\n      - path: ~/work/specs\n' >>"$WORK/home/rigs/rigs.yaml"
+hq legacy-keys >"$HQ/lk"
+expect_empty "legacy-keys: nothing for rig_shared_dirs under a rig" "$HQ/lk"
+expect "KEY_RENAMES: still three rows, none for rig_shared_dirs" '^3 False$' \
+  <(HOME="$WORK/home" python3 -I -c 'import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("omarig_vm", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("omarig_vm", loader))
+loader.exec_module(m)
+print(len(m.KEY_RENAMES), any("rig_shared_dirs" in r[:2] for r in m.KEY_RENAMES))' "$WORK/opt/omarig-vm" 2>&1)
+echo "  a running rig whose list gains a folder"
+m49 "data[\"rigs\"] = [$RA)]"
+h rigs-up
+stub rig "echo \"rig \$*\" >> '$CALLS'
+[ \"\$1 \$2\" = 'ps --json' ] && echo '[{\"name\":\"kernel\",\"status\":\"running\"},{\"name\":\"a-team\",\"status\":\"running\"}]'
+exit 0"
+set_manifest 'data["rigs"][0]["rig_shared_dirs"] = [{"path": "~/work/new-a", "access": "read-write"}]'
+h rigs-up
+expect "running, gains a folder: the note, once" '^1$' <(grep -c 'vm_shared_dirs changed for a-team: the permissions apply at its next launch' "$OUT")
+expect "running, gains a folder: the seats get it" 'rig seat set-permissions dev-impl@a-team --rules .* --operator omarig' "$CALLS"
+expect "running, gains a folder: the recorded list has it" '/work/new-a/' "$SHS/a-team.json"
+expect "running, gains a folder: one call per seat" '^1$' <(grep -c 'rig seat set-permissions dev-impl@a-team' "$CALLS")
+h rigs-up
+expect_not "running, a second run: nothing called" 'seat set-permissions' "$CALLS"
+expect_not "running, a second run: no note" 'vm_shared_dirs changed'
+cp "$WORK/rig.keep109" "$WORK/bin/rig"
+rm -rf "$WORK/home/work" "$WORK/home/team-a" "$WORK/home/team-b" "$WORK/home/team-t"
 echo "git access failures (OMARIG-46, A35)"
 # git fails clone and fetch with the text in $WORK/git-err (printf %b) and exit 128; anything else is the real git.
 stub git "case \" \$* \" in *' clone '*|*' fetch '*) echo \"\$LC_ALL \$GIT_TERMINAL_PROMPT\" >'$WORK/git-env'
@@ -4919,6 +5085,20 @@ echo '  - not a mapping' >>"$WORK/home/rigs/rigs.yaml"
 dv GET /s/p@x/diff.json
 expect "a rigs.yaml that no longer validates: no folders" '^\[\]$' <(dj "d['docs']")
 expect "a rigs.yaml that no longer validates: the seat's own repos still shown" "^\\['r'\\]$" <(dj "[r['name'] for r in d['repos']]")
+# A rig's own rig_shared_dirs with docs: true (OMARIG-109): listed with the others, once though two rigs list it.
+team $'vm_shared_dirs:\n  - path: ~/work/docs1\n    docs: true'
+cat >>"$WORK/home/rigs/rigs.yaml" <<'YAML'
+    rig_shared_dirs:
+      - path: ~/work/docs2
+        docs: true
+  - name: team-r
+    spec: rigs/example-team/rig.yaml
+    rig_shared_dirs:
+      - path: ~/work/docs2
+        docs: true
+YAML
+dv GET /s/p@x/diff.json
+expect "rig_shared_dirs with docs: listed once, after the top-level ones" "^\\['~/work/docs1', '~/work/docs2'\\]$" <(dj "[f['path'] for f in d['docs']]")
 # 38 own repos and 8 folders: 2 folders fit in the 40, 6 are cut off; 40 own repos: no folder.
 Q="$WORK/home/work/q38"
 for i in $(seq 1 38); do mkdir -p "$Q/r$i"; gitc "$Q/r$i" init -q -b main; done

@@ -66,7 +66,8 @@ Or by hand, on your computer:
    `omarig rigs up`.
 4. `omarig doctor`: the warning about old key names is gone.
 
-New and optional, no step: a rig's own `team_home`, `repo_dirs` and `repos`,
+New and optional, no step: `rig_shared_dirs` under a rig (folders for that rig's seats only,
+with the same entries as `vm_shared_dirs`), a rig's own `team_home`, `repo_dirs` and `repos`,
 `rig_agents_md_additional` (a rig's own rules file added to `team-home/AGENTS.md`),
 `seat_herdr_status` (which seats report to herdr-app) and `docs: true` on a `vm_shared_dirs`
 entry (a folder the diff add-on shows under **Documents**).
