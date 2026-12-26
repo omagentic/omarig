@@ -19,9 +19,22 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 # Same layout as in the VM: the helper with the example team next to it.
 mkdir -p "$WORK/opt" "$WORK/bin" "$WORK/home"
+# The host's git config files, taken before the export below changes XDG_CONFIG_HOME
+# (OMARIG-95): the last case checks that none was created, changed or left locked.
+HOST_GIT_FILES=("${XDG_CONFIG_HOME:-$HOME/.config}/git/config" "$HOME/.gitconfig")
+[ -n "${GIT_CONFIG_GLOBAL:-}" ] && HOST_GIT_FILES+=("$GIT_CONFIG_GLOBAL")
+# Prints each host git config file's cksum or "missing", and a line for its .lock if there is one.
+host_git_state() {
+  local f
+  for f in "${HOST_GIT_FILES[@]}"; do
+    if [ -e "$f" ]; then cksum <"$f"; else echo missing; fi
+    if [ -e "$f.lock" ]; then echo "lock $f.lock"; fi
+  done
+}
+HOST_GIT_BEFORE=$(host_git_state)
 # Every git call of this suite reads and writes the sandbox's config, never the host's
 # (~/.config/git/config, ~/.gitconfig): the cases' global config is the sandbox HOME's.
-export XDG_CONFIG_HOME="$WORK/xdg" GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig"
+export XDG_CONFIG_HOME="$WORK/xdg" GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1
 cp "$REPO_ROOT/vm/omarig-vm" "$WORK/opt/"
 cp -R "$REPO_ROOT/templates/team-rigs" "$WORK/opt/example"
 CALLS="$WORK/calls"
@@ -51,6 +64,16 @@ expect() {
 expect_not() {
   if grep -qE -- "$2" "${3:-$OUT}"; then FAIL=$((FAIL + 1)); printf '  FAIL  %s (unexpected /%s/)\n' "$1" "$2"
   else PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"; fi
+}
+# Prints "sandboxed" if git reads no system config and only the sandbox's global one, else why not.
+git_sandbox() {
+  local out
+  [ "${GIT_CONFIG_NOSYSTEM:-}" = 1 ] || { echo "GIT_CONFIG_NOSYSTEM is not 1"; return 0; }
+  case ${GIT_CONFIG_GLOBAL:-} in "$WORK"/*) ;; *) echo "GIT_CONFIG_GLOBAL is outside \$WORK"; return 0 ;; esac
+  case ${XDG_CONFIG_HOME:-} in "$WORK"/*) ;; *) echo "XDG_CONFIG_HOME is outside \$WORK"; return 0 ;; esac
+  out=$(command git -C "$WORK" config --list --show-origin 2>&1 | grep -vF "file:$WORK/")
+  [ -z "$out" ] || { echo "git reads ${out%%$'\n'*}"; return 0; }
+  echo sandboxed
 }
 # old_cwds: the example's spec in ~/rigs as before the team home: every seat in ~/work/example-project.
 old_cwds() {
@@ -4529,6 +4552,10 @@ expect "an argument: exit 2" '^exit=2$'
 expect "provision-user.sh runs the update script" '^bash "\$\{here\}/update-claude\.sh"$' <(grep -E '^bash ' "$REPO_ROOT/vm/provision-user.sh")
 expect_not "provision-user.sh no longer prints the old 'present' line for Claude Code" 'Claude Code .*present' "$REPO_ROOT/vm/provision-user.sh"
 expect "provision-user.sh exports the omarig command for the hint" '^export OMARIG_CMD=' "$REPO_ROOT/vm/provision-user.sh"
+
+echo "The host's git config (OMARIG-95)"
+expect "git is sandboxed" '^sandboxed$' <(git_sandbox)
+expect "the host's git config is unchanged" '^same$' <([ "$(host_git_state)" = "$HOST_GIT_BEFORE" ] && echo same)
 
 echo
 echo "vm-helper: $PASS ok, $FAIL failed"

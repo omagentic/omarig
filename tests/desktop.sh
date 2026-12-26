@@ -19,6 +19,9 @@ PASS=0 FAIL=0
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
+# Git reads only the sandbox's config, never the host's (~/.config/git, ~/.gitconfig, /etc/gitconfig):
+# host/desktop.sh runs git describe in the checkout.
+export XDG_CONFIG_HOME="$WORK/xdg" GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_CONFIG_NOSYSTEM=1
 REAL_OMARCHY=""
 command -v omarchy >/dev/null 2>&1 && REAL_OMARCHY=$(command -v omarchy)
 
@@ -82,6 +85,16 @@ check() {
   shift
   if "$@"; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$what"
   else FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$what"; fi
+}
+# Prints "sandboxed" if git reads no system config and only the sandbox's global one, else why not.
+git_sandbox() {
+  local out
+  [ "${GIT_CONFIG_NOSYSTEM:-}" = 1 ] || { echo "GIT_CONFIG_NOSYSTEM is not 1"; return 0; }
+  case ${GIT_CONFIG_GLOBAL:-} in "$WORK"/*) ;; *) echo "GIT_CONFIG_GLOBAL is outside \$WORK"; return 0 ;; esac
+  case ${XDG_CONFIG_HOME:-} in "$WORK"/*) ;; *) echo "XDG_CONFIG_HOME is outside \$WORK"; return 0 ;; esac
+  out=$(command git -C "$WORK" config --list --show-origin 2>&1 | grep -vF "file:$WORK/")
+  [ -z "$out" ] || { echo "git reads ${out%%$'\n'*}"; return 0; }
+  echo sandboxed
 }
 # Passes if the output (or the given file) matches the pattern.
 expect() {
@@ -332,6 +345,9 @@ if [ -n "$REAL_OMARCHY" ]; then
   if "$REAL_OMARCHY" plugin validate "$WORK/plug" >/dev/null 2>&1; then PASS=$((PASS + 1)); echo "  ok    real omarchy plugin validate accepts the plugin"
   else FAIL=$((FAIL + 1)); echo "  FAIL  real omarchy plugin validate rejects the plugin"; fi
 else echo "  skip  real omarchy plugin validate (omarchy not installed)"; fi
+
+echo "Git config (OMARIG-95)"
+check "git is sandboxed" [ "$(git_sandbox)" = sandboxed ]
 
 echo
 echo "desktop: $PASS ok, $FAIL failed"

@@ -1710,6 +1710,18 @@ conveniences, and the others are [planned](#next-steps).
 - Not run for real: `tests/smoke.sh --vm work --herdr --restart` against a second VM while the
   default VM's team works, a checkout without `config.env`, a stopped chosen VM
 
+**Stubbed and static only, 2026-12-26: the suites leave the host's git config alone (OMARIG-95):**
+- `tests/vm-helper.sh`, `tests/cli.sh`, `tests/desktop.sh`, `tests/hooks.sh` and
+  `tests/installer.sh` each end with "git is sandboxed" (`GIT_CONFIG_NOSYSTEM=1`, the global
+  config in the sandbox, no config file outside it); `tests/vm-helper.sh` and `tests/cli.sh` also
+  check that the host's `~/.config/git/config` and `~/.gitconfig` are unchanged; `tests/cli.sh`'s
+  tools dir has no `hyprctl`
+- `tests/vm-helper.sh`: 1848 ok, 0 failed; `tests/cli.sh`: 2006 ok, 0 failed; `tests/desktop.sh`:
+  102 ok, 0 failed; `tests/hooks.sh`: 31 ok, 0 failed; `tests/installer.sh`: 17 ok, 0 failed
+  (Linux, no `/dev/kvm`); `tests/smoke.sh`: `smoke: 213 ok, 0 failed`
+- Not run for real: the suites on a host with a real `~/.gitconfig` and an `/etc/gitconfig`, and
+  `tests/desktop.sh` and `tests/cli.sh` on Omarchy
+
 ---
 
 ## Next steps

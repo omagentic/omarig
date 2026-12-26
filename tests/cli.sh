@@ -21,16 +21,30 @@ PASS=0 FAIL=0
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home" "$WORK/bin" "$WORK/state"
+# The host's git config files, taken before the export below changes XDG_CONFIG_HOME
+# (OMARIG-95): the last case checks that none was created, changed or left locked.
+HOST_GIT_FILES=("${XDG_CONFIG_HOME:-$HOME/.config}/git/config" "$HOME/.gitconfig")
+[ -n "${GIT_CONFIG_GLOBAL:-}" ] && HOST_GIT_FILES+=("$GIT_CONFIG_GLOBAL")
+# Prints each host git config file's cksum or "missing", and a line for its .lock if there is one.
+host_git_state() {
+  local f
+  for f in "${HOST_GIT_FILES[@]}"; do
+    if [ -e "$f" ]; then cksum <"$f"; else echo missing; fi
+    if [ -e "$f.lock" ]; then echo "lock $f.lock"; fi
+  done
+}
+HOST_GIT_BEFORE=$(host_git_state)
 # Every git call of this suite reads and writes the sandbox's config, never the host's
 # (~/.config/git/config, ~/.gitconfig): the cases' global config is the sandbox HOME's.
-export XDG_CONFIG_HOME="$WORK/xdg" GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig"
-# The cases off Omarchy need no omarchy command, and a real one in /usr/bin would be found
-# through PATH. $WORK/tools links every command of /usr/bin and /bin except omarchy*, and
+export XDG_CONFIG_HOME="$WORK/xdg" GIT_CONFIG_GLOBAL="$WORK/home/.gitconfig" GIT_CONFIG_NOSYSTEM=1
+# The cases off Omarchy need no omarchy or hyprctl command, and a real one in /usr/bin would be
+# found through PATH (hyprctl reload would reload the real Hyprland). $WORK/tools links every
+# command of /usr/bin and /bin except omarchy* and hyprctl, and
 # the cases' PATH is $WORK/bin plus $WORK/tools.
 mkdir -p "$WORK/tools"
 for f in /usr/bin/* /bin/*; do
   n=${f##*/}
-  case $n in omarchy*) continue ;; esac
+  case $n in omarchy* | hyprctl) continue ;; esac
   [ -e "$WORK/tools/$n" ] || ln -s "$f" "$WORK/tools/$n"
 done
 # A copy of the repo, so config.env and .state stay out of the real checkout.
@@ -418,6 +432,16 @@ check() {
   local n=$1; shift
   if "$@"; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$n"
   else FAIL=$((FAIL + 1)); printf '  FAIL  %s\n' "$n"; fi
+}
+# Prints "sandboxed" if git reads no system config and only the sandbox's global one, else why not.
+git_sandbox() {
+  local out
+  [ "${GIT_CONFIG_NOSYSTEM:-}" = 1 ] || { echo "GIT_CONFIG_NOSYSTEM is not 1"; return 0; }
+  case ${GIT_CONFIG_GLOBAL:-} in "$WORK"/*) ;; *) echo "GIT_CONFIG_GLOBAL is outside \$WORK"; return 0 ;; esac
+  case ${XDG_CONFIG_HOME:-} in "$WORK"/*) ;; *) echo "XDG_CONFIG_HOME is outside \$WORK"; return 0 ;; esac
+  out=$(command git -C "$WORK" config --list --show-origin 2>&1 | grep -vF "file:$WORK/")
+  [ -z "$out" ] || { echo "git reads ${out%%$'\n'*}"; return 0; }
+  echo sandboxed
 }
 # Sets one value in the test copy's config.env.
 set_cfg() { sed -i.bak "s|^$1=.*|$1=$2|" "$REPO/config.env"; }
@@ -4389,6 +4413,11 @@ expect "menu popup: Zed warns, opens and waits for a key in the menu" '^WARNING:
 expect "menu popup: the menu waits for a key after Zed" 'Press any key to return to the menu'
 check "menu popup: Zed is not started in a new window" test ! -s "$LAUNCH_LOG"
 rm -f "$WORK/bin/omarchy-launch-tui"
+
+echo "The host's git config (OMARIG-95)"
+check "git is sandboxed" [ "$(git_sandbox)" = sandboxed ]
+check "the tools dir has no hyprctl and no omarchy*" [ -z "$(find "$WORK/tools" -maxdepth 1 \( -name 'omarchy*' -o -name hyprctl \) -print)" ]
+check "the host's git config is unchanged" [ "$(host_git_state)" = "$HOST_GIT_BEFORE" ]
 
 echo
 echo "cli: $PASS ok, $FAIL failed"

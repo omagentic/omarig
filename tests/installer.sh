@@ -22,8 +22,8 @@ PASS=0 FAIL=0
 [ "$(uname -s)" = Linux ] || { echo "installer test: Linux only, skipped"; exit 0; }
 
 WORK=$(mktemp -d)
-# Git reads only the sandbox's config, never the host's (~/.config/git, ~/.gitconfig).
-export XDG_CONFIG_HOME="$WORK/xdg" GIT_CONFIG_GLOBAL="$WORK/gitconfig"
+# Git reads only the sandbox's config, never the host's (~/.config/git, ~/.gitconfig, /etc/gitconfig).
+export XDG_CONFIG_HOME="$WORK/xdg" GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_CONFIG_NOSYSTEM=1
 SERVER_PID=""
 # Stops the test's HTTP server and removes the sandbox.
 cleanup() {
@@ -157,6 +157,16 @@ run_case() {
   [ "$VERBOSE" = 1 ] && { echo "--- $name"; cat "$d/out" "$d/calls"; }
 }
 
+# Prints "sandboxed" if git reads no system config and only the sandbox's global one, else why not.
+git_sandbox() {
+  local out
+  [ "${GIT_CONFIG_NOSYSTEM:-}" = 1 ] || { echo "GIT_CONFIG_NOSYSTEM is not 1"; return 0; }
+  case ${GIT_CONFIG_GLOBAL:-} in "$WORK"/*) ;; *) echo "GIT_CONFIG_GLOBAL is outside \$WORK"; return 0 ;; esac
+  case ${XDG_CONFIG_HOME:-} in "$WORK"/*) ;; *) echo "XDG_CONFIG_HOME is outside \$WORK"; return 0 ;; esac
+  out=$(command git -C "$WORK" config --list --show-origin 2>&1 | grep -vF "file:$WORK/")
+  [ -z "$out" ] || { echo "git reads ${out%%$'\n'*}"; return 0; }
+  echo sandboxed
+}
 # expect <description> <file: out|calls> <grep -E pattern>
 expect() {
   if grep -qE -- "$3" "$CASE_DIR/$2"; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"
@@ -220,6 +230,11 @@ expect "a tag moved upstream: the update still finishes" out '^exit=0$'
 check_tag=$(git -C "$CASE_DIR/omarig" rev-parse 'v0.1.0^{commit}')
 [ "$check_tag" = "$(git -C "$UP" rev-parse HEAD)" ] && echo moved >"$CASE_DIR/moved"
 expect "a tag moved upstream: origin's tag wins" moved '^moved$'
+
+# OMARIG-95: the suite's git calls see only the sandbox's config.
+sb=$(git_sandbox)
+if [ "$sb" = sandboxed ]; then PASS=$((PASS + 1)); printf '  ok    %s\n' "git is sandboxed"
+else FAIL=$((FAIL + 1)); printf '  FAIL  git is sandboxed (%s)\n' "$sb"; fi
 
 # host/install.sh checks /dev/kvm for real; without it only the cases above run.
 if ! { [ -r /dev/kvm ] && [ -w /dev/kvm ]; }; then

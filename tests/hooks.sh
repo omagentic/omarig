@@ -23,8 +23,8 @@ EXTRA=""
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/home"
-# Git reads only the sandbox's config, never the host's (~/.config/git, ~/.gitconfig).
-export XDG_CONFIG_HOME="$WORK/xdg" GIT_CONFIG_GLOBAL="$WORK/gitconfig"
+# Git reads only the sandbox's config, never the host's (~/.config/git, ~/.gitconfig, /etc/gitconfig).
+export XDG_CONFIG_HOME="$WORK/xdg" GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_CONFIG_NOSYSTEM=1
 
 # gitleaks is a hard requirement, like shellcheck for the smoke test.
 GL=$(command -v gitleaks || true)
@@ -80,6 +80,16 @@ try() {
   [ "$VERBOSE" = 1 ] && { echo "--- $name"; cat "$OUT"; }
 }
 
+# Prints "sandboxed" if git reads no system config and only the sandbox's global one, else why not.
+git_sandbox() {
+  local out
+  [ "${GIT_CONFIG_NOSYSTEM:-}" = 1 ] || { echo "GIT_CONFIG_NOSYSTEM is not 1"; return 0; }
+  case ${GIT_CONFIG_GLOBAL:-} in "$WORK"/*) ;; *) echo "GIT_CONFIG_GLOBAL is outside \$WORK"; return 0 ;; esac
+  case ${XDG_CONFIG_HOME:-} in "$WORK"/*) ;; *) echo "XDG_CONFIG_HOME is outside \$WORK"; return 0 ;; esac
+  out=$(command git -C "$WORK" config --list --show-origin 2>&1 | grep -vF "file:$WORK/")
+  [ -z "$out" ] || { echo "git reads ${out%%$'\n'*}"; return 0; }
+  echo sandboxed
+}
 # expect <description> <grep -E pattern>: the last run's output matches.
 expect() {
   if grep -qE -- "$2" "$OUT"; then PASS=$((PASS + 1)); printf '  ok    %s\n' "$1"
@@ -187,6 +197,11 @@ printf 'key=AKIA%s\n' 'IOSFODNN7EXAMPLF' >"$R/keys.txt"
 sgit -C "$R" add keys.txt
 try skip sgit -C "$R" commit -q --no-verify -m "skipped"
 expect "git commit --no-verify skips the hook" '^exit=0$'
+
+# OMARIG-95: every git call of this suite saw only the sandbox's config.
+sb=$(git_sandbox)
+if [ "$sb" = sandboxed ]; then PASS=$((PASS + 1)); printf '  ok    %s\n' "git is sandboxed"
+else FAIL=$((FAIL + 1)); printf '  FAIL  git is sandboxed (%s)\n' "$sb"; fi
 
 echo
 echo "hooks: $PASS ok, $FAIL failed"
