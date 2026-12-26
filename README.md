@@ -502,7 +502,7 @@ for each, with the `--vm` form that replaces it.
 | Command | Purpose / description |
 |---|---|
 | `omarig doctor` | **Check everything**<br>Terminal control characters from the VM are removed from the output; error messages go to stdout as well |
-| `omarig logs [-n N] [-f]` | **Daemon log**<br>`~/.openrig/daemon.log` in the VM; `-f` follows it. Terminal control characters from the VM are removed; `attach`, `shell` and `rig` are real terminals and aren't filtered |
+| `omarig logs [-n N] [-f]` | **Daemon log**<br>`~/.openrig/daemon.log` in the VM; `-f` follows it. Terminal control characters from the VM are removed; `attach`, `shell` and `rig` are real terminals and aren't filtered: there your terminal's clipboard settings count ([security, Known limits 10](docs/security.md#known-limits)) |
 | `omarig logs --journal` | **systemd unit**<br>`journalctl --user -u openrig-daemon`, with the same filter |
 | `omarig rig daemon logs` | **OpenRig's own view** |
 | `omarig rig crash-cart` | **Daemon dead?** |
