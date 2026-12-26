@@ -20,14 +20,18 @@ setup::parse_args() {
   export OMARIG_YES=${OMARIG_YES:-0}
 }
 
-# Creates config.env from the example if there is none, then checks everything
-# that can stop setup, before host/install.sh installs anything.
+# Creates config.env from the example for the default VM if there is none, then
+# checks everything that can stop setup, before host/install.sh installs
+# anything.
 # Globals:
-#   FIRST_TEAM_ASK, REPO_ROOT (read)
+#   FIRST_TEAM_ASK, REPO_ROOT, SELECTED_VM (read)
 # Outputs:
 #   Progress lines to stdout; the error it stops with to stderr.
 setup::check() {
-  if [[ ! -f "${REPO_ROOT}/config.env" ]]; then
+  # Without a config.env the default VM is omarig (config::choose); another VM
+  # has its own settings file.
+  if [[ ! -f "${REPO_ROOT}/config.env" ]] \
+    && [[ "${SELECTED_VM:-omarig}" = omarig ]]; then
     cp "${REPO_ROOT}/config.example.env" "${REPO_ROOT}/config.env"
     info "Created ${REPO_ROOT}/config.env from the example. Its defaults" \
       "work for a first run with the example team;"

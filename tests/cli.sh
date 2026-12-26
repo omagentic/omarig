@@ -2457,6 +2457,34 @@ rm -f "$REPO/config.env"
 o setup
 expect "setup on a first run: names the sentence for Claude Code (OMARIG-61)" 'your own team later: ask Claude Code "Create my first omarig team rigs repo" \(omarig skill\)'
 expect_not "setup on a first run: no identity or key step" 'git identity|SSH key'
+expect "setup on a first run: creates config.env" "Created $REPO/config\.env from the example"
+check "setup on a first run: config.env is the example" cmp -s "$REPO/config.example.env" "$REPO/config.env"
+rm -f "$REPO/config.env"
+o --vm omarig setup
+check "setup --vm omarig (the default VM), no config.env: created too" cmp -s "$REPO/config.example.env" "$REPO/config.env"
+# Another VM (OMARIG-94): setup's checks pass with the VM's own settings; the stubbed installer ends it.
+cp "$VMC/work.env" "$WORK/work.env.orig"
+# A size every test machine has: setup checks it against the host.
+sed -i.bak -e 's/^VM_CPUS=.*/VM_CPUS=1/' -e 's/^VM_MEMORY=.*/VM_MEMORY=1GiB/' "$VMC/work.env"
+cp "$VMC/work.env" "$WORK/work.keep"
+rm -f "$REPO/config.env" "$VMS/work"
+o --vm work setup
+expect "setup --vm work, no config.env: the checks pass, the installer runs" '^INSTALLER RAN$'
+expect_not "setup --vm work, no config.env: none announced" 'Created .*config\.env'
+check "setup --vm work, no config.env: none created" [ ! -e "$REPO/config.env" ]
+check "setup --vm work, no config.env: its settings file is unchanged" cmp -s "$WORK/work.keep" "$VMC/work.env"
+expect "setup --vm work, no config.env: it is the VM work that is claimed" "^$REPO\$" "$VMS/work"
+o --vm nope setup
+expect "setup --vm nope, no settings file: names it" 'no settings file for VM nope'
+expect "setup --vm nope, no settings file: exit 1" '^exit=1$'
+check "setup --vm nope, no settings file: no config.env" [ ! -e "$REPO/config.env" ]
+cp "$REPO/config.example.env" "$REPO/config.env"
+set_cfg VM_CPUS 3
+cp "$REPO/config.env" "$WORK/config.keep"
+o --vm work setup
+expect "setup --vm work, with a config.env: the checks pass, the installer runs" '^INSTALLER RAN$'
+check "setup --vm work, with a config.env: unchanged" cmp -s "$WORK/config.keep" "$REPO/config.env"
+cp "$WORK/work.env.orig" "$VMC/work.env"
 cp "$REPO/config.example.env" "$REPO/config.env"
 o --help
 expect "help: config is in the Setup group" '^  config path\|get\|set\|list$'
