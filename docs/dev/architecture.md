@@ -50,7 +50,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `rigs` | `rigs.sh` | `omarig-vm rigs-pull`, `rigs-up` |
 | `open` | `open.sh`, `open-list.sh`, `open-herdr.sh`, `open-grid.sh`, `open-cmux.sh` | `omarig-vm rig-list` (the numbered list, through `load_rigs` in `lib/common.sh`, which `menu` uses too), `omarig-vm seat-names`, `omarig-vm attach` (in each tab); `lib/py/kv_state.py`, `herdr_state.py`, `cmux_ref.py` |
 | `bridge` | `bridge.sh` | `lib/py/seat_known.py`, `omarig open` |
-| `doctor` | `doctor.sh`, `doctor-isolation.sh`, `doctor-net.sh`, `doctor-ssh.sh`, `doctor-openrig.sh`, `doctor-seats.sh` | `omarig-vm rig-status`, `secret-check`, `compact-check` (with its `pane` lines), `firewall-allow`, `auth-check`, `forge-status` |
+| `doctor` | `doctor.sh`, `doctor-isolation.sh`, `doctor-net.sh`, `doctor-ssh.sh`, `doctor-openrig.sh`, `doctor-signin.sh`, `doctor-seats.sh` | `omarig-vm rig-status`, `secret-check`, `compact-check` (with its `pane` lines), `firewall-allow`, `auth-check`, `forge-status` |
 | `ssh-config` | (`bin/omarig` prints it; its help entry is in `help.sh`) | |
 | `self-update` | `self-update.sh` | `git` on the host, then `setup` for the chosen VM, which names the checkout's other VMs |
 | `version` | `version.sh` | `git describe --tags` in the checkout, release tags (vX.Y.Z) only, nothing else |

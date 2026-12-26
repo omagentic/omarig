@@ -178,8 +178,10 @@ git() { if [ "$1" = ls-remote ]; then [ -z "${VM_NOREAD:-}" ]
 tail() { [ -z "${TAIL_FAIL:-}" ] || { echo "tail: cannot open" >&2; return 3; }; echo "tail $*"; }
 # journalctl: answers for the log commands.
 journalctl() { echo "journalctl $*"; }
+# claude auth status: a login exists (exit 0); NO_LOGIN=1: none (exit 1, as Claude Code 2.1.358 does).
+claude() { [ "$1 $2" = "auth status" ] || return 127; [ -z "${NO_LOGIN:-}" ] || { echo "{\"loggedIn\": false}"; return 1; }; echo "{\"loggedIn\": true}"; }
 export IN_VM=1
-export -f rig omarig-vm git tail journalctl
+export -f rig omarig-vm git tail journalctl claude
 # HOSTILE_VM=1: every answer from the VM also carries HOSTILE_PAYLOAD, on stdout and stderr (A11).
 if [ -n "${HOSTILE_VM:-}" ]; then
   bash -c "$*"; rc=$?
@@ -3544,6 +3546,141 @@ expect "rigs: rig ps failing with the daemon up is a failure" '^  FAIL  rig ps -
 expect "rigs: one failure counted" '^fails=1$'
 dc 'doctor_daemon=0; doctor::check_rigs'
 expect "rigs: the daemon down is only a note" '^  note  no rigs yet \(daemon not running\)$'
+
+echo "doctor: no login yet is a warning, hints name the checked VM (OMARIG-90)"
+# The sign-in check: claude auth status or claude.env says whether a login exists; claude -p
+# (omarig-vm auth-check) runs only then. ASKED marks that auth-check was asked.
+nologin='vm_answer "claude auth status" 1; vm_answer "test -s*" 1; vm_answer "omarig-vm auth-check" 0 ASKED'
+pre "$nologin"
+dc doctor::check_signin
+expect "sign-in, no login: a warning with the command" '^  warn  Claude Code is not signed in yet \(the daemon and the seats need it\): omarig login$'
+expect "sign-in, no login: not counted" '^fails=0$'
+expect_not "sign-in, no login: claude -p is not tried" 'ASKED|FAIL'
+pre "VM_NAME=work; $nologin"
+dc doctor::check_signin
+expect "sign-in, no login, --vm work: the command for that VM" '^  warn  .*: omarig --vm work login$'
+expect "sign-in, no login, --vm work: not counted" '^fails=0$'
+failing='vm_answer "claude auth status" 0; vm_answer "omarig-vm auth-check" 1 "claude -p failed (exit 1): 401"'
+pre "$failing"
+dc doctor::check_signin
+expect "sign-in, a login that fails: a failure with the command" '^  FAIL  Claude Code: claude -p failed \(exit 1\): 401 \(omarig login\)$'
+expect "sign-in, a login that fails: one failure counted" '^fails=1$'
+pre "VM_NAME=work; $failing"
+dc doctor::check_signin
+expect "sign-in, a login that fails, --vm work: the command for that VM" '^  FAIL  Claude Code: claude -p failed \(exit 1\): 401 \(omarig --vm work login\)$'
+pre 'vm_answer "claude auth status" 1; vm_answer "test -s*" 0; vm_answer "omarig-vm auth-check" 0 "ok: Claude Code responds"'
+dc doctor::check_signin
+dc_ok "sign-in, a setup token only"
+expect "sign-in, a setup token only: claude -p tried, ok" '^  ok    Claude Code responds$'
+# The daemon's note uses the same test.
+down='vm_answer "rig ps --json >/dev/null 2>&1" 1'
+pre "$down; $nologin
+$openrig_ok"
+dc doctor::check_openrig
+expect "openrig, no login, daemon down: the note names login" "^  note  daemon not started yet: it starts after 'omarig login'$"
+expect "openrig, no login, daemon down: not counted" '^fails=0$'
+pre "VM_NAME=work; $down; $nologin
+$openrig_ok"
+dc doctor::check_openrig
+expect "openrig, no login, --vm work: the note names that VM's login" "^  note  daemon not started yet: it starts after 'omarig --vm work login'$"
+pre "$down; vm_answer \"claude auth status\" 0
+$openrig_ok"
+dc doctor::check_openrig
+expect "openrig, a login, daemon down: still a failure" '^  FAIL  daemon is not running \(logs: omarig shell journalctl --user -u openrig-daemon\)$'
+pre "VM_NAME=work; $down; vm_answer \"claude auth status\" 0
+$openrig_ok"
+dc doctor::check_openrig
+expect "openrig, daemon down, --vm work: the log command for that VM" '\(logs: omarig --vm work shell journalctl --user -u openrig-daemon\)$'
+pre 'VM_NAME=work; vm_answer "command -v gh*" 1; vm_answer "systemctl --user is-active*" 1; vm_answer "head -c 20*" 1'"
+$openrig_ok"
+dc doctor::check_openrig OPEN_IN=herdr
+expect "openrig, --vm work: gh/glab missing names that VM's setup" '^  FAIL  gh/glab missing \(omarig --vm work setup\)$'
+expect "openrig, --vm work: Herdr not running names that VM's setup" '^  FAIL  Herdr server or omarig-herdr-watch not running in the VM \(omarig --vm work setup\)$'
+expect "openrig, --vm work: the labels note names that VM's setup" 'still say "Open in cmux" \(omarig --vm work setup; after an OpenRig update'
+pre "VM_NAME=work; $openrig_ok"'; host_port_owner() { :; }'
+dc 'doctor::web_ui 1'
+expect "web UI, --vm work: nothing listening names that VM's setup" '^  FAIL  nothing listens on host port 17433 \(is it blocked\? omarig --vm work setup\)$'
+# Every other converted hint, with the second VM selected after load_config (VM_NAME=work).
+mv "$WORK/home/.config/omarig/ssh/omarig.conf" "$WORK/conf.away"
+pre 'VM_NAME=work'
+dc doctor::check_host
+expect "host, --vm work: no SSH config names that VM's setup" '^  FAIL  SSH config missing \(omarig --vm work setup\)$'
+mv "$WORK/conf.away" "$WORK/home/.config/omarig/ssh/omarig.conf"
+pre 'VM_NAME=work; limactl() { case "$*" in *Config.Mounts*) echo "[{\"location\":\"~\"}]" ;; *) command limactl "$@" ;; esac; }
+vm_answer "test ! -e /Users*" 0'
+dc doctor::isolation_mounts
+expect "isolation, --vm work: mounts name that VM's setup" '^  FAIL  Lima config contains mounts: \[\{"location":"~"\}\] \(omarig --vm work setup\)$'
+pre 'VM_NAME=work'
+dc doctor::isolation_firewall NFT_TABLE=/dev/null
+expect "isolation, --vm work: no loopback rule names that VM's setup" '^  FAIL  firewall rule for the host loopback missing \(omarig --vm work setup\)$'
+expect "isolation, --vm work: no private-network rule names that VM's setup" '^  FAIL  firewall rule for private networks missing \(omarig --vm work setup\)$'
+dc 'doctor::fw_exceptions ""' FW_ALLOW_FAIL=1
+expect "firewall exceptions, --vm work: names that VM's setup" '^  FAIL  firewall exceptions: the VM could not check PRIVATE_NET_ALLOW \(omarig --vm work setup\)$'
+pre "VM_NAME=work; DIFF_PORT_FORWARD=on; curl() { echo 200; }"
+dc doctor::isolation_diff
+expect "diff view, --vm work: a foreign Host answered names that VM's setup" '\(want 403; omarig --vm work setup restarts it\)$'
+pre "VM_NAME=work; DIFF_PORT_FORWARD=on; curl() { case \"\$*\" in *\"Host: rebind\"*) echo 403 ;; *) echo 000 ;; esac; }"
+dc doctor::isolation_diff
+expect "diff view, --vm work: not answering names that VM's setup" '; run omarig --vm work setup$'
+pre 'VM_NAME=work'
+dc doctor::ssh_sessions SSHD_T='maxsessions 10\n'
+expect "ssh, --vm work: the session limit names that VM's commands" '\(omarig --vm work setup, then omarig --vm work down && omarig --vm work up\)$'
+dc doctor::ssh_sessions MASTER_PID=4242 MASTER_ETIME='   33:20' DROPIN_AGE=1000
+expect "ssh, --vm work: an old connection names that VM's commands" 'keeps the old one; omarig --vm work down && omarig --vm work up ends it'
+dc doctor::ssh_sessions PS_OUT="$(for i in $(seq 1 85); do printf 'ssh -F @CONF@ -t lima-omarig omarig-vm attach s%s@example-team\\n' "$i"; done)"
+expect "ssh, --vm work: sessions near the limit name that VM's down" '\(omarig --vm work down ends all\)$'
+dc doctor::secrets SECRET_CHECK='dir 755\nfile API_TOKEN 644\nmissing JIRA_API_TOKEN\n'
+expect "secrets, --vm work: the folder's mode names that VM's shell" '\(omarig --vm work shell chmod 700 \.config/omarig/secrets\)$'
+expect "secrets, --vm work: a file's mode names that VM's secret set" '\(omarig --vm work secret set API_TOKEN writes it again\)$'
+expect "secrets, --vm work: a missing secret names that VM's secret set" '\(omarig --vm work secret set JIRA_API_TOKEN\)$'
+expect "secrets, --vm work: the count names that VM's secret list" '\(names: omarig --vm work secret list\)$'
+dc doctor::secrets SECRET_CHECK=''
+expect "secrets, --vm work: none stored names that VM's secret set" '\(optional: omarig --vm work secret set <NAME>\)$'
+pre 'VM_NAME=work; vm_answer "omarig-vm secret-check" 1'
+dc doctor::secrets
+expect "secrets, --vm work: the check failing names that VM's rigs pull and setup" 'omarig --vm work rigs pull shows why; or omarig --vm work setup\)$'
+pre 'VM_NAME=work; vm_answer "omarig-vm forge-status" 0 ""'
+dc doctor::check_git_account
+expect "git account, --vm work: both ways name that VM" 'guided: omarig --vm work git-setup github\|gitlab <org>/<repo>; own token: omarig --vm work forge-login github\|gitlab;'
+pre "VM_NAME=work; vm_ssh() { case \$1 in 'omarig-vm git-status') return 1 ;; esac; }"
+dc doctor::check_git_access
+expect "git access, --vm work: no answer names that VM's setup" '\(omarig --vm work setup brings it up to date\)$'
+pre 'VM_NAME=work'
+dc 'doctor_daemon=1; doctor::check_rigs' HELPER_EXIT=2
+expect "rigs, --vm work: the stale helper names that VM's setup" '^  FAIL  The VM helper is out of date \(omarig expects API 1\)\. Run: omarig --vm work setup$'
+vx '' 'printf "%s\n" "${VM_HELPER_STALE}"'
+expect "VM_HELPER_STALE for open and the menu: unchanged" '^The VM helper is out of date \(omarig expects API 1\)\. Run: omarig setup$'
+# The whole run: no login adds no failure (the same summary as with a login), and the warning.
+o doctor
+grep -E '^doctor: ' "$OUT" >"$WORK/doctor-login"
+NO_LOGIN=1 o doctor
+expect "doctor, no login: the warning" '^  warn  Claude Code is not signed in yet .*: omarig login$'
+expect "doctor, no login: the same summary as with a login" "^$(cat "$WORK/doctor-login")\$"
+expect_not "doctor, no login: no sign-in failure" 'FAIL  Claude Code'
+NO_LOGIN=1 o --vm work doctor
+expect "doctor --vm work, no login: the warning names that VM" '^  warn  Claude Code is not signed in yet .*: omarig --vm work login$'
+# Guard (AK 1): no doctor message names an omarig command without $(omarig_cmd) or ${c}: any
+# "omarig <word>", so a new subcommand is caught too. String pieces continued on the next line
+# are joined first; comments don't count. Allowed: phrases that name a feature, not a step to run.
+hard=$(python3 -I - "$REPO"/lib/cmd/doctor*.sh <<'PY'
+import re, sys
+cmd = r"omarig [a-z][a-z-]*"
+allowed = ("omarig open, bridge", "omarig bridge)", "omarig skill", "omarig open and the bridge",
+           "omarig doesn't")
+for path in sys.argv[1:]:
+    text = re.sub(r'"\s*\\\n\s*"', " ", open(path).read())
+    for n, line in enumerate(text.splitlines(), 1):
+        if line.lstrip().startswith("#"):
+            continue
+        for s in re.findall(r'"([^"]*)"', line):
+            for a in allowed:
+                s = s.replace(a, "")
+            if re.search(cmd, s):
+                print(f"{path}:{n}: {s}")
+PY
+)
+expect "doctor: no hard-coded omarig command in a message" '^0$' <(printf '%s' "$hard" | grep -c .)
+[ -z "$hard" ] || printf '%s\n' "$hard"
 
 echo "the VM helper's API (OMARIG-22)"
 pre ':'
