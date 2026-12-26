@@ -16,7 +16,7 @@ doctor::check_host() {
     else
       doctor::bad "Lima ${lv} < ${LIMA_MIN_VERSION}"
     fi
-  else doctor::bad "limactl missing (omarig setup)"; fi
+  else doctor::bad "limactl missing ($(omarig_cmd) setup)"; fi
   if command -v herdr-app >/dev/null 2>&1; then
     doctor::ok "$(herdr-app --version | head -n1)"
   else
@@ -33,7 +33,7 @@ doctor::check_host() {
   if [[ -f "${SSH_CONF}" ]]; then
     doctor::ok "SSH config ${SSH_CONF}"
   else
-    doctor::bad "SSH config missing (omarig setup)"
+    doctor::bad "SSH config missing ($(omarig_cmd) setup)"
   fi
   if ssh -G "${SSH_ALIAS}" 2>/dev/null | grep -qi "^hostname 127.0.0.1"; then
     doctor::ok "ssh ${SSH_ALIAS} (include in ~/.ssh/config)"
@@ -76,11 +76,12 @@ doctor::check_vm() {
 doctor::secrets() {
   local line stored=0 dir="" re_dir='^dir ([0-7]{1,4})$' \
     re_file='^file ([A-Z][A-Z0-9_]{0,63}) ([0-7]{1,4})$' \
-    re_missing='^missing ([A-Z][A-Z0-9_]{0,63})$'
+    re_missing='^missing ([A-Z][A-Z0-9_]{0,63})$' c
+  c=$(omarig_cmd)
   if ! vm_lines 'omarig-vm secret-check'; then
     doctor::bad \
-      "secrets: omarig-vm secret-check failed (rigs.yaml invalid? omarig" \
-      "rigs pull shows why; or omarig setup)"
+      "secrets: omarig-vm secret-check failed (rigs.yaml invalid?" \
+      "${c} rigs pull shows why; or ${c} setup)"
     return
   fi
   while IFS= read -r line; do
@@ -89,18 +90,18 @@ doctor::secrets() {
       # shellcheck disable=SC2088 # ~ in the message is meant literally
       [[ $((8#${dir})) -eq $((8#700)) ]] \
         || doctor::bad \
-          "~/.config/omarig/secrets has mode ${dir}, expected 700 (omarig" \
-          "shell chmod 700 .config/omarig/secrets)"
+          "~/.config/omarig/secrets has mode ${dir}, expected 700" \
+          "(${c} shell chmod 700 .config/omarig/secrets)"
     elif [[ ${line} =~ ${re_file} ]]; then
       stored=$((stored + 1))
       [[ $((8#${BASH_REMATCH[2]})) -eq $((8#600)) ]] \
         || doctor::bad \
           "secret ${BASH_REMATCH[1]} has mode ${BASH_REMATCH[2]}, expected" \
-          "600 (omarig secret set ${BASH_REMATCH[1]} writes it again)"
+          "600 (${c} secret set ${BASH_REMATCH[1]} writes it again)"
     elif [[ ${line} =~ ${re_missing} ]]; then
       doctor::hint \
         "secret ${BASH_REMATCH[1]} is declared in rigs.yaml but not set" \
-        "(omarig secret set ${BASH_REMATCH[1]})"
+        "(${c} secret set ${BASH_REMATCH[1]})"
     fi
   done <<<"${VM_LINES}"
   [[ "${VM_LINES_CUT}" = 0 ]] \
@@ -108,17 +109,17 @@ doctor::secrets() {
       "secrets: the VM's answer was longer than ${SECRET_LIST_MAX} lines or" \
       "${SECRET_BYTES_MAX} bytes; only the start was checked"
   if [[ "${stored}" -gt 0 ]]; then
-    doctor::ok "${stored} secret(s) stored (names: omarig secret list)"
+    doctor::ok "${stored} secret(s) stored (names: ${c} secret list)"
   elif [[ -z "${dir}" ]]; then doctor::hint \
-    "no secrets stored (optional: omarig secret set <NAME>)"; fi
+    "no secrets stored (optional: ${c} secret set <NAME>)"; fi
 }
 
 # Doctor's Rigs section: one line per rig, from omarig-vm rig-status, and a
 # note for each rig omarig doesn't manage. Only lines of its fixed shapes are
 # printed (A11, A21); an out-of-date helper is a failure with the fix.
 # Globals:
-#   DOCTOR_SEAT_NAME_MAX, SECRET_BYTES_MAX, SECRET_LIST_MAX, VM_HELPER_STALE,
-#   VM_LINES, VM_LINES_CUT (read)
+#   DOCTOR_SEAT_NAME_MAX, SECRET_BYTES_MAX, SECRET_LIST_MAX,
+#   VM_HELPER_STALE_HEAD, VM_LINES, VM_LINES_CUT (read)
 #   doctor_daemon (read; doctor::main's local)
 # Outputs:
 #   Check results to stdout.
@@ -129,7 +130,7 @@ doctor::check_rigs() {
   local re_unmanaged=$'^unmanaged\t([A-Za-z0-9][A-Za-z0-9._-]*)$'
   vm_helper rig-status || rc=$?
   if [[ "${rc}" = 2 ]]; then
-    doctor::bad "${VM_HELPER_STALE}"
+    doctor::bad "${VM_HELPER_STALE_HEAD} Run: $(omarig_cmd) setup"
   elif [[ "${rc}" != 0 ]] && [[ "${doctor_daemon:-0}" = 0 ]]; then
     doctor::hint "no rigs yet (daemon not running)"
   elif [[ "${rc}" != 0 ]]; then

@@ -84,8 +84,10 @@ readonly STATUS_TIMEOUT=${OMARIG_STATUS_TIMEOUT:-5}
 readonly VM_HELPER_API=1
 # What open, the menu and doctor say when the helper answers with another API
 # number (or doesn't know --api yet).
+# doctor prints the head with its own command for the VM it checked (OMARIG-90).
 # long-line: one quoted value
-readonly VM_HELPER_STALE="The VM helper is out of date (omarig expects API ${VM_HELPER_API}). Run: omarig setup"
+readonly VM_HELPER_STALE_HEAD="The VM helper is out of date (omarig expects API ${VM_HELPER_API})."
+readonly VM_HELPER_STALE="${VM_HELPER_STALE_HEAD} Run: omarig setup"
 
 # omarig open --panes with a layout.yaml (A36): what the host accepts from
 # omarig-vm layout. The VM checks the same limits; the host checks them again.

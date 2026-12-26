@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# omarig doctor: the OpenRig, sign-in and git account checks.
+# omarig doctor: the OpenRig and git account checks.
 
 # Doctor's OpenRig section: the tools in the VM's PATH, the daemon's unit and
 # state, gh and glab, the Herdr server and watcher, then the web UI. Sets
@@ -10,6 +10,8 @@
 # Outputs:
 #   Check results to stdout.
 doctor::check_openrig() {
+  local c
+  c=$(omarig_cmd)
   # long-line: one command string for the VM
   if vm_ssh 'command -v rig >/dev/null && command -v claude >/dev/null && command -v sqlite3 >/dev/null'; then
     doctor::ok "rig, claude, sqlite3 in PATH without a login shell" \
@@ -22,25 +24,24 @@ doctor::check_openrig() {
   if vm_ssh "${VM_DAEMON_CHECK}"; then
     doctor::ok "daemon is running"
     doctor_daemon=1
-  elif ! vm_ssh 'claude auth status' >/dev/null 2>&1 \
-    && ! vm_ssh 'test -s ~/.config/omarig/claude.env'; then
-    doctor::hint "daemon not started yet: it starts after 'omarig login'"
+  elif ! doctor::has_login; then
+    doctor::hint "daemon not started yet: it starts after '${c} login'"
   else
     doctor::bad \
-      "daemon is not running (logs: omarig shell journalctl --user -u" \
-      "openrig-daemon)"
+      "daemon is not running (logs:" \
+      "${c} shell journalctl --user -u openrig-daemon)"
   fi
   if vm_ssh 'command -v gh >/dev/null && command -v glab >/dev/null'; then
     doctor::ok "gh and glab installed"
-  else doctor::bad "gh/glab missing (omarig setup)"; fi
+  else doctor::bad "gh/glab missing (${c} setup)"; fi
   # long-line: one command string for the VM
   if vm_ssh 'systemctl --user is-active --quiet herdr-server && systemctl --user is-active --quiet omarig-herdr-watch'; then
     doctor::ok "Herdr server and watcher running (web UI \"Open in herdr\" →" \
       "omarig bridge)"
   else
     doctor::bad \
-      "Herdr server or omarig-herdr-watch not running in the VM (omarig" \
-      "setup)"
+      "Herdr server or omarig-herdr-watch not running in the VM" \
+      "(${c} setup)"
   fi
   doctor::web_ui "${doctor_daemon}"
   return 0
@@ -61,8 +62,8 @@ doctor::web_ui() {
     if vm_ssh 'head -c 20 "$(pnpm ls -g --depth=0 --json | jq -r '"'"'.[0].dependencies["@openrig/cli"].path'"'"')"/ui/dist/assets/index-*.js | grep -q omarig-ui-labels'; then
       doctor::ok "web UI buttons labelled \"Open in herdr\""
     else doctor::hint \
-      "web UI buttons still say \"Open in cmux\" (omarig setup; after an" \
-      "OpenRig update the labels may no longer match)"; fi
+      "web UI buttons still say \"Open in cmux\" ($(omarig_cmd) setup;" \
+      "after an OpenRig update the labels may no longer match)"; fi
   fi
   if [[ "${UI_PORT_FORWARD}" = on ]] && [[ "$1" = 0 ]]; then
     doctor::hint "web UI is checked once the daemon runs"
@@ -75,7 +76,7 @@ doctor::web_ui() {
           "host port ${UI_HOST_PORT} is forwarded by Lima (${owner})" ;;
       "") doctor::bad \
         "nothing listens on host port ${UI_HOST_PORT} (is it blocked?" \
-        "omarig setup)" ;;
+        "$(omarig_cmd) setup)" ;;
       *) doctor::bad "host port ${UI_HOST_PORT} is taken by another process" \
         "(${owner}); set UI_HOST_PORT in ${CONFIG_FILE}" ;;
     esac
@@ -86,25 +87,13 @@ doctor::web_ui() {
   return 0
 }
 
-# Doctor's sign-in section: Claude Code's sign-in in the VM.
-# Outputs:
-#   Check results to stdout.
-doctor::check_signin() {
-  local out
-  if out=$(vm_ssh 'omarig-vm auth-check' 2>&1); then
-    doctor::ok "${out#ok: }"
-  else
-    doctor::bad "Claude Code: ${out} (omarig login)"
-  fi
-  return 0
-}
-
 # Doctor's section on the agents' git account: one line per forge login in the
 # VM, a failure for one that isn't signed in.
 # Outputs:
 #   Check results to stdout.
 doctor::check_git_account() {
-  local who l
+  local who l c
+  c=$(omarig_cmd)
   who=$(vm_ssh 'omarig-vm forge-status' 2>/dev/null || true)
   if [[ -n "${who}" ]]; then
     while IFS= read -r l; do
@@ -118,9 +107,9 @@ doctor::check_git_account() {
       esac
     done <<<"${who}"
   else doctor::hint \
-    "no forge login yet (guided: omarig git-setup github|gitlab" \
-    "<org>/<repo>; own token: omarig forge-login github|gitlab; other hosts:" \
-    "docs/agent-identity.md)"; fi
+    "no forge login yet (guided: ${c} git-setup github|gitlab" \
+    "<org>/<repo>; own token: ${c} forge-login github|gitlab;" \
+    "other hosts: docs/agent-identity.md)"; fi
   return 0
 }
 
@@ -139,7 +128,7 @@ doctor::check_git_access() {
   local repo_re='^repo github\.com ([A-Za-z0-9-]{1,39})/[A-Za-z0-9._-]{1,100}$'
   if ! vm_lines 'omarig-vm git-status' </dev/null; then
     doctor::hint "git's access per host unknown: the VM's helper didn't" \
-      "answer (omarig setup brings it up to date)"
+      "answer ($(omarig_cmd) setup brings it up to date)"
     return 0
   fi
   while IFS= read -r l; do

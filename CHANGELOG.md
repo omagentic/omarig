@@ -46,17 +46,22 @@ its date, and the tag carries its text.
   `omarig down && omarig up`.
 - The team rules in the template's `team-home/AGENTS.md` ask the agents to use pnpm instead of
   npm. This reaches new teams; an existing team adds the rule to its own `team-home/AGENTS.md`.
+- `omarig doctor` reports a Claude Code sign-in that is not there yet as a warning with the
+  command to run, not as a failure; a sign-in that does not work is still a failure (OMARIG-90).
+- `omarig setup` updates Claude Code in the VM to the latest version. Seats already running switch
+  after a restart; setup prints the commands for each team.
+
+### Fixed
+
+- `omarig --vm <name> doctor` names every command it suggests with `--vm <name>` (`login`,
+  `setup`, `secret set …`, `git-setup …`), so a copied command reaches the VM that was checked
+  (OMARIG-90).
 
 ### Security
 
 - `omarig editor` and the VS Code and Zed entries of `omarig menu` warn before the editor opens:
   it logs in as the agents' user, so an agent in the VM can make it run commands on your
   computer (see `docs/security.md`, A41). The editor still opens.
-
-### Changed
-
-- `omarig setup` updates Claude Code in the VM to the latest version. Seats already running switch
-  after a restart; setup prints the commands for each team.
 
 ## 0.3.0 – 2026-12-16
 

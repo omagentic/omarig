@@ -17,7 +17,8 @@ doctor::private_nets() {
     | grep -qE '^[[:space:]]*ip6 daddr \{.*comment "private networks \(A4\)"'; then
     doctor::ok "firewall blocks private networks (LAN, VPN, link-local)"
   else
-    doctor::bad "firewall rule for private networks missing (omarig setup)"
+    doctor::bad "firewall rule for private networks missing" \
+      "($(omarig_cmd) setup)"
   fi
   doctor::fw_exceptions "$1"
   doctor::metadata_probe "$1"
@@ -49,7 +50,7 @@ doctor::fw_exceptions() {
   if ! vm_lines 'omarig-vm firewall-allow -' <<<"${PRIVATE_NET_ALLOW}"; then
     doctor::bad \
       "firewall exceptions: the VM could not check PRIVATE_NET_ALLOW" \
-      "(omarig setup)"
+      "($(omarig_cmd) setup)"
   else
     # Cut per family, like the loaded sets, so a long list doesn't differ only
     # by the cut.

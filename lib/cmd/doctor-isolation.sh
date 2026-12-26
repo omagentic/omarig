@@ -37,7 +37,8 @@ doctor::isolation_mounts() {
       doctor::ok "Lima config has no mounts"
       ;;
     *)
-      doctor::bad "Lima config contains mounts: ${mcfg} (omarig setup)"
+      doctor::bad "Lima config contains mounts: ${mcfg}" \
+        "($(omarig_cmd) setup)"
       ;;
   esac
   if vm_ssh "test ! -e /Users && test ! -e '${HOME}'"; then
@@ -85,7 +86,8 @@ doctor::isolation_firewall() {
     doctor::ok \
       "firewall blocks the host loopback (host.lima.internal, IPv4 and" "IPv6)"
   else
-    doctor::bad "firewall rule for the host loopback missing (omarig setup)"
+    doctor::bad "firewall rule for the host loopback missing" \
+      "($(omarig_cmd) setup)"
   fi
   doctor::private_nets "${fw}"
   return 0
@@ -182,7 +184,7 @@ doctor::isolation_diff() {
     doctor::ok "diff view refuses a foreign Host header (403)"
   else
     doctor::bad "diff view answered a foreign Host header with ${code:-no" \
-      "answer} (want 403; omarig setup restarts it)"
+      "answer} (want 403; $(omarig_cmd) setup restarts it)"
   fi
   code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 "${url}" \
     || true)
@@ -190,7 +192,7 @@ doctor::isolation_diff() {
     doctor::ok "diff view http://127.0.0.1:${DIFF_HOST_PORT} answers"
   else
     doctor::bad "diff view http://127.0.0.1:${DIFF_HOST_PORT} is not" \
-      "answering (${code:-no answer}); run omarig setup"
+      "answering (${code:-no answer}); run $(omarig_cmd) setup"
   fi
   return 0
 }

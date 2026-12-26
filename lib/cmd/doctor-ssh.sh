@@ -10,7 +10,8 @@
 # Outputs:
 #   Check results to stdout.
 doctor::ssh_sessions() {
-  local want limit
+  local want limit c
+  c=$(omarig_cmd)
   want=$(awk '$1 == "MaxSessions" {print $2; exit}' \
     "${REPO_ROOT}/vm/omarig-sshd.conf")
   # limactl directly, not vm_admin: with_timeout can then end it if the VM
@@ -26,7 +27,7 @@ doctor::ssh_sessions() {
   if [[ "${limit}" -lt "${want}" ]]; then
     doctor::bad \
       "SSH allows only ${limit} sessions per connection; many seat tabs" \
-      "print ssh warnings (omarig setup, then omarig down && omarig up)"
+      "print ssh warnings (${c} setup, then ${c} down && ${c} up)"
     return
   fi
   doctor::ssh_sessions_used "${limit}"
@@ -42,7 +43,8 @@ doctor::ssh_sessions() {
 # Outputs:
 #   Check results to stdout.
 doctor::ssh_sessions_used() {
-  local limit=$1 used master file_age conn_age
+  local limit=$1 used master file_age conn_age c
+  c=$(omarig_cmd)
   # sshd gives a connection the limit that applied when it opened. The shared
   # connection's age comes from its master process on the host (ssh -O check
   # needs no session, so it works on a full one), the seconds since the drop-in
@@ -64,7 +66,7 @@ doctor::ssh_sessions_used() {
     && [[ "${conn_age}" -gt "${file_age}" ]]; then
     doctor::hint \
       "SSH: the shared connection is older than the limit of ${limit} and" \
-      "keeps the old one; omarig down && omarig up ends it (and closes" \
+      "keeps the old one; ${c} down && ${c} up ends it (and closes" \
       "open tabs)"
     return
   fi
@@ -77,7 +79,7 @@ doctor::ssh_sessions_used() {
   if [[ $((used * 100)) -ge $((limit * 80)) ]]; then
     doctor::hint \
       "SSH: ${used} of ${limit} sessions in use; close tabs you don't" \
-      "need (omarig down ends all)"
+      "need (${c} down ends all)"
   else
     doctor::ok \
       "SSH: ${used} of ${limit} sessions in use on the shared connection"
