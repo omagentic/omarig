@@ -884,6 +884,19 @@ TSOCK="$WORK/tmux.sock"
 ts() { env -u TMUX -u TMUX_TMPDIR tmux -S "$TSOCK" "$@"; }
 # tclip: the server's set-clipboard value
 tclip() { ts show-options -sv set-clipboard; }
+# tkill: stops the test's server and prints gone once its process has ended (at most 2 s). kill-server
+# returns before the server exits, and a start on the same socket in that moment reaches the exiting
+# server ("server exited unexpectedly", OMARIG-130); tmux leaves the socket file, so the pid is the sign.
+tkill() {
+  local pid i
+  pid=$(ts display-message -p '#{pid}') || { echo gone; return; }
+  ts kill-server
+  for i in $(seq 1 20); do
+    kill -0 "$pid" 2>/dev/null || { echo gone; return; }
+    sleep 0.1
+  done
+  echo "server $pid still running after 2 s"
+}
 if ! tver=$(tmux -V 2>/dev/null) || [ "$(printf '%s' "$tver" | sed -E 's/^tmux ([0-9]+).*/\1/')" -lt 3 ] 2>/dev/null; then
   echo "  note  tmux missing or older than 3.0 (${tver:-none}): the real-tmux cases are skipped"
 else
@@ -906,12 +919,12 @@ else
   ts source-file "$TCONF"
   expect "source-file twice: one hook" '^1$' <(ts show-hooks -g | grep -c '^after-set-option')
   expect "source-file: external again" '^external$' <(tclip)
-  ts kill-server
+  expect "the server is gone before the next one starts" '^gone$' <(tkill)
   grep -v '^set-hook' "$TCONF" >"$WORK/nohook.conf"
   ts -f "$WORK/nohook.conf" new-session -d -s t
   ts set-option -s set-clipboard on
   expect "negative control, the file without the hook: on stays on" '^on$' <(tclip)
-  ts kill-server
+  expect "the negative control's server is gone" '^gone$' <(tkill)
   trap 'rm -rf "$WORK"' EXIT
 fi
 # The block of provision-system.sh with /etc/tmux.conf in the sandbox; runuser runs its command after
