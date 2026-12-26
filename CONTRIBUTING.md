@@ -80,6 +80,8 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
    it addresses, and why the measure is built that way. A user-visible change also adds a short
    bullet for users under `## Unreleased` in `CHANGELOG.md`, in the group for its kind (Added,
    Changed, Fixed or Security; see the file's header); chores, tests and refactors get none.
+   The bullet opens with one bold sentence that says what the change does for users, then the
+   details, and goes next to the bullets of the same feature.
    A change that asks something of users when they update (a renamed or removed setting or key, a
    step they must do by hand) also adds it under `## Unreleased` in `MIGRATIONS.md`, in the headings
    `config.env`, `rigs.yaml`, `Your team repo`, `By hand`; the release renames the section to the

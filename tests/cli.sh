@@ -2898,7 +2898,7 @@ set_cfg VM_MEMORY 1GiB
 cp "$REPO/config.env" "$CFG_KEEP"
 cp "$REPO/config.example.env" "$WORK/config.example.keep"
 sed -i.bak -e 's/^VM_CPUS=.*/VM_CPUS=1/' -e 's/^VM_MEMORY=.*/VM_MEMORY=1GiB/' "$REPO/config.example.env"
-CMOVED='SEAT_COMPACT_PERCENT was 40'
+CMOVED='Seats now compact later and lose less'
 # cset <VM or empty> <case>: omarig setup, which stops at the stubbed installer, after its checks.
 cset() {
   if [ -n "$1" ]; then o --vm "$1" setup; else o setup; fi
@@ -2914,7 +2914,7 @@ cline() {
 }
 cline 'SEAT_COMPACT_PERCENT=40'
 cset '' "an old 40"
-expect "an old 40: says so, with the way back" "^==> SEAT_COMPACT_PERCENT was 40, the old default: it is now 70 in $REPO/config\.env, so seats compact later and lose less\. To keep 40: omarig config set SEAT_COMPACT_PERCENT 40, then omarig setup\.\$"
+expect "an old 40: says so, with the way back" "^==> Seats now compact later and lose less: SEAT_COMPACT_PERCENT was the old default 40 and is now 70 in $REPO/config\.env\. To keep 40: omarig config set SEAT_COMPACT_PERCENT 40, then omarig setup\.\$"
 expect "an old 40: the file says 70" '^SEAT_COMPACT_PERCENT="70"$' "$REPO/config.env"
 check "an old 40: every other line stays" cmp -s <(grep -v '^SEAT_COMPACT_PERCENT=' "$REPO/config.env") <(grep -v 'SEAT_COMPACT_PERCENT=' "$CFG_KEEP")
 check "an old 40: the marker is written" test -f "$CM"
@@ -2957,7 +2957,7 @@ cp "$VMC/work.env" "$WORK/work.env.keep"
 printf 'VM_NAME=work\nVM_CPUS=1\nVM_MEMORY=1GiB\nUI_HOST_PORT=17499\nSEAT_COMPACT_PERCENT=40\n' >"$VMC/work.env"
 rm -f "$REPO/.state/work.seat-compact-70"
 cset work "--vm work"
-expect "--vm work: its commands and its file" "^==> SEAT_COMPACT_PERCENT was 40.* in $VMC/work\.env, .*: omarig --vm work config set SEAT_COMPACT_PERCENT 40, then omarig --vm work setup\.\$"
+expect "--vm work: its commands and its file" "^==> Seats now compact later.* in $VMC/work\.env\. .*: omarig --vm work config set SEAT_COMPACT_PERCENT 40, then omarig --vm work setup\.\$"
 expect "--vm work: its file says 70" '^SEAT_COMPACT_PERCENT="70"$' "$VMC/work.env"
 check "--vm work: config.env is untouched" cmp -s "$REPO/config.env" "$WORK/config.env.before"
 check "--vm work: its own marker" test -f "$REPO/.state/work.seat-compact-70"
@@ -3829,6 +3829,7 @@ check "addon disable --vm cfgvm: the default VM's file is unchanged" cmp -s "$WO
 rm -f "$VMC/cfgvm.env"
 o --help
 expect "help: addon is in the Setup group" '^  addon list\|enable\|disable <name>$'
+expect "help: addon names both add-ons" '^ +switch one: web-ui \(the OpenRig web UI\) or diff \(a$'
 o ui
 expect "ui with the web UI off: names the add-on command" '^omarig: The web UI is off \(an add-on\)\. Turn it on: omarig addon enable web-ui; or without it: ssh -L 17433:127\.0\.0\.1:7433 '
 expect "ui with the web UI off: exit 1" '^exit=1$'

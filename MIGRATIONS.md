@@ -23,8 +23,8 @@ value stays, and a missing line now means 70. If you want 40 back, do it after t
 Claude Code on your computer (omarig skill): "Keep my seats compacting at 40 %". Or by hand:
 `omarig config set SEAT_COMPACT_PERCENT 40`, then `omarig setup`.
 
-`DIFF_PORT_FORWARD` and `DIFF_HOST_PORT` are new and need no step: without their lines the diff
-add-on is off.
+The new settings `DIFF_PORT_FORWARD` and `DIFF_HOST_PORT` need no step: without their lines the
+diff add-on is off.
 
 ### rigs.yaml
 
@@ -63,14 +63,14 @@ Or by hand, on your computer:
 1. Update omarig first: `omarig self-update`, or `omarig setup` if you pulled the omarig repo
    yourself. An older VM helper reads only the old names and ignores the new ones, so a renamed
    `seat_access:` would not restrict its seats until the helper is new.
-2. Rename whole keys only. `shared_dirs` is part of `seat_shared_dirs`, so a plain
+2. Rename whole keys only. The name `shared_dirs` is part of `seat_shared_dirs`, so a plain
    search-and-replace of `shared_dirs` turns `seat_shared_dirs` into `seat_vm_shared_dirs`,
    which omarig doesn't know. Rename `seat_shared_dirs:` first, then `shared_dirs:` and
    `project_dirs:` where each starts a line (after its indent), for example in a search that
    matches `^\s*shared_dirs:`. Comments that name the old keys can change the same way.
 3. Commit, then `omarig rigs pull` (or `omarig rigs push <path>` for a local clone) and
    `omarig rigs up`.
-4. `omarig doctor`: the warning about old key names is gone.
+4. Run `omarig doctor`: the warning about old key names is gone.
 
 New and optional, no step: `rig_shared_dirs` under a rig (folders for that rig's seats only,
 with the same entries as `vm_shared_dirs`), a rig's own `team_home`, `repo_dirs` and `repos`,
@@ -95,7 +95,7 @@ folder.
 Optional: the template's `team-home/AGENTS.md` has new rules. A new team gets them; copy them into
 your own `team-home/AGENTS.md` if you want them:
 
-- rule 6, `pnpm instead of npm; allow install scripts only per project in pnpm-workspace.yaml.`
+- rule 6, `Use pnpm instead of npm; allow install scripts only per project in pnpm-workspace.yaml.`
 - the end of rule 3: write results for the person you work for to read (Markdown, a clear title,
   what and why first), in the folders the startup note marks.
 
@@ -109,7 +109,7 @@ Nothing to do unless your own scripts call `omarig shell` with several words.
 
 ### config.env
 
-Nothing to do. `UI_PORT_FORWARD=off` is the default for new installs only; a missing line still
+Nothing to do. Only new installs get `UI_PORT_FORWARD=off` as the default; a missing line still
 means on, so your install keeps its web UI. Optional: to switch it off, `omarig addon disable
 web-ui`, then `omarig setup`.
 
@@ -128,7 +128,7 @@ Ask Claude Code on your computer (omarig skill): "What do I have to change after
 omarig?" and tell it where you keep your scripts. It names what to change and
 edits a file only when you ask. Or by hand:
 
-`omarig shell` with several words passes each word on unchanged now, so `omarig shell ls
+With several words, `omarig shell` now passes each word on unchanged, so `omarig shell ls
 '~/work'` lists a folder named `~/work` (no `~` expansion). Write one quoted command line
 instead. A single argument is unchanged. Look in your shell aliases, your scripts and the team
 repo's hooks for `omarig shell`:

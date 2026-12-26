@@ -23,8 +23,8 @@ rigs up`. To try local changes first: `omarig rigs push <this clone> && omarig r
 The agents' own git account needs read access to this repo.
 
 To let the seats read or write a directory without an approval prompt each time, list it under
-`vm_shared_dirs` in `rigs.yaml` (the template has a commented example). `omarig rigs up` creates a missing
-directory itself, owner only; an existing one is left as it is. omarig also tells each seat about its
+`vm_shared_dirs` in `rigs.yaml` (the template has a commented example). When a directory is missing,
+`omarig rigs up` creates it itself, owner only; an existing one is left as it is. omarig also tells each seat about its
 directories, so no role file needs a line for them.
 
 `rigs/<name>/layout.yaml` sets the tabs of `omarig open <name> --panes`: each tab names its seats as

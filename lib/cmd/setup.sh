@@ -290,8 +290,8 @@ setup::migrate_compact() {
   if [[ "${SEAT_COMPACT_PERCENT}" = 40 ]]; then
     if out=$(write_setting SEAT_COMPACT_PERCENT 70 2>&1); then
       SEAT_COMPACT_PERCENT=70
-      info "SEAT_COMPACT_PERCENT was 40, the old default: it is now 70 in" \
-        "${CONFIG_FILE}, so seats compact later and lose less. To keep 40:" \
+      info "Seats now compact later and lose less: SEAT_COMPACT_PERCENT" \
+        "was the old default 40 and is now 70 in ${CONFIG_FILE}. To keep 40:" \
         "$(omarig_cmd) config set SEAT_COMPACT_PERCENT 40, then" \
         "$(omarig_cmd) setup."
     else

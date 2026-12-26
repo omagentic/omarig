@@ -9,114 +9,121 @@ the groups it uses, in this order: `### Added` (new user-facing behaviour), `###
 behaviour or default, breaking ones included), `### Fixed` and `### Security` (a fix for an attack
 pattern in `docs/security.md`). Every pull request that changes something users see adds a short
 bullet under the matching group of `## Unreleased`, and adds the group if it is not there yet.
-Chores, tests and refactorings add none. At a release, the section is renamed to the version and
-its date, and the tag carries its text.
+Chores, tests and refactorings add none. Each bullet opens with one bold sentence that says what
+the change does for users, then the details; a pull request puts its bullet next to the bullets of
+the same feature. At a release, the section is renamed to the version and its date, the bullets of
+`### Added` are sorted by how much they bring users, the biggest first, and the tag carries its
+text.
 
 ## Unreleased
 
 ### Added
 
-- `omarig put <file> <team>` sends a file from your computer to a team: it lands in the VM in
-  `<team_home>/inbox/<team>/`, where the team's seats can read it, and never overwrites an earlier one.
-- The `diff` add-on: `omarig diff <seat@rig>` opens a page in your browser with a seat's changes,
-  against main or uncommitted only, for its repos and their git worktrees, with the team's shared
-  repos in their own group (`omarig addon enable diff`, then `omarig setup`).
-- The diff view's reading view: a changed `.md` file can be read as formatted text (headings,
-  lists, tables, code, quotes, links) with the **Read** switch.
-- `omarig open` lists your teams with numbers, sorted by name, and the commands to open one;
-  `omarig open 2` opens the team with number 2. `omarig menu` lists the teams in the same order.
-- A rig in your team's `rigs.yaml` can have its own `team_home`, `repo_dirs` and `repos`; a
-  key it leaves out falls back to the top level. With `rig_agents_md_additional` it adds rules of
-  its own after the shared team rules. `omarig rigs up` stops before it makes anything when two
-  rigs clone to one folder with a different `url` or `ref`, when a team home is, or lies inside,
-  another team home's `projects/` or `seats/`, when a team home is, or lies inside, the `~/work`
-  clone of a rig without one (or such a clone lies in a home's `projects/` or `seats/`), or when a
-  rig's rules file is missing, lies outside the team repo or in a dot folder, or the rig has no
-  team home.
-- Choose which seats report to herdr-app: `seat_herdr_status` under a rig in `rigs.yaml`
-  (`default: off`, `orch.lead: on` lets only the lead tell you when it works, waits or is done). A
-  seat that is off shows a plain terminal in the tabs `omarig open` makes: no status, no notice, no
-  sound. Without the key every seat reports, as before (OMARIG-96).
-- `omarig restart <team>` and `omarig restart --all` restart a team's Claude seats, or those of
-  every team and the kernel, in the same conversations once the team is quiet. This helps when all
-  seats need a restart, for example after a Claude Code update or after a seat's model was changed
-  with `rig seat set-model` in the VM. Then they show each seat's Claude Code version and model.
-  `--now` doesn't wait.
-- The diff add-on shows the documents the seats write for you: put `docs: true` on a
+- **The new diff add-on shows the file changes the agents made in a browser window.** `omarig diff
+  <seat@rig>` opens a page with a seat's changes, against main or uncommitted only, for its repos
+  and their git worktrees, with the team's shared repos in their own group (`omarig addon enable
+  diff`, then `omarig setup`).
+- **A changed Markdown file in the diff view can be read as formatted text.** The **Read** switch
+  shows a changed `.md` file with its headings, lists, tables, code, quotes and links.
+- **The diff view lists the documents your seats write for you.** Put `docs: true` on a
   `vm_shared_dirs` entry in `rigs.yaml`, and every seat's page in the diff view lists that folder
   under **Documents**, Markdown in the reading view and other text as text. Each seat's startup
   note names the folder and tells the seat to put its specs, spike results, reviews and reports
-  there. The `repo_dirs` folders of a team home are shown without it; to hide one, list its
-  path under `vm_shared_dirs` without `docs: true`.
-- **The opt-in `omarig-host-test` skill tests omarig on your computer from Claude Code.** You copy it
-  into `~/.claude/skills/` yourself and choose what it tests: everything, only what changed since the
-  previous version, or the last versions you name. Its report leaves out what is personal to your
-  computer, and if you agree, it tests a fix and opens a draft pull request.
-- `MIGRATIONS.md` lists, for every version, what to change in `config.env`, `rigs.yaml` and your
-  team repo when you update; ask Claude Code on your computer (omarig skill) and it shows the
-  changes before it makes them.
-- `rig_shared_dirs` under a rig in `rigs.yaml` shares folders with the seats of that rig only,
-  with the same entries as `vm_shared_dirs` (`path`, `access`, `docs`).
-- `omarig update-claude` updates Claude Code in the VM and restarts the Claude seats of every team
-  and the kernel once they are quiet, in the same conversations. It restarts nothing if every seat
-  already runs the installed version. `omarig update-claude --check <model>` tests whether a model
-  works with your Claude account, without changing anything; it sends one short request through
-  your account.
+  there. The `repo_dirs` folders of a team home are shown without it; to hide one, list its path
+  under `vm_shared_dirs` without `docs: true`.
+- **Choose which seats report to herdr-app.** Set `seat_herdr_status` under a rig in `rigs.yaml`:
+  `default: off` and `orch.lead: on` let only the lead tell you when it works, waits or is done. A
+  seat that is off shows a plain terminal in the tabs `omarig open` makes: no status, no notice,
+  no sound. Without the key every seat reports, as before.
+- **`omarig open` lists your teams with numbers.** They are sorted by name, with the commands to
+  open one; `omarig open 2` opens the team with number 2. `omarig menu` lists the teams in the
+  same order.
+- **`omarig update-claude` updates Claude Code in the VM and restarts your seats on the new
+  version.** It restarts the Claude seats of every team and the kernel once they are quiet, in the
+  same conversations, and restarts nothing if every seat already runs the installed version.
+  `omarig update-claude --check <model>` tests whether a model works with your Claude account,
+  without changing anything; it sends one short request through your account.
+- **`omarig restart <team>` restarts a team's Claude seats in the same conversations.** `omarig
+  restart --all` restarts those of every team and the kernel. Both wait until the team is quiet
+  (`--now` doesn't wait), then show each seat's Claude Code version and model. This helps when all
+  seats need a restart, for example after a Claude Code update or after a seat's model was changed
+  with `rig seat set-model` in the VM.
+- **`omarig put <file> <team>` sends a file from your computer to a team.** It lands in the VM in
+  `<team_home>/inbox/<team>/`, where the team's seats can read it, and never overwrites an earlier
+  one.
+- **A rig in `rigs.yaml` can have its own team home, repos and rules.** A rig in your team's
+  `rigs.yaml` can have its own `team_home`, `repo_dirs` and `repos`; a key it leaves out falls
+  back to the top level. With `rig_agents_md_additional` it adds rules of its own after the shared
+  team rules. `omarig rigs up` stops before it makes anything when two rigs clone to one folder
+  with a different `url` or `ref`, when a team home is, or lies inside, another team home's
+  `projects/` or `seats/`, when a team home is, or lies inside, the `~/work` clone of a rig
+  without one (or such a clone lies in a home's `projects/` or `seats/`), or when a rig's rules
+  file is missing, lies outside the team repo or in a dot folder, or the rig has no team home.
+- **A rig can share folders with its own seats only.** `rig_shared_dirs` under a rig in
+  `rigs.yaml` takes the same entries as `vm_shared_dirs` (`path`, `access`, `docs`).
+- **`MIGRATIONS.md` tells you what to change in your files when you update.** For every version it
+  lists what to change in `config.env`, `rigs.yaml` and your team repo; ask Claude Code on your
+  computer (omarig skill) and it shows the changes before it makes them.
+- **The opt-in `omarig-host-test` skill tests omarig on your computer from Claude Code.** You copy
+  it into `~/.claude/skills/` yourself and choose what it tests: everything, only what changed
+  since the previous version, or the last versions you name. Its report leaves out what is
+  personal to your computer, and if you agree, it tests a fix and opens a draft pull request.
 
 ### Changed
 
-- The team template's projects get a third result folder, `spikes/`, for spike and research
-  documents, written by the implementer seat (`repo_dirs: [specs, spikes, reviews]`). This is
-  for new team repos; an existing one keeps its folders until you add `spikes` yourself.
-- The folder keys of `rigs.yaml` have clearer names: `vm_shared_dirs` (was `shared_dirs`),
+- **`omarig setup` updates Claude Code in the VM to the latest version.** Seats already running
+  switch after a restart; setup prints the commands for each team.
+- **Seats compact later by default: at 70 % of their context window instead of 40 %.** A seat
+  loses less detail and spends fewer turns on compaction. `omarig setup` moves a
+  `SEAT_COMPACT_PERCENT=40` in your settings file to 70 once and says so; any other value, `0`
+  included, stays, and a missing line now means 70. To keep 40, ask Claude Code "keep my seats
+  compacting at 40 %" (omarig skill) after that setup, or run `omarig config set
+  SEAT_COMPACT_PERCENT 40`, then `omarig setup`.
+- **The folder keys of `rigs.yaml` have clearer names.** `vm_shared_dirs` (was `shared_dirs`),
   `repo_dirs` (was `project_dirs`) and `seat_access` (was `seat_shared_dirs`). The old names keep
   working until omarig 1.0; `omarig rigs pull`, `rigs up`, `setup` and `doctor` tell you which
   ones your team rigs repo still uses and how to rename them: ask Claude Code on your computer
   (omarig skill), or by hand (`MIGRATIONS.md`, section 0.4).
-- OpenRig is installed in the VM with pnpm (pinned) instead of npm, so none of its dependencies'
-  install scripts run, only OpenRig's own check. `omarig setup` moves an existing VM over and
-  restarts the OpenRig daemon once; running seats keep working. `omarig setup` downloads pnpm,
-  about 28 MB, from pnpm's GitHub release and checks it against a pinned checksum. pnpm stays at
-  that version even where a project names another one (`packageManager`); seats get this after
-  `omarig down && omarig up`.
-- The team rules in the template's `team-home/AGENTS.md` ask the agents to use pnpm instead of
-  npm. This reaches new teams; an existing team adds the rule to its own `team-home/AGENTS.md`.
-- `omarig doctor` reports a Claude Code sign-in that is not there yet as a warning with the
-  command to run, not as a failure; a sign-in that does not work is still a failure (OMARIG-90).
-- `omarig setup` updates Claude Code in the VM to the latest version. Seats already running switch
-  after a restart; setup prints the commands for each team.
-- The example team sets `model: opus` for its Claude seats: after a Claude Code update and a
-  restart they use the newest Opus without a change in your team repo. A full ID pins a seat.
-  Existing teams are not changed; the README's "Models" section says how to move their seats.
-- Seats compact later by default: at 70 % of their context window instead of 40 %. A seat loses less
-  detail and spends fewer turns on compaction. `omarig setup` moves a `SEAT_COMPACT_PERCENT=40` in
-  your settings file to 70 once and says so; any other value, `0` included, stays, and a missing
-  line now means 70. To keep 40, ask Claude Code "keep my seats compacting at 40 %" (omarig
-  skill) after that setup, or run `omarig config set SEAT_COMPACT_PERCENT 40`, then `omarig setup`
-  (OMARIG-116).
+- **New team repos get a folder for spike and research documents.** The team template's projects
+  get a third result folder, `spikes/`, written by the implementer seat (`repo_dirs: [specs,
+  spikes, reviews]`). An existing team repo keeps its folders until you add `spikes` yourself.
+- **OpenRig is installed with pnpm, so none of its dependencies' install scripts run.** pnpm
+  (pinned) replaces npm in the VM; only OpenRig's own check runs. `omarig setup` moves an existing
+  VM over and restarts the OpenRig daemon once; running seats keep working. `omarig setup`
+  downloads pnpm, about 28 MB, from pnpm's GitHub release and checks it against a pinned checksum.
+  pnpm stays at that version even where a project names another one (`packageManager`); seats get
+  this after `omarig down && omarig up`.
+- **The example team's Claude seats use the newest Opus without a change in your team repo.** The
+  example team sets `model: opus`, so after a Claude Code update and a restart they run the newest
+  Opus. A full ID pins a seat. Existing teams are not changed; the README's "Models" section says
+  how to move their seats.
+- **`omarig doctor` reports a missing Claude Code sign-in as a warning with the command to run.**
+  It no longer counts as a failure; a sign-in that does not work still does.
 
 ### Fixed
 
-- `omarig --vm <name> doctor` names every command it suggests with `--vm <name>` (`login`,
-  `setup`, `secret set …`, `git-setup …`), so a copied command reaches the VM that was checked
-  (OMARIG-90).
-- `omarig --vm <name> setup` no longer creates a `config.env` for the default VM in a checkout that
-  has none; it uses the settings file of the VM you chose (OMARIG-94).
-
-### Fixed
-
-- After you turn the web UI on or off, `omarig addon list` and `omarig ui` say that its port is not forwarded yet, or still forwarded, until `omarig setup` restarts the VM, and name the command; `omarig doctor` warns about those two states instead of failing (OMARIG-92).
+- **`omarig --vm <name> doctor` suggests commands that reach the VM it checked.** Every command it
+  suggests carries `--vm <name>` (`login`, `setup`, `secret set …`, `git-setup …`), so a copied
+  command reaches the right VM.
+- **`omarig --vm <name> setup` uses the settings file of the VM you chose.** It no longer creates
+  a `config.env` for the default VM in a checkout that has none.
+- **`omarig addon list` and `omarig ui` say when a web-UI switch waits for `omarig setup`.** After
+  you turn the web UI on or off, they say that its port is not forwarded yet, or still forwarded,
+  until `omarig setup` restarts the VM, and name the command; `omarig doctor` warns about those
+  two states instead of failing.
 
 ### Security
 
-- What programs in a seat print can no longer change your computer's clipboard, so an agent can't
+- **What programs in a seat print can no longer change your computer's clipboard.** An agent can't
   slip a command into your next paste. Copying text yourself still works (tmux's copy mode, Claude
   Code's `/copy`). `omarig doctor` warns if this protection is off (see `docs/security.md`, A43).
-- `omarig editor` and the VS Code and Zed entries of `omarig menu` warn before the editor opens:
-  it logs in as the agents' user, so an agent in the VM can make it run commands on your
-  computer (see `docs/security.md`, A41). The editor still opens.
-- `omarig setup` no longer passes control characters from the VM's provisioning output to your
-  terminal. Its error output now goes to standard output, like `doctor` and `status`.
+- **`omarig editor` warns before it opens an editor an agent could use against your computer.**
+  The VS Code and Zed entries of `omarig menu` warn too: the editor logs in as the agents' user,
+  so an agent in the VM can make it run commands on your computer (see `docs/security.md`, A41).
+  The editor still opens.
+- **`omarig setup` no longer passes control characters from the VM to your terminal.** This covers
+  the VM's provisioning output. Its error output now goes to standard output, like `doctor` and
+  `status`.
 
 ## 0.3.0 – 2026-12-16
 

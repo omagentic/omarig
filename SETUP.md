@@ -128,7 +128,7 @@ Nothing on the host is shared with the VM. There are no mounts. See
 
 ## Opt-in: the host-test skill
 
-`skills/omarig-host-test` is a Claude Code skill that tests the installed omarig on this computer. Neither
+The Claude Code skill in `skills/omarig-host-test` tests the installed omarig on this computer. Neither
 `install.sh` nor `omarig setup` installs or updates it. Copy it from the checkout your `omarig` command uses:
 
 ```bash
