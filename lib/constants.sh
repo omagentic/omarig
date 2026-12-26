@@ -109,3 +109,14 @@ readonly LAYOUT_FILE_RE='^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}(/[A-Za-z0-9_-][A-Za-
 # The sentence a user without a team rigs repo gives Claude Code (the omarig
 # skill) to make one; setup prints it, and install.sh has the same words.
 readonly FIRST_TEAM_ASK='Create my first omarig team rigs repo'
+
+# omarig put (OMARIG-102, A44): the largest file it sends (100 MiB; PUT_MAX in
+# vm/omarig-vm is the same), a team's name as the VM's rigs.yaml allows it, and
+# the inbox folder the VM's answer must name.
+readonly PUT_MAX_BYTES=104857600
+readonly PUT_TEAM_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+readonly PUT_DIR_RE='^/[A-Za-z0-9._/+@-]{1,300}$'
+# The most bytes put reads of the VM's answer (one line, under 900 bytes) and,
+# for every command that uses vm_ssh_capped, of the VM's stderr (A44).
+readonly PUT_ANSWER_MAX=1024
+readonly VM_STDERR_MAX=4096

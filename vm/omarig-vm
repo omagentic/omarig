@@ -55,11 +55,17 @@ expects; another number exits 78):
   omarig-vm rig-status               <name> TAB <status> TAB <running> TAB <seats> per rig (doctor)
   omarig-vm layout <rig> <seat@rig>...
                                      The rig's layout.yaml as lines to build (open --panes)
+  omarig-vm put                      A file on stdin behind a one-line header, stored in the
+                                     team's inbox without overwriting; answers put TAB <dir> TAB
+                                     <hex name> TAB <sha256>; exit 3 no such rig, 4 no team_home,
+                                     5 no rigs.yaml (OMARIG-102, A44)
 """
+import hashlib
 import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -770,11 +776,11 @@ def manifest_project_dirs(data, team_home, rig=None):
     return out
 
 
-def team_home_shared(team_home, repos, project_dirs):
+def team_home_shared(team_home, repos, project_dirs, rig):
     """The shared directories the team-home layout gives every seat, per project: its checkout to read and
     the folders of project_dirs to write. Siblings, never projects/ itself: a read parent would deny writing
-    them."""
-    out = []
+    them. And the rig's own inbox to read, where `omarig put` stores files (OMARIG-102, A44)."""
+    out = [{"path": inbox_dir(team_home, rig), "access": "read"}] if rig else []
     for r in repos:
         base = os.path.join(team_home, "projects", r["name"])
         out.append({"path": os.path.join(base, "repo"), "access": "read"})
@@ -824,7 +830,7 @@ def manifest_shared(data, root, rigs, layouts, team_home=None):
         listed.append({"path": path, "access": access})
     team = {}
     for name, lay in layouts.items():
-        derived = team_home_shared(lay["home"], lay["repos"], lay["project_dirs"]) if lay["home"] else []
+        derived = team_home_shared(lay["home"], lay["repos"], lay["project_dirs"], name) if lay["home"] else []
         team[name] = listed + [d for d in derived if d["path"] not in seen]
     restrictions = {}
     for rig in rigs:
@@ -2909,6 +2915,162 @@ def cmd_layout(args):
         print(line)
 
 
+
+# `omarig put` (OMARIG-102, A44): the wire format and the answer. The name travels as hex, so no byte of
+# it is ever shell syntax; the rest are plain tokens. The host checks the same (lib/cmd/put.sh).
+PUT_MAX = 104857600
+PUT_HEADER_MAX = 700
+PUT_HEADER_RE = re.compile(rb"put\t([A-Za-z0-9][A-Za-z0-9._-]{0,63})\t((?:[0-9a-f]{2}){1,255})\t"
+                           rb"(0|[1-9][0-9]{0,9})\t([0-9a-f]{64})\n")
+PUT_NO_RIG, PUT_NO_HOME, PUT_NO_MANIFEST, PUT_BROKEN, PUT_TAKEN = 3, 4, 5, 6, 7
+PUT_SUFFIX_MAX = 99
+
+
+def inbox_dir(team_home, rig):
+    """Where `omarig put` stores a team's files: <team_home>/inbox/<rig>, the rig's name being the team's."""
+    return os.path.join(team_home, "inbox", rig)
+
+
+def put_name_error(name):
+    """Why a file name (bytes) can't be stored, or None. The same rules as lib/py/put_name.py, in the same
+    order and words (tests/py.sh holds both to one list): valid UTF-8, 1 to 255 bytes, no /, no control
+    character (C0 with NUL, DEL, C1), not . or .. and no leading dot."""
+    if not 1 <= len(name) <= 255:
+        return "a file name has 1 to 255 bytes"
+    try:
+        text = name.decode("utf-8")
+    except UnicodeDecodeError:
+        return "the file name is not valid UTF-8"
+    if "/" in text:
+        return "the file name contains /"
+    if any(ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F for c in text):
+        return "the file name contains a control character"
+    if text.startswith("."):
+        return "the file name starts with a dot"
+    return None
+
+
+def team_inbox(team):
+    """The inbox of a rig of the team repo, from rigs.yaml; exits PUT_NO_MANIFEST, PUT_NO_RIG or PUT_NO_HOME.
+    rigs.yaml's checks print nothing to stdout here: it carries only the answer."""
+    if not os.path.isfile(os.path.join(rigs_root(), "rigs.yaml")):
+        die("no rigs.yaml in the VM yet: run `omarig rigs pull`", PUT_NO_MANIFEST)
+    out = sys.stdout
+    sys.stdout = sys.stderr
+    try:
+        layouts = load_manifest(rigs_root())[4]
+    finally:
+        sys.stdout = out
+    if team not in layouts:
+        die(f"rigs.yaml has no rig {team}", PUT_NO_RIG)
+    if not layouts[team]["home"]:
+        die(f"rig {team} has no team_home in rigs.yaml", PUT_NO_HOME)
+    return inbox_dir(layouts[team]["home"], team)
+
+
+def make_inbox(inbox):
+    """Creates the inbox and its missing parents, owner only; one that exists must be a plain directory
+    (A27), checked again after it is made."""
+    missing, p = [], inbox
+    while not os.path.lexists(p):
+        missing.append(p)
+        p = os.path.dirname(p)
+    plain_dir(p)
+    for d in reversed(missing):
+        try:
+            os.mkdir(d, 0o700)
+        except OSError as e:
+            die(f"put: can't create {shown(d)} ({e.strerror})")
+        plain_dir(d)
+
+
+def put_receive(inbox, size, digest):
+    """Writes exactly size bytes of stdin to a new temporary file in the inbox (O_EXCL, O_NOFOLLOW, 0600)
+    and returns its path; a short or long stream, a read error or another hash removes it and exits
+    PUT_BROKEN: nothing stays."""
+    tmp = os.path.join(inbox, ".put-" + secrets.token_hex(8))
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    except OSError as e:
+        die(f"put: nothing stored: can't write in {shown(inbox)} ({e.strerror})", PUT_BROKEN)
+    h, left, why = hashlib.sha256(), size, None
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            while left and not why:
+                chunk = sys.stdin.buffer.read(min(left, 1 << 20))
+                if not chunk:
+                    why = "the stream ended early"
+                h.update(chunk)
+                fh.write(chunk)
+                left -= len(chunk)
+            if not why and sys.stdin.buffer.read(1):
+                why = "the stream is longer than its header says"
+            if not why and h.hexdigest() != digest:
+                why = "the file's sha256 differs from the header's"
+            fh.flush()
+            os.fsync(fh.fileno())
+    except OSError as e:
+        why = f"can't write it ({e.strerror})"
+    if why:
+        os.unlink(tmp)
+        die(f"put: nothing stored: {why}", PUT_BROKEN)
+    return tmp
+
+
+def put_names(name):
+    """The names to try, in order: the name, then name-2.ext … name-99.ext (split at the last dot), each
+    shortened at a character boundary to at most 255 bytes."""
+    yield name
+    stem, dot, ext = name.rpartition(".") if "." in name else (name, "", "")
+    for n in range(2, PUT_SUFFIX_MAX + 1):
+        tail, cut = f"-{n}{dot}{ext}", stem
+        while cut and len((cut + tail).encode()) > 255:
+            cut = cut[:-1]
+        if cut:
+            yield cut + tail
+
+
+def put_store(tmp, inbox, name):
+    """Links the temporary file to the first free name (os.link fails on an existing one, so two puts of
+    one name can't both win, and nothing is overwritten) and removes the temporary name. Returns the name."""
+    try:
+        for cand in put_names(name):
+            try:
+                os.link(tmp, os.path.join(inbox, cand))
+                return cand
+            except FileExistsError:
+                continue
+            except OSError as e:
+                die(f"put: nothing stored: can't link it ({e.strerror})", PUT_BROKEN)
+        die(f"put: nothing stored: {PUT_SUFFIX_MAX} files of that name exist already", PUT_TAKEN)
+    finally:
+        os.unlink(tmp)
+
+
+def cmd_put():
+    """The query `put`: a header line and the file's bytes on stdin (OMARIG-102, A44). The header is read
+    with a hard limit and must match exactly; the name passes put_name_error; the team is a rig with a
+    team home. The answer is one line: put TAB <inbox> TAB <hex of the stored name> TAB <its sha256>."""
+    head = sys.stdin.buffer.readline(PUT_HEADER_MAX + 1)
+    m = PUT_HEADER_RE.fullmatch(head)
+    if not m:
+        die("put: the header is not put<TAB>team<TAB>hex name<TAB>size<TAB>sha256", QUERY_USAGE)
+    team, size, digest = m.group(1).decode(), int(m.group(3)), m.group(4).decode()
+    name = bytes.fromhex(m.group(2).decode())
+    if size > PUT_MAX:
+        die(f"put: the file is over {PUT_MAX} bytes")
+    err = put_name_error(name)
+    if err:
+        die(f"put: {err}")
+    inbox = team_inbox(team)
+    make_inbox(inbox)
+    final = put_store(put_receive(inbox, size, digest), inbox, name.decode())
+    h = hashlib.sha256()
+    with open(os.path.join(inbox, final), "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    print(f"put\t{inbox}\t{final.encode().hex()}\t{h.hexdigest()}")
+
 def cmd_rig_status():
     """`<name>\t<status>\t<running>\t<seats>` per rig (omarig doctor's Rigs section; A11). A count
     that isn't a whole number is `?`; a rig without a plain name or a status word is left out. Then
@@ -4281,12 +4443,13 @@ def main():
         "seat-names": cmd_seat_names,
         "rig-status": cmd_rig_status,
         "layout": cmd_layout,
+        "put": cmd_put,
     }
     argv = sys.argv[1:]
     if argv[:1] == ["--api"]:
         if len(argv) < 3 or argv[2] not in queries or not re.fullmatch(r"[0-9]{1,4}", argv[1]):
             die("usage: omarig-vm --api <number> rig-count|rig-list|seat-names <rig>|rig-status|"
-                "layout <rig> <seat@rig>...", QUERY_USAGE)
+                "layout <rig> <seat@rig>...|put", QUERY_USAGE)
         if int(argv[1]) != HOST_API:
             die(f"this helper speaks API {HOST_API}, omarig on the host expects {int(argv[1])}: "
                 "run omarig setup", API_MISMATCH)

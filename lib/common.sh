@@ -311,12 +311,15 @@ known_vm_names() {
 # the user what to run: omarig for the default VM, else omarig --vm <vm>.
 # Globals:
 #   DEFAULT_VM, VM_NAME (read)
+# Arguments:
+#   $1: another VM (optional; this one without it)
 # Outputs:
 #   Its result to stdout.
 omarig_cmd() {
-  if [[ "${VM_NAME}" = "${DEFAULT_VM:-omarig}" ]]; then
+  local vm=${1:-${VM_NAME}}
+  if [[ "${vm}" = "${DEFAULT_VM:-omarig}" ]]; then
     printf 'omarig'
-  else printf 'omarig --vm %s' "${VM_NAME}"; fi
+  else printf 'omarig --vm %s' "${vm}"; fi
 }
 
 # claim_vm_name: VM_NAME belongs to this checkout. ~/.config/omarig/vms/<vm>
@@ -1115,6 +1118,34 @@ vm_ssh() {
   ssh -F "${SSH_CONF}" "${SSH_ALIAS}" "$@"
 }
 
+# Like vm_ssh with one command line, for answers the host must bound (A44):
+# prints at most $1 + 1 bytes of the VM's stdout (one more, so a caller sees
+# that it was cut) and keeps at most VM_STDERR_MAX bytes of its stderr in $2.
+# stdin goes to the VM.
+# Globals:
+#   VM_STDERR_MAX (read)
+# Arguments:
+#   $1: the most bytes of stdout the caller accepts
+#   $2: the file for stderr
+#   $3: the command line
+# Outputs:
+#   The VM's stdout, cut, to stdout.
+# Returns:
+#   ssh's status (255 when it is unknown).
+vm_ssh_capped() {
+  local max=$1 err=$2 q=$3 rcf rc
+  rcf=$(mktemp)
+  {
+    {
+      vm_ssh "${q}" 2>&1 1>&3 3>&-
+      echo "$?" >"${rcf}"
+    } | head -c "${VM_STDERR_MAX}" >"${err}"
+  } 3>&1 | head -c "$((max + 1))"
+  rc=$(cat "${rcf}")
+  rm -f "${rcf}"
+  return "${rc:-255}"
+}
+
 # Like vm_ssh, for interactive commands. A terminal is requested only when stdin
 # is one, so piped input passes through without an ssh warning. One argument is
 # a command line the VM's shell evaluates; several are sent as the words they
@@ -1455,6 +1486,27 @@ open_in_cmd() {
   else
     echo herdr-app
   fi
+}
+
+# Stops for a team the chosen VM does not have (put and tell, A44), naming the
+# command for each other VM of this checkout, from its local settings only: no
+# other VM is asked, and the VM's own list of rigs is VM data, never printed.
+# Globals:
+#   VM_NAME (read)
+# Arguments:
+#   $1: the team
+#   $2: the words after the omarig command (put <file quoted> <team>)
+# Outputs:
+#   The error it stops with to stderr.
+die_no_team() {
+  local msg n others=""
+  msg="VM ${VM_NAME} has no team $1."
+  while IFS= read -r n; do
+    [[ "${n}" != "${VM_NAME}" ]] || continue
+    others="${others}"$'\n'"  $(omarig_cmd "${n}") $2"
+  done < <(known_vm_names)
+  [[ -z "${others}" ]] || msg="${msg} A team in another VM:${others}"
+  die "${msg}"
 }
 
 # with_timeout <seconds> <command…>: runs an external command, kills it after

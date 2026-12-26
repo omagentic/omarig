@@ -13,6 +13,8 @@ Set `team_home: ~/work` in your team's `rigs.yaml` and run `omarig rigs up`. Wit
 
 ```
 ~/work/                         the team home
+├── inbox/
+│   └── <rig>/                  files you send with omarig put; the rig's seats may read them
 ├── projects/
 │   └── <project>/              one per repo in rigs.yaml
 │       ├── repo/               the checkout, for reading (cloned here instead of ~/work/<name>)
