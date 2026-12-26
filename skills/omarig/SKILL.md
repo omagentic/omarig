@@ -77,6 +77,7 @@ guessing.
 |---|---|
 | `VM_CPUS`, `VM_MEMORY`, `UI_PORT_FORWARD`, `UI_HOST_PORT`, `DIFF_PORT_FORWARD`, `DIFF_HOST_PORT` | `omarig setup` (asks before restarting the VM: interactive, the user runs it). `UI_PORT_FORWARD` is the web-ui add-on, `DIFF_PORT_FORWARD` the diff add-on: `omarig addon enable\|disable web-ui\|diff` changes them (off for a new install; turn an add-on on only when the user asks for it), then the same `omarig setup` |
 | versions, `VM_EXTRA_PACKAGES`, `GIT_USER_*`, `OPEN_IN` | `omarig setup` |
+| Claude Code in the VM (not a setting): a new release | `omarig setup` updates it on every run; running seats switch after `omarig rig down <team>` and `omarig rig up <team> --existing`, which setup prints |
 | `OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB` | nothing to run: the next `omarig open <rig> --panes` uses it; an open `all` tab keeps its layout until it is closed |
 | `PRIVATE_NET_ALLOW` (IP addresses or CIDR networks, no host names) | `omarig setup` (no VM restart: re-provisions and reloads the firewall); `omarig doctor` lists the loaded exceptions |
 | `SEAT_COMPACT_PERCENT` (`0` or 1 to 100) | `omarig setup` (no restart; applies to Claude seats on their next context sample, Codex seats compact by themselves; `0` leaves OpenRig's values as they are and doesn't switch an earlier setting off) |

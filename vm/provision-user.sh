@@ -6,6 +6,7 @@
 #   TASK_VERSION
 #   GIT_USER_NAME GIT_USER_EMAIL
 #   DIFF_PORT_FORWARD (the diff view's server)
+#   OMARIG_CMD (optional: the omarig command the Claude Code update hint names)
 # shellcheck disable=SC2016 # for the whole file: the PATH line goes into ~/.bashrc unexpanded
 set -euo pipefail
 
@@ -179,13 +180,14 @@ if [[ -f "${npm_rig}/package.json" ]]; then
   fi
 fi
 
-# ── Claude Code (latest, native installer into ~/.local/bin) ───────────────
+# ── Claude Code (native installer into ~/.local/bin, then latest) ──────────
 if ! command -v claude >/dev/null 2>&1; then
   echo "==> Installing Claude Code"
   curl -fsSL --connect-timeout 15 --retry 3 https://claude.ai/install.sh | bash
-else
-  echo "==> Claude Code $(claude --version 2>/dev/null | cut -d' ' -f1) present"
 fi
+# Updates to the latest on every setup; a failure is a warning (OMARIG-113).
+export OMARIG_CMD="${OMARIG_CMD:-omarig}"
+bash "${here}/update-claude.sh"
 
 # ── Git ─────────────────────────────────────────────────────────────────────
 git config --global user.name "${GIT_USER_NAME}"

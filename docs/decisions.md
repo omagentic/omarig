@@ -688,7 +688,7 @@ verifying a signature. Whoever can push to `main` can run code on every host tha
 | What | Policy | Why |
 |---|---|---|
 | Lima (2.3.0), Ubuntu image (digest), Node, mise, OpenRig | pinned | Reproducible: every team gets the same environment, and problems can be reproduced |
-| Claude Code | latest | The harness follows the model and the API. Fixes there matter more than reproducibility |
+| Claude Code | latest, and every `omarig setup` brings it up to date | The harness follows the model and the API. Fixes there matter more than reproducibility |
 | shellcheck (0.11.0, `--dev` only) | pinned, official static release | Same version for every contributor on every OS, no sudo. The package-manager route was dropped: on Arch it pulls in ~200 MiB of Haskell libraries and fails on an outdated package database, RHEL needs EPEL, Debian ships old versions |
 | shfmt (3.14.1, `--dev` only) | pinned, official static release | A formatter's output changes between versions, so only one version gives every contributor the same result. Same route as shellcheck: one binary, no sudo (see "Shell formatter: shfmt") |
 | gitleaks (8.30.1, `--dev` only) | pinned, official release, SHA256 in `lib/common.sh` | The commit hook, CI and smoke must report the same findings, so every contributor and the CI runner use one version. One binary in a tarball, no sudo (see "Secret and e-mail checks on commits") |
@@ -696,6 +696,19 @@ verifying a signature. Whoever can push to `main` can run code on every host tha
 Upgrades are deliberate: omarig changes a pin in `versions.env` (or `lib/common.sh` and the
 template) after the checklist in `docs/dev/testing.md`, and `omarig self-update` brings it to
 every host. The pins are not part of `config.env`: a copy there would never change again.
+
+## Claude Code update: a script of its own, a failure is a warning
+
+**Choice:** `vm/update-claude.sh`, called by `vm/provision-user.sh` on every `omarig setup`, runs
+`claude update` with a time limit (120 seconds). It compares the version before and after, and
+prints the restart commands only when the version changed. A failed or timed-out update is a
+warning, and setup goes on.
+
+**Why:** the update is a script of its own so that its paths (changed, unchanged, failed, timed out)
+can be tested with a stub `claude`, without a VM, and so that OMARIG-115 can call the same script.
+omarig compares the two `claude --version` answers and does not read more from claude's output.
+A network problem must not stop the VM setup. Seats that are running keep their version until they
+restart, so setup prints the restart commands and does not restart them itself.
 
 ## Shell formatter: shfmt
 

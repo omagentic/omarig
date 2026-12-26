@@ -53,6 +53,11 @@ its date, and the tag carries its text.
   it logs in as the agents' user, so an agent in the VM can make it run commands on your
   computer (see `docs/security.md`, A41). The editor still opens.
 
+### Changed
+
+- `omarig setup` updates Claude Code in the VM to the latest version. Seats already running switch
+  after a restart; setup prints the commands for each team.
+
 ## 0.3.0 – 2026-12-16
 
 ### Added
