@@ -60,7 +60,7 @@ in the [README](../README.md#the-idea).
 - [Cleaning the VM's output: a byte-wise awk filter](#cleaning-the-vms-output-a-byte-wise-awk-filter)
 
 - [Shared directories: one list in `rigs.yaml`, native rules per harness](#shared-directories-one-list-in-rigsyaml-native-rules-per-harness)
-- [Compact seats at 40 percent](#compact-seats-at-40-percent)
+- [Compact seats at 70 percent](#compact-seats-at-70-percent)
 - [Diff view: diff2html, served by omarig's own server in the VM](#diff-view-diff2html-served-by-omarigs-own-server-in-the-vm)
 - [Diff view's reading view: markdown-it-py from Ubuntu, in a child process](#diff-views-reading-view-markdown-it-py-from-ubuntu-in-a-child-process)
 - [Dependencies omarig inherits](#dependencies-omarig-inherits)
@@ -1089,18 +1089,26 @@ Codex's `codex_permissions.writable_roots`. Existing rigs get the change through
 - Removing a Codex seat's shared directory doesn't reset its sandbox (omarig doesn't run `set-permissions --mode
   inherit`); the note says so.
 
-## Compact seats at 40 percent
+## Compact seats at 70 percent
 
 **Choice:** `omarig setup` switches on OpenRig's automatic compaction for Claude seats
 (`policies.claude_compaction.enabled`) at `SEAT_COMPACT_PERCENT` of the context window
-(`threshold_percent`), 40 by default. `0` leaves both keys as they are.
+(`threshold_percent`), 70 by default. `0` leaves both keys as they are. The default was 40 until
+0.3; `omarig setup` moves an existing 40 to 70 once.
 
 **Why**
 - Tokens: with OpenRig's default (off; 80 % once switched on, of a window of up to 1M tokens) seats
   carried 400k to 860k tokens into every turn.
-- 40 and not 25: the policy compacts only an idle seat, on a fresh sample, but a lower threshold
-  makes it likelier that a seat reaches it in the middle of a long task and loses detail it still
-  needs (the maintainer decided).
+- 70 and not 40: at 40 seats compacted too often. Each compaction costs a preparation turn and
+  loses detail and connections the seat still needs (the maintainer decided, from experience). At
+  70 a seat still carries less into every turn than at OpenRig's 80.
+- Existing installs move too, an exception to the rule that a changed default applies to new
+  installs only: the maintainer decided on 2026-12-26 that 40 was clearly too low to leave in
+  place. `omarig setup` changes only a 40, says so and names the way back; every other value, `0`
+  included, stays. A missing line means 70.
+- The move happens once per VM: the empty file `.state/<vm>.seat-compact-70` records it. Without
+  it, every `setup` would turn a 40 set on purpose back into 70. A 40 chosen before the update
+  looks the same as the old default, so it moves too.
 - omarig owns the setting, like `ui.enabled`: one line in `config.env`, applied on every `setup`,
   instead of a manual `rig config set` in the VM that a rebuilt VM forgets. The daemon reads both
   keys on every context sample, so no restart is needed.
@@ -1124,6 +1132,8 @@ Codex's `codex_permissions.writable_roots`. Existing rigs get the change through
 **Trade-offs**
 - Each compaction costs one preparation turn (the seat writes its restore map) and the reads after
   it.
+- OpenRig 0.8 measures the percentage against the full window and so compacts later: check the
+  value again with that update.
 - A value set by hand in the VM is overwritten by the next `setup` unless `SEAT_COMPACT_PERCENT=0`.
   Going back to `0` doesn't switch the policy off again.
 

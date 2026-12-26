@@ -17,8 +17,14 @@ Rename three keys in your team repo's `rigs.yaml`; the old names keep working un
 
 ### config.env
 
-Nothing to do. `DIFF_PORT_FORWARD` and `DIFF_HOST_PORT` are new; without their lines the diff
-add-on is off, and `omarig setup` leaves your file as it is.
+Optional: keep your seats compacting at 40 %. The new default is 70 %, and the first `omarig setup`
+after the update changes `SEAT_COMPACT_PERCENT=40` in your file to `70` once and says so. Any other
+value stays, and a missing line now means 70. If you want 40 back, do it after that setup. Ask
+Claude Code on your computer (omarig skill): "Keep my seats compacting at 40 %". Or by hand:
+`omarig config set SEAT_COMPACT_PERCENT 40`, then `omarig setup`.
+
+`DIFF_PORT_FORWARD` and `DIFF_HOST_PORT` are new and need no step: without their lines the diff
+add-on is off.
 
 ### rigs.yaml
 

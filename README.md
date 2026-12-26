@@ -553,7 +553,7 @@ settings that are easy to miss. omarig sets them, and `omarig doctor` checks the
 | `rig` over SSH | a non-login SSH command doesn't find `rig` or `claude` | PATH set for non-interactive shells, so `ssh lima-omarig rig ps` and herdr tabs just work |
 | Node version | requires Node 22 or 24; other versions break the SQLite binding | Node pinned via mise; OpenRig is installed with pnpm, which runs only OpenRig's own install check (`--allow-build`) and no dependency's install script |
 | Seat permissions | set per spec | `permission_policy` from `rigs.yaml` is applied to a working copy of the spec; the repo stays unchanged. `vm_shared_dirs` from `rigs.yaml` grants the same directories to every seat (Claude rules, Codex writable roots) |
-| Context compaction | automatic compaction of Claude seats is off (`policies.claude_compaction`); switched on, it waits until 80 % of a context window of up to 1M tokens | on at 40 % (`SEAT_COMPACT_PERCENT`), so idle seats don't carry hundreds of thousands of tokens into every turn |
+| Context compaction | automatic compaction of Claude seats is off (`policies.claude_compaction`); switched on, it waits until 80 % of a context window of up to 1M tokens | on at 70 % (`SEAT_COMPACT_PERCENT`), so idle seats don't carry hundreds of thousands of tokens into every turn |
 | Team folders | every seat starts where its spec's `cwd` says; folders for results and a place of its own for each seat are yours to make and grant | one `team_home` entry in `rigs.yaml` lays out a team home: a folder per seat to start in, and per project the folders `repo_dirs` names (the template: specs, spikes and reviews, shown to you as Documents in the diff add-on), shared with every seat of its rigs; set under a rig, it gives that team its own layout beside the others; every Claude Code and Codex seat gets the team rules at its start ([team layout](docs/team-layout.md)) |
 | Restoring rigs | `rig up <spec>` for an existing name archives the old rig | `omarig rigs up` restores existing rigs with `--existing` and only launches new ones from their spec |
 | Isolation | runs wherever you install it, with your user's rights | VM without mounts, firewall against the host's localhost, agents without root, their own git identity |
@@ -796,7 +796,7 @@ with `omarig config set <NAME> <value>`; `omarig config list` shows them all.
 | `DIFF_PORT_FORWARD` | `off` | The diff add-on (`omarig addon enable\|disable diff`). `on` = the diff view's server runs in the VM and is reachable on the host's `127.0.0.1:DIFF_HOST_PORT` (`omarig diff <seat@rig>` prints the link); `off` = no server, no forward. With it on, `omarig setup` downloads diff2html, about 360 KB, from cdn.jsdelivr.net into the VM, checksum-checked, and installs `python3-markdown-it` and `python3-mdurl` from Ubuntu's archive (about 67 KB) for the reading view of `.md` files. The first `omarig setup` of a new install asks once (default no). Apply with `omarig setup` (restarts the VM; it asks first) |
 | `DIFF_HOST_PORT` | `17434` | Host port for the diff view. Must differ from `UI_HOST_PORT` |
 | `PRIVATE_NET_ALLOW` | empty | Private addresses the agents may reach anyway, e.g. an internal git server or mirror: IPv4 or IPv6 addresses or CIDR networks, separated by spaces or commas (`192.0.2.10 198.51.100.0/24 2001:db8::/32`). Everything else in `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `fe80::/10` and `fec0::/10` stays blocked. Each exception is open to every agent; the host's loopback stays blocked even if an exception covers it. No host names. Apply with `omarig setup` |
-| `SEAT_COMPACT_PERCENT` | `40` | Claude seats compact themselves at this share of their context window: OpenRig's automatic compaction, for every rig in the VM, once a seat is idle. `omarig setup` replaces a value you set by hand with `rig config set`; `0` leaves OpenRig's setting alone, so set `0` to keep your own. Going back to `0` doesn't switch the compaction off again (`omarig shell rig config set policies.claude_compaction.enabled false` does). Codex seats compact by themselves. Apply with `omarig setup` |
+| `SEAT_COMPACT_PERCENT` | `70` | Claude seats compact themselves at this share of their context window: OpenRig's automatic compaction, for every rig in the VM, once a seat is idle. `omarig setup` replaces a value you set by hand with `rig config set`; `0` leaves OpenRig's setting alone, so set `0` to keep your own. Going back to `0` doesn't switch the compaction off again (`omarig shell rig config set policies.claude_compaction.enabled false` does). Codex seats compact by themselves. `omarig setup` moves an old `40` to `70` once; to keep 40, run `omarig config set SEAT_COMPACT_PERCENT 40` after that setup and then `omarig setup`. Apply with `omarig setup` |
 | `OMARIG_MENU_KEY` | empty | Omarchy only: the Hyprland hotkey for `omarig menu`, written as in a Hyprland binding, with `+` between all keys. Empty means `SUPER + ALT + O`. Only the default VM (`VM_NAME` in `config.env`) has a hotkey; its menu lists the other VMs, so a second VM's setting is not used |
 | `OPEN_IN` | `herdr` | Where `omarig open` and the web UI's open buttons open seats on the host: `herdr` (herdr-app), or `cmux` (macOS, not yet fully covered, see [cmux on macOS](#opening-seats-in-cmux-on-macos-open_incmux-not-yet-fully-covered)) |
 | `OPEN_PANES_COLUMNS` | `2` | Panes side by side for `omarig open <rig> --panes`. A higher value makes the panes smaller; below about 80 columns Claude's interface wraps and new seats can fail to start. The next `omarig open` uses it; an open `all` tab keeps its layout until you close it |
@@ -1150,14 +1150,14 @@ Notes:
 
 ### Seat compaction
 
-Claude seats compact once they have used `SEAT_COMPACT_PERCENT` (default `40`) of their context
+Claude seats compact once they have used `SEAT_COMPACT_PERCENT` (default `70`) of their context
 window: OpenRig asks an idle seat to write a restore map, compacts it, and has it read the map back.
 Codex seats compact by themselves. The setting applies to every rig in the VM and the kernel, and
 each `omarig setup` writes it again: a value you set by hand with `rig config set` is replaced. To
 keep your own, set `SEAT_COMPACT_PERCENT=0`. `omarig doctor` shows under "Seat context":
 - whether the VM's setting matches `config.env`;
-- every Claude seat 20 or more points above the threshold. OpenRig compacts only an idle seat, so a
-  seat in a long task can run past it; a note, not a failure;
+- every Claude seat 20 or more points above the threshold (from 90 % at the default). OpenRig
+  compacts only an idle seat, so a seat in a long task can run past it; a note, not a failure;
 - seats whose terminal policy refuses compaction;
 - Claude seats whose Claude was quit (a shell in the seat's terminal), each with the
   `omarig resume <seat@rig>` that brings it back.
@@ -1818,6 +1818,11 @@ conveniences, and the others are [planned](#next-steps).
 - every word of `restart-seat` in the host's own line, the next seat goes on and the exit is 1; OpenRig's stop reason cleaned of control bytes and cut at 200 characters; hostile status lines (shell syntax, escape sequences, 201-character names, another rig, extra fields, a hostile model or version) skipped and never printed; a stopped daemon, an old or missing helper and an answer not understood each in one line (`tests/cli.sh`)
 - `omarig-vm restart-status`: quiet, working, rows, input and unknown from `rig ps --nodes`, a needsAttention or a row count of another type as unknown; the version from the Claude executable below the pane (`/proc/<pid>/exe`, also two levels down), else the pane's command when it is a version, else `-`; tmux failing or missing; at most 200 seats; `restart-seat`: busy without `--now` with nothing stopped, resumed with `--now`, the stop reason `omarig restart`, and the plan, stop and launch words of `resume-seat`, whose own cases still pass unchanged (`tests/vm-helper.sh`)
 - not run for real yet: `omarig restart` on a quiet and on a busy team, `--now` on a seat in the middle of a turn, `--all` with the kernel, a Codex seat in a team, the time for a team of about ten seats, and `omarig doctor` afterwards, on Omarchy and on macOS
+
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-26: seats compact at 70 % by default (OMARIG-116):**
+- `omarig setup` moves `SEAT_COMPACT_PERCENT=40` to 70 once per VM, in that VM's own settings file, says so, and passes 70 to the VM; a second run changes nothing; a 40 set afterwards, any other value, `0` and a missing or empty line stay as they are; a line it can't rewrite gets one warning and setup goes on with 40; a new install has 70 from the start (`tests/cli.sh`)
+- the provisioning sets the threshold 70, also without the setting in `vm.env` (`tests/vm-helper.sh`); `omarig doctor` notes a seat from 90 % (`tests/cli.sh`)
+- not run for real yet: `omarig setup` with an old `40` against a real VM, and a real compaction at 70 %
 
 **Untested by the team: macOS.** Checklist for the first run:
 - [ ] `host/install.sh` on Apple Silicon and Intel: Homebrew present, `brew install lima`, note about `~/.local/bin` in PATH

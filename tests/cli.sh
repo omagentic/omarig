@@ -2850,10 +2850,11 @@ expect "vm.env: the update hint names the VM's omarig command (OMARIG-113)" "^OM
 
 echo "seat compaction (SEAT_COMPACT_PERCENT)"
 vme
-expect "vm.env: 40 by default" "^SEAT_COMPACT_PERCENT='40'$"
+expect "vm.env: 70 by default" "^SEAT_COMPACT_PERCENT='70'$"
+expect "config.example.env: 70" '^SEAT_COMPACT_PERCENT=70$' "$REPO/config.example.env"
 set_cfg SEAT_COMPACT_PERCENT ''
 vme
-expect "vm.env: empty means the default" "^SEAT_COMPACT_PERCENT='40'$"
+expect "vm.env: empty means the default" "^SEAT_COMPACT_PERCENT='70'$"
 for good in 0 1 40 99 100; do
   set_cfg SEAT_COMPACT_PERCENT "$good"
   vme
@@ -2869,6 +2870,95 @@ for bad in abc 101 -5 04 '"4 0"' 1e2 00 '"40 "' "'\$(id)'"; do
   expect "SEAT_COMPACT_PERCENT=$bad: setup stops before installing" '^omarig: SEAT_COMPACT_PERCENT must be'
   expect_not "SEAT_COMPACT_PERCENT=$bad: setup installs nothing" 'INSTALLER RAN'
 done
+
+echo "setup moves an old SEAT_COMPACT_PERCENT=40 to 70 once (OMARIG-116)"
+CM="$REPO/.state/omarig.seat-compact-70"
+CFG_KEEP="$WORK/config.env.keep"
+# 1 CPU and 1 GiB fit any host (check_vm_size), also in the example a new install copies.
+set_cfg VM_CPUS 1
+set_cfg VM_MEMORY 1GiB
+cp "$REPO/config.env" "$CFG_KEEP"
+cp "$REPO/config.example.env" "$WORK/config.example.keep"
+sed -i.bak -e 's/^VM_CPUS=.*/VM_CPUS=1/' -e 's/^VM_MEMORY=.*/VM_MEMORY=1GiB/' "$REPO/config.example.env"
+CMOVED='SEAT_COMPACT_PERCENT was 40'
+# cset <VM or empty> <case>: omarig setup, which stops at the stubbed installer, after its checks.
+cset() {
+  if [ -n "$1" ]; then o --vm "$1" setup; else o setup; fi
+  expect "$2: setup goes on to the installer" 'INSTALLER RAN'
+}
+# cenv <VM or empty>: setup::check, then vm.env from the same shell; output in $OUT.
+cenv() { vx "$1" 'setup::check; setup::write_vm_env'; }
+# cline <line or empty>: config.env with this as its only SEAT_COMPACT_PERCENT line, no marker.
+cline() {
+  grep -v 'SEAT_COMPACT_PERCENT=' "$CFG_KEEP" >"$REPO/config.env"
+  [ -z "$1" ] || printf '%s\n' "$1" >>"$REPO/config.env"
+  rm -f "$CM"
+}
+cline 'SEAT_COMPACT_PERCENT=40'
+cset '' "an old 40"
+expect "an old 40: says so, with the way back" "^==> SEAT_COMPACT_PERCENT was 40, the old default: it is now 70 in $REPO/config\.env, so seats compact later and lose less\. To keep 40: omarig config set SEAT_COMPACT_PERCENT 40, then omarig setup\.\$"
+expect "an old 40: the file says 70" '^SEAT_COMPACT_PERCENT="70"$' "$REPO/config.env"
+check "an old 40: every other line stays" cmp -s <(grep -v '^SEAT_COMPACT_PERCENT=' "$REPO/config.env") <(grep -v 'SEAT_COMPACT_PERCENT=' "$CFG_KEEP")
+check "an old 40: the marker is written" test -f "$CM"
+cp "$REPO/config.env" "$WORK/config.env.moved"
+cset '' "second run"
+expect_not "second run: no line" 'SEAT_COMPACT_PERCENT'
+check "second run: the file is unchanged" cmp -s "$REPO/config.env" "$WORK/config.env.moved"
+o config set SEAT_COMPACT_PERCENT 40
+cset '' "a 40 set later"
+expect_not "a 40 set later: no line" 'SEAT_COMPACT_PERCENT'
+expect "a 40 set later: kept" '^SEAT_COMPACT_PERCENT="40"$' "$REPO/config.env"
+cenv ''
+expect "a 40 set later: reaches the VM" "^SEAT_COMPACT_PERCENT='40'$"
+cline 'SEAT_COMPACT_PERCENT=40'
+cenv ''
+expect "an old 40: the same run gives the VM 70" "^SEAT_COMPACT_PERCENT='70'$"
+for kept in 'SEAT_COMPACT_PERCENT=55|55' 'SEAT_COMPACT_PERCENT=0|0' 'SEAT_COMPACT_PERCENT=100|100' 'SEAT_COMPACT_PERCENT=|70' '|70'; do
+  cline "${kept%|*}"
+  cp "$REPO/config.env" "$WORK/config.env.before"
+  cenv ''
+  expect "'${kept%|*}': the VM gets ${kept#*|}" "^SEAT_COMPACT_PERCENT='${kept#*|}'$"
+  expect_not "'${kept%|*}': no line about a move" "$CMOVED|could not change"
+  check "'${kept%|*}': the file is unchanged" cmp -s "$REPO/config.env" "$WORK/config.env.before"
+  check "'${kept%|*}': the marker is written" test -f "$CM"
+done
+cline 'export SEAT_COMPACT_PERCENT=40'
+cp "$REPO/config.env" "$WORK/config.env.before"
+cset '' "a line it can't rewrite"
+expect "a line it can't rewrite: one warning with the line and the fix" "^WARNING: could not change SEAT_COMPACT_PERCENT in $REPO/config\.env \(line [0-9]+ of the settings file is not a plain SEAT_COMPACT_PERCENT=value line; edit it by hand\); the old default 40 stays\. For the new default, write SEAT_COMPACT_PERCENT=70 there yourself, then run omarig setup\.\$"
+expect_not "a line it can't rewrite: no line about a move" "$CMOVED"
+check "a line it can't rewrite: the file is unchanged" cmp -s "$REPO/config.env" "$WORK/config.env.before"
+check "a line it can't rewrite: the marker is written" test -f "$CM"
+cenv ''
+expect "a line it can't rewrite: the VM keeps 40" "^SEAT_COMPACT_PERCENT='40'$"
+expect_not "a line it can't rewrite: no second warning" 'could not change'
+# A second VM: its own file and marker; the default VM's stay.
+cline 'SEAT_COMPACT_PERCENT=40'
+cp "$REPO/config.env" "$WORK/config.env.before"
+cp "$VMC/work.env" "$WORK/work.env.keep"
+printf 'VM_NAME=work\nVM_CPUS=1\nVM_MEMORY=1GiB\nUI_HOST_PORT=17499\nSEAT_COMPACT_PERCENT=40\n' >"$VMC/work.env"
+rm -f "$REPO/.state/work.seat-compact-70"
+cset work "--vm work"
+expect "--vm work: its commands and its file" "^==> SEAT_COMPACT_PERCENT was 40.* in $VMC/work\.env, .*: omarig --vm work config set SEAT_COMPACT_PERCENT 40, then omarig --vm work setup\.\$"
+expect "--vm work: its file says 70" '^SEAT_COMPACT_PERCENT="70"$' "$VMC/work.env"
+check "--vm work: config.env is untouched" cmp -s "$REPO/config.env" "$WORK/config.env.before"
+check "--vm work: its own marker" test -f "$REPO/.state/work.seat-compact-70"
+check "--vm work: not the default VM's marker" test ! -e "$CM"
+cp "$WORK/work.env.keep" "$VMC/work.env"
+# A fresh install: no config.env yet.
+rm -f "$REPO/config.env" "$CM"
+cset '' "a new install"
+expect "a new install: config.env has 70" '^SEAT_COMPACT_PERCENT=70$' "$REPO/config.env"
+expect_not "a new install: no line about a move" 'SEAT_COMPACT_PERCENT'
+check "a new install: the marker is written" test -f "$CM"
+cenv ''
+expect "a new install: the VM gets 70" "^SEAT_COMPACT_PERCENT='70'$"
+COMPACT_CHECK='setting enabled true\nsetting threshold 70\nseat dev-lead@example-team 90 fresh\nseat reviewer-a@example-team 89 fresh\n' o doctor
+expect "doctor at the default: ok" 'ok    automatic compaction on at 70 %$'
+expect "doctor at the default: a note from 90 %" 'note  dev-lead@example-team is at 90 % \(threshold 70 %\)$'
+expect_not "doctor at the default: none at 89 %" 'reviewer-a@example-team is at'
+cp "$WORK/config.example.keep" "$REPO/config.example.env"
+cp "$CFG_KEEP" "$REPO/config.env"
 set_cfg SEAT_COMPACT_PERCENT 40
 
 echo "doctor: seat context (A28)"
@@ -3884,9 +3974,9 @@ expect "secrets: one stored" '^  ok    1 secret\(s\) stored'
 dc doctor::secrets SECRET_CHECK='dir 755\n'
 expect "secrets: a wrong mode is a failure" '^  FAIL  ~/\.config/omarig/secrets has mode 755'
 expect "secrets: one failure counted" '^fails=1$'
-dc doctor::seat_context
+dc doctor::seat_context COMPACT_CHECK='setting enabled true\nsetting threshold 70\n'
 dc_ok "seat context"
-expect "seat context: the setting" '^  ok    automatic compaction on at 40 %$'
+expect "seat context: the setting" '^  ok    automatic compaction on at 70 %$'
 dc doctor::seat_context COMPACT_FAIL=1
 expect "seat context: a failed answer is a note, never a failure" '^  note  seat context: the VM.s answer about the seats failed'
 expect "seat context: nothing counted" '^fails=0$'
