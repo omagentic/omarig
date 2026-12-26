@@ -581,6 +581,8 @@ time goes into the work your agents do, not into their plumbing.
   - no way back to services on your computer's localhost
   - their own git account with only the repos they need, and a protected default branch
   - tokens that never end up in specs, exports or the shell history
+  - what an agent prints can't put a command into your clipboard for your next paste; copying
+    text yourself still works
   - `omarig doctor` checks all of it, not just once at setup
   - details: [security model](docs/security.md)
 
@@ -638,6 +640,7 @@ lima/omarig.yaml.tmpl      VM definition (isolation, image pin, port rules)
 vm/provision-system.sh     system packages, agent user, firewall (as root)
 vm/provision-user.sh       as the agent user: mise, Node, OpenRig, Claude Code, gh, glab, git, SSH key, systemd unit
 vm/omarig-firewall.*       nftables rule against the host's loopback, loaded at boot
+vm/omarig-tmux.conf        /etc/tmux.conf: what seats print can't change your clipboard
 vm/openrig-daemon.service  autostart of the OpenRig daemon (systemd user unit)
 vm/omarig-vm               helper inside the VM: rigs pull/up, token, auth check
 templates/team-rigs/       template for a team rigs repo
@@ -1411,6 +1414,13 @@ conveniences, and the others are [planned](#next-steps).
 **Tested with stubs on Linux (Ubuntu x86_64, no real VM), 2026-12-25: `omarig setup` filters the VM's provisioning output (OMARIG-117):**
 - `tests/cli.sh` with stub VM calls: hostile provisioning output from the three VM calls, on stdout and stderr (OSC 52, OSC 0, CSI, C1 and NUL), shows its text with no control character; a failing step's message shows and setup stops with its status; a 10000-character line is kept whole; stdout and stderr keep their order; a line shows before the step ends (streaming, where `stdbuf` exists); a static check that every VM call in `setup::provision` goes through `filtered`. A copy with the provisioning call unfiltered fails the hostile and the static cases
 - Not yet run for real: `omarig setup` on Omarchy (the output reads normally, the exit status is kept), on macOS (no `stdbuf`), and with a VM that prints an escape sequence during provisioning (the window title does not change)
+
+**Tested with stubs on Linux (x86_64, no real VM), 2026-12-26: what seats print can't change your clipboard (OMARIG-126, A43):**
+- `tests/vm-helper.sh`, real tmux 3.4 on a private socket with `vm/omarig-tmux.conf`: OpenRig's `set-option -s set-clipboard on` is `external` again at once, also after a new session; `copy-command` and a session's `mouse` stay; `off` stays; the file sourced twice leaves one hook; without the hook line `on` stays `on` (the negative control). The provisioning block against stubbed `runuser` and `tmux`: no file (installed, 0644, one line), a second run (silent, nothing installed), a running server at `on` or without the hook (the file sourced as the agent user) or at `external`/`off` with the hook (not sourced), a foreign file (untouched, one line on stderr) or one with both lines (silent), a link (not replaced), an older omarig file (replaced) (`tests/vm-helper.sh`: 1852 ok, 0 failed)
+- `tests/cli.sh`: every answer of the VM to doctor's clipboard query, forged answers (two lines, `$(id)`, an escape sequence, a trailing space, capitals) and ssh failing give a note and print nothing of them, `--vm second` names `omarig --vm second setup`; the VM's query itself against a fake tmux (`tests/cli.sh`: 2062 ok, 0 failed)
+- Claude Code 2.1.358's `/copy` in a pane of a private tmux server, its client's output captured: with `set-clipboard on` two OSC 52 writes reach the terminal (tmux's own and Claude Code's), with the file only tmux's, so `/copy` still works; OpenRig 0.7.13's TUI writes no OSC 52 (read in its source)
+- `tests/smoke.sh`: 214 ok, 0 failed (static checks; the VM checks were skipped, no VM config here)
+- Not yet run for real: `omarig setup` twice, `omarig doctor` (also after `tmux set -s set-clipboard on` in `omarig shell`, and after removing the hook), `tests/smoke.sh --herdr --restart`, and `printf '\e]52;c;…'` in a seat in herdr-app and in `omarig attach` in foot: your clipboard stays as it was, while tmux's copy mode still reaches it
 
 **Tested with stubs on Linux (x86_64, no real VM, real git), 2026-12-16: `omarig self-update` on a release tag (OMARIG-87):**
 - `tests/cli.sh` in throwaway git repos: a tag clone without a local `main` (fetched from `origin`, then switched to), a fresh tag clone with a local change (stops, names the way out, HEAD unchanged), a clone on `main` (up to date, no switch), a detached HEAD with a local `main` (switched, one new commit pulled, `setup` on `main`), a branch tracking `origin/main` (not switched), a detached commit that is no tag (not switched, the pull stops), a tag with a commit of its own (not switched, the commit kept), a single-branch tag clone (fetches `origin/main`, then switches)

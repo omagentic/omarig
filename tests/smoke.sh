@@ -434,6 +434,36 @@ check "provisioning: sshd -t before the reload" sshd_checks test-first
 check "provisioning: SSH block between locale and agent user" sshd_checks place
 check "provisioning: never ends the shared connection (ssh -O exit)" sshd_checks no-exit
 
+echo "tmux clipboard in the VM (OMARIG-126, A43)"
+# tmux_checks <check>: static checks of vm/omarig-tmux.conf and its block in provision-system.sh.
+tmux_checks() {
+  python3 -I - "$REPO_ROOT" "$1" <<'PY'
+import re, sys
+root, check = sys.argv[1], sys.argv[2]
+lines = open(root + "/vm/omarig-tmux.conf").read().splitlines()
+conf = [l for l in lines if l.strip() and not l.startswith("#")]
+prov = open(root + "/vm/provision-system.sh").read()
+b, f = prov.find("# tmux clipboard:"), prov.find("# Firewall:")
+block = prov[b:f]
+if check == "conf":
+    ok = conf == ["set -s set-clipboard external",
+                  "set-hook -g after-set-option 'if -F \"#{==:#{set-clipboard},on}\" \"set -s set-clipboard external\"'"]
+    ok = ok and lines[0] == "# Managed by omarig: setup replaces this file (vm/omarig-tmux.conf)."
+elif check == "place":
+    ok = 0 <= prov.find("# Linger:") < b < f and prov.find("# ── Agent user") < b
+elif check == "runuser":
+    calls = re.findall(r"\btmux (show-options|show-hooks|source-file)\b", block)
+    as_agent = re.findall(r'runuser -u "\$\{agent\}" -- env -u TMUX -u TMUX_TMPDIR \\\n\s*tmux (show-options|show-hooks|source-file)\b', block)
+    ok = len(calls) == 3 and calls == as_agent
+else:
+    ok = False
+sys.exit(0 if ok else 1)
+PY
+}
+check "tmux file: the marker and exactly the two lines" tmux_checks conf
+check "provisioning: tmux block after the agent user, before the firewall" tmux_checks place
+check "provisioning: tmux runs only as the agent user (runuser), never as root" tmux_checks runuser
+
 # ── 3. Team template ─────────────────────────────────────────────────────────
 echo "Team rigs template"
 if command -v rig >/dev/null 2>&1; then

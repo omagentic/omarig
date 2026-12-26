@@ -22,7 +22,7 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | `vm/provision-user.sh` | Runs as `agent`: mise, Node, OpenRig, Claude Code, Herdr, units, UI labels |
 | `vm/omarig-vm` | VM-side helper (Python): rigs pull/up, logins, `ui-labels` |
 | `vm/omarig-cmux`, `vm/omarig-herdr-watch` | Record web UI open requests for `omarig bridge` |
-| `vm/*.service`, `vm/omarig-firewall.nft` | systemd user/system units and the nftables rule |
+| `vm/*.service`, `vm/omarig-firewall.nft`, `vm/omarig-tmux.conf` | systemd user/system units, the nftables rule and the agents' tmux settings (`/etc/tmux.conf`) |
 | `vm/omarig-diffview.js`, `.css` | The diff view add-on's page (served by `omarig-vm diff-serve`) |
 | `templates/team-rigs/` | Template for a team's own rigs repo |
 | `skills/omarig/` | Claude Code skill for omarig users (config, commands, migrating OpenRig rigs); keep it in sync with CLI and config changes |

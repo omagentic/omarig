@@ -842,6 +842,116 @@ rm -f "$DROPIN"
 RELOAD_BAD=1 ps_ssh
 expect_not "reload fails for a new drop-in: removed again" '.' <(ls "$SSHD/etc/ssh/sshd_config.d")
 
+echo "tmux clipboard (OMARIG-126, A43: vm/omarig-tmux.conf with a real tmux, its provisioning stubbed)"
+TCONF="$REPO_ROOT/vm/omarig-tmux.conf"
+TSOCK="$WORK/tmux.sock"
+# ts <args…>: tmux on the test's own server, never a seat's
+ts() { env -u TMUX -u TMUX_TMPDIR tmux -S "$TSOCK" "$@"; }
+# tclip: the server's set-clipboard value
+tclip() { ts show-options -sv set-clipboard; }
+if ! tver=$(tmux -V 2>/dev/null) || [ "$(printf '%s' "$tver" | sed -E 's/^tmux ([0-9]+).*/\1/')" -lt 3 ] 2>/dev/null; then
+  echo "  note  tmux missing or older than 3.0 (${tver:-none}): the real-tmux cases are skipped"
+else
+  trap 'ts kill-server 2>/dev/null; rm -rf "$WORK"' EXIT
+  ts -f "$TCONF" new-session -d -s t
+  expect "the file: external at the start" '^external$' <(tclip)
+  ts set-option -s set-clipboard on
+  expect "OpenRig's command (set-option -s set-clipboard on): external again at once" '^external$' <(tclip)
+  ts new-session -d -s t2
+  ts set-option -s set-clipboard on
+  expect "a new session and on again: external" '^external$' <(tclip)
+  ts set-option -s copy-command foo
+  ts set-option -s set-clipboard on
+  expect "copy-command stays as it is set" '^foo$' <(ts show-options -sv copy-command)
+  ts set-option -t t mouse on
+  expect "a session option stays as it is set" '^on$' <(ts show-options -t t -v mouse)
+  ts set-option -s set-clipboard off
+  expect "off stays off" '^off$' <(tclip)
+  ts source-file "$TCONF"
+  ts source-file "$TCONF"
+  expect "source-file twice: one hook" '^1$' <(ts show-hooks -g | grep -c '^after-set-option')
+  expect "source-file: external again" '^external$' <(tclip)
+  ts kill-server
+  grep -v '^set-hook' "$TCONF" >"$WORK/nohook.conf"
+  ts -f "$WORK/nohook.conf" new-session -d -s t
+  ts set-option -s set-clipboard on
+  expect "negative control, the file without the hook: on stays on" '^on$' <(tclip)
+  ts kill-server
+  trap 'rm -rf "$WORK"' EXIT
+fi
+# The block of provision-system.sh with /etc/tmux.conf in the sandbox; runuser runs its command after
+# --, tmux answers set-clipboard from TMUX_NOW (unset: no server), its hook unless TMUX_NOHOOK is set,
+# and logs a source-file.
+TP="$WORK/tmuxprov"
+mkdir -p "$TP/etc"
+cp "$TCONF" "$WORK/opt/"
+sed -n '/^# tmux clipboard:/,/^# Firewall:/p' "$REPO_ROOT/vm/provision-system.sh" \
+  | sed "s|/etc/tmux.conf|$TP/etc/tmux.conf|g" >"$TP/block.sh"
+stub runuser "echo \"runuser \$*\" >> '$CALLS'
+while [ \"\$1\" != -- ]; do shift; done; shift; exec \"\$@\""
+stub tmux "case \"\$1\" in
+  show-options) [ -n \"\${TMUX_NOW:-}\" ] || exit 1; echo \"\$TMUX_NOW\" ;;
+  show-hooks) [ -n \"\${TMUX_NOW:-}\" ] || exit 1; [ -n \"\${TMUX_NOHOOK:-}\" ] \\
+    || echo 'after-set-option[0] if-shell -F \"#{==:#{set-clipboard},on}\" \"set -s set-clipboard external\"' ;;
+  source-file) echo \"tmux \$*\" >> '$CALLS' ;;
+esac"
+# ps_tmux: run the tmux block; output in $OUT, calls in $CALLS.
+ps_tmux() {
+  : >"$CALLS"
+  (PATH="$WORK/bin:/usr/bin:/bin" bash -c "set -euo pipefail; here='$WORK/opt'; agent=agent; . '$TP/block.sh'") >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+  [ "$VERBOSE" = 1 ] && { echo "--- tmux block"; cat "$OUT" "$CALLS"; }
+  return 0
+}
+TETC="$TP/etc/tmux.conf"
+ps_tmux
+expect "tmux block, no file, no server: runs" '^exit=0$'
+expect "tmux block, no file: installed, the repo's file" '^set -s set-clipboard external$' "$TETC"
+expect "tmux block: the file is the repo's, byte for byte" '^same$' <(cmp -s "$TCONF" "$TETC" && echo same)
+expect "tmux block: says so in one line" '^==> tmux: .*/etc/tmux\.conf installed \(what seat panes show can.t write your clipboard\)$'
+expect "tmux block: mode 0644" '^644$' <(stat -c %a "$TETC")
+expect_not "tmux block, no server: nothing sourced" 'source-file' "$CALLS"
+expect "tmux block: the server asked as the agent user" '^runuser -u agent -- env -u TMUX -u TMUX_TMPDIR tmux show-options -sv set-clipboard$' "$CALLS"
+TMUX_NOW=on ps_tmux
+expect "tmux block, second run with a server at on: runs" '^exit=0$'
+expect_not "tmux block, second run: quiet" '.' <(grep -v '^exit=' "$OUT")
+expect "tmux block, a server at on: the file sourced as the agent user" "^tmux source-file $TETC\$" "$CALLS"
+for v in external off; do
+  TMUX_NOW=$v ps_tmux
+  expect_not "tmux block, a server at $v: nothing sourced, nothing said" 'source-file' "$CALLS"
+  expect_not "tmux block, a server at $v: quiet" '.' <(grep -v '^exit=' "$OUT")
+done
+for v in external off; do
+  TMUX_NOHOOK=1 TMUX_NOW=$v ps_tmux
+  expect "tmux block, a server at $v whose hook was removed: the file sourced again" "^tmux source-file $TETC\$" "$CALLS"
+  expect_not "tmux block, a server at $v whose hook was removed: quiet" '.' <(grep -v '^exit=' "$OUT")
+done
+printf '%s\n' '# my own tmux config' 'set -g mouse on' >"$TETC"
+TMUX_NOW=on ps_tmux
+expect "tmux block, a foreign file: setup goes on" '^exit=0$'
+expect "tmux block, a foreign file: left as it was" '^set -g mouse on$' "$TETC"
+expect_not "tmux block, a foreign file: not replaced" 'set-clipboard' "$TETC"
+expect "tmux block, a foreign file: one line says what to add" \
+  '^.*/etc/tmux\.conf exists and is not omarig.s, so the clipboard protection is not installed\. Add the two lines of vm/omarig-tmux\.conf to it, then run omarig setup\.$'
+expect_not "tmux block, a foreign file: not sourced" 'source-file' "$CALLS"
+{ echo '# my own tmux config'; grep -v '^#' "$TCONF"; echo 'set -g mouse on'; } >"$TETC"
+cp "$TETC" "$WORK/tetc.before"
+TMUX_NOW=on ps_tmux
+expect "tmux block, a foreign file with both lines: runs" '^exit=0$'
+expect_not "tmux block, a foreign file with both lines: silent" '.' <(grep -v '^exit=' "$OUT")
+expect "tmux block, a foreign file with both lines: untouched" '^same$' <(cmp -s "$WORK/tetc.before" "$TETC" && echo same)
+expect "tmux block, a foreign file with both lines: sourced at on" "^tmux source-file $TETC\$" "$CALLS"
+rm -f "$TETC"
+ln -s "$TCONF" "$TETC"
+ps_tmux
+expect "tmux block, a link at the path: not followed, not replaced" '^exit=0$'
+expect "tmux block, a link at the path: still the link" '^link$' <([ -L "$TETC" ] && echo link)
+rm -f "$TETC"
+{ head -n 1 "$TCONF"; echo 'set -s set-clipboard on'; } >"$TETC"
+ps_tmux
+expect "tmux block, an old omarig file: replaced" '^set -s set-clipboard external$' "$TETC"
+expect "tmux block, an old omarig file: says so" '^==> tmux: '
+
 echo "User provisioning output (vm/provision-user.sh, static)"
 # OMARIG-59: setup ends without the VM's SSH key; the key is still generated.
 expect "provision-user.sh still generates the VM's key" '^  ssh-keygen -q -t ed25519 .*-f "\$\{key\}"$' "$REPO_ROOT/vm/provision-user.sh"
