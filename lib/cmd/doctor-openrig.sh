@@ -65,8 +65,14 @@ doctor::web_ui() {
       "web UI buttons still say \"Open in cmux\" ($(omarig_cmd) setup;" \
       "after an OpenRig update the labels may no longer match)"; fi
   fi
+  local state
+  state=$(addon_forward_state "${UI_PORT}" "${UI_HOST_PORT}" \
+    "${UI_PORT_FORWARD}")
   if [[ "${UI_PORT_FORWARD}" = on ]] && [[ "$1" = 0 ]]; then
     doctor::hint "web UI is checked once the daemon runs"
+  elif [[ "${UI_PORT_FORWARD}" = on ]] && [[ "${state}" = arriving ]]; then
+    # A5, OMARIG-92: the port is not forwarded until setup restarts the VM.
+    doctor::hint "web UI is checked once setup has restarted the VM"
   elif [[ "${UI_PORT_FORWARD}" = on ]]; then
     local owner
     owner=$(host_port_owner "${UI_HOST_PORT}")

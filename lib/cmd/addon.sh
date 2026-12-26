@@ -5,17 +5,44 @@
 # table is in lib/py/config_edit.py; switching is `config set` (A34). addon
 # runs before load_config, like config.
 
-# Prints every add-on with its state and description.
+# Prints every add-on with its state and description. A setting that Lima has
+# not applied yet (setup has not restarted the VM) says so and names the
+# command that finishes it (A5, OMARIG-92).
 # Globals:
-#   CONFIG_FILE and the settings (set by config::get)
+#   CONFIG_FILE and the settings (set by config::get); VM_NAME, DEFAULT_VM
+#   (set here, for omarig_cmd and addon_forward_state)
 # Outputs:
 #   Its result to stdout.
 addon::list() {
-  local n s rest v
+  local n s rest v state pending=""
+  # shellcheck disable=SC2034 # read by addon_forward_state
+  VM_NAME=$(config::get VM_NAME)
+  # shellcheck disable=SC2034 # read by omarig_cmd
+  DEFAULT_VM=$(config::get DEFAULT_VM)
+  # shellcheck disable=SC2034 # read by addon::host_port
+  UI_HOST_PORT=$(config::get UI_HOST_PORT)
+  # shellcheck disable=SC2034 # read by addon::host_port and addon_forward_state
+  DIFF_HOST_PORT=$(config::get DIFF_HOST_PORT)
   while read -r n s rest; do
     v=$(config::get "${s}")
+    state=$(addon_forward_state "$(addon::guest_port "${n}")" \
+      "$(addon::host_port "${n}")" "${v}")
+    case ${state} in
+      leaving)
+        v="off (still forwarded until setup restarts the VM)"
+        pending=1
+        ;;
+      arriving)
+        v="on (not forwarded until setup restarts the VM)"
+        pending=1
+        ;;
+    esac
     printf '%-8s %-3s %s\n' "${n}" "${v}" "${rest}"
   done <<<"$(addon::table)"
+  [[ -z "${pending}" ]] \
+    || echo "Finish it: $(omarig_cmd) setup (it asks before restarting;" \
+      "--yes restarts without asking)"
+  return 0
 }
 
 # Switches one add-on on or off through the `config set` path (A34), so the
@@ -31,6 +58,32 @@ addon::switch() {
   local setting
   setting=$(addon::setting "$1")
   config::set "${setting}" "$2"
+}
+
+# Prints an add-on's guest port, the one Lima forwards to the host; nothing
+# for an unknown add-on.
+# Arguments:
+#   $1: the add-on's name
+# Outputs:
+#   Its result to stdout.
+addon::guest_port() {
+  case $1 in
+    web-ui) printf '%s' "${UI_PORT}" ;;
+    diff) printf '%s' "${DIFF_PORT}" ;;
+  esac
+}
+
+# Prints an add-on's host port (the port on this computer it is forwarded to);
+# nothing for an unknown add-on.
+# Arguments:
+#   $1: the add-on's name
+# Outputs:
+#   Its result to stdout.
+addon::host_port() {
+  case $1 in
+    web-ui) printf '%s' "${UI_HOST_PORT}" ;;
+    diff) printf '%s' "${DIFF_HOST_PORT}" ;;
+  esac
 }
 
 # Prints the known add-ons, one per line: name, setting, description.

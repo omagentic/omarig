@@ -99,6 +99,10 @@ its date, and the tag carries its text.
 - `omarig --vm <name> setup` no longer creates a `config.env` for the default VM in a checkout that
   has none; it uses the settings file of the VM you chose (OMARIG-94).
 
+### Fixed
+
+- After you turn the web UI on or off, `omarig addon list` and `omarig ui` say that its port is not forwarded yet, or still forwarded, until `omarig setup` restarts the VM, and name the command; `omarig doctor` warns about those two states instead of failing (OMARIG-92).
+
 ### Security
 
 - What programs in a seat print can no longer change your computer's clipboard, so an agent can't

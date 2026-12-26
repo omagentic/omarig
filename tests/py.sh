@@ -76,7 +76,7 @@ PYCHECK
 )
   expect "$n: its docstring names its attack-pattern row, or why it has none" 'A[0-9]+|No attack-pattern row' <(python3 -I -c 'import ast, sys; print(ast.get_docstring(ast.parse(open(sys.argv[1]).read())) or "")' "$f")
 done
-expect "nine programs: one per moved snippet, other_vms.py (OMARIG-35), vm_defaults.py and vm_list.py (OMARIG-40), config_edit.py (OMARIG-44), put_name.py (OMARIG-102)" '^9$' <(find "$PY" -name '*.py' | wc -l)
+expect "ten programs: one per moved snippet, other_vms.py (OMARIG-35), vm_defaults.py and vm_list.py (OMARIG-40), config_edit.py (OMARIG-44), put_name.py (OMARIG-102), forward_state.py (OMARIG-92)" '^10$' <(find "$PY" -name '*.py' | wc -l)
 
 echo "kv_state.py (omarig open's state files)"
 ORACLE_KV='
@@ -725,6 +725,142 @@ osv "$REPO_ROOT/tests/osv-diff2html.py"
 expect "no answer at all: exit 2" '^2$' "$WORK/rc"
 expect "no answer at all: says the query failed" "^diff2html $OSV_PIN: OSV query failed: "
 expect_not "no answer at all: no traceback" 'Traceback' "$WORK/err"
+
+echo "forward_state.py (OMARIG-92, A5: an add-on's Lima forward against its setting)"
+# The catch-alls as port_forwards_json writes them (off), and as Lima fills them in (the host IP
+# and host port range are added, guestIPMustBeZero false is dropped): the real rules, not copies.
+PF_OFF=$(REPO_ROOT="$REPO_ROOT" UI_PORT_FORWARD=off UI_PORT=7433 UI_HOST_PORT=17433 \
+  DIFF_PORT_FORWARD=off DIFF_PORT=7434 DIFF_HOST_PORT=17434 \
+  bash -c '. "$REPO_ROOT/lib/common.sh"; . "$REPO_ROOT/lib/constants.sh"; port_forwards_json' | tr -d ' ')
+FS_END=${PF_OFF#\[}
+FS_END=${FS_END%\]}
+FS_END_FILLED=$(printf '%s' "$FS_END" | sed 's/"ignore":true/"hostIP":"127.0.0.1","hostPortRange":[1,65535],"ignore":true/g')
+OWN='{"guestIP":"127.0.0.1","guestPort":7433,"hostIP":"127.0.0.1","hostPort":17433,"proto":"tcp"}'
+FILLED='{"guestIPMustBeZero":false,"guestIP":"127.0.0.1","guestPort":7433,"guestPortRange":[7433,7433],"hostIP":"127.0.0.1","hostPort":17433,"hostPortRange":[17433,17433],"proto":"tcp"}'
+WIDE='{"guestIP":"127.0.0.1","guestPort":7433,"guestPortRange":[1,65535],"hostIP":"127.0.0.1","hostPort":17433,"proto":"tcp"}'
+printf 'Running [%s,%s]\n' "$OWN" "$FS_END" | r forward_state.py 7433 17433 off
+expect "forward_state: omarig's own forward, off: leaving" '^leaving$'
+printf 'Running [%s,%s]\n' "$FILLED" "$FS_END" | r forward_state.py 7433 17433 off
+expect "forward_state: the same with Lima's filled-in fields, off: leaving" '^leaving$'
+printf 'Running [%s,%s]\n' "$WIDE" "$FS_END" | r forward_state.py 7433 17433 off
+expect "forward_state: a guest range of 1-65535, off: settled" '^settled$'
+printf 'Running [%s]\n' "$FS_END" | r forward_state.py 7433 17433 on
+expect "forward_state: nothing forwarded, on: arriving" '^arriving$'
+printf 'Stopped [%s,%s]\n' "$OWN" "$FS_END" | r forward_state.py 7433 17433 off
+expect "forward_state: VM stopped: settled" '^settled$'
+printf '' | r forward_state.py 7433 17433 off
+expect "forward_state: empty input: settled" '^settled$'
+printf 'Running [{' | r forward_state.py 7433 17433 off
+expect "forward_state: broken JSON: settled" '^settled$'
+r forward_state.py 7433 x off </dev/null
+expect "forward_state: a port that is not a number: exit 2" '^2$' "$WORK/rc"
+# S1b, OMARIG-92: omarig's catch-alls are accepted in the form Lima fills them in, and nothing else.
+printf 'Running [%s,%s]\n' "$OWN" "$FS_END_FILLED" | r forward_state.py 7433 17433 off
+expect "forward_state: the catch-alls filled in by Lima, own forward off: leaving" '^leaving$'
+printf 'Running [%s,%s]\n' "$FILLED" "$FS_END_FILLED" | r forward_state.py 7433 17433 off
+expect "forward_state: both filled in by Lima, off: leaving" '^leaving$'
+printf 'Running [%s]\n' "$FS_END_FILLED" | r forward_state.py 7433 17433 on
+expect "forward_state: the catch-alls filled in by Lima, on: arriving" '^arriving$'
+printf 'Running [%s,%s]\n' "$OWN" '{"ignore":true},{"ignore":true}' | r forward_state.py 7433 17433 off
+expect "forward_state: bare {\"ignore\": true} rules are not omarig's catch-alls: settled" '^settled$'
+printf 'Running [%s]\n' '{"ignore":true},{"ignore":true}' | r forward_state.py 7433 17433 on
+expect "forward_state: bare {\"ignore\": true} rules on: settled" '^settled$'
+WRONG_FIRST='{"guestIP":"10.0.0.1","guestPortRange":[1,65535],"proto":"any","ignore":true}'
+printf 'Running [%s,%s]\n' "$OWN" "${WRONG_FIRST}${FS_END#*\}}" | r forward_state.py 7433 17433 off
+expect "forward_state: a catch-all from another IP: settled" '^settled$'
+printf 'Running [%s,%s]\n' "$OWN" "${FS_END%%,*},${FS_END%%,*}" | r forward_state.py 7433 17433 off
+expect "forward_state: the same catch-all twice: settled" '^settled$'
+# N2, OMARIG-92: the bash helper that forward_state.py replaced (1af90e0's addon_forward_state),
+# run on the same answer from limactl. The real rules must get the same answer from both; the
+# two cases where the program is meant to differ are named: the old helper took a guest range
+# and bare ignore rules for omarig's own.
+cat >"$WORK/old-forward.sh" <<'OLD'
+addon_forward_state() {
+  local out ports rule state=settled
+  [[ -n "${1:-}" && -n "${2:-}" ]] || {
+    printf '%s\n' "${state}"
+    return 0
+  }
+  out=$(PATH="${HOME}/.local/bin:${PATH}" limactl list \
+    --format '{{.Status}} {{json .Config.PortForwards}}' "${VM_NAME}" \
+    2>/dev/null </dev/null) || out=""
+  if [[ "${out%% *}" = Running ]] \
+    && [[ "$(printf '%s' "${out}" | grep -o '"ignore":true' | wc -l \
+      | tr -d ' ')" = 2 ]]; then
+    ports=$(printf '%s' "${out#* }" | grep -o '"guestPort":[0-9]*' || true)
+    if [[ "${ports}" = "\"guestPort\":$1" ]]; then
+      # The one rule with a guest port, in any key order, without spaces.
+      rule=$(printf '%s' "${out#* }" | tr -d ' ' \
+        | grep -o '{[^{}]*"guestPort"[^{}]*}' || true)
+      if [[ "$3" = off ]] \
+        && [[ "${rule}" = *'"guestIP":"127.0.0.1"'* ]] \
+        && [[ "${rule}" = *'"hostIP":"127.0.0.1"'* ]] \
+        && [[ "${rule}" = *'"proto":"tcp"'* ]] \
+        && printf '%s' "${rule}" | grep -Eq "\"hostPort\":$2[,}]" \
+        && printf '%s' "${rule}" | grep -Eq "\"guestPort\":$1[,}]"; then
+        state=leaving
+      fi
+    elif [[ -z "${ports}" ]]; then
+      if [[ "$3" = on ]]; then state=arriving; fi
+    fi
+  fi
+  printf '%s\n' "${state}"
+}
+OLD
+# ofs <guest> <host> <on|off> <limactl answer>: the old helper's answer into $WORK/old, its status
+# into $WORK/oldrc.
+ofs() {
+  mkdir -p "$WORK/oracle-bin"
+  printf '%s' "$4" >"$WORK/lima-answer"
+  printf '#!/bin/sh\ncat "%s"\n' "$WORK/lima-answer" >"$WORK/oracle-bin/limactl"
+  chmod +x "$WORK/oracle-bin/limactl"
+  PATH="$WORK/oracle-bin:/usr/bin:/bin" VM_NAME=omarig HOME="$WORK" \
+    bash -c '. "$0"; addon_forward_state "$1" "$2" "$3"' "$WORK/old-forward.sh" "$1" "$2" "$3" \
+    >"$WORK/old" 2>/dev/null
+  echo $? >"$WORK/oldrc"
+}
+OR_OWN='{"guestIP":"127.0.0.1","guestPort":7433,"hostIP":"127.0.0.1","hostPort":17433,"proto":"tcp"}'
+OR_WIDE='{"guestIP":"127.0.0.1","guestPort":7433,"guestPortRange":[1,65535],"hostIP":"127.0.0.1","hostPort":17433,"proto":"tcp"}'
+printf 'Running [%s,%s]\n' "$OR_OWN" "$FS_END" | r forward_state.py 7433 17433 off
+ofs 7433 17433 off "Running [$OR_OWN,$FS_END]"
+same "oracle: omarig's forward and the real catch-alls, off: the same answer as the old helper"
+printf 'Running [%s]\n' "$FS_END" | r forward_state.py 7433 17433 on
+ofs 7433 17433 on "Running [$FS_END]"
+same "oracle: the real catch-alls and nothing forwarded, on: the same answer (arriving)"
+printf 'Running [%s,%s]\n' "$OR_OWN" "$FS_END" | r forward_state.py 7433 17433 on
+ofs 7433 17433 on "Running [$OR_OWN,$FS_END]"
+same "oracle: omarig's forward and the real catch-alls, on: the same answer (settled)"
+printf 'Running [%s,%s]\n' "$OR_WIDE" "$FS_END" | r forward_state.py 7433 17433 off
+expect "oracle, differs on purpose: a guest range 1-65535 was leaving for the old helper, settled now (S1)" '^settled$'
+ofs 7433 17433 off "Running [$OR_WIDE,$FS_END]"
+expect "oracle, differs on purpose: the old helper said leaving" '^leaving$' "$WORK/old"
+printf 'Running [%s,{"ignore":true},{"ignore":true}]\n' "$OR_OWN" | r forward_state.py 7433 17433 off
+expect "oracle, differs on purpose: bare ignore rules next to omarig's forward, settled now (S1b)" '^settled$'
+# R1, OMARIG-92: with the diff view (port 7434 -> 17434) beside the web UI, its own rule is not the
+# web UI's: the web UI's state is judged without it, and the diff view's without the web UI's.
+DIFF_OWN='{"guestIP":"127.0.0.1","guestPort":7434,"hostIP":"127.0.0.1","hostPort":17434,"proto":"tcp"}'
+DIFF_FILLED='{"guestIPMustBeZero":false,"guestIP":"127.0.0.1","guestPort":7434,"guestPortRange":[7434,7434],"hostIP":"127.0.0.1","hostPort":17434,"hostPortRange":[17434,17434],"proto":"tcp"}'
+DIFF_WIDE='{"guestIP":"127.0.0.1","guestPort":7434,"guestPortRange":[1,65535],"hostIP":"127.0.0.1","hostPort":17434,"proto":"tcp"}'
+printf 'Running [%s,%s]\n' "$DIFF_OWN" "$FS_END" | r forward_state.py 7433 17433 on 7434 17434
+expect "forward_state, diff view forwarded, web UI on and not forwarded: arriving" '^arriving$'
+printf 'Running [%s,%s]\n' "$DIFF_FILLED" "$FS_END" | r forward_state.py 7433 17433 on 7434 17434
+expect "forward_state, diff view forwarded in Lima's filled-in form, web UI on: arriving" '^arriving$'
+printf 'Running [%s,%s,%s]\n' "$OWN" "$DIFF_OWN" "$FS_END" | r forward_state.py 7433 17433 off 7434 17434
+expect "forward_state, web UI and diff view both forwarded, web UI off: leaving" '^leaving$'
+printf 'Running [%s,%s,%s]\n' "$DIFF_OWN" "$OWN" "$FS_END" | r forward_state.py 7434 17434 off 7433 17433
+expect "forward_state, the same from the diff view's side, diff off: leaving" '^leaving$'
+printf 'Running [%s,%s]\n' "$DIFF_OWN" "$FS_END" | r forward_state.py 7433 17433 off 7434 17434
+expect "forward_state, only the diff view forwarded, web UI off: settled (no rule of its own)" '^settled$'
+printf 'Running [%s,%s,%s]\n' "$OWN" "$DIFF_WIDE" "$FS_END" | r forward_state.py 7433 17433 off 7434 17434
+expect "forward_state, a wider rule on the diff view's port is not its own, web UI off: settled" '^settled$'
+printf 'Running [%s,%s]\n' "$DIFF_WIDE" "$FS_END" | r forward_state.py 7433 17433 on 7434 17434
+expect "forward_state, a wider rule on the diff view's port, web UI on: settled" '^settled$'
+printf 'Running [%s,%s]\n' "$DIFF_OWN" "$FS_END" | r forward_state.py 7433 17433 on
+expect "forward_state, no other add-on given: the diff view's rule counts, settled as before" '^settled$'
+printf 'Running [%s]\n' "$FS_END" | r forward_state.py 7433 17433 on 7434
+expect "forward_state, an odd number of other ports: exit 2" '^2$' "$WORK/rc"
+printf 'Running [%s]\n' "$FS_END" | r forward_state.py 7433 17433 on 7434 x
+expect "forward_state, a port of another add-on that is not a number: exit 2" '^2$' "$WORK/rc"
 
 echo
 echo "py: $PASS ok, $FAIL failed"

@@ -42,7 +42,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `restart` | `restart.sh`, `restart-load.sh`, `restart-wait.sh`, `restart-seats.sh`, `restart-report.sh` | `load_rigs` (`omarig-vm rig-list`), `omarig-vm restart-status`, `restart-seat` |
 | `update-claude` | `update-claude.sh`, `restart*.sh` | `claude --version` and `vm/update-claude.sh` in the VM, `omarig-vm model-check` (`--check`), then as `restart` |
 | `logs` | `logs.sh` | |
-| `ui` | `ui.sh` | |
+| `ui` | `ui.sh` | `addon_forward_state`: one `limactl list` and `lib/py/forward_state.py` (A5) |
 | `diff` | `diff.sh` | nothing: it prints the link to the diff view (`omarig-vm diff-serve` in the VM, `vm/omarig-diffview.service`); no `ssh` or `limactl` |
 | `put` | `put.sh` | `omarig-vm put` with the file on stdin, `lib/py/put_name.py`, `die_no_team` (`lib/common.sh`) |
 | `login` | `login.sh` | `omarig-vm login-token`, `bridge::start` |
@@ -53,14 +53,14 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `rigs` | `rigs.sh` | `omarig-vm rigs-pull`, `rigs-up`, `legacy-keys` (`rigs::legacy_keys`, the hint on old folder keys, which `setup` and `doctor` print too) |
 | `open` | `open.sh`, `open-list.sh`, `open-herdr.sh`, `open-grid.sh`, `open-cmux.sh` | `omarig-vm rig-list` (the numbered list, through `load_rigs` in `lib/common.sh`, which `menu` uses too), `omarig-vm seat-names`, `omarig-vm attach` (in each tab); `lib/py/kv_state.py`, `herdr_state.py`, `cmux_ref.py` |
 | `bridge` | `bridge.sh` | `lib/py/seat_known.py`, `omarig open` |
-| `doctor` | `doctor.sh`, `doctor-isolation.sh`, `doctor-net.sh`, `doctor-ssh.sh`, `doctor-openrig.sh`, `doctor-signin.sh`, `doctor-seats.sh` | `omarig-vm rig-status`, `secret-check`, `compact-check` (with its `pane` lines), `firewall-allow`, `auth-check`, `forge-status` |
+| `doctor` | `doctor.sh`, `doctor-isolation.sh`, `doctor-net.sh`, `doctor-ssh.sh`, `doctor-openrig.sh`, `doctor-signin.sh`, `doctor-seats.sh` | `omarig-vm rig-status`, `secret-check`, `compact-check` (with its `pane` lines), `firewall-allow`, `auth-check`, `forge-status`; `limactl list` (the port rules) and `lib/py/forward_state.py` through `addon_forward_state` (A5) |
 | `ssh-config` | (`bin/omarig` prints it; its help entry is in `help.sh`) | |
 | `self-update` | `self-update.sh` | `git` on the host, then `setup` for the chosen VM, which names the checkout's other VMs |
 | `version` | `version.sh` | `git describe --tags` in the checkout, release tags (vX.Y.Z) only, nothing else |
 | `self-destroy` | `self-destroy.sh` | |
 | `uninstall` | `uninstall.sh`, `uninstall-plan.sh`, `uninstall-plan-host.sh` | `vm_status`, `self_destroy::unsaved` (the unsaved-work check), `bridge::stop`, `limactl delete --force`, `host/desktop.sh hotkey\|bar-icon remove`; dispatched in `bin/omarig` before `load_config`, so a broken settings file does not stop it |
 | `config` | `config.sh` | `lib/py/config_edit.py` (`config set` checks and rewrites the line, A34); `write_setting` and `config::check_value` in `lib/common.sh`; no `ssh` or `limactl`, and it runs before `load_config` |
-| `addon` | `addon.sh` | `lib/py/config_edit.py` (`addons`, the add-on table); `config::get` and `config::set` (A34, A5); no `ssh` or `limactl`, and it runs before `load_config` |
+| `addon` | `addon.sh` | `lib/py/config_edit.py` (`addons`, the add-on table); `config::get` and `config::set` (A34, A5); `addon_forward_state`: one `limactl list` and `lib/py/forward_state.py` for the state (A5); no `ssh`, and it runs before `load_config` |
 | `vm` | `vm.sh`, `vm-add.sh`, `vm-list.sh`, `vm-remove.sh` | `lib/py/vm_defaults.py` (`vm add`), `lib/py/vm_list.py` (`vm list`), one `limactl list`; `vm add` runs `bin/omarig --vm <name> setup` as a child, `vm remove` runs `self_destroy::run` |
 
 `tests/smoke.sh` checks that every command in `omarig --help` has a row here.

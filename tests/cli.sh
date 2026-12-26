@@ -77,6 +77,9 @@ stub limactl 'case "$1" in
       printf "%b" "${LIMA_VMS:-}"; exit 0 ;; esac
     [ -z "${LIMA_NONE:-}" ] || exit 0
     case "$*" in
+      *"{{.Status}} {{json"*) s=$(cat "$GH_STATE/lima-status" 2>/dev/null) || s=Running
+                             r=$(cat "$GH_STATE/lima-rules" 2>/dev/null) || r="[{\"guestIP\":\"127.0.0.1\",\"guestPort\":7433,\"hostIP\":\"127.0.0.1\",\"hostPort\":17433,\"proto\":\"tcp\"}]"
+                             echo "$s $r" ;;
       *PortForwards*) echo "omarig [{\"guestPort\":7433,\"hostPort\":17433}]"
                       [ -z "${LIMA_OTHER:-}" ] || echo "${LIMA_OTHER% *} [{\"guestPort\":7433,\"hostPort\":${LIMA_OTHER#* }}]" ;;
       *) echo "${LIMA_STATUS:-Running}" ;;
@@ -3790,12 +3793,14 @@ o addon list
 expect "addon list: web-ui, off on a new install, with its description" '^web-ui +off +OpenRig web UI \(one port, 127\.0\.0\.1, to the host\)$'
 expect "addon list: diff, off on a new install, with its description (OMARIG-67)" '^diff +off +diff view of a seat.s changes \(one port, 127\.0\.0\.1, to the host\)$'
 check "addon list: one line per add-on" [ "$(grep -vc '^exit=' "$OUT")" = 2 ]
+rm -f "$GH_STATE/limactl_argv" "$GH_STATE/ssh_argv"
 o addon enable web-ui
 expect "addon enable web-ui: says what changed" "^UI_PORT_FORWARD is now on in $REPO/config\.env\.$"
 expect "addon enable web-ui: names the next step" '^Next: omarig setup \(it restarts the VM; it asks first\)$'
 expect "addon enable web-ui: the setting in the file" '^UI_PORT_FORWARD="on"$' "$REPO/config.env"
 o addon list
 expect "addon list: web-ui now on" '^web-ui +on +OpenRig'
+rm -f "$GH_STATE/limactl_argv"
 o addon enable web-ui
 expect "addon enable web-ui again: nothing changed" '^UI_PORT_FORWARD is already on in .*; nothing changed\.$'
 o addon disable web-ui
@@ -3882,6 +3887,66 @@ vx '' 'VM_NAME=work; DEFAULT_VM=omarig; UI_PORT_FORWARD=off; DIFF_PORT_FORWARD=o
 expect "diff port taken, in a second VM: the command names the VM" 'Pick another port: omarig --vm work config set DIFF_HOST_PORT 17435, then omarig --vm work setup\.$'
 vx '' 'UI_PORT_FORWARD=off; DIFF_PORT_FORWARD=off; ui_port_user() { echo lab; }; host_port_owner() { :; }; check_ui_port; echo fine'
 expect "both add-ons off: no port checked" '^fine$'
+
+echo "addon list and ui while Lima still forwards the web UI (OMARIG-92)"
+# lima_state <status> <rules>: what the limactl stub answers for the VM's status and rules.
+lima_state() { printf '%s' "$1" >"$GH_STATE/lima-status"; printf '%s' "$2" >"$GH_STATE/lima-rules"; }
+# pf_rules <on|off> <guest port> <host port>: what port_forwards_json writes, as limactl lists
+# it (compact), so the stubs are omarig's own rules and can't drift from them (OMARIG-92, S1b).
+pf_rules() {
+  (cd "$REPO" && REPO_ROOT="$REPO" UI_PORT_FORWARD="$1" UI_PORT="$2" UI_HOST_PORT="$3" \
+    DIFF_PORT_FORWARD=off DIFF_PORT=7434 DIFF_HOST_PORT=17434 \
+    bash -c '. lib/common.sh; . lib/constants.sh; port_forwards_json') | tr -d ' '
+}
+UI_RULE=$(pf_rules on 7433 17433)
+CATCH_ALL=$(pf_rules off 7433 17433)
+# The two catch-alls without the brackets: as written, and as Lima fills them in.
+CA_AS_WRITTEN=${CATCH_ALL#\[}
+CA_AS_WRITTEN=${CA_AS_WRITTEN%\]}
+CA_FILLED=$(printf '%s' "${CA_AS_WRITTEN}" | sed 's/"ignore":true/"hostIP":"127.0.0.1","hostPortRange":[1,65535],"ignore":true/g')
+cp "$REPO/config.example.env" "$REPO/config.env"
+rm -f "$GH_STATE/limactl_argv"
+lima_state Running "$UI_RULE"
+o addon list
+expect "addon list, off and still forwarded: the row says so" '^web-ui +off \(still forwarded until setup restarts the VM\) +OpenRig'
+expect "addon list, still forwarded: the Finish line, --yes included" '^Finish it: omarig setup \(it asks before restarting; --yes restarts without asking\)$'
+expect "addon list, still forwarded: exit 0" '^exit=0$'
+o ui
+expect "ui, still forwarded: says so and names the command" '^omarig: The web UI is off \(still forwarded until setup restarts the VM\)\. Finish it: omarig setup$'
+expect "ui, still forwarded: exit 1" '^exit=1$'
+lima_state Stopped "$UI_RULE"
+o addon list
+expect "addon list, VM stopped: plain off" '^web-ui +off +OpenRig'
+expect_not "addon list, VM stopped: no Finish line" '^Finish it'
+lima_state Running "$CATCH_ALL"
+o addon list
+expect "addon list, after the restart: plain off" '^web-ui +off +OpenRig'
+expect_not "addon list, after the restart: no Finish line" '^Finish it'
+o ui
+expect "ui, after the restart: the normal off text" '^omarig: The web UI is off \(an add-on\)\. Turn it on:'
+set_cfg UI_PORT_FORWARD on
+lima_state Running "$UI_RULE"
+o addon list
+expect "addon list, add-on on and forwarded: plain on" '^web-ui +on +OpenRig'
+expect_not "addon list, add-on on and forwarded: no Finish line" '^Finish it'
+lima_state Running "$CATCH_ALL"
+o addon list
+expect "addon list, add-on on, not forwarded yet: the row says so" '^web-ui +on \(not forwarded until setup restarts the VM\) +OpenRig'
+expect "addon list, not forwarded yet: the Finish line" '^Finish it: omarig setup \('
+o ui
+expect "ui, not forwarded yet: says so and names the command" '^omarig: The web UI is on but not forwarded yet \(until setup restarts the VM\)\. Finish it: omarig setup$'
+expect "ui, not forwarded yet: exit 1, no URL check" '^exit=1$'
+expect_not "ui, not forwarded yet: the URL is not checked" 'not responding|curl'
+set_cfg UI_PORT_FORWARD off
+lima_state Running "$UI_RULE"
+printf 'VM_NAME=cfgvm\nUI_HOST_PORT=17433\nUI_PORT_FORWARD=off\n' >"$VMC/cfgvm.env"
+o --vm cfgvm addon list
+expect "addon list --vm cfgvm, still forwarded: the Finish line names --vm cfgvm" '^Finish it: omarig --vm cfgvm setup \('
+# A changed host port is not omarig's own forward: not judged, no Finish line.
+printf 'VM_NAME=cfgvm\nUI_HOST_PORT=17434\nUI_PORT_FORWARD=off\n' >"$VMC/cfgvm.env"
+o --vm cfgvm addon list
+expect_not "addon list --vm cfgvm, host port changed too: no Finish line" '^Finish it'
+rm -f "$VMC/cfgvm.env" "$GH_STATE/lima-status" "$GH_STATE/lima-rules"
 
 echo "doctor checks, each called alone (OMARIG-21)"
 cp "$REPO/config.example.env" "$REPO/config.env"
@@ -3999,10 +4064,174 @@ pre 'UI_PORT_FORWARD=off; limactl() { case "$*" in *PortForwards*) echo "[{\"ign
 dc doctor::isolation_ports
 dc_ok "isolation, ports, web UI off"
 expect "isolation, ports, web UI off: no port forwarding" '^  ok    no port forwarding$'
-pre 'UI_PORT_FORWARD=off; limactl() { case "$*" in *PortForwards*) echo "[{\"guestPort\":7433,\"hostPort\":17433},{\"ignore\":true},{\"ignore\":true}]" ;; *) command limactl "$@" ;; esac; }'
+# OMARIG-92: the web UI off and its forward left behind (setup not run yet) is a
+# warning; Lima's status and rules come from the files lima_state writes.
+lima_dc='limactl() { case "$*" in *Status*) echo "$(cat "$GH_STATE/lima-status") $(cat "$GH_STATE/lima-rules")" ;; *PortForwards*) cat "$GH_STATE/lima-rules" ;; *) command limactl "$@" ;; esac; }'
+pre "UI_PORT_FORWARD=off; $lima_dc"
+lima_state Running "$UI_RULE"
 dc doctor::isolation_ports
-expect "isolation, ports, web UI off: a UI forward left behind is a failure" '^  FAIL  unexpected port rules: .*"guestPort":7433'
-expect "isolation, ports, web UI off: one failure counted" '^fails=1$'
+expect "isolation, ports, web UI off, UI forward left behind: a warning" '^  warn  the web UI add-on is off but its port is still forwarded \(host port 17433\) until setup restarts the VM: omarig setup$'
+dc_ok "isolation, ports, web UI off, UI forward left behind"
+lima_state Stopped "$UI_RULE"
+dc doctor::isolation_ports
+expect "isolation, ports, web UI off, VM stopped: still a failure" '^  FAIL  unexpected port rules: '
+expect "isolation, ports, web UI off, VM stopped: one failure counted" '^fails=1$'
+lima_state Running "[{\"guestPort\":7434,\"hostPort\":17434},$CA_AS_WRITTEN]"
+dc doctor::isolation_ports
+expect "isolation, ports, web UI off, another guest port: still a failure" '^  FAIL  unexpected port rules: '
+expect "isolation, ports, web UI off, another guest port: one failure counted" '^fails=1$'
+lima_state Running '[{"guestPort":7433,"hostPort":17433},{"ignore":true}]'
+dc doctor::isolation_ports
+expect "isolation, ports, web UI off, one catch-all only: still a failure" '^  FAIL  unexpected port rules: '
+expect "isolation, ports, web UI off, one catch-all only: one failure counted" '^fails=1$'
+# A5, OMARIG-92: only the forward omarig writes (127.0.0.1 on both sides, tcp,
+# the configured host port) is a warning; anything else on the UI port fails.
+lima_state Running "[{\"guestIP\":\"0.0.0.0\",\"guestPort\":7433,\"hostIP\":\"0.0.0.0\",\"hostPort\":17433,\"proto\":\"tcp\"},$CA_AS_WRITTEN]"
+dc doctor::isolation_ports
+expect "isolation, ports, web UI off, forward on 0.0.0.0: still a failure" '^  FAIL  unexpected port rules: '
+expect "isolation, ports, web UI off, forward on 0.0.0.0: one failure counted" '^fails=1$'
+lima_state Running "[{\"guestIP\":\"127.0.0.1\",\"guestPort\":7433,\"hostIP\":\"127.0.0.1\",\"hostPort\":17433,\"proto\":\"udp\"},$CA_AS_WRITTEN]"
+dc doctor::isolation_ports
+expect "isolation, ports, web UI off, forward over udp: still a failure" '^  FAIL  unexpected port rules: '
+lima_state Running "[{\"guestIP\":\"127.0.0.1\",\"guestPort\":7433,\"hostIP\":\"127.0.0.1\",\"hostPort\":17434,\"proto\":\"tcp\"},$CA_AS_WRITTEN]"
+dc doctor::isolation_ports
+expect "isolation, ports, web UI off, forward to another host port: still a failure" '^  FAIL  unexpected port rules: '
+# OMARIG-92, the mirror: the web UI on and not forwarded yet (setup not run).
+pre "$lima_dc"
+lima_state Running "$CATCH_ALL"
+dc doctor::isolation_ports
+expect "isolation, ports, web UI on, not forwarded yet: a warning" '^  warn  the web UI add-on is on but its port is not forwarded yet until setup restarts the VM: omarig setup$'
+dc_ok "isolation, ports, web UI on, not forwarded yet"
+# S1b: Lima's filled-in catch-alls are omarig's own too, so the same warning.
+pre "UI_PORT_FORWARD=on; $lima_dc"
+lima_state Running "[$CA_FILLED]"
+dc doctor::isolation_ports
+expect "isolation, ports, web UI on, catch-alls filled in by Lima, not forwarded yet: a warning" '^  warn  the web UI add-on is on but its port is not forwarded yet until setup restarts the VM: omarig setup$'
+dc 'addon_forward_state 7433 17433 on'
+expect "addon_forward_state, catch-alls filled in by Lima, on: arriving" '^arriving$'
+pre "UI_PORT_FORWARD=on; $lima_dc"
+dc 'doctor::web_ui 1'
+expect "web UI on, not forwarded yet: a note instead of the port and URL checks" '^  note  web UI is checked once setup has restarted the VM$'
+expect_not "web UI on, not forwarded yet: no failure" '^  FAIL'
+lima_state Running "[{\"guestPort\":7433,\"hostPort\":17434},$CA_AS_WRITTEN]"
+dc doctor::isolation_ports
+expect "isolation, ports, web UI on, another host port: still a failure" '^  FAIL  unexpected port rules: '
+expect "isolation, ports, web UI on, another host port: one failure counted" '^fails=1$'
+# No Lima answer is "settled": no warning, no error text.
+pre 'limactl() { return 127; }'
+dc 'addon_forward_state 7433 17433 off'
+expect "addon_forward_state, no limactl: settled" '^settled$'
+expect "addon_forward_state, no limactl: nothing counted" '^fails=0$'
+pre "$lima_dc"
+lima_state Stopped "$UI_RULE"
+dc 'addon_forward_state 7433 17433 off'
+expect "addon_forward_state, VM stopped: settled" '^settled$'
+pre "$lima_dc"
+lima_state Running "$UI_RULE"
+dc 'addon_forward_state 7433 17433 off'
+expect "addon_forward_state, omarig's forward, off: leaving" '^leaving$'
+lima_state Running "[{\"guestIP\":\"127.0.0.1\",\"guestPort\":7433,\"hostIP\":\"0.0.0.0\",\"hostPort\":17433,\"proto\":\"tcp\"},$CA_AS_WRITTEN]"
+dc 'addon_forward_state 7433 17433 off'
+expect "addon_forward_state, forward on 0.0.0.0, off: settled" '^settled$'
+# S1, OMARIG-92 (sec-itsec): a rule wider than omarig's on the UI port is not its forward,
+# so it stays a failure; Lima's filled-in form of omarig's own rule is still a warning.
+pre "UI_PORT_FORWARD=off; $lima_dc"
+lima_state Running "[{\"guestIP\":\"127.0.0.1\",\"guestPort\":7433,\"guestPortRange\":[1,65535],\"hostIP\":\"127.0.0.1\",\"hostPort\":17433,\"proto\":\"tcp\"},$CA_AS_WRITTEN]"
+dc 'addon_forward_state 7433 17433 off'
+expect "addon_forward_state, guest range 1-65535 on the UI port, off: settled" '^settled$'
+dc doctor::isolation_ports
+expect "isolation, ports, web UI off, guest range 1-65535: still a failure" '^  FAIL  unexpected port rules: '
+expect "isolation, ports, web UI off, guest range 1-65535: one failure counted" '^fails=1$'
+lima_state Running "[{\"guestIP\":\"127.0.0.1\",\"guestPort\":7433,\"hostIP\":\"127.0.0.1\",\"hostPort\":17433,\"hostSocket\":\"x.sock\",\"proto\":\"tcp\"},$CA_AS_WRITTEN]"
+dc doctor::isolation_ports
+expect "isolation, ports, web UI off, host socket on the UI port: still a failure" '^  FAIL  unexpected port rules: '
+lima_state Running "[{\"guestIP\":\"127.0.0.1\",\"guestPort\":7433,\"hostIP\":\"127.0.0.1\",\"hostPort\":17433,\"proto\":\"tcp\",\"reverse\":true},$CA_AS_WRITTEN]"
+dc doctor::isolation_ports
+expect "isolation, ports, web UI off, reverse forward on the UI port: still a failure" '^  FAIL  unexpected port rules: '
+lima_state Running "[{\"guestIPMustBeZero\":false,\"guestIP\":\"127.0.0.1\",\"guestPort\":7433,\"guestPortRange\":[7433,7433],\"hostIP\":\"127.0.0.1\",\"hostPort\":17433,\"hostPortRange\":[17433,17433],\"proto\":\"tcp\"},$CA_FILLED]"
+dc 'addon_forward_state 7433 17433 off'
+expect "addon_forward_state, omarig's forward with Lima's filled-in fields, off: leaving" '^leaving$'
+lima_state Running "[{\"guestIP\":\"127.0.0.1\",\"guestPort\":7433,\"hostIP\":\"127.0.0.1\",\"hostPort\":17433,\"proto\":\"tcp\"},$CA_FILLED]"
+dc 'addon_forward_state 7433 17433 off'
+expect "addon_forward_state, omarig's forward with Lima's filled-in catch-alls, off: leaving" '^leaving$'
+lima_state Running '[{"guestIP":"127.0.0.1","guestPort":7433,"hostIP":"127.0.0.1","hostPort":17433,"proto":"tcp"},{"ignore":true},{"ignore":true}]'
+dc 'addon_forward_state 7433 17433 off'
+expect "addon_forward_state, bare ignore rules next to omarig's forward, off: settled" '^settled$'
+lima_state Running "[{\"guestIP\":\"127.0.0.1\",\"guestPort\":7433,\"hostIP\":\"127.0.0.1\",\"hostPort\":17433,\"proto\":\"tcp\"},$CA_FILLED]"
+pre "UI_PORT_FORWARD=off; $lima_dc"
+dc doctor::isolation_ports
+expect "isolation, ports, web UI off, filled-in fields: the warning line" '^  warn  the web UI add-on is off but its port is still forwarded \(host port 17433\) until setup restarts the VM: omarig setup$'
+expect "isolation, ports, web UI off, filled-in fields: no failure" '^fails=0$'
+# R1, OMARIG-92: with both add-ons, each one's switch is judged on its own rule, and the other
+# add-on's forward is not in the way. The diff view's own check answers 403 and 200 (its stub).
+both_curl='curl() { case "$*" in *"Host: rebind"*) echo 403 ;; *) echo 200 ;; esac; }'
+DIFF_LIMA='{"guestIP":"127.0.0.1","guestPort":7434,"hostIP":"127.0.0.1","hostPort":17434,"proto":"tcp"}'
+UI_LIMA='{"guestIP":"127.0.0.1","guestPort":7433,"hostIP":"127.0.0.1","hostPort":17433,"proto":"tcp"}'
+pre "UI_PORT_FORWARD=on; DIFF_PORT_FORWARD=on; $both_curl; $lima_dc"
+lima_state Running "[$DIFF_LIMA,$CA_AS_WRITTEN]"
+dc doctor::isolation_ports
+expect "isolation, both add-ons, web UI on not forwarded yet, diff view forwarded: the warning" '^  warn  the web UI add-on is on but its port is not forwarded yet until setup restarts the VM: omarig setup$'
+expect "isolation, both add-ons, web UI not forwarded yet: the diff view's port is the one named" '^  ok    only VM port 7434 forwarded \(to host port 17434\)$'
+expect "isolation, both add-ons, web UI not forwarded yet: no failure" '^fails=0$'
+pre "UI_PORT_FORWARD=off; DIFF_PORT_FORWARD=on; $both_curl; $lima_dc"
+lima_state Running "[$UI_LIMA,$DIFF_LIMA,$CA_AS_WRITTEN]"
+dc doctor::isolation_ports
+expect "isolation, both add-ons, web UI off but still forwarded, diff view on: the warning" '^  warn  the web UI add-on is off but its port is still forwarded \(host port 17433\) until setup restarts the VM: omarig setup$'
+expect "isolation, both add-ons, web UI still forwarded: no failure" '^fails=0$'
+pre "UI_PORT_FORWARD=on; DIFF_PORT_FORWARD=off; $both_curl; $lima_dc"
+lima_state Running "[$UI_LIMA,$DIFF_LIMA,$CA_AS_WRITTEN]"
+dc doctor::isolation_ports
+expect "isolation, both add-ons, diff view off but still forwarded, web UI on: the diff warning" '^  warn  the diff view add-on is off but its port is still forwarded \(host port 17434\) until setup restarts the VM: omarig setup$'
+expect "isolation, both add-ons, diff view still forwarded: no failure" '^fails=0$'
+pre "UI_PORT_FORWARD=on; DIFF_PORT_FORWARD=on; $both_curl; $lima_dc"
+lima_state Running "[$UI_LIMA,$CA_AS_WRITTEN]"
+dc doctor::isolation_ports
+expect "isolation, both add-ons, diff view on not forwarded yet, web UI forwarded: the diff warning" '^  warn  the diff view add-on is on but its port is not forwarded yet until setup restarts the VM: omarig setup$'
+expect "isolation, both add-ons, diff view not forwarded yet: no failure" '^fails=0$'
+# F1, OMARIG-92: addon list judges the diff view's switch as it does the web UI's: its row
+# carries the note and the Finish line appears while Lima has not applied the switch.
+set_cfg UI_PORT_FORWARD off
+set_cfg DIFF_PORT_FORWARD on
+lima_state Running "$CATCH_ALL"
+o addon list
+expect "addon list, diff view on, not forwarded yet: its row says so" '^diff +on \(not forwarded until setup restarts the VM\) +diff view'
+expect "addon list, diff view not forwarded yet: the Finish line" '^Finish it: omarig setup \('
+set_cfg DIFF_PORT_FORWARD off
+lima_state Running "[$DIFF_LIMA,$CA_AS_WRITTEN]"
+o addon list
+expect "addon list, diff view off and still forwarded: its row says so" '^diff +off \(still forwarded until setup restarts the VM\) +diff view'
+expect "addon list, diff view still forwarded: the Finish line" '^Finish it: omarig setup \('
+set_cfg DIFF_PORT_FORWARD on
+set_cfg UI_PORT_FORWARD on
+lima_state Running "[$DIFF_LIMA,$CA_AS_WRITTEN]"
+o addon list
+expect "addon list, both on, diff view forwarded, web UI not yet: the web UI row says so" '^web-ui +on \(not forwarded until setup restarts the VM\) +OpenRig'
+expect "addon list, both on, diff view forwarded: its row is plain on" '^diff +on +diff view'
+expect_not "addon list, both on, diff view forwarded: no note on its row" '^diff +on \('
+lima_state Running "[$UI_LIMA,$DIFF_LIMA,$CA_AS_WRITTEN]"
+o addon list
+expect "addon list, both on and forwarded: web UI row plain on" '^web-ui +on +OpenRig'
+expect "addon list, both on and forwarded: diff row plain on" '^diff +on +diff view'
+expect_not "addon list, both on and forwarded: no Finish line" '^Finish it'
+# Back to the state before this block: web UI on, diff view off (the doctor checks expect it).
+set_cfg UI_PORT_FORWARD on
+set_cfg DIFF_PORT_FORWARD off
+# setup, declined and with --yes: the restart is asked for, and only then made.
+pre "vm_status() { echo Running; }; limactl() { printf '%s\n' \"\$*\" >>\"\$GH_STATE/limactl_argv\"; }"
+mkdir -p "$REPO/.state" && printf '%s' old >"$REPO/.state/omarig.applied"
+rm -f "$GH_STATE/limactl_argv"
+dc 'setup::apply_vm_config; echo done' </dev/null
+expect "setup, restart declined (no terminal): the abort text" "^omarig: Aborted\. The change will be applied on the next 'omarig setup'\.$"
+expect "setup, restart declined: exit 1" '^exit=1$'
+check "setup, restart declined: .applied unchanged" [ "$(cat "$REPO/.state/omarig.applied")" = old ]
+check "setup, restart declined: no limactl stop or edit" [ ! -s "$GH_STATE/limactl_argv" ]
+rm -f "$GH_STATE/limactl_argv"
+dc 'setup::apply_vm_config; echo done' OMARIG_YES=1 </dev/null
+expect "setup, --yes: the restart runs and the setup goes on" '^done$'
+check "setup, --yes: limactl stop, then edit" [ "$(sed -n '1p' "$GH_STATE/limactl_argv")" = 'stop omarig' ] && grep -q '^edit ' "$GH_STATE/limactl_argv"
+check "setup, --yes: .applied is written" [ "$(cat "$REPO/.state/omarig.applied")" != old ]
+rm -f "$REPO/.state/omarig.applied" "$GH_STATE/limactl_argv" "$GH_STATE/lima-status" "$GH_STATE/lima-rules"
+
 # The diff view (OMARIG-67, A38): its own forward, and its server refuses a foreign Host.
 d2_ok='curl() { case "$*" in *"Host: rebind"*) echo 403 ;; *) echo 200 ;; esac; }'
 pre "DIFF_PORT_FORWARD=on; $d2_ok"'; limactl() { case "$*" in *PortForwards*) echo "[{\"guestPort\":7433,\"hostPort\":17433},{\"guestPort\":7434,\"hostPort\":17434},{\"ignore\":true},{\"ignore\":true}]" ;; *) command limactl "$@" ;; esac; }'
