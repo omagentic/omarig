@@ -60,6 +60,12 @@ reuse and replacement of ended tabs are checked. `host/install.sh` in the copy i
 that fails loudly: `setup`'s checks must stop before it. New commands and every new failure path
 of the CLI get a case there.
 
+No suite reads or writes the host's git config: each one points `XDG_CONFIG_HOME` and
+`GIT_CONFIG_GLOBAL` into its sandbox, sets `GIT_CONFIG_NOSYSTEM=1` and checks that with the case
+"git is sandboxed". `tests/cli.sh` and `tests/vm-helper.sh` also record the host's git config files
+first (`~/.config/git/config`, `~/.gitconfig`) and fail if one is created, changed or left locked.
+`tests/smoke.sh` itself still reads the host's config through `gitleaks git`, on purpose.
+
 Each of `doctor`'s checks (`doctor::check_<section>`, the isolation checks, secrets, seat context)
 is also called on its own: `dc` sources the library and the modules, answers chosen VM commands
 from a table, and calls exactly one check with errexit on, as `doctor` runs it. A new check gets an
