@@ -87,6 +87,7 @@ guessing.
 | `RIGS_LOCAL_PATH` | nothing; used by the next `omarig rigs push` |
 | `team_home:`, `project_dirs:` or `repos:` in the team's `rigs.yaml`, at the top or under a rig, or a rig's `rig_agents_md_additional:` | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; running rigs keep their directories (see "A team home") |
 | `seat_herdr_status:` under a rig in the team's `rigs.yaml` | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; it counts for the tabs `omarig open` makes from their next opening (an open tab keeps what it had), no VM restart (see "Which seats report to herdr-app") |
+| `docs:` on a `shared_dirs` entry in the team's `rigs.yaml` (`true` marks a folder the user reads) | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; the diff add-on's page shows it after a reload, and running seats read the new note at their next fresh start. A `docs` change alone changes no permission |
 | `secrets:` in the team's `rigs.yaml` (names only) | the user stores each value: `! omarig secret set <NAME>`; `omarig rigs up` and `doctor` name the missing ones |
 | a file the agents should have (a spec, a log, an archive): "give the agents a file" | nothing to apply: `omarig put <file> <team>` stores it in `<team_home>/inbox/<team>/`, which the team's seats read (granted by `omarig rigs up`; a rig that is already running gets it at its next launch) |
 | `VM_DISK`, `VM_NAME` | only for a new VM; explain and don't apply silently. A second VM: `omarig vm add <vm>` (the user runs it; it calls `setup`), or by hand a settings file `~/.config/omarig/vm-config/<vm>.env` (a full copy of `config.example.env` with its own `VM_NAME` and `UI_HOST_PORT`), then `omarig --vm <vm> setup` (README, "A second VM") |
@@ -135,12 +136,16 @@ in the spec names it and follows `team_home`), shares them per
 seat (`seat_shared_dirs` restricts; with `team_home` write its paths relative to it, `path: projects/<name>/specs`,
 so they follow `team_home`), and hands the team rules from `team-home/AGENTS.md` to every Claude and Codex
 seat at its start (a startup file in the staged spec). `project_dirs` lists the result folders by plain
-name; without it a project has only `repo`. Teams start from the template, which sets `[specs, reviews]`;
+name; without it a project has only `repo`. Teams start from the template, which sets `[specs, spikes, reviews]`
+(the implementer writes `spikes`);
 for a team that doesn't write software, ask which folders its work needs and set those, and change the
-`seat_shared_dirs` paths and the folder each role writes to (the requirements and reviewer roles) to match;
+`seat_shared_dirs` paths and the folder each role writes to (the requirements, implementer and reviewer roles) to match;
 the rules and the culture name no folder. A seat without an entry under `seat_shared_dirs` gets the whole
 list: every project of its rig, its `repo` to read and its `project_dirs` folders to read and write. To make a `project_dirs`
-folder read-only for everyone, list it under `shared_dirs` with `access: read`; that entry wins. For the user's
+folder read-only for everyone, list it under `shared_dirs` with `access: read`; that entry wins. The `project_dirs`
+folders count as `docs: true`: the seats' notes mark them as read by the user, and the diff add-on shows them as
+Documents; an entry of the user's without `docs` switches one off (README, "Documents: how specs and spike results
+reach you"). For the user's
 own project, change `repos:` and the `seat_shared_dirs` paths; the culture, roles and rules name no
 project, and each task names its project. A running rig keeps its directories; `rigs up` prints how to move a seat (`rig seat set-cwd`,
 then `rig handover … --source rebuild`): show it to the user, don't run it. When a second team joins a VM where
@@ -153,7 +158,8 @@ Details: `$OMARIG_ROOT/docs/team-layout.md`.
 
 When the user says the seats keep asking for approval to read or write a directory (for example
 `~/work/specs`), add it to `shared_dirs` in the team rigs repo's `rigs.yaml`: `path` (under the home
-directory, written `~/…`), `access: read` (the default) or `read-write`. Then `omarig rigs push` and
+directory, written `~/…`), `access: read` (the default) or `read-write`, and `docs: true` if the user reads
+documents there (only on that entry, never in `seat_shared_dirs`). Then `omarig rigs push` and
 `omarig rigs up`. `rigs up` creates a missing directory itself (owner only) and leaves an existing one as
 it is; a path it can't create stops the run with the reason. A seat can be restricted under its rig (`seat_shared_dirs`). Running seats need a restart (`omarig rig
 down <rig>`, then `omarig rigs up`; conversations are kept). Refused paths: `~`, `/`, dot directories, the team

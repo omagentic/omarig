@@ -2501,6 +2501,127 @@ if [ ! -e "$NOTES_DIR/shared-dirs" ]; then PASS=$((PASS + 1)); echo "  ok    exi
 else FAIL=$((FAIL + 1)); echo "  FAIL  existing rig without an entry: no note file is written"; fi
 unset TEAM_STOPPED
 
+echo "  document folders (OMARIG-100): the docs flag, the note's marker and paragraph"
+# shellcheck disable=SC2088 # the ~ is YAML text that omarig expands, not a shell tilde
+bad_entry "docs: a quoted word refused" "  - path: ~/work/specs
+    docs: \"yes\"" 'entry 1: docs must be true or false'
+# shellcheck disable=SC2088 # the ~ is YAML text that omarig expands, not a shell tilde
+bad_entry "docs: a number refused" "  - path: ~/work/specs
+    docs: 1" 'entry 1: docs must be true or false'
+# shellcheck disable=SC2088 # the ~ is YAML text that omarig expands, not a shell tilde
+bad_entry "docs: true doesn't open a dot directory" "  - path: ~/work/.hidden
+    docs: true" 'no part of the path may start with'
+bad_entry "docs: true doesn't open the home itself" "  - path: $WORK/home
+    docs: true" 'strictly below your home directory'
+# shellcheck disable=SC2088 # the ~ is YAML text that omarig expands, not a shell tilde
+bad_entry "docs: true doesn't open a symlink to a dot directory" "  - path: ~/work/sshlink
+    docs: true" 'reached through a dot directory'
+# shellcheck disable=SC2088 # the ~ is YAML text that omarig expands, not a shell tilde
+bad_entry "an unknown key: the message names docs" "  - path: ~/work/specs
+    doc: true" 'unknown key; allowed: path, access, docs'
+shared_rigs ""
+write_rigs_yaml <<'YAML'
+version: 1
+shared_dirs:
+  - path: ~/work/specs
+    access: read-write
+    docs: true
+rigs:
+  - name: team-a
+    spec: rigs/example-team/rig.yaml
+    seat_shared_dirs:
+      dev.impl:
+        - path: ~/work/specs
+          docs: false
+YAML
+h rigs-up
+expect "docs on a seat's entry: refused, names the entry and the team's entry" \
+  'rig team-a, seat dev.impl, entry 1: `docs` belongs on the team.s shared_dirs entry for this directory'
+expect_not "docs on a seat's entry: no traceback" 'Traceback'
+expect_not "docs on a seat's entry: nothing started" '^rig up' "$CALLS"
+# note_golden <seat>: the note of a seat with ~/work/specs (read-write) and ~/work/reviews (read) and no
+# document folder, as it was before OMARIG-100.
+note_golden() {
+  printf '%s\n' "# Shared directories for $1 (from omarig)" "" \
+    "Setup note for $1, no reply needed. omarig gives $1 these directories; work in them without asking for permission:" "" \
+    "- ~/work/specs (read and write)" "- ~/work/reviews (read only, do not write there)" "" \
+    "Use them for the files your work needs (specs, reviews, notes) instead of asking for a path each time." \
+    "Anything outside this list still needs approval."
+}
+shared_rigs "shared_dirs:
+  - path: ~/work/specs
+    access: read-write
+  - path: ~/work/reviews"
+h rigs-up
+expect "no docs: the note is the one before, byte for byte" '^ok$' <(note_golden dev-impl | cmp -s - "$NOTES_DIR/shared-dirs/dev-impl.md" && echo ok)
+shared_rigs "shared_dirs:
+  - path: ~/work/specs
+    access: read-write
+    docs: false
+  - path: ~/work/reviews
+    docs: false"
+h rigs-up
+expect "docs: false: the same note, byte for byte" '^ok$' <(note_golden spec-req | cmp -s - "$NOTES_DIR/shared-dirs/spec-req.md" && echo ok)
+mkdir -p "$WORK/home/work/notes"
+write_rigs_yaml <<'YAML'
+version: 1
+shared_dirs:
+  - path: ~/work/specs
+    access: read-write
+    docs: true
+  - path: ~/work/reviews
+    docs: true
+  - path: ~/work/notes
+rigs:
+  - name: team-a
+    spec: rigs/example-team/rig.yaml
+    seat_shared_dirs:
+      dev.impl:
+        - path: ~/work/notes
+      dev.review:
+        - path: ~/work/specs
+          access: read
+YAML
+rm -rf "$WORK/home/.local/state/omarig"
+h rigs-up
+N="$NOTES_DIR/shared-dirs"
+expect_lit "docs, read-write: the line has the marker" '- ~/work/specs (read and write; the person you work for reads this folder)' "$N/spec-req.md"
+expect_lit "docs, read only: the line has the marker" '- ~/work/reviews (read only, do not write there; the person you work for reads this folder)' "$N/spec-req.md"
+expect_lit "no docs: that line has none" '- ~/work/notes (read only, do not write there)' "$N/spec-req.md"
+expect "docs: the paragraph once, before the closing lines" '^ok$' <(python3 -c '
+import sys
+t = open(sys.argv[1]).read()
+p = "The folders marked \"the person you work for reads this folder\" are where your documents go"
+print("ok" if t.count(p) == 1 and t.index(p) < t.index("Use them for the files") else "no")' "$N/spec-req.md")
+expect "docs: the paragraph says no secrets go there" 'Never put a secret or a credential in these folders\.$' "$N/spec-req.md"
+expect "docs, a seat restricted to a read-only copy: the team's flag follows" \
+  'the person you work for reads this folder\)$' "$N/dev-review.md"
+# shellcheck disable=SC2088 # the ~ is text in the note, not a path
+expect_not "docs, a seat without the folder: its note doesn't name it" '~/work/(specs|reviews)' "$N/dev-impl.md"
+expect_not "docs, a seat without any document folder: no marker, no paragraph" 'the person you work for reads' "$N/dev-impl.md"
+echo "  document folders: a docs change alone is a note change, not a permission change"
+shared_rigs "shared_dirs:
+  - path: ~/work/specs
+    access: read-write"
+h rigs-up
+STATE_SD="$WORK/home/.local/state/omarig/shared-dirs/team-a.json"
+cp "$STATE_SD" "$WORK/state-before.json"
+staged team-a >"$WORK/staged-before.txt"
+shared_rigs_keep "shared_dirs:
+  - path: ~/work/specs
+    access: read-write
+    docs: true"
+TEAM_STOPPED=1 h rigs-up
+expect "docs flipped: the staged note is updated, with the existing message" \
+  'Note: dev-impl@team-a: its shared-directory note is updated in the staged copy\.'
+expect_not "docs flipped: no permission change is reported" 'permissions apply at its next launch|shared_dirs changed'
+expect "docs flipped: the permission record is unchanged" '^ok$' <(cmp -s "$STATE_SD" "$WORK/state-before.json" && echo ok)
+expect "docs flipped: the staged permissions are unchanged" '^ok$' <(staged team-a | cmp -s - "$WORK/staged-before.txt" && echo ok)
+expect "docs flipped: the new note has the marker" 'the person you work for reads this folder' "$NOTES_DIR/shared-dirs/dev-impl.md"
+expect_not "docs flipped: no set-permissions call" '^rig seat set-permissions' "$CALLS"
+expect "docs flipped: nothing written into the team repo" '^ok$' <([ ! -e "$WORK/home/rigs/rigs/example-team/shared-dirs" ] && echo ok)
+rm -f "$WORK/state-before.json" "$WORK/staged-before.txt"
+
 echo "  translation: Claude rules for the example team (the staged spec)"
 shared_rigs "shared_dirs:
   - path: ~/work/specs
@@ -2958,14 +3079,14 @@ PY
 th_team
 h rigs-up
 for d in . projects seats projects/example-project projects/example-project/repo projects/example-project/specs \
-         projects/example-project/reviews seats/example-team seats/example-team/orch-lead seats/example-team/spec-req \
+         projects/example-project/spikes projects/example-project/reviews seats/example-team seats/example-team/orch-lead seats/example-team/spec-req \
          seats/example-team/dev-impl seats/example-team/dev-review; do
   expect "folder $d: made, owner only" '^700$' <(stat -c %a "$WORK/home/work/$d" 2>&1)
 done
 expect "the repo is cloned into projects/<name>/repo" '^ok$' <([ -d "$WORK/home/work/projects/example-project/repo/.git" ] && echo ok)
 expect "OMARIG-15 applies to that clone" '^/CLAUDE\.md$' "$WORK/home/work/projects/example-project/repo/.git/info/exclude"
 expect "no ~/work/<name> clone besides it" '^ok$' <([ ! -e "$WORK/home/work/example-project" ] && echo ok)
-expect "project_dirs: only repo, specs and reviews in the project" '^repo reviews specs$' <(find "$WORK/home/work/projects/example-project" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | paste -sd' ')
+expect "project_dirs: only repo, specs, spikes and reviews in the project" '^repo reviews specs spikes$' <(find "$WORK/home/work/projects/example-project" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | paste -sd' ')
 expect "the rules: a rig startup file of the staged spec, merged as guidance, required" \
   "^\[\{'path': 'omarig-team-rules.md', 'delivery_hint': 'guidance_merge', 'required': True\}\]\$" <(rig_startup)
 expect "the rules: copied beside the staged spec, the team repo's text" '^ok$' <(cmp -s "$RULES_SRC" "$RULES_STAGED" && echo ok)
@@ -2986,11 +3107,26 @@ for seat in orch-lead spec-req dev-impl dev-review; do
 done
 expect_not "the template's seats: no note about starting outside" 'start outside their team-home folder'
 P="$RH/work/projects/example-project"
-expect "dev-impl reads the repo, specs and reviews" '^3$' <(member dev-impl 'sum(r.startswith("Read(/") and "/example-project/" in r for r in m["claude_permissions"]["allow"])')
-expect "dev-impl writes none of them (denies)" '^3$' <(member dev-impl 'sum(r.startswith("Edit(/") for r in m["claude_permissions"]["deny"])')
+expect "dev-impl reads the repo, specs, spikes and reviews" '^4$' <(member dev-impl 'sum(r.startswith("Read(/") and "/example-project/" in r for r in m["claude_permissions"]["allow"])')
+expect "dev-impl writes none of the others (denies)" '^3$' <(member dev-impl 'sum(r.startswith("Edit(/") for r in m["claude_permissions"]["deny"])')
+expect "dev-impl writes spikes only" "^\['Edit\(/$P/spikes/\*\*\)'\]\$" <(member dev-impl '[r for r in m["claude_permissions"]["allow"] if r.startswith("Edit(")]')
 expect "spec-req writes specs only" "^\['Edit\(/$P/specs/\*\*\)'\]\$" <(member spec-req '[r for r in m["claude_permissions"]["allow"] if r.startswith("Edit(")]')
 expect "dev-review writes reviews only" "^\['Edit\(/$P/reviews/\*\*\)'\]\$" <(member dev-review '[r for r in m["claude_permissions"]["allow"] if r.startswith("Edit(")]')
 expect "orch-lead reads only" '^\[\]$' <(member orch-lead '[r for r in m["claude_permissions"]["allow"] if r.startswith("Edit(")]')
+for seat in orch-lead spec-req dev-review; do
+  expect "$seat reads spikes and doesn't write it" '^True$' \
+    <(member "$seat" 'f"Read(/'"$P"'/spikes/**)" in m["claude_permissions"]["allow"] and f"Edit(/'"$P"'/spikes/**)" in m["claude_permissions"]["deny"]')
+done
+NOTES_T="$(dirname "$SPEC_STAGED")/shared-dirs"
+for seat in orch-lead spec-req dev-impl dev-review; do
+  expect "$seat's note marks specs, spikes and reviews as folders the person reads (OMARIG-100)" '^3$' \
+    <(grep -cE '^- ~/work/projects/example-project/(specs|spikes|reviews) \(.*; the person you work for reads this folder\)$' "$NOTES_T/$seat.md")
+  expect "$seat's note doesn't mark the repo" '^- ~/work/projects/example-project/repo \(read only, do not write there\)$' "$NOTES_T/$seat.md"
+  expect "$seat's note says where documents go" '^The folders marked "the person you work for reads this folder" are where your documents go' "$NOTES_T/$seat.md"
+done
+expect "the implementer role writes spikes" 'projects/<project>/spikes/<task>\.md' "$WORK/home/rigs/agents/implementer/guidance/role.md"
+expect_not "the requirements role says nothing about spikes" 'spike' "$WORK/home/rigs/agents/requirements/guidance/role.md"
+expect "the rules: results are written for the person to read" 'Your startup note marks the folders' "$RULES_STAGED"
 expect "no seat gets the whole team home or another seat's folder" '^ok$' \
   <(grep -qE "(Read|Edit)\(/$RH/work/(\*\*|seats)" "$SPEC_STAGED" || echo ok)
 expect "the team repo's spec is unchanged" '^ok$' <(cmp -s "$REPO_ROOT/templates/team-rigs/rigs/example-team/rig.yaml" "$WORK/home/rigs/rigs/example-team/rig.yaml" && echo ok)
@@ -3269,6 +3405,26 @@ ok = all(f"Read(/{pw}/specs/**)" in m["claude_permissions"]["allow"]
 print("ok" if ms and ok else "no")
 PY
 )
+echo "  document folders derived from the layout, per rig and per project (OMARIG-100)"
+# Two projects, a second rig with its own project_dirs, one derived folder switched off by the team's own
+# entry and one folder of the team's own with docs: true.
+th_team
+set_manifest 'data["repos"].append({"name": "second-project"}); [r.pop("seat_shared_dirs") for r in data["rigs"]]; data["rigs"].append(dict(data["rigs"][0], name="second-team", project_dirs=["drafts"])); data["shared_dirs"] = [{"path": "projects/example-project/reviews", "access": "read-write"}, {"path": "notes", "access": "read-write", "docs": True}]'
+h rigs-up
+expect_not "derived docs: no refusal" 'omarig-vm:|Traceback'
+# marked <note file>: the shown paths whose line carries the marker, sorted, on one line.
+marked() {
+  sed -n 's/^- ~\/work\/\([^ ]*\) (.*; the person you work for reads this folder)$/\1/p' "$1" | sort | paste -sd' '
+}
+NA="$(dirname "$SPEC_STAGED")/shared-dirs/dev-impl.md"
+NB="$WORK/home/.local/state/omarig/rigs/second-team/rigs/example-team/shared-dirs/dev-impl.md"
+expect "derived docs: every project's project_dirs folders are marked, the switched-off one and the repos not" \
+  '^notes projects/example-project/specs projects/example-project/spikes projects/second-project/reviews projects/second-project/specs projects/second-project/spikes$' <(marked "$NA")
+expect "derived docs: the switched-off folder is still shared, without the marker" \
+  '^- ~/work/projects/example-project/reviews \(read and write\)$' "$NA"
+expect "derived docs: a repo is shared, never marked" '^- ~/work/projects/second-project/repo \(read only, do not write there\)$' "$NA"
+expect "derived docs: the second rig has its own folders" '^notes projects/example-project/drafts projects/second-project/drafts$' <(marked "$NB")
+expect_not "derived docs: the second rig has none of the first rig's folders" '/(specs|spikes) ' "$NB"
 th_team
 set_manifest 'data["rigs"][0]["seat_shared_dirs"]["dev.impl"] = [{"path": "~/elsewhere/specs"}]'
 h rigs-up
@@ -4454,12 +4610,213 @@ EOF
   expect_not "page script: names no other link scheme" "[\"'/^](javascript|data|vbscript|file):" "$REPO_ROOT/vm/omarig-diffview.js"
   expect "page script: links open in a new tab without opener or referrer" 'e\.rel = "noopener noreferrer"' "$REPO_ROOT/vm/omarig-diffview.js"
   # A note that says "try again" (busy, gone) isn't kept; a tree or a note that stays true is.
-  expect "page script: keeps only a tree or a note the server marks final" \
-    '^1 if \(doc && \(Array\.isArray\(doc\.tree\) \|\| doc\.final === true\)\) docs\[key\] = doc;' \
-    <(echo "$(grep -c 'docs\[key\] = doc' "$REPO_ROOT/vm/omarig-diffview.js") $(grep -o 'if (doc.*docs\[key\] = doc;' "$REPO_ROOT/vm/omarig-diffview.js")")
+  expect "page script: keeps only a tree or a note the server marks final (reading view and documents)" '^2$' \
+    <(grep -c 'docs\[key\] = doc' "$REPO_ROOT/vm/omarig-diffview.js")
+  expect_lit "page script: the reading view keeps only a tree or a final note" \
+    'if (doc && (Array.isArray(doc.tree) || doc.final === true)) docs[key] = doc;' "$REPO_ROOT/vm/omarig-diffview.js"
+  # Documents (OMARIG-100): the same rule, plus a text; their own key; the path encoded; text only as text.
+  expect_lit "page script, documents: keeps only a tree, a text or a final note" \
+    'if (doc && (Array.isArray(doc.tree) || typeof doc.text === "string" || doc.final === true)) docs[key] = doc;' \
+    "$REPO_ROOT/vm/omarig-diffview.js"
+  expect_lit "page script, documents: a key of their own" 'var key = "docs\n" + data.docs[di].path + "\n" + f.path;' "$REPO_ROOT/vm/omarig-diffview.js"
+  expect_lit "page script, documents: the path percent-encoded" '"doc.json?doc=" + di + "&path=" + encodeURIComponent(f.path)' "$REPO_ROOT/vm/omarig-diffview.js"
+  expect_lit "page script, documents: a text only through textContent, in a pre" 'el("pre", "doc-text", doc.text)' "$REPO_ROOT/vm/omarig-diffview.js"
+  expect "page script, documents: a group in the side tree, the main column and the picker" '^3$' \
+    <(grep -cE '(, |= )"Documents"' "$REPO_ROOT/vm/omarig-diffview.js")
 else
   echo "  skip  the reading view: python3-markdown-it is not installed"
 fi
+printf 'a@x\t%s\n' "$A" >"$DV/panes"
+
+echo "  document folders (OMARIG-100, A38): the shared directories with docs: true, read without git"
+# Seat p has one repo; rigs.yaml marks docs1, docs2 and a missing folder as docs: true, plain not.
+# docs1 holds every kind of entry a seat could put there, and links to the VM's secrets.
+P="$WORK/home/work/p"
+DOC="$WORK/home/work/docs1"
+SEC="$WORK/home/.config/omarig/secrets"
+mkdir -p "$P/r" "$DOC/sub/inner" "$DOC/.dotdir" "$WORK/home/work/docs2" "$WORK/home/work/plain" "$SEC" "$WORK/home/work/elsewhere"
+gitc "$P/r" init -q -b main
+echo 'SECRET-TOKEN-VALUE' >"$SEC/TOKEN"
+echo 'CANARY-ELSEWHERE' >"$WORK/home/work/elsewhere/x.md"
+printf '# Spec\n\nThe result first.\n' >"$DOC/README.md"
+printf 'plain text \xff\n' >"$DOC/notes.txt"
+printf 'deep\n' >"$DOC/sub/inner/deep.md"
+printf 'a\0b' >"$DOC/bin.dat"
+python3 -c 'print("x" * 70000)' >"$DOC/big.txt"
+printf '# <script>alert(1)</script>\n\n[x](javascript:alert(1))\n' >"$DOC/evil.md"
+echo hidden >"$DOC/.hidden.md"
+echo hidden >"$DOC/.dotdir/x.md"
+ln -s "$SEC/TOKEN" "$DOC/link-secret.md"
+ln -s "$SEC" "$DOC/link-secrets-dir"
+ln -s "$WORK/home/work/elsewhere" "$DOC/link-out"
+ln -s README.md "$DOC/link-in.md"
+mkfifo "$DOC/fifo.md"
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$DOC/sock"
+touch "$DOC/bad-$(printf '\xff')name.md" "$DOC/tab$(printf '\t')name.md"
+team $'shared_dirs:\n  - path: ~/work/docs1\n    access: read-write\n    docs: true\n  - path: ~/work/plain\n    access: read-write\n  - path: ~/work/docs2\n    docs: true\n  - path: ~/work/docs-missing\n    docs: true'
+printf 'p@x\t%s\n' "$P/r" >>"$DV/panes"
+dv GET /s/p@x/diff.json
+expect "docs: 200" '^status=200$'
+expect "docs: the docs: true folders in rigs.yaml's order, the plain one not" \
+  "^\\[\\('docs1', '~/work/docs1'\\), \\('docs2', '~/work/docs2'\\), \\('docs-missing', '~/work/docs-missing'\\)\\]$" \
+  <(dj "[(f['name'], f['path']) for f in d['docs']]")
+expect "docs: the repos are unchanged beside them" "^\\['r'\\]$" <(dj "[r['name'] for r in d['repos']]")
+expect "docs: the listing, depth first, names sorted; no dot name, link, FIFO, socket or bad name" \
+  "^\\['README.md', 'big.txt', 'bin.dat', 'evil.md', 'notes.txt', 'sub/inner/deep.md'\\]$" <(dj "[f['path'] for f in d['docs'][0]['files']]")
+expect "docs: sizes and the md flag" '^\(26, True\) \(70001, False\)$' \
+  <(dj "' '.join(str((f['size'], f['md'])) for f in d['docs'][0]['files'] if f['path'] in ('README.md', 'big.txt'))")
+expect "docs: nothing left out" '^0 False 0$' <(dj "'%d %s %d' % (d['docs'][0]['filesLeftOut'], d['docs'][0]['cutShort'], d['docsCutOff'])")
+expect "docs: an empty folder has no files" '^\[\]$' <(dj "d['docs'][1]['files']")
+expect "docs: a missing folder says so" '^folder not found$' <(dj "d['docs'][2]['error']")
+expect_not "docs: no secret, no file behind a link in the data" 'SECRET-TOKEN-VALUE|CANARY-ELSEWHERE|link-|hidden|\.dotdir|fifo|sock' "$DV/body"
+dv GET /s/p@x/
+expect "docs: the page carries them too" '"docs": \[\{"name": "docs1"' "$DV/body"
+
+# docq <path, percent-encoded> [folder index]: doc.json for seat p
+docq() { dv GET "/s/p@x/doc.json?doc=${2:-0}&path=$1"; }
+docq notes.txt
+expect "doc.json, a text file: 200, its text, bad bytes replaced" '^status=200$'
+expect "doc.json, a text file: the text" '^True$' <(dj "d['text'] == 'plain text \\ufffd\\n'")
+docq sub%2Finner%2Fdeep.md
+expect "doc.json, a nested .md" '^True$' <(dj "'tree' in d or d.get('note') == 'the reading view could not show this file'")
+docq bin.dat
+expect "doc.json, a binary file: the note and the size, final" "^\\('not shown: a binary file', 3, True\\)$" <(dj "(d['note'], d['size'], d['final'])")
+docq big.txt
+expect "doc.json, over 64 KiB: the note and the size, final" "^\\('too large for the reading view \\(over 64 KiB\\)', 70001, True\\)$" <(dj "(d['note'], d['size'], d['final'])")
+for case in ".hidden.md:a dot file" ".dotdir%2Fx.md:a file in a dot folder" "link-secret.md:a link to a secret" \
+  "link-secrets-dir%2FTOKEN:a file through a linked folder" "link-out%2Fx.md:a file through a link out" \
+  "link-in.md:a link inside the folder" "fifo.md:a FIFO" "sock:a socket" "..%2F..%2F.config%2Fomarig%2Fsecrets%2FTOKEN:a .. path" \
+  "%2E%2E%2Fplain%2Fx:an encoded .." "%2Fetc%2Fpasswd:an absolute path" "nothere.md:an unlisted name" "README.md:99:a folder index past the list"; do
+  name="${case%%:*}" rest="${case#*:}"
+  if [ "${rest%%:*}" = 99 ]; then docq "$name" 99; label="${rest#*:}"; else docq "$name"; label="$rest"; fi
+  expect "doc.json, $label: not found, the page may ask again" "^\\('not found in the folder any more; reload the page', False\\)$" <(dj "(d['note'], d['final'])")
+  expect_not "doc.json, $label: nothing of it read" 'SECRET-TOKEN-VALUE|CANARY-ELSEWHERE|hidden' "$DV/body"
+done
+docq README.md 2
+expect "doc.json, a missing folder: not found" '^not found in the folder any more; reload the page$' <(dj "d['note']")
+for q in "doc=0" "path=README.md" "doc=0&path=README.md&doc=0" "doc=0&path=README.md&x=1" "doc=100&path=README.md" \
+  "doc=a&path=README.md" "doc=0&path=%ff" "doc=0&path=a%00b" "doc=0&path=" "doc=0&path=$(printf 'a%.0s' $(seq 1 4097))"; do
+  dv GET "/s/p@x/doc.json?$q"
+  expect "doc.json, the query ${q:0:40}: 404" '^status=404$'
+done
+dv GET /s/p@x/doc.json?doc=0\&path=README.md 127.0.0.1:17434 http://evil.example
+expect "doc.json, a foreign Origin: 403" '^status=403$'
+dv GET /s/p@x/doc.json?doc=0\&path=README.md evil.example:17434
+expect "doc.json, a foreign Host: 403" '^status=403$'
+dv POST /s/p@x/doc.json?doc=0\&path=README.md
+expect "doc.json, POST: refused" '^status=405$'
+dv GET /s/nobody@x/doc.json?doc=0\&path=README.md
+expect "doc.json, a seat without a pane: 404" '^status=404$'
+if PATH="$WORK/bin:/usr/bin:/bin" python3 -I -c 'import markdown_it' 2>/dev/null; then
+  docq README.md
+  expect "doc.json, a .md: the reading view's tree" '^True$' <(dj "d['tree'][0]['t'] == 'h' and 'The result first.' in json.dumps(d['tree'])")
+  docq evil.md
+  expect "doc.json, a hostile .md: the script and javascript: only as text, no link" '^True True$' \
+    <(dj "('<script>' in json.dumps(d['tree']), '\"href\"' not in json.dumps(d['tree']))" | tr -d '(),')
+else
+  echo "  skip  doc.json's .md cases: python3-markdown-it is not installed"
+fi
+expect "doc.json's notes don't speak of a repo" '^ok$' <(grep -E '^DIFF_DOC_[A-Z_]+ = ' "$REPO_ROOT/vm/omarig-vm" | grep -qi 'repo' || echo ok)
+expect "md.json's notes are unchanged" '^2$' <(grep -cE '^DIFF_MD_(GONE = "not found in the repo any more; reload the page"|NOT_REGULAR = "not shown: not a regular file in the repo")$' "$REPO_ROOT/vm/omarig-vm")
+
+# The functions themselves: a folder or a file swapped for a link after rigs.yaml was checked, the
+# walk's limits.
+# vmd <python with m, the helper as a module>: runs it
+vmd() {
+  HOME="$WORK/home" PATH="$WORK/bin:/usr/bin:/bin" python3 -I -c 'import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("omarig_vm", sys.argv[1])
+m = importlib.util.module_from_spec(importlib.util.spec_from_loader("omarig_vm", loader))
+loader.exec_module(m)
+exec(sys.argv[2])' "$WORK/opt/omarig-vm" "$@" 2>&1
+}
+ln -s "$SEC" "$WORK/home/work/swapped"
+expect "walk: a folder that is a link now is not entered" '^\(None, 0, False, .not shown: not a folder, or reached through a symbolic link.\)$' \
+  <(vmd "print(m.diff_doc_walk('$WORK/home/work/swapped'))")
+expect "walk: nor a folder below a link" '^not shown: not a folder, or reached through a symbolic link$' \
+  <(vmd "print(m.diff_doc_walk('$WORK/home/work/swapped/../swapped')[3])")
+expect "doc.json's open: a listed file that became a link gives the note, not the secret" \
+  "^\\{'note': 'not shown: not a regular file', 'final': True\\}$" \
+  <(vmd "m.diff_manifest = lambda: ([], ['$DOC']); m.diff_doc_walk = lambda r: ([{'path': 'link-secret.md', 'size': 1, 'md': True}], 0, False, None); print(m.diff_doc_doc(0, 'link-secret.md'))")
+expect "doc.json's open: a listed FIFO gives the note at once" \
+  "^\\{'note': 'not shown: not a regular file', 'final': True\\}$" \
+  <(vmd "m.diff_manifest = lambda: ([], ['$DOC']); m.diff_doc_walk = lambda r: ([{'path': 'fifo.md', 'size': 0, 'md': True}], 0, False, None); print(m.diff_doc_doc(0, 'fifo.md'))")
+expect "doc.json's open: a listed file through a linked folder gives the note" \
+  "^\\{'note': 'not shown: not a regular file', 'final': True\\}$" \
+  <(vmd "m.diff_manifest = lambda: ([], ['$DOC']); m.diff_doc_walk = lambda r: ([{'path': 'link-secrets-dir/TOKEN', 'size': 1, 'md': False}], 0, False, None); print(m.diff_doc_doc(0, 'link-secrets-dir/TOKEN'))")
+expect "doc.json's open: a file gone since the listing: not found, not final" \
+  "^\\{'note': 'not found in the folder any more; reload the page', 'final': False\\}$" \
+  <(vmd "m.diff_manifest = lambda: ([], ['$DOC']); m.diff_doc_walk = lambda r: ([{'path': 'gone.md', 'size': 1, 'md': True}], 0, False, None); print(m.diff_doc_doc(0, 'gone.md'))")
+L="$WORK/limits"
+mkdir -p "$L/many" "$L/links" "$L/deep" "$L/huge" "$L/closed"
+(cd "$L/many" && seq 1 501 | xargs touch)
+(cd "$L/huge" && seq 1 5100 | xargs touch)
+chmod 000 "$L/closed"
+(cd "$L/links" && for i in $(seq 1 5001); do ln -s /etc/passwd "l$i"; done; touch zz-after.md)
+dd="$L/deep"; for i in $(seq 1 11); do dd="$dd/d$i"; mkdir -p "$dd"; touch "$dd/f$i.md"; done
+expect "walk: 501 files: 500 listed, 1 left out" '^500 1 False$' <(vmd "f, l, s, e = m.diff_doc_walk('$L/many'); print(len(f), l, s)")
+expect "walk: 5001 links: bounded, nothing listed, cut short" '^0 0 True$' <(vmd "f, l, s, e = m.diff_doc_walk('$L/links'); print(len(f), l, s)")
+# Review S1: the walk reads no more of a folder than it may look at, not the whole folder.
+expect "walk: 5100 files: os.scandir yields 5001 entries, not 5100; 500 listed, 4500 left out, cut short" '^500 4500 True 5001$' \
+  <(vmd "import os
+real, n = os.scandir, [0]
+class Counted:
+    def __init__(s, fd): s.it = real(fd)
+    def __enter__(s): s.it.__enter__(); return s
+    def __exit__(s, *a): return s.it.__exit__(*a)
+    def __iter__(s):
+        for e in s.it:
+            n[0] += 1
+            yield e
+os.scandir = Counted
+f, l, s, e = m.diff_doc_walk('$L/huge'); print(len(f), l, s, n[0])")
+if [ "$(id -u)" != 0 ]; then
+  expect "walk: a folder the agents' user may not read: its own note" "^\(None, 0, False, .not shown: the agents' user may not read this folder.\)\$" \
+    <(vmd "print(m.diff_doc_walk('$L/closed'))")
+fi
+expect "walk: 11 folders deep: the files down to the 10th, not the 11th, cut short" '^10 True True False$' \
+  <(vmd "f, l, s, e = m.diff_doc_walk('$L/deep'); p = [x['path'] for x in f]; print(len(f), s, 'd1/d2/d3/d4/d5/d6/d7/d8/d9/d10/f10.md' in p, any(x.endswith('f11.md') for x in p))")
+chmod 700 "$L/closed"; rm -rf "$L"
+
+echo "  document folders: every seat's page shows all of them, of every rig, each once; the 40"
+team $'shared_dirs:\n  - path: ~/work/docs1\n    access: read-write\n    docs: true\n  - path: ~/work/docs2\n    docs: true'
+cat >>"$WORK/home/rigs/rigs.yaml" <<'YAML'
+    seat_shared_dirs:
+      dev.impl: []
+  - name: team-q
+    spec: rigs/example-team/rig.yaml
+    team_home: ~/tq
+    project_dirs: [specs, reviews]
+    repos:
+      - name: pq
+YAML
+mkdir -p "$WORK/home/tq/projects/pq/specs"
+printf 'q@x\t%s\n' "$WORK/home/work/plain" >>"$DV/panes"
+dv GET /s/p@x/diff.json
+expect "two rigs: every rig's folders, each once, in manifest order" \
+  "^\\['~/work/docs1', '~/work/docs2', '~/tq/projects/pq/specs', '~/tq/projects/pq/reviews'\\]$" <(dj "[f['path'] for f in d['docs']]")
+cp "$DV/body" "$DV/p.json"
+dv GET /s/q@x/diff.json
+expect "two seats: the same folders on both pages" '^True$' \
+  <(python3 -c 'import json, sys; a, b = (json.load(open(f))["docs"] for f in sys.argv[1:]); print(a == b)' "$DV/p.json" "$DV/body")
+expect "a seat restricted away from every folder: still shown on the pages (the maintainer reads them)" '^4$' <(dj "len(d['docs'])")
+echo '  - not a mapping' >>"$WORK/home/rigs/rigs.yaml"
+dv GET /s/p@x/diff.json
+expect "a rigs.yaml that no longer validates: no folders" '^\[\]$' <(dj "d['docs']")
+expect "a rigs.yaml that no longer validates: the seat's own repos still shown" "^\\['r'\\]$" <(dj "[r['name'] for r in d['repos']]")
+# 38 own repos and 8 folders: 2 folders fit in the 40, 6 are cut off; 40 own repos: no folder.
+Q="$WORK/home/work/q38"
+for i in $(seq 1 38); do mkdir -p "$Q/r$i"; gitc "$Q/r$i" init -q -b main; done
+team "shared_dirs:
+$(for i in $(seq 1 8); do printf '  - path: ~/work/dq%s\n    docs: true\n' "$i"; mkdir -p "$WORK/home/work/dq$i"; done)"
+printf 'q38@x\t%s\n' "$Q" >>"$DV/panes"
+dv GET /s/q38@x/diff.json
+expect "38 repos and 8 folders: 2 folders shown, 6 cut off, in manifest order" "^\\(\\['dq1', 'dq2'\\], 6, 38\\)$" \
+  <(dj "([f['name'] for f in d['docs']], d['docsCutOff'], len(d['repos']))")
+for i in 39 40; do mkdir -p "$Q/r$i"; gitc "$Q/r$i" init -q -b main; done
+dv GET /s/q38@x/diff.json
+expect "40 repos and 8 folders: no folder, all 8 cut off" "^\\(\\[\\], 8\\)$" <(dj "(d['docs'], d['docsCutOff'])")
+rm -rf "$WORK/home/rigs" "$Q" "$WORK/home/work/dq"* "$WORK/home/tq"
+[ -d "$WORK/rigs.keep" ] && mv "$WORK/rigs.keep" "$WORK/home/rigs"
 printf 'a@x\t%s\n' "$A" >"$DV/panes"
 
 # An idle connection (a browser's preconnect, another process on the host) doesn't hold up the view.
@@ -4787,7 +5144,7 @@ set_manifest '[r.pop("seat_shared_dirs", None) for r in data["rigs"]]'
 h rigs-up
 expect "rigs up: the inbox made, owner only" '^700$' <(stat -c %a "$IB")
 expect "rigs up: the inbox read-only for every seat" '^4$' <(deny_rules | grep -c "Edit(/$RH/work/inbox/example-team/\*\*)")
-expect "team_home_shared: the inbox of that rig only, to read" "^\[\{'path': '/h/inbox/a', 'access': 'read'\}\]$" \
+expect "team_home_shared: the inbox of that rig only, to read" "^\[\{'path': '/h/inbox/a', 'access': 'read', 'docs': False\}\]$" \
   <(python3 -I -c 'import importlib.machinery, sys; m = importlib.machinery.SourceFileLoader("ovm", sys.argv[1]).load_module(); print(m.team_home_shared("/h", [], [], "a"))' "$WORK/opt/omarig-vm")
 # The host's name rules and the VM's agree on one list (tests/py.sh holds lib/py/put_name.py to it too).
 expect "put_name_error: the VM's rules and the host's agree" '^ok$' \

@@ -42,9 +42,18 @@ its date, and the tag carries its text.
   seats need a restart, for example after a Claude Code update or after a seat's model was changed
   with `rig seat set-model` in the VM. Then they show each seat's Claude Code version and model.
   `--now` doesn't wait.
+- The diff add-on shows the documents the seats write for you: put `docs: true` on a
+  `shared_dirs` entry in `rigs.yaml`, and every seat's page in the diff view lists that folder
+  under **Documents**, Markdown in the reading view and other text as text. Each seat's startup
+  note names the folder and tells the seat to put its specs, spike results, reviews and reports
+  there. The `project_dirs` folders of a team home are shown without it; to hide one, list its
+  path under `shared_dirs` without `docs: true`.
 
 ### Changed
 
+- The team template's projects get a third result folder, `spikes/`, for spike and research
+  documents, written by the implementer seat (`project_dirs: [specs, spikes, reviews]`). This is
+  for new team repos; an existing one keeps its folders until you add `spikes` yourself.
 - OpenRig is installed in the VM with pnpm (pinned) instead of npm, so none of its dependencies'
   install scripts run, only OpenRig's own check. `omarig setup` moves an existing VM over and
   restarts the OpenRig daemon once; running seats keep working. `omarig setup` downloads pnpm,
