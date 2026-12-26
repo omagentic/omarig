@@ -105,6 +105,10 @@ rigs:
   [The team rules](#the-team-rules)).
 - Top-level `vm_shared_dirs` reach the seats of every rig; a relative path there follows the top-level
   `team_home`. To keep such a folder from a rig's seats, give them `seat_access`.
+- `rig_shared_dirs` under a rig takes the same entries and reaches only that rig's seats; a
+  relative path there follows that rig's team home. A folder in both `vm_shared_dirs` and a rig's
+  `rig_shared_dirs` stops `rigs up`, which names both entries. Two rigs may each list one folder:
+  then the seats of both get it, as the file says.
 - `rigs up` stops before it makes anything when two entries give the same clone folder with a
   different `url` or `ref`, or when a team home is, or lies inside, another team home's
   `projects/` or `seats/` (its seats would reach the other team's folders). The same holds for
@@ -123,7 +127,8 @@ What the template's `seat_access` gives each seat:
 | `dev-impl` | read | read | read and write | read | read and write, with its own clone inside |
 | `dev-review` | read | read | read | read and write | read and write |
 
-No seat gets the whole team home or another seat's folder. A developer clones the project into its
+`seat_access` restricts a rig's `rig_shared_dirs` folders the same way. No seat gets the whole
+team home or another seat's folder. A developer clones the project into its
 own seat folder (`git clone ~/work/projects/<project>/repo`) and works only there. The one write a
 developer does to the checkout is pushing its branch to it (`git push origin <branch>`), so the
 reviewer can fetch it when the project has no remote; git does that, not Claude's `Edit` tool, so
@@ -138,7 +143,7 @@ The `repo_dirs` folders are the documents you read: each seat's startup note mar
 person you work for reads this folder") and says that specifications, spikes, plans, reviews and
 reports go there, and the diff add-on shows them in a group **Documents** on every seat's page.
 They count as `docs: true` by themselves; the `repo` does not (its changes are a diff). A
-`vm_shared_dirs` entry of your own with `docs: true` adds a folder; one without `docs` for a
+`vm_shared_dirs` or `rig_shared_dirs` entry of your own with `docs: true` adds a folder; one without `docs` for a
 `repo_dirs` path switches that folder off. Both are shown in the README:
 [Documents](../README.md#documents-how-specs-and-spike-results-reach-you).
 

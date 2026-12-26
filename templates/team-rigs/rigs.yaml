@@ -63,6 +63,9 @@ repos:
 #     docs: true                    # optional: a folder of documents you read
 #   - path: ~/work/reference
 #     access: read
+# Folders for one rig's seats only go under that rig as rig_shared_dirs (see the example rig
+# below): for example a spike folder no other rig sees. The entries are the same as here; a path
+# without ~/ or / follows that rig's team_home.
 
 # Rigs in start order. The kernel rig does NOT belong here (`rig start` creates it).
 rigs:
@@ -100,6 +103,10 @@ rigs:
         - path: projects/example-project/spikes
         - path: projects/example-project/reviews
           access: read-write
+    # Folders only this rig's seats get (the same entries as vm_shared_dirs):
+    # rig_shared_dirs:
+    #   - path: spikes-extra
+    #     access: read-write
     # Which seats report to herdr-app: their status, the notices and the sounds go together (herdr-app
     # can't mute one seat's sounds alone). Without this, every seat reports. Here only the lead tells
     # you when it works, waits for you or is done; the others show a plain terminal and never notice
