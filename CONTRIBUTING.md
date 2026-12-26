@@ -80,6 +80,12 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
    it addresses, and why the measure is built that way. A user-visible change also adds a short
    bullet for users under `## Unreleased` in `CHANGELOG.md`, in the group for its kind (Added,
    Changed, Fixed or Security; see the file's header); chores, tests and refactors get none.
+   A change that asks something of users when they update (a renamed or removed setting or key, a
+   step they must do by hand) also adds it under `## Unreleased` in `MIGRATIONS.md`, in the headings
+   `config.env`, `rigs.yaml`, `Your team repo`, `By hand`; the release renames the section to the
+   version, as for the changelog. A change that needs no step adds nothing. Where Claude Code
+   with the omarig skill can do a step, that way comes first, there and in omarig's hints, then
+   the steps by hand.
 6. Updates keep installations running: see the rule in [AGENTS.md → Hard rules](AGENTS.md#hard-rules).
 
 ## Conventions

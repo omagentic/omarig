@@ -102,6 +102,12 @@ A fixed value of a documented interface is fine when its source is cited next to
 - A user-visible change without its bullet under `## Unreleased` in `CHANGELOG.md`, in the group
   for its kind (Added, Changed, Fixed, Security), is a finding; chores, tests and refactors need
   none.
+- A change that needs a user step without its entry in `MIGRATIONS.md` is a finding. A change that
+  asks something of users when they update (a renamed or removed setting or key, a step they must do
+  by hand) also adds it under `## Unreleased` in `MIGRATIONS.md`, in the headings `config.env`,
+  `rigs.yaml`, `Your team repo`, `By hand`; the release renames the section to the version, as for the
+  changelog. A change that needs no step adds nothing. Where Claude Code with the omarig skill
+  can do a step, that way comes first, there and in omarig's hints, then the steps by hand.
 - Git hosts: a change that works for only one git host (GitHub, GitLab, …) without taking the host
   as an argument, without saying so in help and docs, or without the README's "Git hosts" table
   saying it, is a finding. Plain git must keep working for every host.

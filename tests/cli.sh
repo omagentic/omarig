@@ -556,6 +556,46 @@ check "the docs, the template and the skill name no old folder key${old_in_docs:
 for k in shared_dirs:vm_shared_dirs project_dirs:repo_dirs seat_shared_dirs:seat_access; do
   check "MIGRATIONS.md, section 0.4: ${k%%:*} becomes ${k#*:}" grep -qF "| \`${k%%:*}\` | \`${k#*:}\` |" "$REPO/MIGRATIONS.md"
 done
+# OMARIG-110: every release has a section with the four parts in order; the rule is in the three
+# rule files word for word; the skill has the procedure and the hint's sentence.
+mig_parts() {
+  sed -n "/^## $1 /,/^## /p" "$REPO/MIGRATIONS.md" | grep -E '^### ' | paste -sd'|'
+}
+for v in 0.4 0.3 0.2; do
+  expect "MIGRATIONS.md, section $v: the four parts in order" \
+    '^### config\.env\|### rigs\.yaml\|### Your team repo\|### By hand$' <(mig_parts "$v")
+done
+while read -r v; do
+  [ "$v" = 0.1 ] && continue
+  check "MIGRATIONS.md has a section for release $v of CHANGELOG.md" grep -q "^## $v (from " "$REPO/MIGRATIONS.md"
+done < <(sed -n 's/^## \([0-9][0-9]*\.[0-9][0-9]*\)\.[0-9][0-9]* .*/\1/p' "$REPO/CHANGELOG.md")
+MIG_RULE='A change that asks something of users when they update (a renamed or removed setting or key, a step they must do by hand) also adds it under `## Unreleased` in `MIGRATIONS.md`, in the headings `config.env`, `rigs.yaml`, `Your team repo`, `By hand`; the release renames the section to the version, as for the changelog. A change that needs no step adds nothing. Where Claude Code with the omarig skill can do a step, that way comes first, there and in omarig'"'"'s hints, then the steps by hand.'
+for f in AGENTS.md CONTRIBUTING.md REVIEW.md; do
+  check "$f: the MIGRATIONS.md rule, word for word" grep -qF "$MIG_RULE" <(tr '\n' ' ' <"$REPO/$f" | tr -s ' ')
+done
+check "AGENTS.md: a map row for MIGRATIONS.md" grep -q '^| `MIGRATIONS.md` |' "$REPO/AGENTS.md"
+# mig_claude_first <version>: the section's text without headings, joined; then 1 if its first
+# "Ask Claude Code" comes before its first "by hand", else 0.
+mig_claude_first() {
+  sed -n "/^## $1 /,/^## /p" "$REPO/MIGRATIONS.md" | grep -v '^#' | tr '\n' ' ' | tr -s ' ' \
+    | awk '{ c = index($0, "Ask Claude Code"); h = index($0, "by hand"); print (c > 0 && h > c) ? 1 : 0 }'
+}
+for v in 0.4 0.3 0.2; do
+  check "MIGRATIONS.md, section $v: the Claude Code way before the steps by hand" [ "$(mig_claude_first "$v")" = 1 ]
+done
+check "MIGRATIONS.md and the hint: no \"Or ask Claude Code\" after the steps by hand" \
+  [ -z "$(cd "$REPO" && grep -l 'Or ask Claude Code' MIGRATIONS.md lib/cmd/rigs.sh)" ]
+UPD="$REPO/skills/omarig/references/update-omarig.md"
+check "the skill: references/update-omarig.md exists" [ -f "$UPD" ]
+check "the skill: SKILL.md links it" grep -qF '(references/update-omarig.md)' "$REPO/skills/omarig/SKILL.md"
+check "the skill: the rename row points at it" grep -qE '^\| Rename the old folder keys .*\(references/update-omarig\.md\)' "$REPO/skills/omarig/SKILL.md"
+hint_sentence=$(sed -n 's/.*(omarig skill): \\"\(Rename the old folder keys[^\\]*\)\\".*/\1/p' "$REPO/lib/cmd/rigs.sh")
+check "the skill: the hint's sentence is found in lib/cmd/rigs.sh" [ -n "$hint_sentence" ]
+check "the skill: its description has the hint's sentence (\"$hint_sentence\")" \
+  grep -qF "\"$hint_sentence\"" <(sed -n 's/^description: //p' "$REPO/skills/omarig/SKILL.md")
+check "the skill: the procedure shows a diff first" grep -qF 'show the change as a diff **without changing the file**' "$UPD"
+check "the skill: the procedure asks before it changes" grep -qF 'Then ask for a yes.' "$UPD"
+check "the skill: the procedure never commits" grep -qF 'no `git commit`' "$UPD"
 
 echo "setup checks (before anything is installed)"
 set_cfg VM_CPUS 9999

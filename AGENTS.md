@@ -41,6 +41,7 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | `config.example.env` | All settings with defaults; the user's copy `config.env` is git-ignored |
 | `versions.env` | Pinned versions of what runs in the VM (OpenRig, Node, mise, gh, glab, task, Herdr); `config.env` may override |
 | `CHANGELOG.md` | What users see changing, release by release (Keep a Changelog): `## Unreleased` gets a bullet per user-visible change, and the release renames it to the version |
+| `MIGRATIONS.md` | What users must change in their files when they update, version by version; `skills/omarig/` reads it |
 | `CONTRIBUTING.md` | For human contributors: setup, short DoD, where help is needed; keep it in line with this file |
 | `REVIEW.md` | What a code reviewer checks; keep it in line with the hard rules and the DoD here |
 
@@ -234,6 +235,12 @@ that says what ran, where (OS, real or stubbed) and the result; anything not run
    Security (not Fixed). A group that is not there yet is added. The release renames the
    section to the version. Chores, tests and refactors get none; nothing is left for the
    release.
+   A change that asks something of users when they update (a renamed or removed setting or key, a
+   step they must do by hand) also adds it under `## Unreleased` in `MIGRATIONS.md`, in the headings
+   `config.env`, `rigs.yaml`, `Your team repo`, `By hand`; the release renames the section to the
+   version, as for the changelog. A change that needs no step adds nothing. Where Claude Code
+   with the omarig skill can do a step, that way comes first, there and in omarig's hints, then
+   the steps by hand.
 7. **Hard rules untouched:** isolation checks in `omarig doctor` still green.
 
 ## Before you change…
