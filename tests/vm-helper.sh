@@ -5291,6 +5291,16 @@ expect "failed: the warning names the version that stays, and the reason from cl
 expect "failed: the fix" '^Run omarig setup again when the network is back\.$'
 expect_not "failed: no result line, no restart hint" '→|rig down'
 expect "failed: exit 0, setup goes on" '^exit=0$'
+uc UPDATE_CLAUDE_STRICT=1 UPDATE_CLAUDE_RETRY=update-claude OMARIG_CMD='omarig --vm work'
+expect "failed, strict (omarig update-claude): the warning first" '^==> Warning: could not update Claude Code \(it stays at 2\.1\.350\): Error: could not reach the update server$'
+expect "failed, strict: the fix names update-claude" '^Run omarig --vm work update-claude again when the network is back\.$'
+expect "failed, strict: exit 3" '^exit=3$'
+echo same >"$UC/mode"
+uc UPDATE_CLAUDE_STRICT=1
+expect "unchanged, strict: exit 0" '^exit=0$'
+echo bump >"$UC/mode"
+uc UPDATE_CLAUDE_STRICT=1
+expect "changed, strict: exit 0" '^exit=0$'
 echo 2.1.350 >"$UC/version"; echo fail-ctl >"$UC/mode"
 uc
 expect "failed, control characters: the reason keeps its text, without ESC and the C1 byte" '^==> Warning: could not update Claude Code \(it stays at 2\.1\.350\): Error: \[31mdenied\[0m  done$'
@@ -5463,6 +5473,82 @@ expect "team_home_shared: the inbox of that rig only, to read" "^\[\{'path': '/h
 # The host's name rules and the VM's agree on one list (tests/py.sh holds lib/py/put_name.py to it too).
 expect "put_name_error: the VM's rules and the host's agree" '^ok$' \
   <(python3 -I "$REPO_ROOT/tests/put-names.py" "$WORK/opt/omarig-vm" "$REPO_ROOT/lib/py/put_name.py")
+
+echo "model-check and auth-check (OMARIG-115, A46: a stubbed claude)"
+# The stub logs its arguments, one per line, the token it got and its folder; $MC/mode says how it answers.
+MC="$WORK/mc"
+mkdir -p "$MC/bin" "$MC/home/.config/omarig"
+echo 'CLAUDE_CODE_OAUTH_TOKEN=tok-test-1' >"$MC/home/.config/omarig/claude.env"
+cat >"$MC/bin/claude" <<'STUB'
+#!/bin/sh
+printf '%s\n' "$@" >"$MC_DIR/args"
+printf '%s\n' "${CLAUDE_CODE_OAUTH_TOKEN:-none}" >"$MC_DIR/token"
+pwd >"$MC_DIR/cwd"
+case "$(cat "$MC_DIR/mode")" in
+  works) echo '{"type":"result","subtype":"success","is_error":false,"result":"THE-ANSWER"}' ;;
+  is-error) echo '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in"}' ;;
+  exit1) echo '{"is_error":true,"result":"There is an issue with the selected model"}'; exit 1 ;;
+  stderr) echo "first line" >&2; echo "last line" >&2; exit 1 ;;
+  silent) exit 7 ;;
+  text) echo "Not JSON" ;;
+  list) echo '[1]' ;;
+  empty) echo '{}' ;;
+  long) printf '{"is_error":true,"result":"\\u001b[31ma\\nb%s"}' "$(head -c 300 /dev/zero | tr '\0' x)" ;;
+  hang) exec sleep 30 ;;
+  pong) echo pong ;;
+esac
+STUB
+chmod +x "$MC/bin/claude"
+# mc <mode> <args…>: omarig-vm with the stub in that mode; output in $OUT (with exit=)
+mc() {
+  echo "$1" >"$MC/mode"; shift
+  rm -f "$MC/args" "$MC/token"
+  env -u CLAUDE_CODE_OAUTH_TOKEN HOME="$MC/home" MC_DIR="$MC" PATH="${MC_PATH:-$MC/bin:$PATH}" \
+    OMARIG_MODEL_CHECK_SECONDS="${MC_SECONDS:-20}" python3 -I "$REPO_ROOT/vm/omarig-vm" "$@" >"$OUT" 2>&1
+  echo "exit=$?" >>"$OUT"
+}
+# all: $OUT as one line
+all() { tr '\n' '|' <"$OUT"; echo; }
+mc works model-check 'opus[1m]'
+expect "works: one word, exit 0, Claude's answer not printed" '^works\|exit=0\|$' <(all)
+expect "works: the exact arguments" '^-p\|--model\|opus\[1m\]\|--output-format\|json\|--no-session-persistence\|--max-turns\|1\|ok\|$' <(tr '\n' '|' <"$MC/args"; echo)
+expect "works: with the stored token" '^tok-test-1$' "$MC/token"
+expect "works: in auth-check's folder" '/\.cache/omarig/auth-check$' "$MC/cwd"
+mc is-error model-check opus
+expect "is_error with exit 0: failed, with the result text" '^failed\|Not logged in\|exit=1\|$' <(all)
+mc exit1 model-check nope
+expect "a non-zero exit: failed, with the result text" '^failed\|There is an issue with the selected model\|exit=1\|$' <(all)
+mc stderr model-check opus
+expect "no JSON, an error text: its last line" '^failed\|last line\|exit=1\|$' <(all)
+mc silent model-check opus
+expect "nothing printed: the exit status" '^failed\|exit 7\|exit=1\|$' <(all)
+mc text model-check opus
+expect "an answer that is not JSON: failed, not printed" '^failed\|exit 0\|exit=1\|$' <(all)
+mc list model-check opus
+expect "JSON that is no object: failed" '^failed\|exit 0\|exit=1\|$' <(all)
+mc empty model-check opus
+expect "an object that is no result message: failed" '^failed\|exit 0\|exit=1\|$' <(all)
+mc long model-check opus
+expect "a long reason: one line, printable, cut at 200" '^failed\|\[31ma bx{193}\|exit=1\|$' <(all)
+MC_SECONDS=1 mc hang model-check opus
+expect "no answer in time: timeout" '^timeout\|exit=1\|$' <(all)
+mkdir -p "$MC/none"; ln -sf "$(command -v python3)" "$MC/none/python3"
+MC_PATH="$MC/none" mc works model-check opus
+expect "no claude: no-claude" '^no-claude\|exit=1\|$' <(all)
+for bad in '' -x 'a;b' 'a b' $'opus\nid' "$(head -c 101 /dev/zero | tr '\0' a)"; do
+  mc works model-check "$bad"
+  expect "a bad model ($(printf '%.20q' "$bad")): usage, exit 2" 'usage: omarig-vm model-check <model>\|exit=2\|$' <(all)
+  if [ ! -e "$MC/args" ]; then PASS=$((PASS + 1)); echo "  ok    a bad model: claude not called"
+  else FAIL=$((FAIL + 1)); echo "  FAIL  a bad model: claude not called"; fi
+done
+mc works model-check
+expect "no model: usage, exit 2" 'exit=2\|$' <(all)
+mc works model-check opus extra
+expect "two arguments: usage, exit 2" 'exit=2\|$' <(all)
+mc pong auth-check
+expect "auth-check after sharing the call: as before" '^ok: Claude Code responds ' "$OUT"
+expect "auth-check: its arguments as before" '^-p\|Reply with only: pong\|--max-turns\|1\|$' <(tr '\n' '|' <"$MC/args"; echo)
+expect_not "the token is never printed" 'tok-test-1' "$OUT"
 
 echo "The host's git config (OMARIG-95)"
 expect "git is sandboxed" '^sandboxed$' <(git_sandbox)

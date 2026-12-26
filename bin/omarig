@@ -106,6 +106,7 @@ main() {
     attach) attach::main "$@" ;;
     resume) resume::main "$@" ;;
     restart) restart::main "$@" ;;
+    update-claude) update_claude::main "$@" ;;
     diff) diff::main "$@" ;;
     put) put::main "$@" ;;
     dashboard)

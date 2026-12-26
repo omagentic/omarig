@@ -3,8 +3,9 @@
 # the kernel, in the same conversations once the team is quiet. The VM helper
 # reports each seat in fixed words and restarts one seat per call with resume's
 # steps; the host checks every field and says it in its own sentences (A42).
-# The parts: restart-wait.sh (the quiet check), restart-seats.sh (the restarts)
-# and restart-report.sh (the report at the end).
+# The parts: restart-load.sh (the seats and their state), restart-wait.sh (the
+# quiet check), restart-seats.sh (the restarts) and restart-report.sh (the
+# report at the end).
 
 # Stops with restart's usage line.
 # Outputs:
@@ -17,7 +18,7 @@ restart::usage() {
 # the kernel last (--all), or the only team. Otherwise it lists the teams and
 # stops.
 # Globals:
-#   PICK_NAME, RIGS_TEAMS, VM_HELPER_STALE (read)
+#   PICK_NAME, RIGS_TEAMS (read)
 #   RESTART_RIGS (changed)
 # Arguments:
 #   $1: the team the user named, or empty
@@ -25,13 +26,8 @@ restart::usage() {
 # Outputs:
 #   The teams to stdout and the error it stops with to stderr, if it stops.
 restart::rigs() {
-  local rc=0 i
-  load_rigs || rc=$?
-  case ${rc} in
-    0) ;;
-    2) die "${VM_HELPER_STALE}" ;;
-    *) die "Could not list the VM's teams ($(omarig_cmd) doctor)" ;;
-  esac
+  local i
+  restart::teams
   RESTART_RIGS=()
   if [[ "$2" = 1 ]]; then
     [[ "${#PICK_NAME[@]}" -gt 0 ]] || die "No team runs in this VM."
@@ -54,26 +50,6 @@ restart::rigs() {
   fi
   restart::list
   die "Name the team to restart, or --all for every team and the kernel."
-}
-
-# Loads every seat of RESTART_RIGS from omarig-vm restart-status into the RS_*
-# arrays, one entry per seat (A42). A line that doesn't match the fixed shape
-# is skipped; at most RESTART_SEATS_MAX seats per rig.
-# Globals:
-#   RESTART_RIGS (read)
-#   RS_KIND, RS_MODEL, RS_ROWS, RS_SEAT, RS_STATE, RS_VER (changed)
-# Returns:
-#   0 on success; 1 if the VM could not be reached, 2 if its helper is out of
-#   date, 3 if the OpenRig daemon did not answer, 4 for an answer not
-#   understood.
-restart::load() {
-  local rig rc
-  RS_SEAT=() RS_KIND=() RS_STATE=() RS_ROWS=() RS_VER=() RS_MODEL=()
-  for rig in "${RESTART_RIGS[@]}"; do
-    rc=0
-    restart::status "${rig}" || rc=$?
-    [[ "${rc}" = 0 ]] || return "${rc}"
-  done
 }
 
 # Stops with the sentence for restart::load's status.
@@ -103,12 +79,43 @@ restart::fail() {
 # Returns:
 #   0 if there is one.
 restart::require_seats() {
-  local i
-  for ((i = 0; i < ${#RS_SEAT[@]}; i++)); do
-    [[ "${RS_KIND[i]} ${RS_STATE[i]}" != "claude stopped" ]] || continue
-    [[ "${RS_KIND[i]}" != claude ]] || return 0
-  done
-  die "No Claude seat is running in ${RESTART_RIGS[*]}: $(omarig_cmd) rigs up"
+  restart::has_seats || die "No Claude seat is running in" \
+    "${RESTART_RIGS[*]}: $(omarig_cmd) rigs up"
+}
+
+# Restarts the loaded Claude seats once they are quiet, or at once, and prints
+# the report. omarig update-claude uses it too.
+# Globals:
+#   RESTART_FAILED (read)
+# Arguments:
+#   $1: 1 for --now
+# Outputs:
+#   Progress and the report to stdout; the error it stops with to stderr.
+# Returns:
+#   0 when every Claude seat was restarted; otherwise 1.
+restart::run() {
+  if [[ "$1" = 1 ]]; then
+    warn "--now: restarting seats that are busy; a turn in progress is lost" \
+      "(their conversations continue)"
+  else restart::wait_quiet; fi
+  restart::seats "$1"
+  restart::report
+  [[ "${RESTART_FAILED}" = 0 ]]
+}
+
+# Loads the VM's teams (load_rigs), or stops with why it can't.
+# Globals:
+#   VM_HELPER_STALE (read)
+# Outputs:
+#   The error it stops with to stderr.
+restart::teams() {
+  local rc=0
+  load_rigs || rc=$?
+  case ${rc} in
+    0) ;;
+    2) die "${VM_HELPER_STALE}" ;;
+    *) die "Could not list the VM's teams ($(omarig_cmd) doctor)" ;;
+  esac
 }
 
 # Prints the VM's teams and the kernel, each as the command that restarts it.
@@ -126,53 +133,6 @@ restart::list() {
   for ((i = 0; i < ${#PICK_NAME[@]}; i++)); do
     printf '  %s restart %s\n' "${o}" "${PICK_NAME[i]}"
   done
-}
-
-# Adds the seats of one rig to the RS_* arrays (see restart::load).
-# Globals:
-#   DOCTOR_SEAT_NAME_MAX, RESTART_SEATS_MAX, RESTART_MODEL_RE,
-#   RESTART_VERSION_RE, VM_LINES, VM_LINES_STATUS (read)
-#   RS_KIND, RS_MODEL, RS_ROWS, RS_SEAT, RS_STATE, RS_VER (changed)
-# Arguments:
-#   $1: the rig
-# Returns:
-#   As restart::load.
-restart::status() {
-  local tag seat kind state rows ver model extra n=0 LC_ALL=C
-  vm_lines "$(vm_command omarig-vm restart-status "$1")" </dev/null || true
-  case ${VM_LINES_STATUS} in
-    0) ;;
-    255) return 1 ;;
-    2 | 127) return 2 ;;
-    *)
-      [[ "${VM_LINES}" = no-daemon ]] && return 3
-      return 4
-      ;;
-  esac
-  while read -r tag seat kind state rows ver model extra; do
-    [[ "${n}" -lt "${RESTART_SEATS_MAX}" ]] || break
-    [[ "${tag}" = seat ]] && [[ -z "${extra}" ]] || continue
-    [[ "${#seat}" -le "${DOCTOR_SEAT_NAME_MAX}" ]] && valid_seat "${seat}" \
-      && [[ "${seat#*@}" = "$1" ]] || continue
-    case "${kind} ${state}" in
-      claude\ quiet | claude\ working | claude\ unknown | claude\ rows) ;;
-      claude\ input | claude\ stopped) ;;
-      other\ quiet | other\ working | other\ unknown | other\ rows) ;;
-      other\ input | other\ stopped) ;;
-      *) continue ;;
-    esac
-    [[ "${rows}" =~ ^([0-9]{1,9}|-)$ ]] || continue
-    [[ "${ver}" = - ]] || [[ "${ver}" =~ ${RESTART_VERSION_RE} ]] || continue
-    [[ "${model}" = - ]] || [[ "${model}" =~ ${RESTART_MODEL_RE} ]] || continue
-    RS_SEAT[${#RS_SEAT[@]}]=${seat}
-    RS_KIND[${#RS_KIND[@]}]=${kind}
-    RS_STATE[${#RS_STATE[@]}]=${state}
-    RS_ROWS[${#RS_ROWS[@]}]=${rows}
-    RS_VER[${#RS_VER[@]}]=${ver}
-    RS_MODEL[${#RS_MODEL[@]}]=${model}
-    n=$((n + 1))
-  done <<<"${VM_LINES}"
-  return 0
 }
 
 # Prints restart's entry in omarig --help (help::usage puts it under its group's
@@ -195,7 +155,7 @@ EOF
 # they are quiet, then prints what runs in each. Nothing reaches the VM before
 # the team name passed valid_rig.
 # Globals:
-#   DOCTOR_SEAT_NAME_MAX, RESTART_FAILED (read)
+#   DOCTOR_SEAT_NAME_MAX (read)
 #   RESTART_ARG (changed)
 # Arguments:
 #   $@: [<team> | --all] [--now]
@@ -232,11 +192,5 @@ restart::main() {
   restart::load || rc=$?
   [[ "${rc}" = 0 ]] || restart::fail "${rc}"
   restart::require_seats
-  if [[ "${now}" = 1 ]]; then
-    warn "--now: restarting seats that are busy; a turn in progress is lost" \
-      "(their conversations continue)"
-  else restart::wait_quiet; fi
-  restart::seats "${now}"
-  restart::report
-  [[ "${RESTART_FAILED}" = 0 ]]
+  restart::run "${now}"
 }

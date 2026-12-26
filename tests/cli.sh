@@ -119,6 +119,10 @@ case "$*" in *proc/mounts*) [ -z "${SSH_FAIL_MOUNTS:-}" ] || exit 255 ;; esac
 # TMUX_CLIP=<answer>: what the VM answers to the doctor query for the tmux clipboard (OMARIG-126, A43; printf
 # %b); unset, the good answer, so no case reaches a real tmux or /etc/tmux.conf.
 case "$*" in *set-clipboard*) printf "%b\n" "${TMUX_CLIP-value=external hook=yes file=yes}"; exit 0 ;; esac
+# The update script as omarig update-claude calls it (OMARIG-115): the command goes to $GH_STATE/restart_log;
+# UC_OUT (printf %b) and UC_EXIT are its output and status, and claude --version answers CC_AFTER from then on.
+case "$*" in *UPDATE_CLAUDE_STRICT=1*) printf "update %s\n" "$*" >>"$GH_STATE/restart_log"
+  : >"$GH_STATE/cc_updated"; printf "%b" "${UC_OUT-==> Claude Code (stub)\n}"; exit "${UC_EXIT:-0}" ;; esac
 # Fake rig: prints its argv, seats of the asked rig for `rig ps --nodes`, and rigs for `rig ps --json`
 # (RIG_JSON and RIG_NODES replace the lists, to test names the VM must not be trusted with).
 rig() {
@@ -204,6 +208,10 @@ omarig-vm() {
       if [ -n "${RESTART_SEAT_FAIL:-}" ] && [ "$2" = "${RESTART_SEAT_FAIL%%=*}" ]; then
         printf "%b" "${RESTART_SEAT_FAIL#*=}"; return 1; fi
       printf "%b" "${RESTART_SEAT_ANSWER-resumed-bound\n}"; return 0 ;;
+    # model-check (OMARIG-115): each call goes to $GH_STATE/restart_log; MODEL_ANSWER (printf %b) and
+    # MODEL_EXIT replace its answer and status.
+    model-check) printf "model %s\n" "$*" >>"$GH_STATE/restart_log"
+      printf "%b" "${MODEL_ANSWER-works\n}"; return "${MODEL_EXIT:-0}" ;;
     # FORGE_STATUS (printf %b) replaces the answer of forge-status.
     forge-status) printf "%b" "${FORGE_STATUS-}"; return ;;
     # git-access: the real helper, against the git config of the VM in $WORK/home (OMARIG-78); its arguments
@@ -233,7 +241,14 @@ tail() { [ -z "${TAIL_FAIL:-}" ] || { echo "tail: cannot open" >&2; return 3; };
 # journalctl: answers for the log commands.
 journalctl() { echo "journalctl $*"; }
 # claude auth status: a login exists (exit 0); NO_LOGIN=1: none (exit 1, as Claude Code 2.1.358 does).
-claude() { [ "$1 $2" = "auth status" ] || return 127; [ -z "${NO_LOGIN:-}" ] || { echo "{\"loggedIn\": false}"; return 1; }; echo "{\"loggedIn\": true}"; }
+# claude --version: CC_BEFORE, after the update CC_AFTER; CC_EXIT=<status>: it fails with it.
+claude() {
+  if [ "$1" = --version ]; then
+    [ -z "${CC_EXIT:-}" ] || return "$CC_EXIT"
+    if [ -f "$GH_STATE/cc_updated" ]; then echo "${CC_AFTER-2.1.358} (Claude Code)"; else echo "${CC_BEFORE-2.1.358} (Claude Code)"; fi
+    return
+  fi
+  [ "$1 $2" = "auth status" ] || return 127; [ -z "${NO_LOGIN:-}" ] || { echo "{\"loggedIn\": false}"; return 1; }; echo "{\"loggedIn\": true}"; }
 export IN_VM=1
 export -f rig omarig-vm git tail journalctl claude
 # HOSTILE_VM=1: every answer from the VM also carries HOSTILE_PAYLOAD, on stdout and stderr (A11).
@@ -3273,6 +3288,146 @@ expect "VM unreachable: one line" '^omarig: Could not list the VM.s teams \(omar
 RIG_JSON=$ONE_JSON o --vm work restart example-team
 expect "--vm work: to work's VM" 'lima-work' "$GH_STATE/ssh_argv"
 expect "--vm work: the hint names work's command" '^Attach again: omarig --vm work open example-team$'
+
+echo "update-claude (OMARIG-115, A46)"
+# uc <args…>: omarig update-claude with a fresh log of what the VM was asked, in order
+uc() { rm -f "$GH_STATE/restart_log" "$GH_STATE/rstatus_n" "$GH_STATE/cc_updated" "$GH_STATE"/rstatus.*; : >"$GH_STATE/restart_log"; : >"$GH_STATE/ssh_argv"; o update-claude "$@"; }
+ALL_SEATS='^seat restart-seat dev-lead@example-team\|seat restart-seat reviewer-a@example-team\|seat restart-seat dev-lead@my-team\|seat restart-seat operator-human@kernel\|$'
+o --help
+expect "help: update-claude under OpenRig" '^  update-claude \[--now\]$'
+expect "help: --check, with its cost" 'sends one short request through it$'
+RIG_JSON=$KERNEL_JSON CC_AFTER=2.1.360 UC_OUT='==> Claude Code 2.1.358 → 2.1.360\n' uc
+expect "a new version: exit 0" '^exit=0$'
+expect "a new version: the script's line" '^==> Claude Code 2\.1\.358 → 2\.1\.360$'
+expect "a new version: the update comes first, strict, without setup's hint" '^update .*OMARIG_CMD=omarig OMARIG_NO_HINT=1 UPDATE_CLAUDE_STRICT=1 UPDATE_CLAUDE_RETRY=update-claude bash /opt/omarig/vm/update-claude\.sh$' <(head -1 "$GH_STATE/restart_log")
+expect "a new version: a script without the strict switch counts as missing" '^update grep -qs UPDATE_CLAUDE_STRICT /opt/omarig/vm/update-claude\.sh \|\| exit 127; ' "$GH_STATE/restart_log"
+expect "a new version: says what comes next, the kernel last" '^Next: restart the Claude seats of example-team, my-team and kernel once they are quiet \(--now: at once\)\.$'
+expect "a new version: Next comes before the first restart" '^Next:' <(grep -E '^(Next:|Restarting )' "$OUT" | head -1)
+expect "a new version: every Claude seat, the kernel last" "$ALL_SEATS" <(r_seats)
+expect "a new version: the table" '^dev-lead@example-team +2\.1\.358 +opus +restarted$'
+RIG_JSON=$KERNEL_JSON uc
+expect "nothing new: says so" '^All Claude seats already run 2\.1\.358; nothing restarted\.$'
+expect "nothing new: exit 0" '^exit=0$'
+expect_not "nothing new: no seat restarted" '^seat ' "$GH_STATE/restart_log"
+expect_not "nothing new: no Next line" '^Next:'
+RIG_JSON=$KERNEL_JSON CC_BEFORE=2.1.360 CC_AFTER=2.1.360 uc
+expect "unchanged, the seats older (an earlier setup): restarts them" "$ALL_SEATS" <(r_seats)
+RIG_JSON=$ONE_JSON RESTART_STATUS='seat dev-lead@example-team claude quiet 0 - opus\nseat gone@example-team claude stopped 0 2.1.1 -\nseat codex-a@example-team other quiet 0 2.1.1 -\n' uc
+expect "an unknown version, a stopped and a Codex seat: no reason to restart" '^All Claude seats already run 2\.1\.358; nothing restarted\.$'
+RIG_JSON=$ONE_JSON CC_BEFORE=garbage RESTART_STATUS='seat dev-lead@example-team claude quiet 0 2.1.358 opus\n' uc
+expect "the version before not readable: the seats decide" '^All Claude seats already run 2\.1\.358; nothing restarted\.$'
+RIG_JSON=$ONE_JSON CC_AFTER='\033]0;PWNED' uc
+expect "the version after not readable: stops" '^omarig: Claude Code.s version could not be read; nothing was restarted \(omarig doctor\)$'
+expect_not "the version after not readable: not printed, nothing restarted" 'PWNED|^seat ' <(cat "$OUT" "$GH_STATE/restart_log")
+# Busy: the shortened wait of the restart section.
+cp "$REPO/lib/constants.sh" "$WORK/constants.bak"
+sed -i -e 's/^readonly RESTART_WAIT_SECONDS=600$/readonly RESTART_WAIT_SECONDS=2/' \
+  -e 's/^readonly RESTART_POLL_SECONDS=15$/readonly RESTART_POLL_SECONDS=1/' "$REPO/lib/constants.sh"
+RIG_JSON=$ONE_JSON CC_AFTER=2.1.360 RESTART_STATUS=$busy uc
+expect "busy: waits" '^Waiting for a quiet team \(5 busy: '
+expect "busy: nothing restarted, and how to anyway" 'Nothing was restarted\. Run it again later, or restart anyway: omarig restart --all --now$'
+expect "busy: exit 1" '^exit=1$'
+expect_not "busy: no seat restarted" '^seat ' "$GH_STATE/restart_log"
+RIG_JSON=$ONE_JSON CC_BEFORE=2.1.360 CC_AFTER=2.1.360 uc
+expect "run again once quiet, the version unchanged: restarts" '^seat restart-seat dev-lead@example-team\|seat restart-seat reviewer-a@example-team\|$' <(r_seats)
+RIG_JSON=$ONE_JSON CC_AFTER=2.1.360 RESTART_STATUS=$busy uc --now
+expect "--now: the Next line" '^Next: restart the Claude seats of example-team now\.$'
+expect "--now: the warning" '^WARNING: --now: restarting seats that are busy; a turn in progress is lost'
+expect_not "--now: no wait" '^Waiting|not quiet'
+expect "--now: reaches restart-seat" '^seat restart-seat dev-lead@example-team --now$' "$GH_STATE/restart_log"
+mv "$WORK/constants.bak" "$REPO/lib/constants.sh"
+RIG_JSON=$ONE_JSON CC_AFTER=2.1.360 RESTART_SEAT_FAIL='dev-lead@example-team=no-snapshot\n' uc
+expect "a seat not restarted: exit 1" '^exit=1$'
+UC_EXIT=3 UC_OUT='==> Warning: could not update Claude Code (it stays at 2.1.358): \033]0;PWNED\007no network\n' uc
+expect "the update failed: its warning, cleaned" '^==> Warning: could not update Claude Code \(it stays at 2\.1\.358\): \]0;PWNEDno network$'
+expect "the update failed: nothing was restarted" '^omarig: Claude Code was not updated\. Nothing was restarted\.$'
+expect "the update failed: exit 1" '^exit=1$'
+expect_not "the update failed: no seat asked or restarted" '^(status|seat) ' "$GH_STATE/restart_log"
+UC_EXIT=127 UC_OUT='' uc
+expect "no or an old update script: run setup" '^omarig: The VM.s update script is missing or out of date; run omarig setup, which also updates Claude Code\.$'
+expect_not "no or an old update script: nothing restarted" '^(status|seat) ' "$GH_STATE/restart_log"
+UC_EXIT=255 UC_OUT='' uc
+expect "the VM lost during the update: one line" '^omarig: The VM could not be reached over SSH \(omarig doctor\)$'
+SSH_EXIT=255 uc
+expect "the VM unreachable: one line" '^omarig: The VM could not be reached over SSH \(omarig doctor\)$'
+CC_EXIT=127 uc
+expect "no Claude Code: run setup" '^omarig: Claude Code is not installed in the VM; run omarig setup$'
+expect_not "no Claude Code: no update, nothing restarted" '.' "$GH_STATE/restart_log"
+RIG_JSON='[]' CC_AFTER=2.1.360 uc
+expect "no team: one line" '^No Claude seat is running; nothing to restart\.$'
+expect "no team: exit 0" '^exit=0$'
+RIG_JSON=$ONE_JSON CC_AFTER=2.1.360 RESTART_STATUS='seat dev-lead@example-team claude stopped 0 - -\nseat codex-a@example-team other quiet 0 - -\n' uc
+expect "no running Claude seat: one line" '^No Claude seat is running; nothing to restart\.$'
+expect "no running Claude seat: exit 0" '^exit=0$'
+expect_not "no running Claude seat: nothing restarted" '^seat ' "$GH_STATE/restart_log"
+RIG_JSON=$ONE_JSON RESTART_STATUS_RAW='no-daemon\n' RESTART_STATUS_EXIT=1 uc
+expect "daemon down after the update: one line" '^omarig: The OpenRig daemon did not answer; nothing changed'
+LIMA_STATUS=Stopped uc
+expect "VM stopped: says so" 'is not running'
+expect_not "VM stopped: nothing asked" '.' "$GH_STATE/restart_log"
+
+# only_model <name> <model>: the VM got model-check for it and nothing else
+only_model() { expect "$1: the VM gets model-check only" "^model model-check $2\\|\$" <(tr '\n' '|' <"$GH_STATE/restart_log"; echo); }
+uc --check opus
+expect "--check works: says so" '^Model opus works with your Claude account\.$'
+expect "--check works: exit 0" '^exit=0$'
+only_model "--check works" opus
+uc --check 'claude-opus-5-5[1m]'
+expect "--check, a full ID with [1m]" '^Model claude-opus-5-5\[1m\] works with your Claude account\.$'
+only_model "--check, a full ID with [1m]" 'claude-opus-5-5\[1m\]'
+MODEL_ANSWER='failed\nIt may not exist\n' MODEL_EXIT=1 uc --check nope
+expect "--check failed: the reason" '^omarig: Model nope did not work: It may not exist$'
+expect "--check failed: exit 1" '^exit=1$'
+only_model "--check failed" nope
+MODEL_ANSWER="failed\\n\\033]0;PWNED\\007$(head -c 5000 /dev/zero | tr '\0' b)\\nsecond line\\n" MODEL_EXIT=1 uc --check nope
+expect "--check, a hostile reason: cleaned and cut at 200 characters" '^omarig: Model nope did not work: \]0;PWNEDb{192}$'
+expect_not "--check, a hostile reason: one line of it" 'second line'
+if LC_ALL=C grep -q "$(printf '\033')" "$OUT"; then FAIL=$((FAIL + 1)); echo "  FAIL  --check: no ESC byte in the output"
+else PASS=$((PASS + 1)); echo "  ok    --check: no ESC byte in the output"; fi
+MODEL_ANSWER='failed\n' MODEL_EXIT=1 uc --check nope
+expect "--check failed without a reason" '^omarig: Model nope did not work: no reason given$'
+MODEL_ANSWER='timeout\n' MODEL_EXIT=1 uc --check opus
+expect "--check, no answer in time" '^omarig: Model opus: no answer in time; check the network \(omarig doctor\)$'
+MODEL_ANSWER='no-claude\n' MODEL_EXIT=1 uc --check opus
+expect "--check, no Claude Code" '^omarig: Claude Code is not installed in the VM; run omarig setup$'
+MODEL_ANSWER='WORKS;id\n' uc --check opus
+expect "--check, a word outside the list: a fixed line" '^omarig: The VM.s answer was not understood; run omarig setup'
+expect_not "--check, a word outside the list: not printed" 'WORKS'
+for st in 127 2; do
+  MODEL_ANSWER='bash: omarig-vm: command not found\n' MODEL_EXIT=$st uc --check opus
+  expect "--check, an old or missing helper ($st): run setup" '^omarig: The VM.s helper is out of date; run omarig setup$'
+  expect_not "--check, an old or missing helper ($st): no raw error" 'command not found'
+done
+SSH_EXIT=255 uc --check opus
+expect "--check, the VM unreachable: one line" '^omarig: The VM could not be reached over SSH \(omarig doctor\)$'
+# uc_bad <args…>: a wrong call shows the usage and sends nothing
+uc_bad() {
+  uc "$@"
+  expect "bad arguments ($(printf '%.40q ' "$@")): usage" '^omarig: Usage: omarig update-claude \[--now\] \| omarig update-claude --check <model>$'
+  expect_not "bad arguments ($(printf '%.40q ' "$@")): nothing reaches the VM" '.' "$GH_STATE/ssh_argv"
+}
+uc_bad --check
+uc_bad --check ''
+uc_bad --check -x
+uc_bad --check 'a;b'
+uc_bad --check 'a b'
+uc_bad --check $'opus\nid'
+uc_bad --check "$(head -c 101 /dev/zero | tr '\0' a)"
+uc_bad --check opus --now
+uc_bad --now --check opus
+uc_bad --now --now
+uc_bad example-team
+uc_bad --all
+# uc2 <args…>: the same for the VM work
+uc2() { rm -f "$GH_STATE/cc_updated"; : >"$GH_STATE/restart_log"; : >"$GH_STATE/ssh_argv"; o --vm work update-claude "$@"; }
+RIG_JSON=$ONE_JSON CC_AFTER=2.1.360 uc2
+expect "--vm work: to work's VM" 'lima-work' "$GH_STATE/ssh_argv"
+expect "--vm work: the script's hints name work's command" 'OMARIG_CMD=omarig\\ --vm\\ work ' "$GH_STATE/restart_log"
+expect "--vm work: attach again with work's command" '^Attach again: omarig --vm work open example-team$'
+UC_EXIT=127 UC_OUT='' uc2
+expect "--vm work: the setup hint names work" 'run omarig --vm work setup, which also updates'
+MODEL_ANSWER='timeout\n' MODEL_EXIT=1 uc2 --check opus
+expect "--vm work --check: the doctor hint names work" '\(omarig --vm work doctor\)$'
 
 echo "doctor: seats whose Claude was quit (OMARIG-36, A33)"
 COMPACT_CHECK='setting enabled true\nsetting threshold 40\npane dev-lead@example-team gone\npane reviewer-a@example-team gone\n' o doctor

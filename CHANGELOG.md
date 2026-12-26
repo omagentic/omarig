@@ -53,6 +53,11 @@ its date, and the tag carries its text.
   changes before it makes them.
 - `rig_shared_dirs` under a rig in `rigs.yaml` shares folders with the seats of that rig only,
   with the same entries as `vm_shared_dirs` (`path`, `access`, `docs`).
+- `omarig update-claude` updates Claude Code in the VM and restarts the Claude seats of every team
+  and the kernel once they are quiet, in the same conversations. It restarts nothing if every seat
+  already runs the installed version. `omarig update-claude --check <model>` tests whether a model
+  works with your Claude account, without changing anything; it sends one short request through
+  your account.
 
 ### Changed
 

@@ -61,6 +61,7 @@ in the [README](../README.md#the-idea).
 
 - [Shared directories: one list in `rigs.yaml`, native rules per harness](#shared-directories-one-list-in-rigsyaml-native-rules-per-harness)
 - [Compact seats at 70 percent](#compact-seats-at-70-percent)
+- [`omarig update-claude`: restart when a seat lags](#omarig-update-claude-restart-when-a-seat-lags)
 - [Diff view: diff2html, served by omarig's own server in the VM](#diff-view-diff2html-served-by-omarigs-own-server-in-the-vm)
 - [Diff view's reading view: markdown-it-py from Ubuntu, in a child process](#diff-views-reading-view-markdown-it-py-from-ubuntu-in-a-child-process)
 - [Dependencies omarig inherits](#dependencies-omarig-inherits)
@@ -1212,6 +1213,34 @@ pending. `--all` does every team, then the kernel, after checking all of them fi
 - With `--now` a turn in progress is lost and a half-done tool call stays half done; the
   conversation continues.
 - The seats get new terminals: `omarig open <team>` attaches again.
+
+## `omarig update-claude`: restart when a seat lags
+
+**Choice:** `omarig update-claude` runs `vm/update-claude.sh`, the script `omarig setup` runs, and
+then the steps of `omarig restart --all`. It restarts when the update changed the version, or when
+a running Claude seat has another version than the installed one. `--check <model>` asks Claude
+once, with `claude -p` and its JSON output, and changes nothing.
+
+**Why**
+- "Only when this run installed something" would leave seats old in two cases: `omarig setup`
+  updated Claude Code before, or the team stayed busy and an earlier run restarted nothing.
+- A failed update stops the command and restarts nothing. The script exits 3 for it only with
+  `UPDATE_CLAUDE_STRICT=1`; for `setup` it stays a warning. A script in the VM that doesn't know
+  the switch counts as missing, because it would hide the failure.
+- The JSON output is needed: a failed sign-in or a rate limit can print as the result of a run
+  that ended normally ([headless mode](https://code.claude.com/docs/en/headless)), so `--check`
+  reads `is_error`. `--no-session-persistence` leaves no conversation behind.
+
+**Alternatives considered**
+- Reading the old and the new version from the script's text: the host would trust prose from the
+  VM. Two `claude --version` answers, each checked against a pattern, are enough.
+- `claude -p --bare`: it skips the sign-in the seats use, so the check would test something else.
+- A team argument: the update is for the whole VM; `omarig restart <team>` exists for one team.
+
+**Trade-offs**
+- `--check` sends one short request through the user's Claude account.
+- A seat whose version can't be read is no reason to restart; `omarig restart` does it anyway.
+- A seat set to a full model ID keeps that model; only an alias follows new models.
 
 ## Team home: a folder per project and per seat
 
