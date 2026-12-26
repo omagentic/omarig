@@ -1539,6 +1539,164 @@ expect_not "tmux fails: no pane line" '^pane|Traceback'
 for i in $(seq 1 250); do printf 's%s@team\t%%%s\tbash\n' "$i" "$i"; done >"$RS/panes"
 h compact-check
 expect "250 gone seats: 200 lines" '^200$' <(grep -c '^pane ' "$OUT")
+echo "restart-status and restart-seat (OMARIG-114, A42)"
+# rt_node <name> <runtime> <lifecycle> <activity state JSON> <rows JSON> <needsAttention JSON> <model JSON> [resumeCommand JSON]:
+# one entry of rig ps --nodes with restart's fields, its logicalId "lead"
+rt_node() {
+  printf '{"logicalId":"lead","canonicalSessionName":"%s","runtime":"%s","lifecycleState":"%s","agentActivity":{"state":%s},"inProgressWorkCount":%s,"needsAttention":%s,"model":%s,"resumeCommand":%s,"identityVerdict":{"verdict":"verified"}}' \
+    "$1" "$2" "$3" "$4" "$5" "$6" "$7" "${8:-$(json_str "$GOOD")}"
+}
+# rt_seat <activity JSON> <rows JSON> <needsAttention JSON>: lead@team, running, for restart-seat;
+# running and verified after the launch
+rt_seat() {
+  rs_ps "$RS/ps.json" "$(rt_node lead@team claude-code running "$1" "$2" "$3" '"opus"')"
+  rs_ps "$RS/ps-after.json" "$(rt_node lead@team claude-code running '"idle"' 0 false '"opus"')"
+  rm -f "$RS/bind-late"
+  rs_plan
+  rs_launch
+}
+# A /proc of its own in the copy: pane 100 runs a shell whose child 101 is Claude 2.1.358; pane 200's
+# grandchild 202 is Claude 2.1.340; pane 300 runs nothing with a Claude executable.
+P="$WORK/proc"
+# rt_proc <pid> <parent> <command> <exe>: one process in the fake /proc
+rt_proc() { mkdir -p "$P/$1"; printf '%s (%s) S %s 1 1\n' "$1" "$3" "$2" >"$P/$1/stat"; ln -sfn "$4" "$P/$1/exe"; }
+rt_proc 100 1 bash /usr/bin/bash
+rt_proc 101 100 'claude (x) y' "$WORK/home/.local/share/claude/versions/2.1.358"
+rt_proc 200 1 bash /usr/bin/bash
+rt_proc 201 200 node /usr/bin/node
+rt_proc 202 201 claude "$WORK/home/.local/share/claude/versions/2.1.340"
+rt_proc 300 1 bash /usr/bin/bash
+rt_proc 301 300 claude "$WORK/home/.local/share/claude/versions/2.1.x"
+sed -i -e "s|^PROC = \"/proc\"\$|PROC = \"$P\"|" "$WORK/opt/omarig-vm"
+grep -q "^PROC = \"$P\"\$" "$WORK/opt/omarig-vm" || echo "  FAIL  /proc was not replaced"
+
+rs_ps "$RS/ps.json" \
+  "$(rt_node quiet@team claude-code running '"idle"' 0 false '"opus"')" \
+  "$(rt_node deep@team claude-code running '"idle"' 0 false '"claude-opus-5-5"')" \
+  "$(rt_node work@team claude-code running '"running"' 0 false '"opus[1m]"')" \
+  "$(rt_node rows@team claude-code attention_required '"idle"' 2 false null)" \
+  "$(rt_node input@team claude-code running '"idle"' 0 true '"opus"')" \
+  "$(rt_node ask@team claude-code running '"needs_input"' 0 false '"opus"')" \
+  "$(rt_node unk@team claude-code running '"unknown"' 0 false '"opus"')" \
+  "$(rt_node noatt@team claude-code running '"idle"' 0 null '"opus"')" \
+  "$(rt_node boolrows@team claude-code running '"idle"' true false '"opus"')" \
+  "$(rt_node evil@team claude-code running '"idle"' 0 false '"opus;id"')" \
+  "$(rt_node codex@team codex running '"idle"' 0 false '"gpt-5"')" \
+  "$(rt_node off@team claude-code stopped '"idle"' 0 false '"opus"')" \
+  "$(rt_node other@elsewhere claude-code running '"idle"' 0 false '"opus"')" \
+  "$(rt_node 'a;id@team' claude-code running '"idle"' 0 false '"opus"')"
+printf '%s\n' $'quiet@team\t100\tbash' $'deep@team\t200\t2.1.300' $'work@team\t300\t2.1.334' \
+  $'rows@team\t300\tclaude' $'input@team\tx1\t2.1.334' $'unk@team\t300\tclaude' $'unk@team\t301\tclaude' \
+  $'off@team\t100\tbash' $'other@elsewhere\t100\tbash' $'codex@team\t100\tbash' >"$RS/panes"
+h restart-status team
+expect "restart-status: exit 0" '^exit=0$'
+expect "quiet, the version from /proc/<pid>/exe" '^seat quiet@team claude quiet 0 2\.1\.358 opus$'
+expect "the exe two levels below the pane, before the pane's command" '^seat deep@team claude quiet 0 2\.1\.340 claude-opus-5-5$'
+expect "working; no Claude exe: the pane's command when it is a version" '^seat work@team claude working 0 2\.1\.334 opus\[1m\]$'
+expect "rows in progress (attention_required is live); a pane command that isn't a version: -" '^seat rows@team claude rows 2 - -$'
+expect "waiting for an answer; a pane id of another form: -" '^seat input@team claude input 0 - opus$'
+expect "OpenRig shows it asking (needs_input): input" '^seat ask@team claude input 0 - opus$'
+expect "OpenRig can't tell; two panes: -" '^seat unk@team claude unknown 0 - opus$'
+expect "needsAttention not a boolean: unknown" '^seat noatt@team claude unknown 0 - opus$'
+expect "rows not a number: unknown, -" '^seat boolrows@team claude unknown - - opus$'
+expect "a hostile model: -" '^seat evil@team claude quiet 0 - -$'
+expect "a Codex seat: other, no version" '^seat codex@team other quiet 0 - gpt-5$'
+expect "a stopped seat: stopped, no version" '^seat off@team claude stopped 0 - opus$'
+expect_not "another rig, a bad name: no line" 'elsewhere|a;id'
+expect "only fixed-shape lines" '^0$' <(grep -cvE '^(seat [A-Za-z0-9._-]+@team (claude|other) (quiet|working|unknown|rows|input|stopped) ([0-9]+|-) ([0-9.]+|-) [][A-Za-z0-9._-]+|exit=0)$' "$OUT")
+expect "one rig ps with restart's fields" '^rig ps --nodes -A --json --fields logicalId,canonicalSessionName,runtime,lifecycleState,agentActivity,inProgressWorkCount,needsAttention,model,resumeCommand$' "$CALLS"
+expect "one tmux call" '^1$' <(grep -c '^tmux list-panes -a -F' "$CALLS")
+expect_not "restart-status changes nothing" 'rig (seat|launch)|send-keys' "$CALLS"
+TMUX_FAIL=1 h restart-status team
+expect "tmux fails: the lines, without versions" '^seat quiet@team claude quiet 0 - opus$'
+expect_not "tmux fails: no raw error" 'protocol|Traceback'
+mkdir -p "$WORK/rigonly2" && cp "$WORK/bin/rig" "$WORK/rigonly2/"
+for t in python3 cat cp; do ln -sf "$(command -v "$t")" "$WORK/rigonly2/$t"; done
+HPATH="$WORK/rigonly2" h restart-status team
+expect "tmux missing: the lines, without versions" '^seat quiet@team claude quiet 0 - opus$'
+rs_ps "$RS/ps.json" "$(rt_node quiet@team claude-code running '"idle"' 0 false '"opus"')"
+printf 'quiet@team\t300\tclaude\n' >"$RS/panes"
+h restart-status team
+expect "no Claude exe and the pane says claude: -" '^seat quiet@team claude quiet 0 - opus$'
+printf 'not json' >"$RS/ps.json"
+h restart-status team
+expect "rig ps not JSON: no-daemon" '^no-daemon$'
+expect "no-daemon: exit 1" '^exit=1$'
+for a in 'a;id' '$(id)' 'team x' '' "$(head -c 201 /dev/zero | tr '\0' a)"; do
+  h restart-status "$a"
+  expect "restart-status, a rig name of another form: usage, exit 2" '^exit=2$'
+  expect_not "restart-status, a rig name of another form: nothing asked" 'rig|tmux' "$CALLS"
+done
+h restart-status
+expect "restart-status without a rig: usage" 'usage: omarig-vm restart-status <rig>'
+{ printf '{"entries":['; for i in $(seq 1 250); do [ "$i" = 1 ] || printf ','; rt_node "s$i@team" claude-code running '"idle"' 0 false '"opus"'; done; printf ']}\n'; } >"$RS/ps.json"
+: >"$RS/panes"
+h restart-status team
+expect "250 seats: 200 lines" '^200$' <(grep -c '^seat ' "$OUT")
+
+rt_seat '"idle"' 0 false
+h restart-seat lead@team
+expect "restart-seat, quiet: resumed-bound" '^resumed-bound$'
+expect "restart-seat: exit 0" '^exit=0$'
+expect "restart-seat: plan, stop with restart's reason, launch" \
+  '^rig launch team lead --plan --json\|rig seat stop lead@team --reason omarig restart --json\|rig launch team lead --json\|$' <(rs_steps)
+expect_not "restart-seat: no tmux, nothing typed" 'tmux|send-keys' "$CALLS"
+for b in 'running 0 false working' 'idle 1 false rows' 'idle 0 true input' 'unknown 0 false unknown' 'idle 0 null unknown'; do
+  read -r act rows att why <<<"$b"
+  rt_seat "\"$act\"" "$rows" "$att"
+  h restart-seat lead@team
+  expect "restart-seat, $act $rows $att: busy" '^busy$'
+  expect "restart-seat, $act $rows $att: the reason word" "^$why\$"
+  expect "restart-seat, $act $rows $att: exit 1" '^exit=1$'
+  expect_not "restart-seat, $act $rows $att: nothing stopped" "$NOTHING" "$CALLS"
+  rt_seat "\"$act\"" "$rows" "$att"
+  h restart-seat lead@team --now
+  expect "restart-seat --now, $act $rows $att: resumed-bound" '^resumed-bound$'
+  expect "restart-seat --now, $act $rows $att: stopped and launched" '^rig seat stop lead@team --reason omarig restart --json$' "$CALLS"
+done
+rs_ps "$RS/ps.json" "$(rt_node lead@team claude-code running '"idle"' 0 false '"opus"' null)"
+h restart-seat lead@team --now
+expect "restart-seat, no conversation: no-conversation" '^no-conversation$'
+expect_not "restart-seat, no conversation: nothing stopped" "$NOTHING" "$CALLS"
+rs_ps "$RS/ps.json" "$(rt_node lead@team codex running '"idle"' 0 false '"opus"')"
+h restart-seat lead@team --now
+expect "restart-seat, a Codex seat: not-claude" '^not-claude$'
+rs_ps "$RS/ps.json" "$(rt_node lead@team claude-code stopped '"idle"' 0 false '"opus"')"
+h restart-seat lead@team --now
+expect "restart-seat, stopped: not-running" '^not-running$'
+rs_ps "$RS/ps.json" "$(rt_node xlead@team claude-code running '"idle"' 0 false '"opus"')"
+h restart-seat lead@team --now
+expect "restart-seat, not in rig ps: no-seat" '^no-seat$'
+expect_not "restart-seat, not-claude, not-running, no-seat: nothing stopped" "$NOTHING" "$CALLS"
+printf 'not json' >"$RS/ps.json"
+h restart-seat lead@team
+expect "restart-seat, rig ps not JSON: no-daemon" '^no-daemon$'
+rt_seat '"idle"' 0 false
+PLAN_FAIL=1 h restart-seat lead@team
+expect "restart-seat, no plan: no-snapshot" '^no-snapshot$'
+expect "restart-seat, no plan: only the plan ran" '^rig launch team lead --plan --json\|$' <(rs_steps)
+rt_seat '"idle"' 0 false
+STOP_FAIL=json h restart-seat lead@team
+expect "restart-seat, stop fails: stop-failed" '^stop-failed$'
+expect "restart-seat, stop fails: OpenRig's reason, cleaned, one line" '^Seat busy:\]0;PWNED now second line$'
+expect "restart-seat, stop fails: no launch" '^rig launch team lead --plan --json\|rig seat stop lead@team --reason omarig restart --json\|$' <(rs_steps)
+rt_seat '"idle"' 0 false
+LAUNCH_FAIL=1 h restart-seat lead@team
+expect "restart-seat, launch fails: launch-failed" '^launch-failed$'
+rt_seat '"idle"' 0 false
+rs_launch fresh
+h restart-seat lead@team
+expect "restart-seat, launched fresh: resumed-fresh" '^resumed-fresh$'
+rt_seat '"idle"' 0 false
+rs_ps "$RS/ps-after.json" "$(rt_node lead@team claude-code detached '"idle"' 0 false '"opus"')"
+h restart-seat lead@team
+expect "restart-seat, not running afterwards: resumed-unbound" '^resumed-unbound$'
+for a in 'a;id@team' 'lead@team --force' 'lead@team --now x' '--now lead@team' "$(head -c 201 /dev/zero | tr '\0' a)@t"; do
+  # shellcheck disable=SC2086 # several arguments on purpose
+  h restart-seat $a
+  expect "restart-seat $a: usage, exit 2" '^exit=2$'
+  expect_not "restart-seat $a: nothing asked" 'rig|tmux' "$CALLS"
+done
 mv "$WORK/opt/omarig-vm.bak" "$WORK/opt/omarig-vm"
 rm -f "$WORK/bin/rig" "$WORK/bin/tmux"
 
@@ -4299,13 +4457,13 @@ uc() {
 echo 2.1.350 >"$UC/version"; echo bump >"$UC/mode"
 uc
 expect "changed: the result line" '^==> Claude Code 2\.1\.350 → 2\.1\.355$'
-expect "changed: the hint says the running seats keep the old version" '^    Running seats keep using 2\.1\.350 until they restart\. At a quiet moment, for each team:$'
-expect "changed: the restart commands for each team" '^      omarig rig down <team> && omarig rig up <team> --existing$'
+expect "changed: the hint says the running seats keep the old version" '^    Running seats keep using 2\.1\.350 until they restart\. This restarts them in their conversations once each team is quiet:$'
+expect "changed: the restart command for every team" '^      omarig restart --all$'
 expect "changed: exit 0" '^exit=0$'
 expect "changed: the stub's update ran once" '^update$' "$UC/calls"
 echo 2.1.350 >"$UC/version"; echo bump >"$UC/mode"
 uc OMARIG_CMD='omarig --vm work'
-expect "changed, a second VM: the hint names its command" '^      omarig --vm work rig down <team> && omarig --vm work rig up <team> --existing$'
+expect "changed, a second VM: the hint names its command" '^      omarig --vm work restart --all$'
 echo 2.1.355 >"$UC/version"; echo same >"$UC/mode"
 uc
 expect "unchanged: the line says so" '^==> Claude Code 2\.1\.355 \(unchanged\)$'

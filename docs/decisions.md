@@ -1163,6 +1163,42 @@ command of the seat's one tmux pane. Only when that is one of OpenRig's shells d
   reads as unknown: the command does nothing and says so, and doctor has no note for it.
 - Stopping the seat closes its tmux pane: the terminal in `omarig open` has to be opened again.
 
+## Restarting a team: resume's stop and launch, one seat after another
+
+**Choice:** `omarig restart <team>` restarts each Claude seat with the same steps as
+`omarig resume` (`rig launch --plan`, `rig seat stop`, `rig launch`), one seat after another, once
+OpenRig shows every Claude seat idle at its prompt with no queue row in progress and no question
+pending. `--all` does every team, then the kernel, after checking all of them first.
+
+**Why**
+- Each seat continues its own conversation, and one failure is one named seat: the others go on,
+  and the command ends with status 1 and the list.
+- The steps and their checks are A33's: the host sends checked names and maps fixed words to its
+  own sentences, and nothing is typed into a pane. `resume-seat` and `restart-seat` share
+  `relaunch_seat`, so there is one restart path to keep right.
+- Quiet is what OpenRig itself reports (`agentActivity`, `inProgressWorkCount`,
+  `needsAttention`); a seat holding a row in progress has promised work, so it counts as busy.
+  Waiting a few minutes usually saves a second command; `--now` is the explicit override.
+- The kernel goes last, so a failing team does not take the operator down with it.
+- The version comes from the Claude process's executable (`/proc/<pid>/exe`): the pane's
+  foreground command shows `claude` or `node` in some panes.
+
+**Alternatives considered**
+- `rig down <team>`, then `rig up <team> --existing`: refuses while a seat is live, restores the
+  whole team from one snapshot, and leaves the team down when one seat is slow to come back.
+- All seats of a team at once: faster for big teams, but a failure is hard to attribute and the
+  output loses its order. Revisit if a real team takes too long.
+- Restarting the VM or the daemon (`omarig down && omarig up`): cuts every seat with no check and
+  doesn't say who did not come back; it stays the answer for a VM or OpenRig update.
+- Asking each seat to save its work first: a model turn per seat, and the seat can ignore it.
+
+**Trade-offs**
+- A seat that holds a row for hours (waiting on you or another seat) keeps the team busy; the
+  message names it and its rows, and `--now` restarts anyway.
+- With `--now` a turn in progress is lost and a half-done tool call stays half done; the
+  conversation continues.
+- The seats get new terminals: `omarig open <team>` attaches again.
+
 ## Team home: a folder per project and per seat
 
 **Choice:** an opt-in `team_home` in `rigs.yaml`. omarig lays out `projects/<name>/repo`, the folders

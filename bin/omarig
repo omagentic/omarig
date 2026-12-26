@@ -105,6 +105,7 @@ main() {
     rig) rig::main "$@" ;;
     attach) attach::main "$@" ;;
     resume) resume::main "$@" ;;
+    restart) restart::main "$@" ;;
     diff) diff::main "$@" ;;
     dashboard)
       [[ $# -eq 0 ]] || die "Usage: omarig dashboard"

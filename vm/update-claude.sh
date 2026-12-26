@@ -70,7 +70,7 @@ report_failure() {
 }
 
 # Prints the restart hint after a new version: which seats still run the old one
-# and the commands that restart each team.
+# and the command that restarts them (omarig restart, OMARIG-114).
 # Globals:
 #   OMARIG_CMD, OMARIG_NO_HINT (read)
 # Arguments:
@@ -84,9 +84,8 @@ print_hint() {
     return 0
   fi
   printf '    Running seats keep using %s until they restart.' "$1"
-  printf ' At a quiet moment, for each team:\n'
-  printf '      %s rig down <team> && %s rig up <team> --existing\n' \
-    "${OMARIG_CMD}" "${OMARIG_CMD}"
+  printf ' This restarts them in their conversations once each team is quiet:\n'
+  printf '      %s restart --all\n' "${OMARIG_CMD}"
   return 0
 }
 

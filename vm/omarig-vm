@@ -36,6 +36,11 @@ in the VM as ~/.local/bin/omarig-vm.
                                      herdr-app (OSC 7501): working, waiting, idle
   omarig-vm resume-seat <seat@rig>   Restart Claude where it was quit (a shell in the seat's
                                      pane) with rig seat stop and rig launch; prints one word
+  omarig-vm restart-status <rig>     One line per seat of the rig: Claude or not, quiet or why
+                                     not, rows in progress, Claude Code version, model
+  omarig-vm restart-seat <seat@rig> [--now]
+                                     Restart a quiet Claude seat in the same conversation (any
+                                     seat with --now); prints one word
   omarig-vm diff-serve               The diff view's server on 127.0.0.1 (omarig-diffview.service)
   omarig-vm fetch-pinned <url> <sha256> <file>
                                      Download a file, install it only with the pinned checksum
@@ -2354,6 +2359,13 @@ def resume_seat(seat):
     state = seat_pane(panes, seat)[0]
     if state != "gone":
         return state
+    return relaunch_seat(seat, entry, "omarig resume")
+
+
+def relaunch_seat(seat, entry, reason):
+    """Stops the seat and launches it again from its planned snapshot (resume-seat and restart-seat
+    after their own checks); returns the word, or ("stop-failed", reason). `reason` goes to
+    `rig seat stop --reason`."""
     logical_id = entry.get("logicalId")
     if not isinstance(logical_id, str) or not ID_RE.fullmatch(logical_id):
         return "no-seat"
@@ -2361,7 +2373,7 @@ def resume_seat(seat):
     snapshot = planned_snapshot(rig, logical_id)
     if snapshot is None:
         return "no-snapshot"
-    why = stop_seat(seat)
+    why = stop_seat(seat, reason)
     if why:
         return "stop-failed", why
     status = launch_status(rig, logical_id, snapshot)
@@ -2385,10 +2397,10 @@ def planned_snapshot(rig, logical_id):
     return "" if sel.get("kind") == "auto-periodic" and sel.get("mode") == "automatic" else snapshot
 
 
-def stop_seat(seat):
+def stop_seat(seat, reason):
     """Stops the seat for its launch: "" once it is stopped, else OpenRig's reason as one line
     (A33)."""
-    ok, res = rig_answer(["seat", "stop", seat, "--reason", "omarig resume", "--json"], STOP_SECONDS)
+    ok, res = rig_answer(["seat", "stop", seat, "--reason", reason, "--json"], STOP_SECONDS)
     if ok:
         return ""
     why = res.get("message")
@@ -2451,6 +2463,194 @@ def gone_seats(entries, deadline):
     if panes is None:
         return []
     return [n for n in names if seat_pane(panes, n)[0] == "gone"][:COMPACT_SEATS_MAX]
+
+
+# ── omarig restart: restart-status and restart-seat ───────────────────────
+# A42 (docs/security.md#attack-patterns): `omarig restart` restarts a team's Claude seats when they
+# are quiet. restart-status prints one line of a fixed shape per seat of one rig; restart-seat checks
+# one seat as resume-seat does, then whether it is quiet (unless --now), and stops and launches it
+# with resume-seat's own steps (relaunch_seat). Only fixed words, names after SEAT_RE, whole
+# numbers, versions and models after their patterns leave the VM; the host checks every field again.
+RESTART_FIELDS = ("logicalId,canonicalSessionName,runtime,lifecycleState,agentActivity,"
+                  "inProgressWorkCount,needsAttention,model,resumeCommand")
+RESTART_SEATS_MAX = 200
+# OpenRig's agentActivity.state (docs/reference/agent-state-taxonomy.md, 0.7.13): `idle` at the
+# prompt, `running` while working, `unknown` when it can't tell; `needs_input`, listed for the web
+# API's nodes (docs/dev/internals.md), as waiting for an answer. Any other value counts as unknown.
+ACTIVITY_WORDS = {"idle": "quiet", "running": "working", "needs_input": "input"}
+VERSION_RE = re.compile(r"[0-9]+(?:\.[0-9]+){1,3}")
+MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,99}")
+# Claude Code's native installer keeps each version at ~/.local/share/claude/versions/<version>, and
+# the running process's /proc/<pid>/exe points there (measured with Claude Code 2.1 in 14 of 14
+# panes, also where the pane's foreground command was `claude` or `node`).
+CLAUDE_EXE_RE = re.compile(r".*/claude/versions/([0-9]+(?:\.[0-9]+){1,3})")
+PROC = "/proc"
+# Levels below a pane's process searched for Claude, and processes per level.
+PROC_DEPTH = 4
+PROC_LEVEL_MAX = 1000
+VERSION_PANE_FORMAT = "#{session_name}\t#{pane_pid}\t#{pane_current_command}"
+
+
+def cmd_restart_status(args):
+    """`seat <name> <claude|other> <state> <rows> <version|-> <model|->` per seat of one rig, at most
+    RESTART_SEATS_MAX (`omarig restart`; A42). State: quiet, working, unknown, rows, input or
+    stopped. Prints `no-daemon` and exits 1 when `rig ps --nodes` fails."""
+    if len(args) != 1 or len(args[0]) > SEAT_NAME_MAX or not NAME_RE.fullmatch(args[0]):
+        die("usage: omarig-vm restart-status <rig>", 2)
+    rig = args[0]
+    try:
+        entries = json.loads(rig_out(["ps", "--nodes", "-A", "--json", "--fields", RESTART_FIELDS])
+                             or "")["entries"]
+    except (ValueError, TypeError, KeyError):
+        entries = None
+    if not isinstance(entries, list):
+        print("no-daemon")
+        sys.exit(1)
+    seats = []
+    for e in entries:
+        if len(seats) >= RESTART_SEATS_MAX:
+            break
+        name = e.get("canonicalSessionName") if isinstance(e, dict) else None
+        if not isinstance(name, str) or len(name) > SEAT_NAME_MAX or not SEAT_RE.fullmatch(name) \
+                or name.rsplit("@", 1)[1] != rig:
+            continue
+        seats.append((name, e))
+    versions = claude_versions([n for n, e in seats if e.get("runtime") == "claude-code"
+                                and e.get("lifecycleState") in LIVE_STATES])
+    for name, e in seats:
+        rows = e.get("inProgressWorkCount")
+        rows = str(rows) if isinstance(rows, int) and not isinstance(rows, bool) \
+            and 0 <= rows <= 999999999 else "-"
+        model = e.get("model")
+        model = model if isinstance(model, str) and MODEL_RE.fullmatch(model) else "-"
+        kind = "claude" if e.get("runtime") == "claude-code" else "other"
+        print(f"seat {name} {kind} {quiet_state(e)} {rows} {versions.get(name, '-')} {model}")
+
+
+def quiet_state(entry):
+    """quiet, or why the seat is not: stopped (no live session), input (waiting for an answer),
+    working, unknown (OpenRig can't tell) or rows (it holds a row in progress)."""
+    if entry.get("lifecycleState") not in LIVE_STATES:
+        return "stopped"
+    attention = entry.get("needsAttention")
+    if attention is True:
+        return "input"
+    activity = entry.get("agentActivity")
+    word = ACTIVITY_WORDS.get(activity.get("state")) if isinstance(activity, dict) else None
+    if attention is not False or word is None:
+        return "unknown"
+    if word != "quiet":
+        return word
+    rows = entry.get("inProgressWorkCount")
+    if not isinstance(rows, int) or isinstance(rows, bool) or rows < 0:
+        return "unknown"
+    return "rows" if rows > 0 else "quiet"
+
+
+def claude_versions(seats):
+    """{seat: Claude Code version} for the seats whose single pane runs Claude, from one `tmux
+    list-panes` and /proc: the version of the Claude executable below the pane's process, else the
+    pane's foreground command when it is a version number. Seats without one are left out."""
+    if not seats:
+        return {}
+    try:
+        res = subprocess.run(["tmux", "list-panes", "-a", "-F", VERSION_PANE_FORMAT],
+                             capture_output=True, timeout=TMUX_SECONDS)
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    if res.returncode != 0:
+        return {}
+    panes = {}
+    for line in res.stdout.decode("utf-8", "replace").split("\n"):
+        fields = line.split("\t")
+        if len(fields) == 3:
+            panes.setdefault(fields[0], []).append((fields[1], fields[2]))
+    kids = proc_children()
+    versions = {}
+    for seat in seats:
+        rows = panes.get(seat, [])
+        if len(rows) != 1 or not re.fullmatch(r"[0-9]{1,9}", rows[0][0]):
+            continue
+        version = exe_version(int(rows[0][0]), kids)
+        if version is None and VERSION_RE.fullmatch(rows[0][1]):
+            version = rows[0][1]
+        if version is not None:
+            versions[seat] = version
+    return versions
+
+
+def proc_children():
+    """{parent pid: [child pids]} from PROC/<pid>/stat."""
+    kids = {}
+    try:
+        names = os.listdir(PROC)
+    except OSError:
+        return kids
+    for n in names:
+        if not n.isdigit():
+            continue
+        try:
+            with open(f"{PROC}/{n}/stat", "rb") as f:
+                stat = f.read(4096)
+        except OSError:
+            continue
+        # The second field is the command in parentheses and may hold spaces and ")".
+        rest = stat[stat.rfind(b")") + 1:].split()
+        if len(rest) >= 2 and rest[1].isdigit():
+            kids.setdefault(int(rest[1]), []).append(int(n))
+    return kids
+
+
+def exe_version(pid, kids):
+    """The version in the path of the first Claude executable at or below the process, PROC_DEPTH
+    levels deep, or None."""
+    level = [pid]
+    for _ in range(PROC_DEPTH + 1):
+        for p in level:
+            try:
+                m = CLAUDE_EXE_RE.fullmatch(os.readlink(f"{PROC}/{p}/exe"))
+            except OSError:
+                continue
+            if m:
+                return m.group(1)
+        level = [c for p in level for c in kids.get(p, [])][:PROC_LEVEL_MAX]
+        if not level:
+            break
+    return None
+
+
+def cmd_restart_seat(args):
+    """Restarts one Claude seat in the same conversation (`omarig restart`): prints one word, after
+    stop-failed a second line with OpenRig's reason, after busy the reason word; exit 0 for
+    resumed-bound, else 1 (A42)."""
+    now = args[1:] == ["--now"]
+    if len(args) not in (1, 2) or (len(args) == 2 and not now) or len(args[0]) > SEAT_NAME_MAX \
+            or not SEAT_RE.fullmatch(args[0]):
+        die("usage: omarig-vm restart-seat <seat@rig> [--now]", 2)
+    word = restart_seat(args[0], now)
+    print(word if isinstance(word, str) else f"{word[0]}\n{word[1]}")
+    sys.exit(0 if word == "resumed-bound" else 1)
+
+
+def restart_seat(seat, now):
+    """The steps of restart-seat; returns its word, or (stop-failed|busy, the second line). Nothing
+    is stopped unless every check passed."""
+    answered, entry = seat_entry(seat, RESTART_FIELDS)
+    if not answered:
+        return "no-daemon"
+    if entry is None:
+        return "no-seat"
+    if entry.get("runtime") != "claude-code":
+        return "not-claude"
+    command = entry.get("resumeCommand")
+    if not isinstance(command, str) or not command:
+        return "no-conversation"
+    if entry.get("lifecycleState") not in LIVE_STATES:
+        return "not-running"
+    state = quiet_state(entry)
+    if not now and state != "quiet":
+        return "busy", state
+    return relaunch_seat(seat, entry, "omarig restart")
 
 
 # ── The host's queries about rigs and seats ────────────────────────────────
@@ -4069,6 +4269,8 @@ def main():
         "firewall-allow": cmd_firewall_allow,
         "attach": cmd_attach,
         "resume-seat": cmd_resume_seat,
+        "restart-status": cmd_restart_status,
+        "restart-seat": cmd_restart_seat,
         "diff-serve": cmd_diff_serve,
         "fetch-pinned": cmd_fetch_pinned,
         "md-tree": cmd_md_tree,
@@ -4103,7 +4305,7 @@ def main():
     name, args = argv[0], argv[1:]
     if name in ("rigs-pull", "rigs-up", "rigs-root", "forge-login", "git-access", "ui-labels",
                 "secret-set", "secret-get", "secret-remove", "firewall-allow", "attach",
-                "resume-seat", "diff-serve", "fetch-pinned"):
+                "resume-seat", "restart-status", "restart-seat", "diff-serve", "fetch-pinned"):
         cmds[name](args)
     elif args:
         die(f"{name}: no arguments expected")
