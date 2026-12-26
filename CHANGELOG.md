@@ -55,6 +55,9 @@ its date, and the tag carries its text.
   command to run, not as a failure; a sign-in that does not work is still a failure (OMARIG-90).
 - `omarig setup` updates Claude Code in the VM to the latest version. Seats already running switch
   after a restart; setup prints the commands for each team.
+- The example team sets `model: opus` for its Claude seats: after a Claude Code update and a
+  restart they use the newest Opus without a change in your team repo. A full ID pins a seat.
+  Existing teams are not changed; the README's "Models" section says how to move their seats.
 
 ### Fixed
 

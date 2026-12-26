@@ -4,6 +4,12 @@ name: example-team
 summary: Example team from omarig – a lead, a specification step and development with review.
 culture_file: CULTURE.md
 
+# Model of a seat: `model: opus` is an alias. Claude Code resolves it again every time the seat
+# starts, so after a Claude Code update a restarted seat uses its newest Opus without a change
+# here. Claude Code's full model name pins a seat. Other aliases exist, such as sonnet and haiku.
+# A team that runs doesn't read this file again: how to switch its seats is in omarig's README,
+# "Models".
+
 # One pod per area. Seats are named <pod>-<member>@<rig>, e.g. orch-lead@example-team.
 pods:
   - id: orch
@@ -14,6 +20,7 @@ pods:
         agent_ref: "local:../../agents/lead"   # relative to this file
         profile: default
         runtime: claude-code
+        model: opus
         # Working directory: "@seat" is the seat's own folder in the team home
         # (<team_home>/seats/<rig>/<pod>-<member>, team_home in rigs.yaml), made by omarig. It follows
         # team_home; a path here instead (OpenRig expands `~`) stays as written.
@@ -26,6 +33,7 @@ pods:
         agent_ref: "local:../../agents/requirements"
         profile: default
         runtime: claude-code
+        model: opus
         cwd: "@seat"
 
   - id: dev
@@ -35,11 +43,13 @@ pods:
         agent_ref: "local:../../agents/implementer"
         profile: default
         runtime: claude-code
+        model: opus
         cwd: "@seat"
       - id: review
         agent_ref: "local:../../agents/reviewer"
         profile: default
         runtime: claude-code
+        model: opus
         cwd: "@seat"
     edges:
       # The reviewer sees the implementer's work but doesn't answer to it.

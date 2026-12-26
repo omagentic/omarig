@@ -1107,6 +1107,49 @@ seats, the lead included. To allow the lead, run in the VM
 or go back to `--preset full-control`. The command replaces the seat's whole choice: name every
 helper and exception it should keep. `help-within-instructions` refuses every other seat.
 
+### Models
+
+The example team sets `model: opus` on each member in `rigs/example-team/rig.yaml`. `opus` is an
+alias: Claude Code resolves it to its newest Opus each time a seat starts, so a Claude Code update
+brings a new model without a change in your team repo. A full ID, for example `claude-opus-5-5`,
+pins a seat to one model. Other aliases exist, such as `sonnet` and `haiku`
+([Claude Code: model aliases](https://code.claude.com/docs/en/model-config#model-aliases)).
+
+| A seat with | After a Claude Code update and a restart |
+|---|---|
+| `model: opus` (or another alias) | the alias's current model; it is resolved again at every start |
+| a full ID | the same model, until you change the value |
+| no `model:` (teams made before the template set one) | the model its conversation was saved on; an update doesn't move it (a new conversation starts on Claude Code's default) |
+
+Two conditions: the seats need a restart (`omarig restart <team>`) to pick up the new model, and
+the installed Claude Code must know the model; Claude Code's docs name the version each model needs.
+The aliases above are those of the Anthropic API, the account `omarig login` signs in to; on other
+providers an alias can point to an older model.
+
+OpenRig passes the value unchanged: a seat's model is `member.model`, else its profile's, else the
+spec's default (`daemon/dist/domain/profile-resolver.js`), and every ordinary start and resume of
+the seat appends it as `claude --model <value>`, only quoted
+(`daemon/dist/adapters/claude-code-adapter.js`).
+It doesn't ask for a full ID; OpenRig itself calls Claude Code with `--model haiku`.
+
+**A restart resolves the stored value again.** Claude Code resumes a conversation on the model it
+was saved on unless `--model` says otherwise; OpenRig gives the seat's stored value as `--model` on
+each ordinary start and resume, so an alias is resolved again and a full ID stays. Only OpenRig's
+relaunch that keeps the pane (for a provider token switch) keeps the running `--model` instead.
+
+**A team that runs keeps its stored models.** OpenRig stores each seat's model when the rig is
+created, and `omarig rigs up` never replaces an existing rig, so a changed `rig.yaml` only reaches
+a new team. To move a seat of a running team to another model or alias, set it in `rig.yaml` for
+the future, then run:
+
+```bash
+omarig rig seat set-model <seat@rig> --model opus --reason "model alias"
+omarig restart <team>
+```
+
+`rig seat set-model` stores the new value; the next start or resume of the seat uses it. Repeat it
+for each seat you want to move.
+
 ---
 
 ## Troubleshooting
@@ -1613,6 +1656,11 @@ conveniences, and the others are [planned](#next-steps).
   `tests/smoke.sh --herdr --restart`, Omarchy
 
 **Untested on Linux:**
+- the example team's `model: opus` (OMARIG-112, 2026-12-25): checked against OpenRig 0.7.13's source
+  and with `rig spec validate` and `rig up --plan` on the template (team VM, no omarig VM). Not run:
+  a seat started with the alias on a real account (`omarig rig ps --nodes --rig <team> --json
+  --fields canonicalSessionName,model`, `/status` in a seat), an alias moving after a Claude Code
+  update and `omarig restart`, and `omarig rig seat set-model` followed by `omarig restart`
 - `omarig open <rig> --panes` as a grid (`OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB`, tabs `all-2` …) in a real herdr-app on Omarchy and on macOS, until the maintainer's run (OMARIG-37)
 - `omarig open <rig> --panes` with a `layout.yaml` (tabs, nested halvings, a skipped seat, a bad file) in a real herdr-app on Omarchy and on macOS; as of 2026-12-05 only against a stubbed herdr-app and the real `omarig-vm layout` (`tests/cli.sh`, `tests/vm-helper.sh`), until the maintainer's run (OMARIG-51)
 - the commands added after the test run, tested only against a stubbed `ssh`/`limactl` (argument
