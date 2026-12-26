@@ -48,6 +48,10 @@ its date, and the tag carries its text.
   note names the folder and tells the seat to put its specs, spike results, reviews and reports
   there. The `repo_dirs` folders of a team home are shown without it; to hide one, list its
   path under `vm_shared_dirs` without `docs: true`.
+- **The opt-in `omarig-host-test` skill tests omarig on your computer from Claude Code.** You copy it
+  into `~/.claude/skills/` yourself and choose what it tests: everything, only what changed since the
+  previous version, or the last versions you name. Its report leaves out what is personal to your
+  computer, and if you agree, it tests a fix and opens a draft pull request.
 - `MIGRATIONS.md` lists, for every version, what to change in `config.env`, `rigs.yaml` and your
   team repo when you update; ask Claude Code on your computer (omarig skill) and it shows the
   changes before it makes them.

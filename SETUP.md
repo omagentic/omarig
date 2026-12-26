@@ -98,6 +98,7 @@ CI script. Only Arch (x86_64) is tested.
 | `~/Applications/Herdr.app`, `~/.local/bin/herdr-app` | herdr-app (macOS), only if not installed |
 | `~/.local/bin/omarig` | symlink to `bin/omarig` of this repo. A different existing entry is only replaced after a prompt |
 | `~/.claude/skills/omarig` | Claude Code skill, a copy of `skills/omarig` with a marker file `.omarig-skill` (version, hash). Installed after a prompt if `~/.claude` exists and nothing is there yet (a "no" is remembered in `~/.config/omarig/skill-declined`); refreshed by every setup, replaced after a prompt if changed by hand |
+| `~/.claude/skills/omarig-host-test` | **never installed by omarig**: a skill that tests omarig on this computer, which you copy yourself, see [below](#opt-in-the-host-test-skill) |
 | `~/.config/hypr/bindings.lua`, `~/.config/omarchy/plugins/omarig.bar` | Omarchy only, each after a prompt, see [below](#omarchy-hotkey-and-bar-icon) |
 | `~/.ssh/config` | after a prompt, **one** line at the very top: `Include ~/.config/omarig/ssh/*.conf`. Backup first as `~/.ssh/config.bak-omarig-<time>`; existing entries stay unchanged |
 
@@ -124,6 +125,24 @@ working. That affects the cheatsheet, herdr-app tabs, VS Code and Zed.
 
 Nothing on the host is shared with the VM. There are no mounts. See
 [docs/security.md](docs/security.md).
+
+## Opt-in: the host-test skill
+
+`skills/omarig-host-test` is a Claude Code skill that tests the installed omarig on this computer. Neither
+`install.sh` nor `omarig setup` installs or updates it. Copy it from the checkout your `omarig` command uses:
+
+```bash
+mkdir -p ~/.claude/skills
+cp -R ~/.local/share/omarig/skills/omarig-host-test ~/.claude/skills/   # or from your own clone
+```
+
+Start it in Claude Code with `/omarig-host-test`, followed by `all`, `previous` or `last <x>`; without one it
+asks. It asks again before it creates a VM, before each step that changes one of the files above (they are
+backed up and put back), and before each push and pull request. Its runs are in
+`~/.local/state/omarig-host-test/`, its VM is called `omarig-host-test`. Only the report and the pull request
+text are cleaned of your user name, paths and host name, not the logs in that folder and not what Claude
+reads in your session: send the report, not the folder. More in the
+[README](README.md#test-omarig-on-your-computer-opt-in).
 
 ## PATH
 
@@ -153,6 +172,8 @@ to type `uninstall`. Anything else removes nothing.
   used without omarig), the `--dev` tools, a PATH line you added to your shell file, another checkout's VMs,
   Lima VMs omarig didn't make, and any file or link that isn't omarig's.
 - Unpushed work in a running VM is listed before the question, as with `self-destroy`.
+- The host-test skill, if you copied it, stays: `rm -r ~/.claude/skills/omarig-host-test`. Its runs are in
+  `~/.local/state/omarig-host-test`; remove its VM first (`omarig vm list` shows whether there is one).
 
 ## Notes on the herdr-app installer
 

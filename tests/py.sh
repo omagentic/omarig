@@ -643,6 +643,372 @@ if [ "$(id -u)" != 0 ]; then
 fi
 chmod 700 "$C/ro"
 
+echo "omarig-host-test: the skill's programs (OMARIG-131, A47)"
+HT="$REPO_ROOT/skills/omarig-host-test"
+# h <program> <args…>: run one of the skill's programs like r does.
+h() { local PY="$HT/scripts"; r "$@"; }
+for f in "$HT"/scripts/*.py; do
+  n=$(basename "$f")
+  cp "$f" "$WORK/$n"
+  expect "$n compiles (python3 -I -m py_compile)" '^0$' <(cd "$WORK" && python3 -I -m py_compile "$n"; echo $?)
+  [ "$STDLIB_LIST" != 1 ] || expect "$n imports only the standard library" '^ok$' <(python3 -I - "$f" <<'PYCHECK'
+import ast, sys
+tree = ast.parse(open(sys.argv[1]).read())
+mods = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+mods |= {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.module}
+print("ok" if mods <= set(sys.stdlib_module_names) else "not stdlib")
+PYCHECK
+)
+  expect "$n: its docstring names A47" 'A47' <(python3 -I -c 'import ast, sys; print(ast.get_docstring(ast.parse(open(sys.argv[1]).read())) or "")' "$f")
+done
+
+echo "host_facts.py (platform, repository, rights)"
+# plat <name> <expected> <uname> <proc version> <wsl>: the platform word for injected values.
+plat() { h host_facts.py platform --uname "$3" --proc-version "$4" --wsl "$5"; expect "platform: $1" "^$2\$"; }
+plat "Linux" linux Linux "Linux version 6.1" ""
+plat "macOS" macos Darwin "" ""
+plat "WSL by /proc/version" wsl Linux "Linux version 5.15-Microsoft-standard" ""
+plat "WSL by its variable" wsl Linux "" Ubuntu
+plat "Git Bash" windows MINGW64_NT-10.0 "" ""
+plat "Cygwin" windows CYGWIN_NT-10.0 "" ""
+plat "no uname" windows "" "" ""
+plat "another system" unknown FreeBSD "" ""
+# repo <origin> [args…]: the facts for an origin, against the real install.sh.
+repo() { local o=$1; shift; h host_facts.py repo --install-sh "$REPO_ROOT/install.sh" "$@" <<<"$o"; }
+PUBLIC=$(sed -n 's/.*OMARIG_REPO:-\(.*\)\.git}$/\1/p' "$REPO_ROOT/install.sh")
+repo "$PUBLIC.git"
+expect "case a: install.sh's public URL" '"case": "a", "forge": "github"'
+repo "git@github.com:${PUBLIC#https://github.com/}"
+expect "case a: the same repository over SSH, without .git" '"case": "a".*"url_prefix": "git@github.com:", "url_suffix": ""'
+repo https://github.com/me/fork.git --parent my-org/omarig
+expect "case b: a fork, its parent is the target" '"case": "b".*"path": "me/fork", "target": "my-org/omarig"'
+repo ssh://git@git.example.com:2222/group/sub/omarig.git --forge gitlab
+expect "case c: self-managed GitLab over SSH, target is origin" '"case": "c", "forge": "gitlab", "host": "git.example.com".*"target": "group/sub/omarig"'
+expect "case c: the push address keeps the port, the web address has none" '"url_prefix": "ssh://git@git.example.com:2222/".*"web": "https://git.example.com"'
+repo https://git.example.com:8443/o/r/
+expect "case c: an unknown host is other; https keeps its port" '"forge": "other".*"web": "https://git.example.com:8443"'
+repo git@work-alias:o/r.git
+expect "an SSH host alias is other" '"forge": "other", "host": "work-alias"'
+repo ssh://git@ssh.github.com:443/o/r.git
+expect "GitHub over SSH's HTTPS port is GitHub" '"forge": "github", "host": "github.com"'
+repo "https://me:s3cretvalue@git.example.com/o/r.git"
+expect "a password in the origin: works" '"url": "https://git.example.com/o/r.git"'
+expect_not "a password in the origin is never printed" 's3cretvalue'
+for o in /srv/omarig file:///srv/omarig 'https://github.com/o/$(id)' 'git@-oProxyCommand=x:o/r' https://github.com/o/../r https://github.com/o/r/x "https://exa mple.com/o/r" ""; do
+  repo "$o"
+  expect "origin refused: ${o:-(empty)}" '^2$' "$WORK/rc"
+  expect_empty "origin refused, nothing printed: ${o:-(empty)}"
+done
+# proj <name> <forge> <expected> <answer>: what a project's answer says.
+proj() { h host_facts.py project --forge "$2" <<<"$4"; expect "project: $1" "$3"; }
+proj "GitHub, push right" github '"write": "yes", "default_branch": "main", "parent": "a/b"' '{"permissions":{"push":true},"default_branch":"main","parent":{"full_name":"a/b"}}'
+proj "GitHub, no push right" github '"write": "no"' '{"permissions":{"push":false}}'
+proj "GitHub, no permissions" github '"write": "unknown", "default_branch": null, "parent": null' '{"message":"Not Found"}'
+proj "GitHub, push is not a boolean" github '"write": "unknown"' '{"permissions":{"push":"true"}}'
+proj "GitLab, Developer through the group" gitlab '"write": "yes"' '{"permissions":{"project_access":null,"group_access":{"access_level":30}}}'
+proj "GitLab, Reporter" gitlab '"write": "no"' '{"permissions":{"project_access":{"access_level":20},"group_access":null}}'
+proj "GitLab, both null" gitlab '"write": "unknown"' '{"permissions":{"project_access":null,"group_access":null}}'
+proj "GitLab, a fork" gitlab '"parent": "g/s/p"' '{"forked_from_project":{"path_with_namespace":"g/s/p"}}'
+proj "not JSON" gitlab '"write": "unknown"' '<html>'
+proj "a hostile parent is dropped" github '"parent": null' '{"parent":{"full_name":"a/$(id)"}}'
+
+echo "scope.py (which steps run)"
+S="$WORK/scope"; mkdir -p "$S"
+# words <expected> <words…>: what parse makes of them.
+words() { local want=$1; shift; h scope.py parse "$@"; expect "parse: '$*' is $want" "^$want\$"; }
+words all all; words all Everything; words previous previous; words previous since-previous
+words last:3 last 3; words last:3 last-3; words last:99 "last 99"
+for w in "" "last 0" "last 100" "last x" "last -1" last "test it" "all of it" --all; do words ask "$w"; done
+printf 'v0.1.0\nv0.3.0\nv0.2.0\nnightly\nv0.4.0-rc1\n' >"$S/tags"
+printf 'v0.1.0\nv0.10.0\nv0.9.0\n' >"$S/tags10"
+printf 'v0.3.0\n' >"$S/on"; : >"$S/off"; : >"$S/none"
+# base <scope> <tags file> <head tags file>: the base of a scope.
+base() { h scope.py base --scope "$1" --tags "$S/$2" --head-tags "$S/$3"; }
+base previous tags on; expect "at v0.3.0: previous starts at v0.2.0" '^v0\.2\.0$'
+base last:2 tags on; expect "at v0.3.0: last 2 starts at v0.1.0" '^v0\.1\.0$'
+base last:3 tags on; expect "at v0.3.0: last 3 starts at the first commit" '^root$'
+base previous tags off; expect "past v0.3.0: previous starts at v0.3.0" '^v0\.3\.0$'
+base last:2 tags off; expect "past v0.3.0: last 2 starts at v0.2.0" '^v0\.2\.0$'
+base previous tags10 off; expect "tags count by number: v0.10.0 is newer than v0.9.0" '^v0\.10\.0$'
+base previous none off; expect "no release tag: exit 4" '^4$' "$WORK/rc"
+expect "no release tag: says what is left" 'choose all or stop' "$WORK/err"
+base ask tags on; expect "ask is no scope: exit 2" '^2$' "$WORK/rc"
+# plan <scope> <changed file…>: the plan at v0.3.0; ids in $S/ids, one per line.
+plan() {
+  local scope=$1; shift
+  printf '%s\n' "$@" >"$S/changed"
+  h scope.py plan --scope "$scope" --tags "$S/tags" --head-tags "$S/on" --describe v0.3.0 --changed "$S/changed"
+  cp "$OUT" "$S/plan.json"
+  python3 -I -c 'import json, sys; print("\n".join(s["id"] for s in json.load(sys.stdin)["steps"]))' <"$OUT" >"$S/ids" 2>/dev/null
+}
+# picked <name> <ids…>: passes if the plan chose exactly these steps.
+picked() { local n=$1; shift; expect "$n" '^same$' <({ printf '%s\n' "$@" | cmp -s - "$S/ids" && echo same; } || tr '\n' ' ' <"$S/ids"); }
+CORE_H10=$(cut -f1 "$HT/references/test-list.tsv" | grep '^H10-')
+plan previous README.md docs/dev/testing.md
+picked "docs only: the steps that always run" H01 H02 H12
+expect "docs only: no VM" '"needs_vm": false'
+plan previous lib/cmd/restart.sh
+picked "restart.sh: its step and the prerequisites" H01 H02 H04 H06 H07 H08 H10-restart H12
+expect "restart.sh: H04 is named as a prerequisite" '"reason": "prerequisite of H0[678]"'
+expect "restart.sh: a VM" '"needs_vm": true'
+plan previous lib/cmd/open-grid.sh
+picked "open-grid.sh is a part of open" H01 H02 H04 H06 H07 H08 H10-open H12
+plan previous lib/common.sh
+# shellcheck disable=SC2086 # one id per word
+picked "lib/common.sh: the core set" H01 H02 H04 H05 H06 H07 H08 $CORE_H10 H12
+expect "lib/common.sh is mapped" '"unmapped": \[\]'
+cp "$S/ids" "$S/core"
+plan previous some/new/file
+expect "an unmapped file: the core set" '^same$' <(cmp -s "$S/core" "$S/ids" && echo same)
+expect "an unmapped file is named" '"some/new/file"'
+plan previous lib/cmd/brand-new.sh
+expect "a module no step covers: the core set" '^same$' <(cmp -s "$S/core" "$S/ids" && echo same)
+plan previous lib/cmd/uninstall.sh
+picked "a module that is not covered: no core set" H01 H02 H12
+expect "a module that is not covered is named" '"omarig uninstall"'
+plan last:3 README.md
+expect "more versions than there are: a note" 'only 3 versions exist'
+plan all
+expect "all: every step" '^same$' <(tail -n +2 "$HT/references/test-list.tsv" | cut -f1 | cmp -s - "$S/ids" && echo same)
+h scope.py plan --scope all --tags "$S/none" --head-tags "$S/none" --describe x --changed "$S/none"
+expect "all works without a release tag" '^0$' "$WORK/rc"
+printf '# Changelog\n\n## Unreleased\n\n- new\n\n## 0.3.0 – 2026-01-03\n\n- three\n\n## 0.1.0\n\n- one\n' >"$S/CHANGELOG.md"
+h scope.py changelog "$S/CHANGELOG.md" --base v0.1.0 --tags "$S/tags"
+expect "changelog: the sections of the range" '^- three$'
+expect "changelog: Unreleased is in it" '^- new$'
+expect_not "changelog: the base's section is not" '^- one$'
+expect "changelog: a missing section is a note" '^Note: the CHANGELOG has no section for 0\.2\.0\.$'
+
+echo "run_list.py (the runner)"
+# A list with one step per case; the real one is in references/test-list.tsv.
+R="$WORK/run"; mkdir -p "$R"
+{
+  printf 'id\tlabel\tplatforms\tmode\tneeds\tmodules\tprerequisite\tlimit\tcommand\texpected\n'
+  printf 'T1\tgood\tlinux,macos\tauto\t-\t-\t-\t30\techo "$VM"; cat\texit 0\n'
+  printf 'T2\tbad\tlinux,macos\tauto\tT1\t-\t-\t30\tseq 1 200; printf "%%0300d\\n" 7; false\texit 0\n'
+  printf 'T3\tneeds bad\tlinux,macos\tauto\tT2\t-\t-\t30\ttrue\texit 0\n'
+  printf 'T4\tslow\tlinux,macos\tauto\t-\t-\t-\t1\tsleep 30\texit 0\n'
+  printf 'T5\tno tool\tlinux,macos\tauto\t-\t-\tno-such-tool\t30\ttrue\texit 0\n'
+  printf 'T6\tpipe\tlinux,macos\tauto\t-\t-\t-\t30\tfalse | cat\texit 0\n'
+  printf 'T7\tnot chosen\tlinux,macos\tauto\t-\t-\t-\t30\ttrue\texit 0\n'
+  printf 'T8\tother system\tplan9\tauto\t-\t-\t-\t30\ttrue\texit 0\n'
+  printf 'T9\tperson\tlinux,macos\tuser\tT1\t-\t-\t0\t"$WORK/bin/omarig" --vm "$VM" login\texit 0\n'
+  printf 'TX\tafter person\tlinux,macos\tauto\tT9\t-\t-\t30\ttrue\texit 0\n'
+} >"$R/list.tsv"
+echo '{"scope": "previous", "base": "v0.1.0", "steps": [{"id":"T1"},{"id":"T2"},{"id":"T3"},{"id":"T4"},{"id":"T5"},{"id":"T6"},{"id":"T8"},{"id":"T9"},{"id":"TX"}], "not_covered": ["omarig ui"]}' >"$R/plan.json"
+h run_list.py run --run "$R" --plan "$R/plan.json" --list "$R/list.tsv"
+expect "no option names another list: exit 2" '^2$' "$WORK/rc"
+export OMARIG_HOST_TEST_LIST="$R/list.tsv"
+h run_list.py run --run "$R"
+expect "no plan: exit 2" '^2$' "$WORK/rc"
+echo '{"scope": "all", "steps": []}' >"$R/empty.json"
+h run_list.py run --run "$R" --plan "$R/empty.json"
+expect "a plan without steps: exit 2" '^2$' "$WORK/rc"
+expect "nothing ran without a plan" '^none$' <([ -e "$R/results.json" ] || echo none)
+h run_list.py run --run "$R" --plan "$R/plan.json"
+expect "a good step is ok, its input is empty" '^T1 ok'
+expect "a failed step doesn't stop the run" '^T2 fail'
+expect "what needs it is skipped" '^T3 skip \(needs T2\)$'
+expect "a step over its limit is ended" '^T4 fail .*\(over its limit of 1s\)$'
+expect "a missing tool: skipped, named" '^T5 skip \(no-such-tool is missing\)$'
+expect "a failure inside a pipe counts" '^T6 fail'
+expect "a step outside the plan is out" '^T7 out'
+expect "a step for another system is skipped" '^T8 skip \(not on (linux|macos)\)$'
+expect "a user step pauses the run: exit 3" '^3$' "$WORK/rc"
+expect "a user step prints the whole command" "^! $R/work/omarig/bin/omarig --vm omarig-host-test login; echo \"exit=\\\$\\?\"\$"
+h run_list.py record --run "$R" --id T2 --status 0
+expect "record is only for user steps" '^2$' "$WORK/rc"
+h run_list.py record --run "$R" --id T9 --status 0
+h run_list.py run --run "$R" --plan "$R/plan.json"
+expect "the run goes on after the person's step" '^TX ok'
+expect_not "a finished step doesn't run again" '^T1 '
+expect "all done with a failure: exit 1" '^1$' "$WORK/rc"
+h run_list.py run --run "$R" --plan "$R/plan.json" --only T7
+expect "--only runs a step again, also outside the plan" '^T7 ok'
+expect "--only: exit 0 when it passes" '^0$' "$WORK/rc"
+echo '{"home": ["/home/annasmith"], "email": [], "host": ["annas-box"], "user": ["annasmith"]}' >"$R/values.json"
+printf 'at /home/annasmith/x on annas-box\n' >>"$R/logs/T6.log"
+h run_list.py report --run "$R" --plan "$R/plan.json" --values "$R/values.json"
+expect "report: the scope and its base" '^- scope: previous, since v0\.1\.0$'
+expect "report: long output is cut in the middle" '^… 121 lines left out …$'
+expect "report: long lines are cut" '^0{200}…$'
+expect "report: an excerpt is redacted" '^at ~/x on <host>$'
+expect_not "report: nothing of the computer is left" 'annasmith|annas-box'
+expect "report: the steps out of scope" '^Out of scope: T7\. A report for a narrower scope does not show that the rest works\.$'
+expect "report: what the scope's changes leave open" 'omarig ui\.$'
+expect "report: the last line" '^Original restored: yes$' <(tail -1 "$OUT")
+h run_list.py report --run "$R" --plan "$R/plan.json" --values "$R/no-such-file"
+expect "report without the values: exit 2" '^2$' "$WORK/rc"
+expect_empty "report without the values: nothing printed"
+unset OMARIG_HOST_TEST_LIST
+
+echo "redact.py (nothing of the computer in a report)"
+V="$WORK/values.json"
+echo '{"home": ["/home/annasmith"], "email": ["anna@corp.example.com"], "host": ["annas-box.lan", "annas-box"], "user": ["annasmith", "bob", "Anna Smith"]}' >"$V"
+# red <name> <text> <redacted text>: exact output, and redacting it again changes nothing.
+red() {
+  printf '%s' "$2" >"$WORK/red-in"
+  h redact.py redact --values "$V" <"$WORK/red-in"
+  printf '%s' "$3" >"$WORK/red-want"
+  expect "redact: $1" '^same$' <({ cmp -s "$OUT" "$WORK/red-want" && echo same; } || cat "$OUT")
+  cp "$OUT" "$WORK/red-out"
+  h redact.py check --values "$V" <"$WORK/red-out"
+  expect "redact twice is the same: $1" '^0$' "$WORK/rc"
+}
+# shellcheck disable=SC2088 # the expected text holds a plain ~, not a path to expand
+red "the home folder" "/home/annasmith/.ssh and /home/annasmith" "~/.ssh and ~"
+red "another home folder" "/home/carol/x /Users/dave/y" "/home/<user>/x /Users/<user>/y"
+red "a home folder that starts the same" "/home/annasmith2/x" "/home/<user>/x"
+red "user and host, any case" "AnnaSmith@annas-box:~\$ ANNAS-BOX.LAN" "<user>@<host>:~\$ <host>"
+red "the git name" "by Anna Smith today" "by <user> today"
+red "a short name only as a word" "bob, bobbin" "<user>, bobbin"
+red "GitHub tokens" "ghp_abc123 gho_a1 ghs_b2 github_pat_11AA_bb" "<token> <token> <token> <token>"
+red "GitLab and Claude tokens" "glpat-aB_c-1 sk-ant-oat01-x_y" "<token> <token>"
+red "the OAuth variable" "CLAUDE_CODE_OAUTH_TOKEN=abc def" "CLAUDE_CODE_OAUTH_TOKEN=<token>"
+red "a secret by its name" "GH_TOKEN=abcdef12 password=hunter2 X_API_KEY_2='a b' --token=q" "GH_TOKEN=<token> password=<token> X_API_KEY_2=<token> --token=<token>"
+red "a secret in JSON" '{"password": "hunter2", "n": 1}' '{"password": <token>, "n": 1}'
+red "cloud and chat keys" "id AKIAIOSFODNN7EXAMPLE, xoxb-1234-abcd" "id <token>, <token>"
+# shellcheck disable=SC2016 # the text holds the shell's own $, nothing to expand
+red "names without a value and shell references stay" 'secret list; token: none; TOKEN= GH_TOKEN=$TOKEN TOKEN="$(cat)" password=${x}' 'secret list; token: none; TOKEN= GH_TOKEN=$TOKEN TOKEN="$(cat)" password=${x}'
+red "an authorization header" "Authorization: Basic Zm9v" "Authorization: <token>"
+red "a bearer token" "sent Bearer eyJh.x.y ok" "sent Bearer <token> ok"
+red "a password in a URL" "https://me:pw@git.example.com/o/r" "https://<token>@git.example.com/o/r"
+red "a private key" "$(printf -- '-----BEGIN OPENSSH %s KEY-----\nabc\n-----END OPENSSH %s KEY-----\nend' PRIVATE PRIVATE)" "$(printf '<token>\nend')"
+red "a private key that was cut off" "$(printf -- '-----BEGIN %s KEY-----\nabc\ndef' PRIVATE)" "<token>"
+red "e-mail addresses" "anna@corp.example.com x.y+z@example.org" "<email> <email>"
+red "git@ in an SSH address stays" "git@github.com:o/r" "git@github.com:o/r"
+red "addresses" "10.1.2.3 fe80::1%eth0 2003:db:1::5 [10.1.2.3]:22" "<ip> <ip> <ip> [<ip>]:22"
+red "documentation addresses stay" "192.0.2.7 198.51.100.9 203.0.113.1 2001:db8::1" "192.0.2.7 198.51.100.9 203.0.113.1 2001:db8::1"
+red "Lima's and loopback addresses stay" "192.168.5.2 fec0::2 127.0.0.1:17433 ::1 0.0.0.0" "192.168.5.2 fec0::2 127.0.0.1:17433 ::1 0.0.0.0"
+red "a MAC address" "ether 52:54:00:ab:cd:ef up" "ether <mac> up"
+red "times, versions and functions stay" "12:30:45 v0.3.0 doctor::main bash 5.2.21" "12:30:45 v0.3.0 doctor::main bash 5.2.21"
+red "an account named like a placeholder" "<user> <host>" "<user> <host>"
+echo '{"home": ["/home/user"], "email": [], "host": ["host"], "user": ["user"]}' >"$WORK/v2.json"
+h redact.py redact --values "$WORK/v2.json" <<<"user at host in /home/user <user>"
+expect "values that are a placeholder's own word" '^<user> at <host> in ~ <user>$'
+h redact.py check --values "$V" <<<"$(printf 'fine\nby annasmith')"
+expect "check: a known value is left: exit 1" '^1$' "$WORK/rc"
+expect "check: names the line" 'not clean, line 2$' "$WORK/err"
+expect_not "check: doesn't print the value" 'annasmith' "$WORK/err"
+echo '{}' >"$WORK/v3.json"
+h redact.py redact --values "$WORK/v3.json" <<<"annasmith"
+expect "a values file without values: exit 2" '^2$' "$WORK/rc"
+expect_empty "a values file without values: nothing printed"
+h redact.py collect --value user=forge-login
+expect "collect: this account and the given value" "\"$(id -un)\".*\"forge-login\"|\"forge-login\".*\"$(id -un)\""
+cp "$OUT" "$WORK/v4.json"
+h redact.py redact --values "$WORK/v4.json" <<<"forge-login"
+expect "collect's output is what redact reads" '^<user>$'
+
+echo "pr_plan.py (push and pull request as argument lists)"
+# pr <python that changes the facts f>: the plan for GitHub facts with that change.
+pr() {
+  python3 -I -c 'import json, sys
+f = dict(case="a", forge="github", target="my-org/omarig", path="my-org/omarig",
+         url_prefix="git@github.com:", url_suffix=".git", web="https://github.com", write="yes",
+         default_branch="main", branch="fix/tab-name", title="fix(open): a title",
+         body_file="/run/pr-tab-name.md", clone="/run/work/omarig", signed_in=True, login="me")
+exec(sys.argv[1])
+print(json.dumps(f))' "$1" >"$WORK/facts.json"
+  h pr_plan.py <"$WORK/facts.json"
+  # One line per step: its arguments, each in [].
+  python3 -I -c 'import json, sys
+for s in json.load(sys.stdin)["steps"]: print("".join("[%s]" % a for a in s["argv"]))' <"$OUT" >"$WORK/argv" 2>/dev/null
+}
+# steps <name> <line…>: passes if the plan's steps are exactly these.
+steps() { local n=$1; shift; expect "$n" '^same$' <({ printf '%s\n' "$@" | cmp -s - "$WORK/argv" && echo same; } || cat "$WORK/argv"); }
+REF='[refs/heads/fix/tab-name:refs/heads/fix/tab-name]'
+pr ''
+steps "GitHub, write right: push and draft" "[git][push][git@github.com:my-org/omarig.git]$REF" \
+  "[env][GH_HOST=github.com][gh][pr][create][--repo=my-org/omarig][--base=main][--head=fix/tab-name][--title=fix(open): a title][--body-file=/run/pr-tab-name.md][--draft]"
+for w in no unknown; do
+  pr "f['write'] = '$w'"
+  steps "GitHub, write $w, no fork: fork first" "[env][GH_HOST=github.com][gh][repo][fork][my-org/omarig][--clone=false][--remote=false]"
+  expect "GitHub, write $w, no fork: plan again" '"again": true'
+done
+pr "del f['write']"
+expect "GitHub, no answer about writing: a fork" '"mode": "fork"'
+pr "f['write'] = 'no'; f['fork'] = 'me/omarig'"
+expect "GitHub, own fork: pushed there" '^\[git\]\[push\]\[git@github\.com:me/omarig\.git\]' "$WORK/argv"
+expect "GitHub, own fork: the pull request comes from it" '\[--repo=my-org/omarig\].*\[--head=me:fix/tab-name\]' "$WORK/argv"
+pr "f['write'] = 'no'; f['case'] = 'b'; f['path'] = 'me/omarig'"
+expect "case b: the origin is the fork" '\[--head=me:fix/tab-name\]' "$WORK/argv"
+pr "f['write'] = 'no'; f['fork'] = 'other-org/omarig'"
+expect "GitHub, an organization's fork: branch and link" '"mode": "branch-link"'
+pr "f['signed_in'] = False"
+expect "not signed in: branch and link" '"mode": "branch-link"'
+expect "not signed in: names the command" 'gh auth login'
+GL="f.update(forge='gitlab', target='g/s/omarig', path='g/s/omarig', url_prefix='ssh://git@git.example.com:2222/', web='https://git.example.com')"
+pr "$GL"
+steps "self-managed GitLab: push and draft" "[git][push][ssh://git@git.example.com:2222/g/s/omarig.git]$REF" \
+  "[env][GITLAB_HOST=git.example.com][glab][mr][create][--repo=https://git.example.com/g/s/omarig][--source-branch=fix/tab-name][--target-branch=main][--title=fix(open): a title][--description-file=/run/pr-tab-name.md][--draft][--yes]"
+pr "$GL; f['write'] = 'no'; f['fork'] = 'me/omarig'"
+expect "GitLab, a fork: --head is its address" '\[--head=https://git\.example\.com/me/omarig\]$' "$WORK/argv"
+pr "f.update(forge='other', url_prefix='git@git.example.com:', web='https://git.example.com', write='unknown', signed_in=False)"
+steps "another git host: only the push" "[git][push][git@git.example.com:my-org/omarig.git]$REF"
+expect "another git host: its address, no guessed link" '"link": "https://git\.example\.com/my-org/omarig"'
+pr "f['title'] = '\$(id) \`id\`; x --repo=evil'"
+expect "a hostile title stays one argument" '\[--title=\$\(id\) `id`; x --repo=evil\]' "$WORK/argv"
+for bad in "f['branch'] = '-x'" "f['branch'] = 'a;id'" "f['branch'] = 'a..b'" "f['branch'] = 'a' * 101" "f['branch'] = 'a.lock'" \
+  "f['branch'] = 'main'" "f['title'] = 'a\\nb'" "f['title'] = ''" "f['target'] = '-o/x'" "f['target'] = 'a b'" "f['url_prefix'] = 'ext::sh -c id '" \
+  "f['url_prefix'] = '--upload-pack=x:'" "f['body_file'] = 'x'" "f['body_file'] = '/run/values.json'" "f['body_file'] = '/other/pr-x.md'" "f['body_file'] = '/run/work/../pr-x.md'" "f['body_file'] = '/run/pr-x.md/id'" "f['web'] = 'javascript:x'" "f['forge'] = 'x'" "f['login'] = '\$(id)'"; do
+  pr "$bad"
+  expect "facts refused: $bad" '^2$' "$WORK/rc"
+  expect_empty "facts refused, no plan: $bad"
+done
+h pr_plan.py <<<"not json"
+expect "facts that are not JSON: exit 2" '^2$' "$WORK/rc"
+# step runs what the plan says, here with a git and a gh that print their arguments; gh fails.
+mkdir -p "$WORK/stub" "$WORK/pr/work/omarig"
+echo text >"$WORK/pr/pr-x.md"
+PLACES="f['clone'] = '$WORK/pr/work/omarig'; f['body_file'] = '$WORK/pr/pr-x.md'"
+printf '#!/bin/sh\nprintf "git"; printf "[%%s]" "$@"; echo\n' >"$WORK/stub/git"
+printf '#!/bin/sh\nprintf "gh on $GH_HOST"; printf "[%%s]" "$@"; echo; exit 7\n' >"$WORK/stub/gh"
+chmod +x "$WORK/stub/git" "$WORK/stub/gh"
+# pstep <number>: that step of $WORK/plan.json, with the facts of the last pr.
+pstep() {
+  PATH="$WORK/stub:/usr/bin:/bin" python3 -I "$HT/scripts/pr_plan.py" step --facts "$WORK/facts.json" --plan "$WORK/plan.json" --number "$1" >"$OUT" 2>"$WORK/err"
+  echo $? >"$WORK/rc"
+}
+pr "$PLACES; f['title'] = '\$(id) \`id\`; x'"
+cp "$OUT" "$WORK/good.json"; cp "$WORK/good.json" "$WORK/plan.json"
+pstep 1
+expect "step 1 pushes the branch" '^git\[push\]\[git@github\.com:my-org/omarig\.git\]\[refs/heads/fix/tab-name:refs/heads/fix/tab-name\]$'
+pstep 2
+expect "a step's hostile title stays one argument" '^gh on github\.com\[pr\]\[create\].*\[--title=\$\(id\) `id`; x\]'
+expect "a step returns its command's exit status" '^7$' "$WORK/rc"
+for n in 0 -1 3; do
+  pstep "$n"
+  expect "step $n is refused: exit 2" '^2$' "$WORK/rc"
+  expect_empty "step $n is refused: nothing ran"
+done
+# A plan file that is not what the facts give, whatever its commands are.
+for bad in '["env", "sh", "-c", "echo ran"]' '["env", "GH_HOST=github.com", "sh", "-c", "echo ran"]' '["git", "push", "git@github.com:other/x.git", "HEAD"]' '["echo", "ran"]' '"x"'; do
+  python3 -I -c 'import json, sys
+p = json.load(open(sys.argv[1])); p["steps"][0]["argv"] = json.loads(sys.argv[2]); print(json.dumps(p))' "$WORK/good.json" "$bad" >"$WORK/plan.json"
+  pstep 1
+  expect "step: a changed plan is refused: $bad" '^2$' "$WORK/rc"
+  expect_empty "step: a changed plan runs nothing: $bad"
+done
+cp "$WORK/good.json" "$WORK/plan.json"
+pr "$PLACES; f['title'] = 'another title'"
+pstep 1
+expect "step: facts changed after the plan was shown are refused" '^2$' "$WORK/rc"
+echo '[]' >"$WORK/plan.json"
+pstep 1
+expect "step: a file that is no plan is refused" '^2$' "$WORK/rc"
+# The text is a link to another file, then it is gone; the plan itself is still the same.
+pr "$PLACES"
+cp "$OUT" "$WORK/plan.json"
+mv "$WORK/pr/pr-x.md" "$WORK/pr/other"
+ln -s other "$WORK/pr/pr-x.md"
+pstep 2
+expect "step: a text that is a link is refused" '^2$' "$WORK/rc"
+expect_empty "step: a text that is a link: nothing ran"
+rm "$WORK/pr/pr-x.md"
+pstep 2
+expect "step: a text that is not there is refused" '^2$' "$WORK/rc"
+
 echo "tests/osv-diff2html.py (the weekly OSV check, A38) against a local OSV"
 # The stub answers per package name from $STUB_DIR/<name> (a missing file: no vulns) and keeps
 # each query in $STUB_DIR/queries.

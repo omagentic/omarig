@@ -67,8 +67,8 @@ tar -C "$WORK/gl" -czf "$WORK/gitleaks.tar.gz" gitleaks
 #          gl-bin-folder (~/.local/bin/gitleaks is a folder), gl-sum-ok (sha256sum reports the
 #          pinned gitleaks checksum), curl-gl (curl serves a
 #          gitleaks tarball), hooks-set (core.hooksPath is .githooks), hooks-other (core.hooksPath
-#          is another folder), no-git (no git checkout). Each case has its own TMPDIR, so a temp
-#          folder left behind shows.
+#          is another folder), no-git (no git checkout), claude (~/.claude exists). Each case has
+#          its own TMPDIR, so a temp folder left behind shows.
 run_case() {
   local name=$1 hide=",$2," pms=",$3," opts=" ${4:-} " d f b
   d="$WORK/$name"
@@ -144,6 +144,7 @@ run_case() {
   case $opts in *" curl-int "*) stub curl "echo \"curl \$*\" >> '$d/calls'; kill -TERM \$PPID; sleep 2; exit 143" ;; esac
   case $opts in *" bin-folder "*) mkdir -p "$d/home/.local/bin/shfmt/old" ;; esac
   case $opts in *" gl-bin-folder "*) mkdir -p "$d/home/.local/bin/gitleaks/old" ;; esac
+  case $opts in *" claude "*) mkdir -p "$d/home/.claude" ;; esac
   mkdir -p "$d/tmp"
   # shellcheck disable=SC2086 # $args is empty or one option
   if [ -n "$gd" ]; then
@@ -262,6 +263,16 @@ run_case complete - pacman
 expect "finishes" out '^exit=0$'
 expect_not "installs nothing" calls '.'
 expect "python3 found" out '==> Python 3'
+
+echo "The host-test skill is not installed (OMARIG-131, A47)"
+run_case skills - pacman claude
+HOME="$CASE_DIR/home" PATH="$CASE_DIR/bin" TMPDIR="$CASE_DIR/tmp" /usr/bin/bash "$REPO_ROOT/host/install.sh" --yes >"$CASE_DIR/out2" 2>&1
+echo "exit=$?" >>"$CASE_DIR/out2"
+expect "the first run installs the omarig skill" out 'Claude Code skill omarig installed'
+expect "a second run with --yes finishes" out2 '^exit=0$'
+ls -A "$CASE_DIR/home/.claude/skills" >"$CASE_DIR/skills"
+expect "the omarig skill is there" skills '^omarig$'
+expect_not "no other skill is there, omarig-host-test neither" skills '^omarig.|^[^o]'
 
 echo "omarig through the link"
 # The link the installer made, run from another folder: bin/omarig finds its modules (lib/cmd).

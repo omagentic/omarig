@@ -1,0 +1,28 @@
+id	label	platforms	mode	needs	modules	prerequisite	limit	command	expected
+H01	platform and tool facts	linux,macos	auto	-	-	-	60	python3 -I "$SKILL/scripts/host_facts.py" tools	exit 0; bash, git, python3 and ssh are there
+H02	static tests in the work clone	linux,macos	auto	-	-	shellcheck,shfmt,gitleaks	3600	"$WORK/tests/smoke.sh"	exit 0; the last line is smoke: N ok, 0 failed
+H03	the installer, twice	linux,macos	swap	H01	-	-	1800	export OMARIG_DIR="$INST" OMARIG_REPO="$WORK" OMARIG_REF=host-test-base OMARIG_YES=1; bash "$WORK/install.sh" && test -f "$INST/config.env" && test "$(readlink "$HOME/.local/bin/omarig")" = "$INST/bin/omarig" && bash "$WORK/install.sh"	exit 0 both times; config.env exists and ~/.local/bin/omarig points to the new install
+H04	create the test VM (first setup)	linux,macos	swap	H01	setup,vm,vm-add,config,addon	-	5400	export OMARIG_YES=1; "$WORK/bin/omarig" vm add "$VM" && "$WORK/bin/omarig" --vm "$VM" addon enable web-ui && "$WORK/bin/omarig" --vm "$VM" setup --yes	exit 0; the VM runs
+H05	setup a second time	linux,macos	swap	H04	setup	-	1800	before=$(cksum <"$WORK/.state/$VM.yaml") && "$WORK/bin/omarig" --vm "$VM" setup --yes && test "$before" = "$(cksum <"$WORK/.state/$VM.yaml")"	exit 0, quick, and the VM's Lima file is unchanged
+H06	doctor	linux,macos	auto	H04	doctor	-	600	"$WORK/bin/omarig" --vm "$VM" doctor	exit 0; every check is ok
+H07	sign in to Claude Code in the test VM	linux,macos	user	H04	login	-	0	"$WORK/bin/omarig" --vm "$VM" login	exit 0
+H08	start the example team	linux,macos	auto	H06,H07	rigs	-	1800	"$WORK/bin/omarig" --vm "$VM" rigs up --example	exit 0; example-team runs
+H09	the real-run test with herdr-app and a restart	linux,macos	auto	H08	-	shellcheck,shfmt,gitleaks,herdr-app,ssh-include	5400	"$WORK/tests/smoke.sh" --vm "$VM" --herdr --restart	exit 0; the last line is smoke: N ok, 0 failed
+H10-version	version	linux,macos	auto	H01	version	-	300	"$WORK/bin/omarig" version | grep -E "^omarig "	exit 0; a line that starts with omarig
+H10-help	--help	linux,macos	auto	H01	help	-	300	"$WORK/bin/omarig" --help | grep -E "^Usage: omarig"	exit 0; the usage line
+H10-status	status	linux,macos	auto	H04	status	-	300	"$WORK/bin/omarig" --vm "$VM" status	exit 0
+H10-logs	logs	linux,macos	auto	H04	logs	-	300	"$WORK/bin/omarig" --vm "$VM" logs -n 5	exit 0
+H10-config	config list	linux,macos	auto	H04	config	-	300	"$WORK/bin/omarig" --vm "$VM" config list	exit 0
+H10-vm-list	vm list	linux,macos	auto	H04	vm,vm-list	-	300	"$WORK/bin/omarig" vm list | grep -F "$VM"	exit 0; the test VM is in the list
+H10-ssh-config	ssh-config	linux,macos	auto	H04	-	-	300	test -f "$("$WORK/bin/omarig" --vm "$VM" ssh-config)"	exit 0; the file it names exists
+H10-shell	shell true	linux,macos	auto	H04	shell	-	300	"$WORK/bin/omarig" --vm "$VM" shell true	exit 0
+H10-secret	secret list	linux,macos	auto	H04	secret	-	300	"$WORK/bin/omarig" --vm "$VM" secret list	exit 0
+H10-addon	addon list	linux,macos	auto	H04	addon	-	300	"$WORK/bin/omarig" --vm "$VM" addon list	exit 0
+H10-rig	rig ps	linux,macos	auto	H04	rig	-	300	"$WORK/bin/omarig" --vm "$VM" rig ps	exit 0
+H10-put	put a file	linux,macos	auto	H08	put	-	300	printf "host test\n" >"$RUN/host-test.txt" && "$WORK/bin/omarig" --vm "$VM" put "$RUN/host-test.txt" example-team	exit 0; the file is stored in the team's inbox
+H10-open	open example-team	linux,macos	auto	H08	open	herdr-app	300	"$WORK/bin/omarig" --vm "$VM" open example-team	exit 0
+H10-bridge	bridge status	linux,macos	auto	H04	bridge	herdr-app	300	"$WORK/bin/omarig" --vm "$VM" bridge status	exit 0; the bridge runs
+H10-restart	restart example-team --now	linux,macos	auto	H08	restart	-	900	"$WORK/bin/omarig" --vm "$VM" restart example-team --now	exit 0
+H10-downup	down, then up	linux,macos	auto	H04	down,up	-	1200	"$WORK/bin/omarig" --vm "$VM" down && "$WORK/bin/omarig" --vm "$VM" up	exit 0
+H11	self-update	linux,macos	swap	H04	self-update	-	1800	rc=0; "$WORK/bin/omarig" --vm "$VM" self-update --yes >"$RUN/logs/H11.out" 2>&1 || rc=$?; cat "$RUN/logs/H11.out"; test "$rc" = 0 && grep -q "omarig is up to date" "$RUN/logs/H11.out"	exit 0; the output says omarig is up to date
+H12	your omarig is back as it was	linux,macos	auto	-	-	-	60	"$SKILL/scripts/swap.sh" restored "$RUN/backup"	exit 0; Original restored: yes
