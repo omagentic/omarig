@@ -314,7 +314,7 @@ and what it does, including what runs underneath.
 |---|---|
 | `omarig config path\|get\|set\|list` | **Find, read or change a VM's settings**<br>`path` prints the settings file (`config.env`, or `~/.config/omarig/vm-config/<vm>.env` for another VM). `get <NAME>` prints a value as omarig uses it, `list` all of them, marked `# file` or `# default`. `set <NAME> <value>` checks the value first (the rule for that setting, as at load), changes only that line, and says what to do next: `setup`, `setup` with a VM restart, `rigs pull`, or nothing until the next command. A pin, `VM_NAME` or an unknown name is refused. Nothing is started; the file holds no secrets |
 | `omarig addon list\|enable\|disable <name>` | **Turn an add-on on or off**<br>Optional features that forward a port to this computer; none is on for a new install. `list` shows each one as `on` or `off`; a switch that `setup` has not applied yet (until it restarts the VM) is shown as such and names `omarig setup`. Details: [Add-ons](#add-ons). `enable`/`disable` change the settings file; `omarig setup` applies it (it restarts the VM and asks first) |
-| `omarig diff <seat@rig>` | **An agent's changes in the browser**<br>With the `diff` add-on on, prints a link (clickable in herdr-app and most terminals) and the address of the seat's diff view: every repo in the seat's folder (and one level below it) and each repo's git worktrees, also those outside the folder, each with its branch; then, in their own group **Shared repos**, the repos of `rigs.yaml` where `omarig rigs up` clones them (every team's, each once). Each with its changes, untracked files included. In a group **Documents**, the folders your team marks `docs: true` (with the template: `specs`, `spikes`, `reviews` of every project), every team's, each once: Markdown in the reading view, other text as text, a binary file or one over 64 KiB with its name and size; see [Documents](#documents-how-specs-and-spike-results-reach-you). A switch chooses **Against main (all committed and uncommitted changes)**, the default: everything since the branch left the remote's main branch (`origin/HEAD`), so on `main` exactly what isn't pushed yet; or **Uncommitted only (changes not yet committed)**. A repo without a remote or `origin/HEAD` shows its uncommitted changes and says so. The changes are shown in a file tree with search, side by side or line by line, whitespace changes hidden on request. Large files (over 400 changed lines), lockfiles and minified files start collapsed; from 2,000 changed lines on the page every file does, and from 50 changed files every folder (all repos together). At most 40 repos and document folders in all, the seat's own repos first and the folders last; the page says when the rest was cut off. A changed `.md` file has a **Read** switch: the file as it reads, with headings, lists, tables, code blocks, quotes and links (http, https and mailto only, opening in a new tab), loaded only when you open it; images show as their alt text, and reference-style links and HTML are shown as text. A file over 64 KiB, a link, or one that takes over 5 seconds shows a note instead, for that file only. The menu has it under `t`, `d`. With the add-on off, it names `omarig addon enable diff`. It starts nothing and makes no connection to the VM |
+| `omarig diff <seat@rig>` | **See an agent's changes in the browser**<br>With the `diff` add-on on, prints a link (clickable in herdr-app and most terminals) and the address of the seat's diff view: every repo in the seat's folder (and one level below it) and each repo's git worktrees, also those outside the folder, each with its branch; then, in their own group **Shared repos**, the repos of `rigs.yaml` where `omarig rigs up` clones them (every team's, each once). Each with its changes, untracked files included. In a group **Documents**, the folders your team marks `docs: true` (with the template: `specs`, `spikes`, `reviews` of every project), every team's, each once: Markdown in the reading view, other text as text, a binary file or one over 64 KiB with its name and size; see [Documents](#documents-how-specs-and-spike-results-reach-you). A switch chooses **Against main (all committed and uncommitted changes)**, the default: everything since the branch left the remote's main branch (`origin/HEAD`), so on `main` exactly what isn't pushed yet; or **Uncommitted only (changes not yet committed)**. A repo without a remote or `origin/HEAD` shows its uncommitted changes and says so. The changes are shown in a file tree with search, side by side or line by line, whitespace changes hidden on request. Large files (over 400 changed lines), lockfiles and minified files start collapsed; from 2,000 changed lines on the page every file does, and from 50 changed files every folder (all repos together). At most 40 repos and document folders in all, the seat's own repos first and the folders last; the page says when the rest was cut off. A changed `.md` file has a **Read** switch: the file as it reads, with headings, lists, tables, code blocks, quotes and links (http, https and mailto only, opening in a new tab), loaded only when you open it; images show as their alt text, and reference-style links and HTML are shown as text. A file over 64 KiB, a link, or one that takes over 5 seconds shows a note instead, for that file only. The menu has it under `t`, `d`. With the add-on off, it names `omarig addon enable diff`. It starts nothing and makes no connection to the VM |
 | `omarig setup` | **Set up or re-provision**<br>Installs missing host tools (asks first where it needs sudo), creates the VM or brings an existing one in line with `config.env`, copies the provisioning scripts into the VM and runs them. Steps that are already done are skipped, so you can run it any time. It also updates Claude Code in the VM to the latest release; seats that are running switch after a restart, and setup names `omarig restart --all` for it |
 | `omarig doctor` | **Check everything**<br>Runs every check: host tools, isolation (mounts, SSH agent, firewall, ports), daemon, Claude sign-in, the agents' git account and which access git uses per host, secrets, seat context (compaction, seats whose Claude was quit) and rigs. Prints one `ok` or `FAIL` line per check; each `FAIL` names the fix (with `--vm <name>` when you checked another VM). A `warn` line works but isn't the recommended way: GitHub or GitLab without the token of `git-setup` or `forge-login` (it names the command), GitHub repos of more than one owner, or a Claude Code sign-in that is not there yet (it names `omarig login`) |
 | `omarig self-update` | **Update omarig**<br>`git pull --ff-only` in the omarig repo (on a release tag, after switching to `main`), then `omarig setup` (also refreshes the Claude Code skill; starts the VM if it's stopped) |
@@ -385,15 +385,15 @@ what the team needs, with the shortest practical expiry. A worked example:
 
 | Command | Purpose / description |
 |---|---|
-| `omarig open`<br>`omarig open 2` | **Your teams by number**<br>Without an argument: your teams with a number, sorted by name, and how many of their agents run; OpenRig's own team (`kernel`) comes last without a number. Below the table, the commands to open a team and to see its agents. `omarig open 2` opens the team with number 2, the same as its name, also with `--read-only` and `--panes`. A number that no longer fits prints the table again. A team whose name is only digits (`7`) is opened by its number. `omarig menu` lists the teams in the same order and opens such a team for you |
+| `omarig open`<br>`omarig open 2` | **List your teams and open one by number**<br>Without an argument: your teams with a number, sorted by name, and how many of their agents run; OpenRig's own team (`kernel`) comes last without a number. Below the table, the commands to open a team and to see its agents. With a number, as in `omarig open 2`, it opens the team with that number, the same as its name, also with `--read-only` and `--panes`. A number that no longer fits prints the table again. A team whose name is only digits (`7`) is opened by its number. The menu (`omarig menu`) lists the teams in the same order and opens such a team for you |
 | `omarig open example-team` | **A whole team**<br>herdr space `example-team@omarig` with one tab per seat (`dev-impl`, see tab names below), each attached to its seat over SSH (`rig terminal attach <seat>`). herdr-app sees whether a seat works, waits for you or is done, so you get its usual notice when a seat in another tab finishes or asks you something. Running again reuses the space and its live tabs, and replaces tabs whose terminal has ended |
 | `omarig open example-team --panes` | **A team in a grid or your own layout**<br>With `rigs/<rig>/layout.yaml` in the team repo: its tabs, where every split halves a pane (`{right: [a, b]}`, `{down: [a, b]}`, nested for 50/25/25 or 2 x 2); a seat the rig lacks is skipped. Seats the file leaves out, or all of them without one, go side by side in tabs `all`, `all-2`, … (`herdr-app do pane.split`; `OPEN_PANES_COLUMNS`, `OPEN_PANES_PER_TAB`) |
 | `omarig open orch-lead@example-team` | **One seat**<br>Shows that seat's tab in the team's space, or opens it |
 | `omarig open … --read-only` | **Watch only**<br>Watch without typing (`rig terminal attach --read-only`); its own tabs with the suffix `(ro)` |
 | `omarig attach orch-lead@example-team [--read-only]` | **One seat in this terminal**<br>No herdr-app needed; leave without stopping the seat with `Ctrl-b`, then `d` |
 | `omarig resume orch-lead@example-team` | **Claude quit in a seat**<br>After Ctrl-C, `/exit` or a crash the seat's terminal shows a shell. This has OpenRig stop the seat and launch it again from its snapshot (`rig seat stop`, `rig launch`), so Claude continues the same conversation at the same address with the same queue and the rig's own launch arguments (permission mode, settings). The seat gets a new terminal: run `omarig open <rig>` to attach to it again. It does nothing when Claude still runs or when it can't tell what runs there, and says so in one line. Claude seats only; `omarig doctor` names the seats that need it |
-| `omarig restart example-team`<br>`omarig restart --all` | **Restart a team's Claude seats**<br>Helpful when all seats need a restart, for example after a Claude Code update or after a seat's model was changed with `rig seat set-model` in the VM. Restarts the team's Claude seats one after another, each in the same conversation (the same stop and launch as `omarig resume`), once the team is quiet: every seat idle at its prompt, none holding a queue row in progress or waiting for an answer. It waits up to 10 minutes for that, then stops before touching anything and names who is busy and why. `--now` restarts at once: a turn in progress is lost, the conversation continues. `--all` restarts every team and then OpenRig's own `kernel`, after checking all of them. Without a name and with one team it restarts that team. At the end, per seat, the Claude Code version it runs and the model it is set to, and which seats did not come back. Codex seats are left as they are. Run `omarig open <rig>` to attach again |
-| `omarig update-claude`<br>`omarig update-claude --check opus` | **Update Claude Code and restart the seats**<br>Updates Claude Code in the VM, then restarts the Claude seats of every team and the `kernel` as `omarig restart --all` does: in the same conversations, once they are quiet. It restarts them only if the update brought a new version or a seat still runs an older one, for example after `omarig setup` updated it; otherwise it restarts nothing. `--now` doesn't wait: a turn in progress is lost. If the update fails, nothing is restarted. `--check <model>` tests whether a model (an alias such as `opus` or a full ID) works with your Claude account. It changes nothing and sends one short request through your account |
+| `omarig restart example-team`<br>`omarig restart --all` | **Restart a team's Claude seats**<br>Helpful when all seats need a restart, for example after a Claude Code update or after a seat's model was changed with `rig seat set-model` in the VM. Restarts the team's Claude seats one after another, each in the same conversation (the same stop and launch as `omarig resume`), once the team is quiet: every seat idle at its prompt, none holding a queue row in progress or waiting for an answer. It waits up to 10 minutes for that, then stops before touching anything and names who is busy and why. With `--now` it restarts at once: a turn in progress is lost, the conversation continues. With `--all` it restarts every team and then OpenRig's own `kernel`, after checking all of them. Without a name and with one team it restarts that team. At the end, per seat, the Claude Code version it runs and the model it is set to, and which seats did not come back. Codex seats are left as they are. Run `omarig open <rig>` to attach again |
+| `omarig update-claude`<br>`omarig update-claude --check opus` | **Update Claude Code and restart the seats**<br>Updates Claude Code in the VM, then restarts the Claude seats of every team and the `kernel` as `omarig restart --all` does: in the same conversations, once they are quiet. It restarts them only if the update brought a new version or a seat still runs an older one, for example after `omarig setup` updated it; otherwise it restarts nothing. With `--now` it doesn't wait: a turn in progress is lost. If the update fails, nothing is restarted. With `--check <model>` it tests whether a model (an alias such as `opus` or a full ID) works with your Claude account. It changes nothing and sends one short request through your account |
 
 **See what's running**
 
@@ -552,7 +552,7 @@ for each, with the `--vm` form that replaces it.
 | `omarig logs --journal` | **systemd unit**<br>`journalctl --user -u openrig-daemon`, with the same filter |
 | `omarig rig daemon logs` | **OpenRig's own view** |
 | `omarig rig crash-cart` | **Daemon dead?** |
-| `tests/smoke.sh [--vm <name>] [--herdr] [--restart]` | **Smoke test**<br>For contributors, from the omarig repo. `--vm work` checks that VM and runs `down`/`up`/`open` against it only, so a team in your other VM keeps running |
+| `tests/smoke.sh [--vm <name>] [--herdr] [--restart]` | **Smoke test**<br>For contributors, from the omarig repo. With `--vm work` it checks that VM and runs `down`/`up`/`open` against it only, so a team in your other VM keeps running |
 
 ### Opening seats in cmux on macOS (`OPEN_IN=cmux`, not yet fully covered)
 On a Mac you can use cmux on the host instead of herdr-app. Set `OPEN_IN=cmux` in `config.env`, then
@@ -968,9 +968,10 @@ tools:
   `omarig shell mise ls-remote <tool>`.
 - **Backends without mise's checksum verification** (`github:`, `npm:`, `cargo:`, …) work, and
   `rigs up` prints a note for them.
-- **`npm:` tools are not installed with npm:** mise uses its built-in installer aube, which runs no
-  dependency's install scripts and checks the package's Sigstore provenance. omarig leaves mise's
-  `npm.package_manager` alone ([more](docs/decisions.md#node-packages-pnpm-not-npm)).
+- **Tools from mise's `npm:` backend are not installed with npm:** mise uses its built-in installer
+  aube, which runs no dependency's install scripts and checks the package's Sigstore provenance.
+  omarig leaves mise's `npm.package_manager` alone
+  ([more](docs/decisions.md#node-packages-pnpm-not-npm)).
 - Tools apply to every VM that runs this team rigs repo. Removing an entry doesn't uninstall the tool.
 - System packages that need root go into `VM_EXTRA_PACKAGES` in omarig's `config.env` instead.
 - **Docker and Docker Compose** are planned as an opt-in setting in `config.env`, rootless only
@@ -1018,16 +1019,16 @@ vm_shared_dirs:
     access: read
 ```
 
-- **Documents in the diff add-on:** `docs: true` marks a folder for the documents the seats write for you
-  (specs, spike results, reviews, reports). Each seat's note names these folders and says what goes
-  there, and the [diff add-on](#documents-how-specs-and-spike-results-reach-you) shows them. It
-  belongs on the team's entry; a seat's entry in `seat_access` takes it from there. A change
-  of `docs` alone changes only the notes, not the permissions.
+- **Documents in the diff add-on:** a folder marked `docs: true` is for the documents the seats
+  write for you (specs, spike results, reviews, reports). Each seat's note names these folders and
+  says what goes there, and the [diff add-on](#documents-how-specs-and-spike-results-reach-you)
+  shows them. It belongs on the team's entry; a seat's entry in `seat_access` takes it from there. A
+  change of `docs` alone changes only the notes, not the permissions.
 - **What it solves:** nobody approves single accesses any more. Each harness gets its own grant: Claude Code
   gets allow rules (`Read` for both access values, `Edit` for `read-write`; a `read` directory also gets
   a deny on `Edit`), Codex gets the `read-write` directories as writable roots.
-- **For one rig only:** `rig_shared_dirs` under a rig takes the same entries and gives them to that
-  rig's seats only, for example a spike folder no other team sees:
+- **For one rig only:** a `rig_shared_dirs` list under a rig takes the same entries and gives them
+  to that rig's seats only, for example a spike folder no other team sees:
 
   ```yaml
   rigs:
@@ -1091,16 +1092,17 @@ rigs:
 ```
 
 - **Only the lead reports** with the example above. For **all but one**, name that seat alone:
-  `seat_herdr_status: {dev.impl: off}`. Without `seat_herdr_status`, every seat reports, as before.
+  `seat_herdr_status: {dev.impl: off}`. Without `seat_herdr_status`, every seat reports.
 - **Status, notices and sound go together.** A seat that is off shows a plain terminal: no status,
-  no notice, no sound, and a bell it rings is dropped. herdr-app plays its sound for every seat that
-  shows a status, or for none, so a seat can't keep its status and lose only the sound; `rigs.yaml`
-  refuses a `sound` entry with that reason. To mute every sound, use herdr-app's Settings > Alerts.
+  no notice, no sound, and a bell it rings is dropped. For herdr-app, sound goes with the status: it
+  plays its sound for every seat that shows a status, or for none, so a seat can't keep its status
+  and lose only the sound. A `sound` entry in `rigs.yaml` is refused with that reason. To mute every
+  sound, use herdr-app's Settings > Alerts.
 - **An off seat never notices you**, not even when it is stuck and waits for an answer. Keep the
   seats on that ask you things.
 - **When it counts:** after `omarig rigs pull && omarig rigs up`, from the next time a tab opens
-  (`omarig open`); a tab that is open keeps what it had. No VM restart. `omarig attach` never
-  reports a status, so it isn't affected.
+  (`omarig open`); a tab that is open keeps what it had. No VM restart. Attaching with `omarig
+  attach` never reports a status, so it isn't affected.
 - **Values:** `on` or `off` (`true`/`false` work too). An unknown seat or another value stops
   `rigs pull` and `rigs up` with the fix. `rigs up` then starts and changes nothing; `rigs pull`
   has already fetched the change into the VM, so fix it in the team repo and pull again.
@@ -1190,7 +1192,7 @@ Notes:
 - `rigs up` never replaces an existing rig. Spec changes therefore only affect rigs that are started
   for the first time (see [next steps](#next-steps)). The exception is `vm_shared_dirs`, which is applied to
   existing rigs with `rig seat set-permissions` (see [Shared directories](#shared-directories-for-the-agents)).
-- `vm_shared_dirs` is applied to each seat of the rig, in its harness's format, in the working copy of the spec too.
+- Each seat of the rig gets `vm_shared_dirs` in its harness's format, in the working copy of the spec too.
 
 ### Seat compaction
 
@@ -1219,17 +1221,17 @@ helper and exception it should keep. `help-within-instructions` refuses every ot
 
 ### Models
 
-The example team sets `model: opus` on each member in `rigs/example-team/rig.yaml`. `opus` is an
-alias: Claude Code resolves it to its newest Opus each time a seat starts, so a Claude Code update
-brings a new model without a change in your team repo. A full ID, for example `claude-opus-5-5`,
-pins a seat to one model. Other aliases exist, such as `sonnet` and `haiku`
+The example team sets `model: opus` on each member in `rigs/example-team/rig.yaml`. The value `opus`
+is an alias: Claude Code resolves it to its newest Opus each time a seat starts, so a Claude Code
+update brings a new model without a change in your team repo. A full ID, for example
+`claude-opus-5-5`, pins a seat to one model. Other aliases exist, such as `sonnet` and `haiku`
 ([Claude Code: model aliases](https://code.claude.com/docs/en/model-config#model-aliases)).
 
 | A seat with | After a Claude Code update and a restart |
 |---|---|
 | `model: opus` (or another alias) | the alias's current model; it is resolved again at every start |
 | a full ID | the same model, until you change the value |
-| no `model:` (teams made before the template set one) | the model its conversation was saved on; an update doesn't move it (a new conversation starts on Claude Code's default) |
+| no `model:` (for example a team made from an older template without it) | the model its conversation was saved on; an update doesn't move it (a new conversation starts on Claude Code's default) |
 
 Two conditions: the seats need a restart (`omarig restart <team>`) to pick up the new model, and
 the installed Claude Code must know the model; Claude Code's docs name the version each model needs.
@@ -1257,8 +1259,8 @@ omarig rig seat set-model <seat@rig> --model opus --reason "model alias"
 omarig restart <team>
 ```
 
-`rig seat set-model` stores the new value; the next start or resume of the seat uses it. Repeat it
-for each seat you want to move.
+Setting it with `rig seat set-model` stores the new value; the next start or resume of the seat uses
+it. Repeat it for each seat you want to move.
 
 ---
 
@@ -1354,15 +1356,15 @@ setup` names the command that restarts them, `omarig restart --all`. The kernel 
 longer than two minutes), setup says so, keeps the version it has and goes on; run
 `omarig setup` again when the network is back.
 
-**Restart after an update:** a running seat keeps the Claude Code it started with. After
-`omarig setup` (or `omarig shell claude update`) updated it, run `omarig restart --all` (or `omarig restart <team>`), or
-`omarig update-claude`, which updates and restarts in one step. The restart waits
-until the team is quiet, restarts each Claude seat in the same conversation, and prints the
-version and model each one runs now. `--now` doesn't wait, and a seat in the middle of a turn
-loses that turn (files it already wrote stay; its conversation continues). A seat with no model
-set continues with the model its conversation was saved on; one set to a full model ID keeps
-that model, while an alias such as `opus` follows new models. The seats get new terminals:
-`omarig open <team>` attaches again.
+**Restart after an update:** a running seat keeps the Claude Code it started with. After `omarig
+setup` (or `omarig shell claude update`) updated it, run `omarig restart --all` (or `omarig restart
+<team>`), or `omarig update-claude`, which updates and restarts in one step. The restart waits until
+the team is quiet, restarts each Claude seat in the same conversation, and prints the version and
+model each one runs now. With `--now` it doesn't wait, and a seat in the middle of a turn loses that
+turn (files it already wrote stay; its conversation continues). A seat with no model set continues
+with the model its conversation was saved on; one set to a full model ID keeps that model, while an
+alias such as `opus` follows new models. The seats get new terminals: `omarig open <team>` attaches
+again.
 
 **Ubuntu image no longer available:** dated folders on cloud-images.ubuntu.com disappear after a few
 months; `omarig setup` checks this before it creates a VM. Update omarig first (`omarig self-update`).
@@ -2015,11 +2017,10 @@ Features omarig works on next, in order. Ideas and requests are welcome as
 
 ## Versions and changelog
 
-What each release brought, and what is coming: [CHANGELOG.md](CHANGELOG.md). `omarig version`
-shows which one you have.
-Steps you have to do when you update are in [MIGRATIONS.md](MIGRATIONS.md); ask Claude Code on
-your computer (omarig skill) to apply them.
-`omarig rigs pull`, `rigs up`, `setup` and `doctor` tell you when something there is left to do.
+What each release brought, and what is coming: [CHANGELOG.md](CHANGELOG.md). `omarig version` shows
+which one you have. Steps you have to do when you update are in [MIGRATIONS.md](MIGRATIONS.md); ask
+Claude Code on your computer (omarig skill) to apply them. The commands `omarig rigs pull`, `rigs
+up`, `setup` and `doctor` tell you when something there is left to do.
 
 ---
 

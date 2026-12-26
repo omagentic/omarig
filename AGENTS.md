@@ -198,7 +198,17 @@ smoke test. There is no build step.
     change names the attack pattern (its ID from `docs/security.md`), the measure and the test.
   - One logical change per commit. No AI attribution trailers.
 - User docs speak to the reader: what to do and why it matters to them. No notes on why the docs
-  are ordered or worded a certain way; that goes into the commit message.
+  are ordered or worded a certain way; that goes into the commit message. Four more rules for
+  every user doc, the changelog and omarig's help and hints:
+  - A changelog bullet opens with one bold sentence that says what the change does for the user,
+    not what it is called: "**The new diff add-on shows the file changes the agents made in a
+    browser window.**", not "The `diff` add-on:".
+  - Sentences are for people: no technical term or tool option as the opening. "Choose which
+    seats report to herdr-app: `seat_herdr_status` …", not "`seat_herdr_status` chooses …".
+  - Write generally, not from the occasion a feature was built for: "useful when all seats need a
+    restart, for example after a Claude Code update", not "for a new Claude Code".
+  - Where a doc offers a Claude Code way and a by-hand way, the Claude Code way comes first:
+    "ask Claude Code on your computer (omarig skill), or by hand (`MIGRATIONS.md`)".
 - Plans and drafts stay out of the repo (local `.plans/`, listed in `.git/info/exclude`).
 
 ## Definition of Done
@@ -233,9 +243,10 @@ that says what ran, where (OS, real or stubbed) and the result; anything not run
    A user-visible change adds a short bullet for users under `## Unreleased` in `CHANGELOG.md`,
    in the group for its kind: `feat` → Added; a changed behaviour or default, breaking ones
    included → Changed; `fix` → Fixed; a fix for an attack pattern in `docs/security.md` →
-   Security (not Fixed). A group that is not there yet is added. The release renames the
-   section to the version. Chores, tests and refactors get none; nothing is left for the
-   release.
+   Security (not Fixed). A group that is not there yet is added. The bullet opens with one bold
+   sentence on what the change does for users and sits next to the bullets of the same feature;
+   the release sorts `### Added` by benefit when it renames the section to the version. Chores,
+   tests and refactors get none; nothing else is left for the release.
    A change that asks something of users when they update (a renamed or removed setting or key, a
    step they must do by hand) also adds it under `## Unreleased` in `MIGRATIONS.md`, in the headings
    `config.env`, `rigs.yaml`, `Your team repo`, `By hand`; the release renames the section to the

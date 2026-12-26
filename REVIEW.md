@@ -101,7 +101,14 @@ A fixed value of a documented interface is fine when its source is cited next to
   notes about the docs themselves (why a section comes first) instead of help for the reader.
 - A user-visible change without its bullet under `## Unreleased` in `CHANGELOG.md`, in the group
   for its kind (Added, Changed, Fixed, Security), is a finding; chores, tests and refactors need
-  none.
+  none. A user-visible bullet that does not open with a bold sentence on what the change does for
+  users, or that stands apart from the bullets of its own feature, is a finding.
+- The four doc rules (AGENTS.md, Conventions, "User docs speak to the reader"): a bullet's bold
+  sentence says what the feature does for the user ("**The new diff add-on shows the file changes
+  the agents made in a browser window.**"); no technical term or tool option opens a sentence;
+  docs are written generally, not from the occasion a feature was built for; where Claude Code
+  and a by-hand way are both offered, Claude Code comes first. A doc, bullet, help text or hint
+  that breaks one is a finding.
 - A change that needs a user step without its entry in `MIGRATIONS.md` is a finding. A change that
   asks something of users when they update (a renamed or removed setting or key, a step they must do
   by hand) also adds it under `## Unreleased` in `MIGRATIONS.md`, in the headings `config.env`,

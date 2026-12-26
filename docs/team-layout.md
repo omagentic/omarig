@@ -77,7 +77,7 @@ unquoted `~` (which YAML reads as empty) is refused, and so is `repo_dirs` witho
 
 ## Several teams in one VM
 
-`team_home`, `repo_dirs` and `repos` can also be set under a rig in `rigs.yaml`. Per key, the
+A rig in `rigs.yaml` can also set its own `team_home`, `repo_dirs` and `repos`. Per key, the
 rig's own value replaces the top-level one for that rig; without it, the top-level one applies.
 Nothing is merged. So a team that runs without a team home keeps its layout while a new one gets its
 own:
@@ -101,11 +101,11 @@ rigs:
   its `seat_access` follows its own team home, and one into another rig's layout is refused.
 - The same repo may be listed under several rigs: with different team homes each gets its own
   clone, with the same one (or none) they share one. A top-level repo that no rig uses isn't cloned.
-- `rig_agents_md_additional` under a rig adds rules of its own to the shared team rules (see
+- A rig can add rules of its own to the shared team rules with `rig_agents_md_additional` (see
   [The team rules](#the-team-rules)).
 - Top-level `vm_shared_dirs` reach the seats of every rig; a relative path there follows the top-level
   `team_home`. To keep such a folder from a rig's seats, give them `seat_access`.
-- `rig_shared_dirs` under a rig takes the same entries and reaches only that rig's seats; a
+- A rig's own `rig_shared_dirs` takes the same entries and reaches only that rig's seats; a
   relative path there follows that rig's team home. A folder in both `vm_shared_dirs` and a rig's
   `rig_shared_dirs` stops `rigs up`, which names both entries. Two rigs may each list one folder:
   then the seats of both get it, as the file says.
@@ -127,15 +127,15 @@ What the template's `seat_access` gives each seat:
 | `dev-impl` | read | read | read and write | read | read and write, with its own clone inside |
 | `dev-review` | read | read | read | read and write | read and write |
 
-`seat_access` restricts a rig's `rig_shared_dirs` folders the same way. No seat gets the whole
-team home or another seat's folder. A developer clones the project into its
-own seat folder (`git clone ~/work/projects/<project>/repo`) and works only there. The one write a
-developer does to the checkout is pushing its branch to it (`git push origin <branch>`), so the
-reviewer can fetch it when the project has no remote; git does that, not Claude's `Edit` tool, so
-the read rule doesn't stop it (the rules guide the tools, they are no barrier: see A26 in
-[security](security.md)). If your lead should write specifications too, give `orch.lead`
-`access: read-write` on `specs`. Who writes `spikes` is your team's choice in the same way: the
-template has the implementer write it, because a spike is usually a developer's work.
+A rig's `rig_shared_dirs` folders are restricted by `seat_access` the same way. No seat gets the
+whole team home or another seat's folder. A developer clones the project into its own seat folder
+(`git clone ~/work/projects/<project>/repo`) and works only there. The one write a developer does to
+the checkout is pushing its branch to it (`git push origin <branch>`), so the reviewer can fetch it
+when the project has no remote; git does that, not Claude's `Edit` tool, so the read rule doesn't
+stop it (the rules guide the tools, they are no barrier: see A26 in [security](security.md)). If
+your lead should write specifications too, give `orch.lead` `access: read-write` on `specs`. Who
+writes `spikes` is your team's choice in the same way: the template has the implementer write it,
+because a spike is usually a developer's work.
 
 ## Documents
 

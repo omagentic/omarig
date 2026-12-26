@@ -421,10 +421,10 @@ OpenRig, and the Node packages the agents install for their projects, come with 
 - **pnpm stays at the pinned version:** a project can name another pnpm (`packageManager`,
   `devEngines.packageManager` in `package.json`), and pnpm downloads and runs it by default
   (`pmOnFail: download`). omarig sets `pm-on-fail` to `ignore` in pnpm's global config, and as
-  `pnpm_config_pm_on_fail=ignore` in the `~/.bashrc` block and the OpenRig daemon's unit,
-  because a project's `pnpm-workspace.yaml` beats the global config and the variable beats the
-  project file (measured with pnpm 12.29.0). `ignore` keeps the running pnpm without a message;
-  pnpm's docs name it for version management by an external tool.
+  `pnpm_config_pm_on_fail=ignore` in the `~/.bashrc` block and the OpenRig daemon's unit, because a
+  project's `pnpm-workspace.yaml` beats the global config and the variable beats the project file
+  (measured with pnpm 12.29.0). With `ignore`, the running pnpm stays, without a message; pnpm's
+  docs name it for version management by an external tool.
 - **Where `rig` lands:** pnpm's `global-bin-dir` is set to `~/.local/bin`, which is already on the
   PATH of the `~/.bashrc` block, the systemd units and every running seat. pnpm refuses a global
   install while its bin directory isn't on the PATH (`ERR_PNPM_GLOBAL_BIN_DIR_NOT_IN_PATH`,
@@ -738,10 +738,10 @@ prints the restart commands only when the version changed. A failed or timed-out
 warning, and setup goes on.
 
 **Why:** the update is a script of its own so that its paths (changed, unchanged, failed, timed out)
-can be tested with a stub `claude`, without a VM, and so that OMARIG-115 can call the same script.
-omarig compares the two `claude --version` answers and does not read more from claude's output.
-A network problem must not stop the VM setup. Seats that are running keep their version until they
-restart, so setup prints the restart commands and does not restart them itself.
+can be tested with a stub `claude`, without a VM, and so that `omarig update-claude` can call the
+same script. omarig compares the two `claude --version` answers and does not read more from claude's
+output. A network problem must not stop the VM setup. Seats that are running keep their version
+until they restart, so setup prints the restart commands and does not restart them itself.
 
 ## Shell formatter: shfmt
 
@@ -1270,7 +1270,7 @@ once, with `claude -p` and its JSON output, and changes nothing.
 - A team argument: the update is for the whole VM; `omarig restart <team>` exists for one team.
 
 **Trade-offs**
-- `--check` sends one short request through the user's Claude account.
+- The check (`--check`) sends one short request through the user's Claude account.
 - A seat whose version can't be read is no reason to restart; `omarig restart` does it anyway.
 - A seat set to a full model ID keeps that model; only an alias follows new models.
 

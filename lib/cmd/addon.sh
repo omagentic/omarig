@@ -121,7 +121,8 @@ addon::help() {
   IFS= read -r -d '' text <<'EOF' || true
   addon list|enable|disable <name>
                      List the add-ons that forward a port to the host, or
-                     switch one. First one: web-ui (the OpenRig web UI)
+                     switch one: web-ui (the OpenRig web UI) or diff (a
+                     seat's changes in the browser)
 EOF
   printf '%s' "${text}"
 }
