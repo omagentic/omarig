@@ -1055,7 +1055,12 @@ pc "SEAT_COMPACT_PERCENT='0'"
 expect_not "back to 0: no rig config call" '.' "$CALLS"
 expect "back to 0: OpenRig keeps what it had" '^true$' "$RCFG/policies.claude_compaction.enabled"
 pc "OPEN_IN='herdr'"
-expect "an older vm.env without the setting: the default 40" '^rig config set policies\.claude_compaction\.threshold_percent 40$' "$CALLS"
+expect "an older vm.env without the setting: the default 70" '^rig config set policies\.claude_compaction\.threshold_percent 70$' "$CALLS"
+rm -f "$RCFG"/*
+pc "SEAT_COMPACT_PERCENT='70'"
+expect "70: threshold set, then switched on" '^rig config set policies\.claude_compaction\.threshold_percent 70 rig config set policies\.claude_compaction\.enabled true $' <(grep ' set ' "$CALLS" | tr '\n' ' ')
+pc "SEAT_COMPACT_PERCENT='70'"
+expect_not "70, second run: nothing set" ' set ' "$CALLS"
 rm -f "$RCFG"/*
 GET_FAIL=1 pc "SEAT_COMPACT_PERCENT='40'"
 expect "rig config get fails: provisioning goes on" '^exit=0$'

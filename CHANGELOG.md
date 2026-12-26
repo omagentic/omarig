@@ -79,6 +79,12 @@ its date, and the tag carries its text.
 - The example team sets `model: opus` for its Claude seats: after a Claude Code update and a
   restart they use the newest Opus without a change in your team repo. A full ID pins a seat.
   Existing teams are not changed; the README's "Models" section says how to move their seats.
+- Seats compact later by default: at 70 % of their context window instead of 40 %. A seat loses less
+  detail and spends fewer turns on compaction. `omarig setup` moves a `SEAT_COMPACT_PERCENT=40` in
+  your settings file to 70 once and says so; any other value, `0` included, stays, and a missing
+  line now means 70. To keep 40, ask Claude Code "keep my seats compacting at 40 %" (omarig
+  skill) after that setup, or run `omarig config set SEAT_COMPACT_PERCENT 40`, then `omarig setup`
+  (OMARIG-116).
 
 ### Fixed
 

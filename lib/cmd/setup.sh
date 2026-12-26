@@ -22,7 +22,7 @@ setup::parse_args() {
 
 # Creates config.env from the example for the default VM if there is none, then
 # checks everything that can stop setup, before host/install.sh installs
-# anything.
+# anything, and moves an old default in the settings file.
 # Globals:
 #   FIRST_TEAM_ASK, REPO_ROOT, SELECTED_VM (read)
 # Outputs:
@@ -48,6 +48,7 @@ setup::check() {
   check_ui_port
   warn_pin_overrides
   setup::check_image
+  setup::migrate_compact
 }
 
 # Installs the host tools, writes the Lima template and the SSH config, removes
@@ -271,6 +272,38 @@ setup::check_image() {
       "Creating the VM downloads the Ubuntu image from there: check the" \
       "network, then run omarig setup again." ;;
   esac
+}
+
+# Moves SEAT_COMPACT_PERCENT from 40, the default until 0.3, to 70, once per VM
+# (OMARIG-116). The marker file keeps a 40 the user sets afterwards. A line that
+# can't be rewritten is only named: setup goes on with 40.
+# Globals:
+#   CONFIG_FILE, STATE_DIR, VM_NAME (read)
+#   SEAT_COMPACT_PERCENT (changed, and written through write_setting, A34)
+# Outputs:
+#   A line about the move to stdout; a warning to stderr.
+# Returns:
+#   0, also when the line can't be rewritten.
+setup::migrate_compact() {
+  local marker="${STATE_DIR}/${VM_NAME}.seat-compact-70" out
+  [[ ! -e "${marker}" ]] || return 0
+  if [[ "${SEAT_COMPACT_PERCENT}" = 40 ]]; then
+    if out=$(write_setting SEAT_COMPACT_PERCENT 70 2>&1); then
+      SEAT_COMPACT_PERCENT=70
+      info "SEAT_COMPACT_PERCENT was 40, the old default: it is now 70 in" \
+        "${CONFIG_FILE}, so seats compact later and lose less. To keep 40:" \
+        "$(omarig_cmd) config set SEAT_COMPACT_PERCENT 40, then" \
+        "$(omarig_cmd) setup."
+    else
+      # Not `config set` as the fix: it refuses the same line.
+      warn "could not change SEAT_COMPACT_PERCENT in ${CONFIG_FILE}" \
+        "(${out#omarig: }); the old default 40 stays. For the new default," \
+        "write SEAT_COMPACT_PERCENT=70 there yourself, then run" \
+        "$(omarig_cmd) setup."
+    fi
+  fi
+  mkdir -p "${STATE_DIR}"
+  : >"${marker}"
 }
 
 # Removes the command links ~/.local/bin/omarig-<vm> that older setups made for

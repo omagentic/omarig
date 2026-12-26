@@ -241,7 +241,7 @@ fi
 # daemon reads both keys on every context sample, so no restart is needed. 0
 # leaves OpenRig's own values alone. The threshold goes first, so the policy
 # never switches on at an old one.
-compact_want=${SEAT_COMPACT_PERCENT:-40}
+compact_want=${SEAT_COMPACT_PERCENT:-70}
 if [[ "${compact_want}" != 0 ]]; then
   compact_key=policies.claude_compaction
   if [[ "$(rig config get "${compact_key}.threshold_percent" 2>/dev/null \

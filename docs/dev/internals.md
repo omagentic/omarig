@@ -59,6 +59,7 @@ systemd user units of `agent`: `openrig-daemon` (enabled, started by `omarig log
 | Path | What |
 |---|---|
 | `.state/<vm>.yaml`, `.state/<vm>.applied` | rendered template and last applied VM config (git-ignored) |
+| `.state/<vm>.seat-compact-70` | empty; `setup` has looked at this VM's `SEAT_COMPACT_PERCENT` once (`setup::migrate_compact`), so a 40 set later stays (git-ignored) |
 | `~/.config/omarig/ssh/<vm>.conf` | SSH config for `lima-<vm>` |
 | `~/.local/state/omarig/bridge-<vm>.{pid,log}` | `omarig bridge` |
 | `~/.local/state/omarig/cmux-<vm>.json` | workspace/surface handles with `OPEN_IN=cmux` |
