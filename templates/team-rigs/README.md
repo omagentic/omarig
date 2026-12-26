@@ -39,8 +39,9 @@ Files you send with `omarig put <file> <rig>` appear for that rig's seats under
 
 With `team_home: ~/work` (set in this template) each project gets a folder in the VM, with its
 checkout (`repo/`, for reading) and the folders for its results that `project_dirs` names (here
-`specs/` and `reviews/`; name the ones your team's work needs, and change the `seat_shared_dirs`
-paths and the requirements and reviewer roles to match), and each seat starts in a
+`specs/`, `spikes/` and `reviews/`; name the ones your team's work needs, and change the
+`seat_shared_dirs` paths and the requirements, implementer and reviewer roles to match), and each
+seat starts in a
 folder of its own (`seats/<rig>/<pod>-<member>/`, where a developer keeps its clone). Each member's
 `cwd: "@seat"` in `rig.yaml` stands for that folder and follows `team_home` (OpenRig needs a `cwd`
 for every member), and
@@ -48,7 +49,9 @@ for every member), and
 `team_home` (`projects/<name>/specs`), so `team_home` is the one place to change. The rules
 in `team-home/AGENTS.md` tell the seats what goes where and that each task names its project;
 omarig gives them to every seat at its start, whatever its runtime. Edit them there. omarig's
-`docs/team-layout.md` explains the layout.
+`docs/team-layout.md` explains the layout. The `project_dirs` folders are where the seats put
+what you read, and the diff add-on shows them to you (omarig's README, "Documents: how specs and
+spike results reach you").
 
 For your own project, change `repos:` in `rigs.yaml` and the `projects/example-project/` paths
 under `seat_shared_dirs`. Nothing else names the project: the culture, the roles and the rules

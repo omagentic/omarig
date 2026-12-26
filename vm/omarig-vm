@@ -62,6 +62,7 @@ expects; another number exits 78):
 """
 import hashlib
 import ipaddress
+import itertools
 import json
 import os
 import re
@@ -105,9 +106,18 @@ SECRET_VALUE_RULE = "one line of 8 to 8192 printable ASCII characters, without s
 POLICIES = {"builtin:locked", "builtin:standard", "builtin:open", "builtin:yolo", "builtin:auto", "none"}
 # shared_dirs (A26): paths the seats may read, or read and write, without asking each time.
 SHARED_ACCESS = ("read", "read-write")
-SHARED_KEYS = {"path", "access"}
+# docs (OMARIG-100): true marks a folder the person reads; the seats' note says so, the diff add-on shows it.
+SHARED_KEYS = {"path", "access", "docs"}
 SHARED_PATH_RE = re.compile(r"[A-Za-z0-9._/~+@-]{1,200}")
 SHARED_MAX = 16
+# The seat note's words for a document folder (OMARIG-100, A26). They don't name the diff add-on: the note
+# must not change when the add-on is switched.
+NOTE_DOCS_MARK = "the person you work for reads this folder"
+NOTE_DOCS_TEXT = (f'The folders marked "{NOTE_DOCS_MARK}" are where your documents go: specifications, spike '
+                  "documents, plans, reviews and reports, as Markdown (.md) or plain text, with a clear title and "
+                  "the result first. That person reads them in a browser next to the diffs of your repos, so a "
+                  "document that is not in one of these folders is not seen. Files and folders whose names start "
+                  "with a dot, and symbolic links, are not shown. Never put a secret or a credential in these folders.")
 # project_dirs (A27): the folders omarig makes in every project beside its `repo`, by plain name.
 PROJECT_DIRS_MAX = 16
 # The team rules: team-home/AGENTS.md in the team repo, copied beside a staged spec as RULES_FILE and
@@ -779,12 +789,14 @@ def manifest_project_dirs(data, team_home, rig=None):
 def team_home_shared(team_home, repos, project_dirs, rig):
     """The shared directories the team-home layout gives every seat, per project: its checkout to read and
     the folders of project_dirs to write. Siblings, never projects/ itself: a read parent would deny writing
-    them. And the rig's own inbox to read, where `omarig put` stores files (OMARIG-102, A44)."""
-    out = [{"path": inbox_dir(team_home, rig), "access": "read"}] if rig else []
+    them. And the rig's own inbox to read, where `omarig put` stores files (OMARIG-102, A44). The
+    project_dirs folders are document folders (docs: true); the inbox and the checkout are not, the
+    checkout's changes show as a diff."""
+    out = [{"path": inbox_dir(team_home, rig), "access": "read", "docs": False}] if rig else []
     for r in repos:
         base = os.path.join(team_home, "projects", r["name"])
-        out.append({"path": os.path.join(base, "repo"), "access": "read"})
-        out += [{"path": os.path.join(base, d), "access": "read-write"} for d in project_dirs]
+        out.append({"path": os.path.join(base, "repo"), "access": "read", "docs": False})
+        out += [{"path": os.path.join(base, d), "access": "read-write", "docs": True} for d in project_dirs]
     return out
 
 
@@ -807,10 +819,11 @@ def manifest_secrets(data):
 def manifest_shared(data, root, rigs, layouts, team_home=None):
     """`shared_dirs` (every rig's list) and `seat_shared_dirs` (a rig's restrictions), validated (A26, A27).
 
-    Returns (team, restrictions): team maps a rig name to its list of {path, access}: the top-level
+    Returns (team, restrictions): team maps a rig name to its list of {path, access, docs}: the top-level
     entries and the directories its own layout derives (team_home_shared; an entry the team writes for
     the same path wins), so no rig gets another's. restrictions maps a rig name to
-    {"<pod>.<member>": [{path, access}]}, checked against that rig's list. A path without ~/ or / is
+    {"<pod>.<member>": [{path, access, docs}]}, checked against that rig's list; a seat's entry takes
+    the team entry's docs flag. A path without ~/ or / is
     relative to the top-level team home in shared_dirs and to the rig's in seat_shared_dirs
     (projects/<name>/repo). Every error names the entry.
     """
@@ -823,11 +836,11 @@ def manifest_shared(data, root, rigs, layouts, team_home=None):
         die(f"rigs.yaml: shared_dirs: at most {SHARED_MAX} entries (got {len(raw)})")
     listed, seen = [], {}
     for i, entry in enumerate(raw, 1):
-        path, access = normalize_shared_dir(entry, f"entry {i}", team_home)
+        path, access, docs = normalize_shared_dir(entry, f"entry {i}", team_home)
         if path in seen:
             die(f"rigs.yaml: shared_dirs: entries {seen[path]} and {i} name the same directory; keep one")
         seen[path] = i
-        listed.append({"path": path, "access": access})
+        listed.append({"path": path, "access": access, "docs": docs})
     team = {}
     for name, lay in layouts.items():
         derived = team_home_shared(lay["home"], lay["repos"], lay["project_dirs"], name) if lay["home"] else []
@@ -840,6 +853,7 @@ def manifest_shared(data, root, rigs, layouts, team_home=None):
         name = rig["name"]
         home = layouts[name]["home"]
         access_of = {d["path"]: d["access"] for d in team[name]}
+        docs_of = {d["path"]: d["docs"] for d in team[name]}
         if not isinstance(raw_seats, dict):
             die(f"rigs.yaml: rig {name}: `seat_shared_dirs:` must map <pod>.<member> to a list of shared directories")
         seats = spec_seats(os.path.join(root, rig["spec"]))
@@ -854,12 +868,12 @@ def manifest_shared(data, root, rigs, layouts, team_home=None):
             lst = []
             for j, entry in enumerate(entries, 1):
                 where = f"rig {name}, seat {key}, entry {j}"
-                path, access = normalize_shared_dir(entry, where, home)
+                path, access, _ = normalize_shared_dir(entry, where, home, seat=True)
                 if path not in access_of:
                     die(f"rigs.yaml: {where}: {unlisted(path, home)}")
                 if access == "read-write" and access_of[path] == "read":
                     die(f"rigs.yaml: {where}: the team lists this directory as read; a seat can't raise its access")
-                lst.append({"path": path, "access": access})
+                lst.append({"path": path, "access": access, "docs": docs_of[path]})
             restrictions[name][key] = lst
     return team, restrictions
 
@@ -912,25 +926,32 @@ def unlisted(path, team_home):
             "path: projects/<name>/repo")
 
 
-def normalize_shared_dir(entry, where, team_home=None):
+def normalize_shared_dir(entry, where, team_home=None, seat=False):
     """One shared_dirs entry, checked (A26): an absolute path (or, with a team home, one relative to it)
     strictly below the agent's home, no dot components, not the team repo or the staging folder,
-    symlinks resolved. Returns (path, access). Messages name the entry by its number and never echo
-    the value."""
+    symlinks resolved. Returns (path, access, docs). `docs` is only for the team's entries; a
+    seat_shared_dirs entry (`seat`) that has it is refused. Messages name the entry by its number and
+    never echo the value."""
     if not isinstance(entry, dict):
         die(f"rigs.yaml: shared_dirs: {where} must be a mapping with `path` and optional `access`, "
             "e.g. path: ~/work/specs")
     for key in entry:
         if key not in SHARED_KEYS:
-            die(f"rigs.yaml: shared_dirs: {where} has an unknown key; allowed: path, access")
+            die(f"rigs.yaml: shared_dirs: {where} has an unknown key; allowed: path, access, docs")
     path = entry.get("path")
     if not isinstance(path, str):
         die(f"rigs.yaml: shared_dirs: {where} needs a `path` (text), e.g. path: ~/work/specs")
     access = entry.get("access", "read")
     if not isinstance(access, str) or access not in SHARED_ACCESS:
         die(f"rigs.yaml: shared_dirs: {where}: access must be `read` (the default) or `read-write`")
+    if seat and "docs" in entry:
+        die(f"rigs.yaml: {where}: `docs` belongs on the team's shared_dirs entry for this directory, "
+            "not on a seat's")
+    docs = entry.get("docs", False)
+    if not isinstance(docs, bool):
+        die(f"rigs.yaml: shared_dirs: {where}: docs must be true or false")
     example = "e.g. ~/work/specs, or with team_home: projects/<name>/specs"
-    return home_path(path, f"shared_dirs: {where}", example, team_home or ""), access
+    return home_path(path, f"shared_dirs: {where}", example, team_home or ""), access, docs
 
 
 def home_path(path, where, example, base=None):
@@ -1119,7 +1140,9 @@ def apply_shared(data, spec_dir, team, restrictions, keep=(), notes=None):
 
 
 def seat_note(seat, dirs):
-    """The text a seat reads at its start: its name, its shared directories and what it may do in each."""
+    """The text a seat reads at its start: its name, its shared directories and what it may do in each.
+    Document folders (docs: true) get a marker and one paragraph on what goes there; without one the
+    note is the one before OMARIG-100, byte for byte."""
     lines = [f"# Shared directories for {seat} (from omarig)", "",
              f"Setup note for {seat}, no reply needed. omarig gives {seat} these directories; work in them without asking for permission:", ""]
     for d in dirs:
@@ -1127,7 +1150,10 @@ def seat_note(seat, dirs):
         real_home = os.path.realpath(HOME)
         shown = "~/" + os.path.relpath(path, real_home) if path.startswith(real_home + os.sep) else path
         access = "read and write" if d["access"] == "read-write" else "read only, do not write there"
-        lines.append(f"- {shown} ({access})")
+        reads = f"; {NOTE_DOCS_MARK}" if d.get("docs") else ""
+        lines.append(f"- {shown} ({access}{reads})")
+    if any(d.get("docs") for d in dirs):
+        lines += ["", NOTE_DOCS_TEXT]
     lines += ["", "Use them for the files your work needs (specs, reviews, notes) instead of asking for a path each time.",
               "Anything outside this list still needs approval.", ""]
     return "\n".join(lines)
@@ -3509,7 +3535,7 @@ DIFF_CSP = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inl
             "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 # The two diff modes (round 3): the request's value is only compared with these, never passed on.
 DIFF_MODES = ("against-main", "uncommitted")
-DIFF_PAGE_RE = re.compile(r"/s/([^/?#]{1,250})/(diff\.json|md\.json)?")
+DIFF_PAGE_RE = re.compile(r"/s/([^/?#]{1,250})/(diff\.json|md\.json|doc\.json)?")
 DIFF_GIT_SECONDS = 30
 DIFF_BUILDS = 2  # diff builds at once, over all clients: no request can start unbounded git work
 # Limits: a seat could produce any amount of change; past these the page says what it left out.
@@ -3518,6 +3544,14 @@ DIFF_BUILDS = 2  # diff builds at once, over all clients: no request can start u
 DIFF_REPOS_MAX = 40
 DIFF_BRANCH_MAX = 200
 DIFF_UNTRACKED_MAX = 500
+# Document folders (OMARIG-100, A38): the shared_dirs entries with docs: true, after all repos in the
+# DIFF_REPOS_MAX total, one slot each. The walk looks at no more than DIFF_DOC_LOOKED entries per
+# folder (skipped ones count), and reads no more of a folder than that (one entry more, to tell that it
+# stopped), lists at most DIFF_DOC_FILES files and goes DIFF_DOC_DEPTH folders deep.
+DIFF_DOC_FILES = 500
+DIFF_DOC_LOOKED = 5000
+DIFF_DOC_DEPTH = 10
+DIFF_DOC_NAME_MAX = 255
 DIFF_BYTES_MAX = 20 * 1024 * 1024
 # AC5's draw rules, decided here so they're tested without a browser.
 DIFF_FILE_LINES = 400
@@ -3549,9 +3583,15 @@ DIFF_MD_SLOW = f"took too long to show (over {DIFF_MD_SECONDS} seconds)"
 DIFF_MD_COMPLEX = f"too complex for the reading view (over {DIFF_MD_MEMORY >> 20} MiB of memory)"
 DIFF_MD_BUSY = "the reading view is busy with another file; try again"
 DIFF_MD_FAILED = "the reading view could not show this file"
+DIFF_DOC_GONE = "not found in the folder any more; reload the page"
+DIFF_DOC_NOT_REGULAR = "not shown: not a regular file"
+DIFF_DOC_MISSING = "folder not found"
+DIFF_DOC_NOT_FOLDER = "not shown: not a folder, or reached through a symbolic link"
+DIFF_DOC_NO_ACCESS = "not shown: the agents' user may not read this folder"
 # Notes that stay true until the page loads its data again: the page keeps them; it asks again
 # after the others (busy, gone, failed).
-DIFF_MD_FINAL = (DIFF_MD_NOT_REGULAR, DIFF_MD_TOO_LARGE, DIFF_MD_BINARY, DIFF_MD_SLOW, DIFF_MD_COMPLEX)
+DIFF_MD_FINAL = (DIFF_MD_NOT_REGULAR, DIFF_MD_TOO_LARGE, DIFF_MD_BINARY, DIFF_MD_SLOW, DIFF_MD_COMPLEX,
+                 DIFF_DOC_NOT_REGULAR)
 
 
 def diff_seat_cwd(seat):
@@ -3571,12 +3611,12 @@ def diff_seat_cwd(seat):
     return rows[0]
 
 
-def diff_seat_repos(cwd):
+def diff_seat_repos(cwd, manifest_repos):
     """The repos of the page as [{path, group, worktree, branch}], and whether more were cut off.
 
     The seat's own ("own"): the working directory if it is a repo, else every directory with a .git
     exactly one level below it (never deeper, never a link out of it). Then the repos of rigs.yaml
-    that exist ("shared"). Each repo is followed by its worktrees (diff_worktrees). A path is listed
+    (manifest_repos, from diff_manifest) that exist ("shared"). Each repo is followed by its worktrees (diff_worktrees). A path is listed
     once, own before shared; at most DIFF_REPOS_MAX in all, and the rest is neither built nor listed."""
     own = []
     if os.path.exists(os.path.join(cwd, ".git")):
@@ -3592,7 +3632,7 @@ def diff_seat_repos(cwd):
                 real = os.path.realpath(e.path)
                 if os.path.dirname(real) == base:
                     own.append(real)
-    shared = [os.path.realpath(p) for p in diff_manifest_repos() if os.path.exists(os.path.join(p, ".git"))]
+    shared = [os.path.realpath(p) for p in manifest_repos if os.path.exists(os.path.join(p, ".git"))]
     out, seen = [], set()
     for group, paths in (("own", own), ("shared", shared)):
         for repo in paths:
@@ -3685,19 +3725,136 @@ def diff_worktree_ok(path, common):
     return diff_common_dir(path) == common
 
 
-def diff_manifest_repos():
-    """Where rigs up clones the repos of rigs.yaml (every rig's layout, each folder once), or [] when there
-    is no valid rigs.yaml."""
+def diff_manifest():
+    """From one read of rigs.yaml: where rigs up clones its repos (every rig's layout, each folder once),
+    and its document folders: every rig's shared directories with docs: true, rigs in manifest order,
+    each in the order manifest_shared lists them, each path once (OMARIG-100; every seat's page shows
+    all of them). ([], []) when there is no valid rigs.yaml: load_manifest checked every path (A26,
+    A27), and a broken file must not take the view down."""
     import contextlib
     import io
     if not os.path.isfile(os.path.join(rigs_root(), "rigs.yaml")):
-        return []
+        return [], []
     try:
         with contextlib.redirect_stderr(io.StringIO()):  # its errors are for rigs up, not this log
-            _, _, _, _, layouts, _ = load_manifest(rigs_root())
-    except (SystemExit, Exception):  # a broken rigs.yaml must not take the view down
-        return []
-    return [dest for _r, dest in clone_places(layouts)]
+            _, _, _, (team, _), layouts, _ = load_manifest(rigs_root())
+    except (SystemExit, Exception):
+        return [], []
+    docs = []
+    for dirs in team.values():
+        docs += [d["path"] for d in dirs if d["docs"] and d["path"] not in docs]
+    return [dest for _r, dest in clone_places(layouts)], docs
+
+
+def diff_doc_folder(path):
+    """One document folder for the page: {name, path, files, filesLeftOut, cutShort}, or {name, path,
+    error} when it can't be walked."""
+    entry = {"name": os.path.basename(path), "path": shown(path)}
+    files, left_out, cut_short, error = diff_doc_walk(path)
+    if error:
+        entry["error"] = error
+    else:
+        entry.update(files=files, filesLeftOut=left_out, cutShort=cut_short)
+    return entry
+
+
+def diff_doc_walk(root):
+    """The files of a document folder as (files, left out, cut short, None), or (None, 0, False, note).
+
+    A seat writes these folders, so any entry may be a link to a secret or to /. The folder is opened
+    one component at a time from / with O_NOFOLLOW (a folder swapped for a link since rigs.yaml was
+    checked is not entered), and so is every folder below it. Never listed or opened: names that start
+    with a dot, symbolic links, anything that is neither a regular file nor a folder, names that are
+    not printable UTF-8 or over DIFF_DOC_NAME_MAX characters (A38). Depth first, names sorted; a file
+    is {path (relative), size, md}. No file is read. Past DIFF_DOC_FILES files the rest is counted as
+    left out; past DIFF_DOC_LOOKED entries, or for a folder more than DIFF_DOC_DEPTH levels below the
+    root, the walk is cut short. A folder is read only as far as the walk may still look (a seat could
+    fill one with millions of entries), so in a folder past the limit the names shown are the first
+    ones in the file system's order, sorted."""
+    try:
+        fd = diff_doc_open(root)
+    except FileNotFoundError:
+        return None, 0, False, DIFF_DOC_MISSING
+    except PermissionError:
+        return None, 0, False, DIFF_DOC_NO_ACCESS
+    except OSError:
+        return None, 0, False, DIFF_DOC_NOT_FOLDER
+    state = {"files": [], "left": 0, "looked": 0, "short": False}
+    try:
+        diff_doc_scan(fd, "", 0, state)
+    finally:
+        os.close(fd)
+    return state["files"], state["left"], state["short"], None
+
+
+def diff_doc_open(root):
+    """A descriptor of the folder root (an absolute path), every component opened from / with
+    O_NOFOLLOW, or OSError: a link anywhere on the way is not followed."""
+    flags = os.O_RDONLY | os.O_DIRECTORY
+    fd = os.open("/", flags)
+    try:
+        for part in root.split("/"):
+            if part in ("", "."):
+                continue
+            if part == "..":
+                raise NotADirectoryError(root)
+            nxt = os.open(part, flags | os.O_NOFOLLOW, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+    except OSError:
+        os.close(fd)
+        raise
+    return fd
+
+
+def diff_doc_scan(fd, prefix, depth, state):
+    """Adds the files of the open folder fd (prefix: its relative path) to state, then those of its
+    folders, as diff_doc_walk describes; sets state["short"] when it stops at a limit."""
+    try:
+        with os.scandir(fd) as it:
+            # One entry more than may still be looked at, so the loop below notes that it stopped.
+            entries = sorted(itertools.islice(it, DIFF_DOC_LOOKED - state["looked"] + 1), key=lambda e: e.name)
+    except OSError:
+        return
+    for e in entries:
+        if state["looked"] >= DIFF_DOC_LOOKED:
+            state["short"] = True
+            return
+        state["looked"] += 1
+        if not diff_doc_name_ok(e.name):
+            continue
+        try:
+            if e.is_symlink():
+                continue
+            if e.is_file(follow_symlinks=False):
+                if len(state["files"]) >= DIFF_DOC_FILES:
+                    state["left"] += 1
+                    continue
+                size = e.stat(follow_symlinks=False).st_size
+                path = prefix + e.name
+                state["files"].append({"path": path, "size": size, "md": path.lower().endswith(".md")})
+            elif e.is_dir(follow_symlinks=False):
+                if depth >= DIFF_DOC_DEPTH:
+                    state["short"] = True
+                    continue
+                sub = os.open(e.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+                try:
+                    diff_doc_scan(sub, prefix + e.name + "/", depth + 1, state)
+                finally:
+                    os.close(sub)
+        except OSError:
+            continue
+
+
+def diff_doc_name_ok(name):
+    """True for a name the walk may show: no leading dot, printable, valid UTF-8, not too long."""
+    if name.startswith(".") or len(name) > DIFF_DOC_NAME_MAX or not name.isprintable():
+        return False
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:  # a byte that isn't UTF-8 comes in as a surrogate
+        return False
+    return True
 
 
 def diff_git(repo, args, ok=(0,)):
@@ -3938,7 +4095,10 @@ def diff_plan(repos):
 def diff_data(seat, cwd, ws, mode):
     """The page's data for one seat: every repo's changes in the mode and the draw rules. With ws
     (Hide whitespace changes), a file whose diff is empty with -w stays, marked wsOnly."""
-    entries, cut_off = diff_seat_repos(cwd)
+    manifest_repos, doc_dirs = diff_manifest()
+    entries, cut_off = diff_seat_repos(cwd, manifest_repos)
+    slots = 0 if cut_off else DIFF_REPOS_MAX - len(entries)
+    docs = [diff_doc_folder(p) for p in doc_dirs[:slots]]
     repos = []
     for e in entries:
         r = diff_repo(e["path"], ws, mode)
@@ -3955,7 +4115,8 @@ def diff_data(seat, cwd, ws, mode):
                 f["diff"], f["tooLarge"] = "", True
     total = diff_plan(repos)
     return {"seat": seat, "cwd": shown(cwd), "mode": mode, "whitespace": ws, "repos": repos,
-            "reposCutOff": cut_off, "reposMax": DIFF_REPOS_MAX, "totalLines": total}
+            "reposCutOff": cut_off, "reposMax": DIFF_REPOS_MAX, "totalLines": total,
+            "docs": docs, "docsCutOff": len(doc_dirs) - len(docs)}
 
 
 def diff_md_offered(f):
@@ -4012,20 +4173,77 @@ def diff_md_doc(cwd, index, path):
     found, note = diff_md_file(cwd, index, path)
     if note is None:
         data, note = diff_md_read(*found)
-    if note is None and len(data) > DIFF_MD_FILE_BYTES:
+    if note:
+        return {"note": note, "final": note in DIFF_MD_FINAL}
+    return diff_md_answer(data, True)
+
+
+def diff_md_answer(data, parse):
+    """The answer for a file's first DIFF_MD_FILE_BYTES + 1 bytes: a note when it is larger or has a NUL
+    byte, else with parse the reading view's {"tree": [...]} (or the parse's note), without it
+    {"text": the text, bad bytes replaced}."""
+    if len(data) > DIFF_MD_FILE_BYTES:
         note = DIFF_MD_TOO_LARGE
-    elif note is None and b"\0" in data:
+    elif b"\0" in data:
         note = DIFF_MD_BINARY
-    if note is None:
+    elif not parse:
+        return {"text": data.decode("utf-8", "replace")}
+    else:
         tree, note = diff_md_parse(data.decode("utf-8", "replace").replace("\r\n", "\n"))
     return {"note": note, "final": note in DIFF_MD_FINAL} if note else {"tree": tree}
+
+
+def diff_doc_query(query):
+    """doc.json's query as (folder index, path, None), or (None, None, 404): exactly doc=<number> and
+    path=<percent-encoded>. The path is only compared with the names diff_doc_walk lists; it is never
+    opened as given (A38)."""
+    import urllib.parse
+    fields = {}
+    for part in query.split("&") if query else []:
+        key, eq, value = part.partition("=")
+        if not eq or key in fields or key not in ("doc", "path"):
+            return None, None, 404
+        fields[key] = value
+    if set(fields) != {"doc", "path"} or not re.fullmatch(r"[0-9]{1,2}", fields["doc"]):
+        return None, None, 404
+    try:
+        path = urllib.parse.unquote(fields["path"], errors="strict")
+    except UnicodeDecodeError:
+        return None, None, 404
+    if not path or len(path) > 4096 or "\0" in path:
+        return None, None, 404
+    return int(fields["doc"]), path, None
+
+
+def diff_doc_doc(index, path):
+    """doc.json's answer for one file of the index-th document folder (diff_manifest's order, found
+    again now): a .md as the reading view's tree, other text as text, else a note; a note on a file
+    carries its size. Only a name the walk lists is opened, through diff_md_read from / (no link
+    followed, a regular file only)."""
+    _, doc_dirs = diff_manifest()
+    if index >= len(doc_dirs):
+        return {"note": DIFF_DOC_GONE, "final": False}
+    root = doc_dirs[index]
+    files, _, _, error = diff_doc_walk(root)
+    listed = [f for f in files or [] if f["path"] == path] if not error else []
+    if not listed:
+        return {"note": DIFF_DOC_GONE, "final": False}
+    f = listed[0]
+    data, note = diff_md_read("/", root.lstrip("/") + "/" + f["path"])
+    if note:
+        note = DIFF_DOC_GONE if note == DIFF_MD_GONE else DIFF_DOC_NOT_REGULAR
+        return {"note": note, "final": note in DIFF_MD_FINAL}
+    answer = diff_md_answer(data, f["md"])
+    if "note" in answer:
+        answer["size"] = f["size"]
+    return answer
 
 
 def diff_md_file(cwd, index, path):
     """((repo, path), None) for a file git lists in the index-th repo of the page (tracked or
     untracked, not ignored), as the real path diff_seat_repos found and git's own name; else
     (None, DIFF_MD_GONE). The request's path is only compared with git's list."""
-    entries, _ = diff_seat_repos(cwd)
+    entries, _ = diff_seat_repos(cwd, diff_manifest()[0])
     if index >= len(entries):
         return None, DIFF_MD_GONE
     repo = entries[index]["path"]
@@ -4301,6 +4519,8 @@ def diff_handler(host_port, assets, app_dir):
                 return self.refuse(404)
             if m.group(2) == "md.json":
                 index, md_path, status = diff_md_query(query)
+            elif m.group(2) == "doc.json":
+                index, md_path, status = diff_doc_query(query)
             else:
                 mode, ws, status = diff_query(query)
             if status:
@@ -4311,13 +4531,17 @@ def diff_handler(host_port, assets, app_dir):
             cwd = diff_seat_cwd(seat)  # checked on every request: a seat that ended is gone
             if cwd is None:
                 return self.refuse(404)
-            if m.group(2) == "md.json":
-                # Its own slot: a slow parse never holds a diff build, and waits at most DIFF_MD_SECONDS.
+            if m.group(2) in ("md.json", "doc.json"):
+                # Its own slot, one for both routes: a slow parse never holds a diff build, and waits at
+                # most DIFF_MD_SECONDS.
                 if not parses.acquire(timeout=DIFF_MD_SECONDS):
                     doc = {"note": DIFF_MD_BUSY}
                 else:
                     try:
-                        doc = diff_md_doc(cwd, index, md_path)
+                        if m.group(2) == "md.json":
+                            doc = diff_md_doc(cwd, index, md_path)
+                        else:
+                            doc = diff_doc_doc(index, md_path)
                     finally:
                         parses.release()
                 return self.send(200, diff_json(doc).encode(), "application/json; charset=utf-8")

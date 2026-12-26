@@ -6,11 +6,16 @@
 // A .md file's reading view (OMARIG-99) comes from md.json when it is opened: a closed tree of node
 // types, built here with createElement and textContent only. No element of a node type the tree
 // doesn't have, no image, and a link only to http, https or mailto (the server's rule, checked again).
+// Document folders (OMARIG-100) come in the data as data.docs: a group "Documents" after the repos;
+// a file's content comes from doc.json when it is opened, as the reading view's tree, as text (shown
+// through textContent in a <pre>) or as a note with the file's size.
 (function () {
   "use strict";
   var data = JSON.parse(document.getElementById("data").textContent);
   var state = { format: "side-by-side", repo: "all", search: "", mode: "against-main", ws: false, read: {} };
-  var docs = {};  // reading views fetched since the last load of the data: key -> md.json's answer
+  // Reading views and documents fetched since the last load of the data: key -> md.json's or
+  // doc.json's answer (a document's key starts with "docs\n", a repo file's never does).
+  var docs = {};
   var NAMES = { N: "new", M: "modified", D: "deleted", R: "renamed" };
 
   function el(tag, cls, text) {
@@ -32,11 +37,27 @@
       .filter(function (x) { return state.repo === "all" || String(x.index) === state.repo; });
   }
 
+  // The document folders the picker shows: all of them with "all", one with "d<index>".
+  function visibleDocs() {
+    return (data.docs || []).map(function (d, i) { return { folder: d, index: i }; })
+      .filter(function (x) { return state.repo === "all" || "d" + x.index === state.repo; });
+  }
+
+  // A file size as the page shows it.
+  function sizeText(n) {
+    n = Number(n) || 0;
+    if (n < 1024) return n + " bytes";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KiB";
+    return (n / 1024 / 1024).toFixed(1) + " MiB";
+  }
+
   function matches(f) {
     return !state.search || f.path.toLowerCase().indexOf(state.search) !== -1;
   }
 
   function fileId(ri, fi) { return "file-" + ri + "-" + fi; }
+
+  function docId(di, fi) { return "doc-" + di + "-" + fi; }
 
   // A nested folder tree {dirs: {name: node}, files: [{name, file, index}]} of one repo.
   function buildTree(files) {
@@ -53,7 +74,8 @@
     return root;
   }
 
-  function renderTree(node, parent, ri, closed) {
+  // A tree's folders and files; for a document folder (doc) a file has its size and no status.
+  function renderTree(node, parent, ri, closed, doc) {
     var ul = el("ul");
     Object.keys(node.dirs).sort().forEach(function (name) {
       var li = el("li", "dir" + (closed && !state.search ? " closed" : ""));
@@ -61,10 +83,11 @@
       label.type = "button";
       label.addEventListener("click", function () { li.classList.toggle("closed"); });
       li.appendChild(label);
-      renderTree(node.dirs[name], li, ri, closed);
+      renderTree(node.dirs[name], li, ri, closed, doc);
       ul.appendChild(li);
     });
     node.files.forEach(function (e) {
+      if (doc) return ul.appendChild(docLink(ri, e));
       var f = e.file, li = el("li", "file st-" + f.status);
       var a = el("a");
       a.href = "#" + fileId(ri, e.index);
@@ -84,6 +107,24 @@
       ul.appendChild(li);
     });
     parent.appendChild(ul);
+  }
+
+  // A document's entry in the side tree: its name and size, a link to its box.
+  function docLink(di, e) {
+    var li = el("li", "file doc"), a = el("a");
+    a.href = "#" + docId(di, e.index);
+    a.appendChild(el("span", "fname", e.name));
+    a.appendChild(el("span", "counts", sizeText(e.file.size)));
+    a.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      var box = document.getElementById(docId(di, e.index));
+      if (!box) return;
+      box.scrollIntoView({ block: "start" });
+      document.querySelectorAll("#tree a.active").forEach(function (x) { x.classList.remove("active"); });
+      a.classList.add("active");
+    });
+    li.appendChild(a);
+    return li;
   }
 
   function show(ri, fi) {
@@ -143,9 +184,10 @@
   function renderDiffs() {
     var host = document.getElementById("diffs");
     host.textContent = "";
-    if (data.reposCutOff) {
-      host.appendChild(el("p", "note-box", "At most " + data.reposMax + " repos can be shown at the moment; " +
-        "the rest were cut off."));
+    if (data.reposCutOff || data.docsCutOff) {
+      host.appendChild(el("p", "note-box", "At most " + data.reposMax + " repos and document folders can be " +
+        "shown at the moment; the rest were cut off" + (data.docsCutOff ? " (" + data.docsCutOff +
+        " document folder" + (data.docsCutOff === 1 ? "" : "s") + " among them)." : ".")));
     }
     var shared = false;
     visibleRepos().forEach(function (x) {
@@ -168,6 +210,65 @@
         paint(box, x.index, fi);
         host.appendChild(box);
       });
+    });
+    var folders = visibleDocs();
+    if (folders.length) host.appendChild(el("h2", "group-head", "Documents"));
+    folders.forEach(function (x) {
+      var d = x.folder;
+      host.appendChild(el("h2", "repo-head", d.path));
+      if (d.error) { host.appendChild(el("p", "note-box", d.path + ": " + d.error)); return; }
+      if (!d.files.length) host.appendChild(el("p", "note-box", "No documents in this folder."));
+      if (d.filesLeftOut) host.appendChild(el("p", "note-box", d.filesLeftOut + " more files are not shown."));
+      if (d.cutShort) {
+        host.appendChild(el("p", "note-box", "This folder has more entries or deeper folders than the view " +
+          "looks at; some files are not shown."));
+      }
+      d.files.forEach(function (f, fi) {
+        if (!matches(f)) return;
+        var box = el("div", "filebox");
+        box.id = docId(x.index, fi);
+        var body = el("div", "filebody");
+        box.appendChild(body);
+        docPlaceholder(body, x.index, f);
+        host.appendChild(box);
+      });
+    });
+  }
+
+  // A document's box before it is opened: its name, its size and an Open button.
+  function docPlaceholder(body, di, f) {
+    body.dataset.drawn = "0";
+    body.textContent = "";
+    var p = el("div", "collapsed");
+    p.appendChild(el("strong", null, f.path));
+    p.appendChild(el("span", null, " — " + sizeText(f.size) + ". "));
+    var b = el("button", null, "Open");
+    b.type = "button";
+    b.addEventListener("click", function () { openDoc(body, di, f); });
+    p.appendChild(b);
+    body.appendChild(p);
+  }
+
+  // A document from doc.json, kept like a reading view: a tree, a text or a final note; asked again
+  // after busy and gone.
+  function openDoc(body, di, f) {
+    var key = "docs\n" + data.docs[di].path + "\n" + f.path;
+    body.dataset.drawn = "d";
+    body.textContent = "";
+    if (Object.prototype.hasOwnProperty.call(docs, key)) return showDoc(body, f, docs[key]);
+    body.appendChild(el("p", "note-box", f.path + ": loading"));
+    var url = "doc.json?doc=" + di + "&path=" + encodeURIComponent(f.path);
+    fetch(url, { credentials: "omit" }).then(function (res) {
+      if (!res.ok) throw new Error(String(res.status));
+      return res.json();
+    }).then(function (doc) {
+      if (doc && (Array.isArray(doc.tree) || typeof doc.text === "string" || doc.final === true)) docs[key] = doc;
+      if (body.isConnected && body.dataset.drawn === "d") showDoc(body, f, doc);
+    }).catch(function (e) {
+      if (!body.isConnected || body.dataset.drawn !== "d") return;
+      body.textContent = "";
+      body.appendChild(el("p", "note-box", f.path + ": could not load the document (" + e.message +
+        "); the seat may have ended. Reload the page."));
     });
   }
 
@@ -220,10 +321,17 @@
     });
   }
 
+  // A reading view's or document's answer: the tree, a text (documents only) or the note, with the
+  // file's size when the answer has one.
   function showDoc(body, f, doc) {
     body.textContent = "";
+    if (doc && typeof doc.text === "string") {
+      body.appendChild(el("pre", "doc-text", doc.text));
+      return;
+    }
     if (!doc || !Array.isArray(doc.tree)) {
-      body.appendChild(el("p", "note-box", f.path + ": " + String((doc && doc.note) || "no reading view")));
+      var size = doc && typeof doc.size === "number" ? " (" + sizeText(doc.size) + ")" : "";
+      body.appendChild(el("p", "note-box", f.path + ": " + String((doc && doc.note) || "no reading view") + size));
       return;
     }
     var page = el("div", "md");
@@ -366,6 +474,17 @@
       else renderTree(buildTree(files), node, x.index, r.foldersCollapsed);
       tree.appendChild(node);
     });
+    var folders = visibleDocs();
+    if (folders.length) tree.appendChild(el("div", "group-head", "Documents"));
+    folders.forEach(function (x) {
+      var d = x.folder, node = el("div", "repo");
+      var head = el("div", "repo-name", d.path);
+      head.title = d.path;
+      node.appendChild(head);
+      if (d.error) node.appendChild(el("div", "note-box", d.error));
+      else renderTree(buildTree(d.files), node, x.index, false, true);
+      tree.appendChild(node);
+    });
   }
 
   // A repo's name on the page: a worktree says so, and the branch follows when git names one.
@@ -401,8 +520,22 @@
       o.title = r.path;
       (group || sel).appendChild(o);
     });
+    var folders = data.docs || [];
+    if (folders.length) {
+      var dg = el("optgroup");
+      dg.label = "Documents";
+      folders.forEach(function (d, i) {
+        var o = el("option", null, d.path);
+        o.value = "d" + i;
+        dg.appendChild(o);
+      });
+      sel.appendChild(dg);
+    }
+    if (!Array.prototype.some.call(sel.options, function (o) { return o.value === state.repo; })) {
+      state.repo = "all";
+    }
     sel.value = state.repo;
-    sel.parentNode.hidden = data.repos.length < 2;
+    sel.parentNode.hidden = data.repos.length + folders.length < 2;
   }
 
   function setFormat(fmt) {

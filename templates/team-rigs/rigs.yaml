@@ -9,12 +9,14 @@ team_home: ~/work
 
 # Folders for the work results, made in every project beside its repo (projects/<name>/<folder>)
 # and shared with every seat to read and write; restrict them per seat with seat_shared_dirs.
-# Plain names only. Without this line a project has only its repo. Specifications and reviews
-# are a good start for a software team; name the folders your team's work needs. With other names,
-# change the paths in seat_shared_dirs below and the folder each role writes to
-# (agents/requirements and agents/reviewer, guidance/role.md) to match; the rules and the culture
-# name no folder.
-project_dirs: [specs, reviews]
+# Plain names only. Without this line a project has only its repo. Specifications, spikes and
+# reviews are a good start for a software team; name the folders your team's work needs. With other
+# names, change the paths in seat_shared_dirs below and the folder each role writes to
+# (agents/requirements, agents/implementer and agents/reviewer, guidance/role.md) to match; the
+# rules and the culture name no folder. These are the folders you read: the seats' startup note
+# says documents go there, and the diff add-on shows them. To switch one off, leave it out here,
+# or write its path under shared_dirs without `docs`.
+project_dirs: [specs, spikes, reviews]
 
 # Project repos the seats work on. Cloned to <team_home>/projects/<name>/repo (without team_home:
 # ~/work/<name>) inside the VM with the VM's SSH key, i.e. the agents' machine account.
@@ -53,10 +55,13 @@ repos:
 # seat with seat_shared_dirs (see the README). With team_home, omarig adds per project its repo
 # (read) and the project_dirs (read-write) itself; list only directories beyond those here. With
 # team_home, a path without ~/ or / is relative to it (projects/<name>/specs), so it follows team_home.
+# `docs: true` marks a folder you read: the seats are told to put their documents there, and the
+# diff add-on shows it (the project_dirs folders count as docs: true by themselves).
 # shared_dirs:
-#   - path: ~/work/specs
+#   - path: ~/work/notes
 #     access: read-write            # read (the default) or read-write
-#   - path: ~/work/reviews
+#     docs: true                    # optional: a folder of documents you read
+#   - path: ~/work/reference
 #     access: read
 
 # Rigs in start order. The kernel rig does NOT belong here (`rig start` creates it).
@@ -67,26 +72,32 @@ rigs:
     # Replaces the spec's permission_policy on first launch (the file in the repo stays unchanged).
     permission_policy: builtin:auto
     # Who reads and writes what in the team home: the reviewers only read the project, the
-    # implementer writes only in its own clone (in its seat folder) and the results go to specs and
-    # reviews. A seat's own folder is always writable; it is where it starts. The paths are
-    # relative to team_home, so changing team_home moves them too.
+    # implementer writes in its own clone (in its seat folder) and its spike documents to spikes,
+    # and the other results go to specs and reviews. Who writes a folder is your team's choice:
+    # its access here. A seat's own folder is always writable; it is where it starts. The paths
+    # are relative to team_home, so changing team_home moves them too.
     seat_shared_dirs:
       orch.lead:
         - path: projects/example-project/repo
         - path: projects/example-project/specs
+        - path: projects/example-project/spikes
         - path: projects/example-project/reviews
       spec.req:
         - path: projects/example-project/repo
         - path: projects/example-project/specs
           access: read-write
+        - path: projects/example-project/spikes
         - path: projects/example-project/reviews
       dev.impl:
         - path: projects/example-project/repo
         - path: projects/example-project/specs
+        - path: projects/example-project/spikes
+          access: read-write
         - path: projects/example-project/reviews
       dev.review:
         - path: projects/example-project/repo
         - path: projects/example-project/specs
+        - path: projects/example-project/spikes
         - path: projects/example-project/reviews
           access: read-write
     # Which seats report to herdr-app: their status, the notices and the sounds go together (herdr-app

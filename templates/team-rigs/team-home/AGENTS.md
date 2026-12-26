@@ -20,7 +20,9 @@ Your startup note from omarig lists the folders you may use, with your access to
 2. Before you work in a project, read its own `AGENTS.md` and `CLAUDE.md` (in
    `projects/<project>/repo/` or in your own clone). They are not loaded for you.
 3. Work results go only into the project's result folders (`projects/<project>/<folder>/`; your
-   role says which one is yours), never into a seat folder.
+   role says which one is yours), never into a seat folder. Write results for the person you work
+   for to read: Markdown, a clear title, what and why first. Your startup note marks the folders
+   that person reads.
 4. A seat folder holds only your own things (your clone, scratch files) and can be thrown away at
    any time.
 5. Never put OpenRig or team instructions into a project repo: no rules, roles or culture in its
