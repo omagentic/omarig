@@ -65,7 +65,7 @@ Every place in omarig where the harness matters. **Class** says how it relates t
 
 Pull requests that change a row above (open when this was written; PR #9 is merged since):
 
-- **PR #9 (OMARIG-17, shared directories, merged):** omarig translates a team's `shared_dirs`
+- **PR #9 (OMARIG-17, shared directories, merged):** omarig translates a team's `vm_shared_dirs`
   (`rigs.yaml`) into per-harness permission rules in the staged rig spec: `claude_permissions` for
   Claude Code, `codex_permissions.writable_roots` for Codex, and sends each Claude Code and Codex
   seat a startup note that lists its directories (`vm/omarig-vm`). A new harness needs its own
@@ -109,7 +109,7 @@ names the feature from section 1 the requirement is for; "Check" says where to f
 | S3 | Can a session be named or reported, and reopened exactly after a restart? | OpenRig resumes seats after `rig down`, a VM restart or a restore | seat start, restore | Its CLI docs (session id or name, resume) |
 | S4 | Does it report its activity (working, waiting for approval, done) in a form a program can read: hooks, events, a protocol? | Without it, OpenRig reads the screen, and an idle screen reads "unknown" | status display | Its hooks, plugin or protocol docs |
 | S5 | Does it speak a protocol a runner can host, such as ACP, or Pi's RPC? | A runner gives OpenRig activity, approvals and cancel (part B) | status display, approvals | Its docs |
-| S6 | Can its permissions be set per directory (read or write outside the working directory)? | Shared team directories (`shared_dirs`, PR #9) | permissions | Its permission docs |
+| S6 | Can its permissions be set per directory (read or write outside the working directory)? | Shared team directories (`vm_shared_dirs`, PR #9) | permissions | Its permission docs |
 | S7 | Does it support MCP servers, configured from a file? | Teams add tools such as the Jira MCP server (`docs/example-jira-mcp.md`) | skills and tools | Its MCP docs |
 | S8 | Can each seat get its own state directory (config, sessions, logs), so seats don't share a conversation or a server? | Several seats of one harness run as one Linux user | seat start, restore | Its docs on paths and environment variables |
 | S9 | Does it work without a shared background service, or can one be kept per seat? | Seats are started, stopped and restored one by one | seat start, restore | Its docs |
@@ -208,7 +208,7 @@ step A1 needs its answer on which OpenRig route the harness takes.
   (`doctor::check_openrig`, `doctor::check_signin`), `vm/omarig-vm` `cmd_auth_check`.
   *Check:* `tests/cli.sh` doctor cases (signed in, not signed in, timeout, junk output); real:
   `omarig doctor` green with the harness signed in.
-- [ ] **A6. Shared directories and other per-harness translations** (`shared_dirs`, PR #9): map the
+- [ ] **A6. Shared directories and other per-harness translations** (`vm_shared_dirs`, PR #9): map the
   team's shared directories to the harness's permission rules in the staged rig spec, in the form
   OpenRig accepts for that runtime. A community harness gets no rules from OpenRig, so its
   launcher or its own config has to apply them (part B). Files: `vm/omarig-vm` (`stage()` and the
@@ -350,7 +350,7 @@ Proposed follow-up tickets (proposals only; the maintainer decides and orders th
 3. **Doctor checks per harness.** The PATH and auth checks for the harnesses a team's rigs use.
 4. **Preinstall a second harness** (README "Next steps" item 6), only for one that passes the Must
    list and is a built-in OpenRig runtime (Codex or Pi), or as an option that teams switch on.
-5. **Shared directories for further harnesses** (`shared_dirs` covers Claude Code and Codex): the
+5. **Shared directories for further harnesses** (`vm_shared_dirs` covers Claude Code and Codex): the
    translation and the seat note per runtime.
 6. **A community preset for a harness OpenRig doesn't support,** written and maintained outside
    omarig (for example OpenCode as a runner over ACP), documented in omarig as "how to install it".

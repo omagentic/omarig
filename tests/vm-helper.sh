@@ -2124,7 +2124,7 @@ expect "the usage line names layout" 'layout <rig> <seat@rig>'
 rm -rf "$WORK/home/rigs"
 [ ! -e "$WORK/rigs.keep" ] || mv "$WORK/rigs.keep" "$WORK/home/rigs"
 
-echo "shared_dirs (OMARIG-17)"
+echo "vm_shared_dirs (OMARIG-17)"
 # A rig stub that also reports team-a as stopped (TEAM_STOPPED=1) or running (TEAM_RUNNING=1) and fails
 # set-permissions (SP_FAIL=1). Like OpenRig 0.7.13 outside a seat, set-permissions needs --operator.
 stub rig "echo \"rig \$*\" >> '$CALLS'
@@ -2158,7 +2158,7 @@ shared_rigs() {
   printf 'version: 1\n%s\nrigs:\n  - name: team-a\n    spec: rigs/example-team/rig.yaml\n' "$1" >"$WORK/home/rigs/rigs.yaml"
   rm -rf "$WORK/home/.local/state/omarig"
 }
-# shared_rigs_keep <shared_dirs yaml>: a new list for the same team; the state and the staged copy stay.
+# shared_rigs_keep <vm_shared_dirs yaml>: a new list for the same team; the state and the staged copy stay.
 shared_rigs_keep() {
   printf 'version: 1\n%s\nrigs:\n  - name: team-a\n    spec: rigs/example-team/rig.yaml\n' "$1" >"$WORK/home/rigs/rigs.yaml"
 }
@@ -2168,7 +2168,7 @@ echo "  validation: each bad entry stops before anything runs, names the entry, 
 # bad_entry <name> <entry yaml> <pattern>: a rigs.yaml with one bad entry stops rigs-up before anything starts,
 # with a message that matches the pattern, no traceback, and no value echoed back.
 bad_entry() {
-  shared_rigs "shared_dirs:
+  shared_rigs "vm_shared_dirs:
 $2"
   h rigs-up
   expect "$1" "$3"
@@ -2213,45 +2213,45 @@ bad_entry "a string entry refused" "  - ~/work/specs" 'must be a mapping'
 # shellcheck disable=SC2088 # the ~ is YAML text that omarig expands, not a shell tilde
 bad_entry "a duplicate refused" "  - path: ~/work/specs
   - path: $WORK/home/work/specs" 'name the same directory'
-shared_rigs "shared_dirs: ~/work/specs"
+shared_rigs "vm_shared_dirs: ~/work/specs"
 h rigs-up
-expect "shared_dirs that isn't a list: refused" 'shared_dirs:` must be a list'
-shared_rigs "shared_dirs:
+expect "vm_shared_dirs that isn't a list: refused" 'vm_shared_dirs:` must be a list'
+shared_rigs "vm_shared_dirs:
 $(for i in $(seq 1 17); do printf '  - path: ~/work/d%s\n' "$i"; done)"
 h rigs-up
 expect "17 entries: refused" 'at most 16 entries'
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write"
 h rigs-up
-expect_not "a good entry: no shared_dirs error" 'shared_dirs' "$OUT"
+expect_not "a good entry: no vm_shared_dirs error" 'vm_shared_dirs' "$OUT"
 
 echo "  shared directories: created when missing, kept when there, one message when they can't be created"
 # Missing: omarig creates it owner-only, before any rig call, and the run goes on.
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
   - path: ~/work/new-dir"
 h rigs-up
-expect "missing directory: created, with a message" 'shared_dirs: created .*new-dir'
+expect "missing directory: created, with a message" 'vm_shared_dirs: created .*new-dir'
 if [ -d "$WORK/home/work/new-dir" ] && [ "$(stat -c %a "$WORK/home/work/new-dir")" = 700 ]; then
   PASS=$((PASS + 1)); echo "  ok    missing directory: exists with mode 700"
 else FAIL=$((FAIL + 1)); echo "  FAIL  missing directory: exists with mode 700"; fi
 expect_not "missing directory: no error" "can't create|exists and is not a directory"
 # Second run: nothing is created again.
 h rigs-up
-expect_not "created directory: a second run creates nothing" 'shared_dirs: created'
+expect_not "created directory: a second run creates nothing" 'vm_shared_dirs: created'
 # Existing with its own content and mode: left exactly as it is.
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/kept"
 mkdir -p "$WORK/home/work/kept" && echo keep >"$WORK/home/work/kept/marker" && chmod 755 "$WORK/home/work/kept"
 h rigs-up
-expect_not "existing directory: not reported as created" 'shared_dirs: created'
+expect_not "existing directory: not reported as created" 'vm_shared_dirs: created'
 if [ -f "$WORK/home/work/kept/marker" ] && [ "$(stat -c %a "$WORK/home/work/kept")" = 755 ]; then
   PASS=$((PASS + 1)); echo "  ok    existing directory: content and mode kept"
 else FAIL=$((FAIL + 1)); echo "  FAIL  existing directory: content and mode kept"; fi
 # Not creatable: an ancestor is a file. One message, no traceback, no rig call.
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/blocker/sub"
 echo x >"$WORK/home/work/blocker"
 h rigs-up
@@ -2259,20 +2259,20 @@ expect "not creatable: one message that names the fix" "can't create .*blocker/s
 expect_not "not creatable: no traceback" 'Traceback'
 expect_not "not creatable: no rig is called" '^rig ' "$CALLS"
 # The path itself is a file.
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/afile"
 echo x >"$WORK/home/work/afile"
 h rigs-up
-expect "a file at the path: one message" 'shared_dirs: .*afile exists and is not a directory'
+expect "a file at the path: one message" 'vm_shared_dirs: .*afile exists and is not a directory'
 expect_not "a file at the path: no traceback" 'Traceback'
 expect_not "a file at the path: no rig is called" '^rig ' "$CALLS"
 
 # A dangling symlink at the path: realpath resolves it first, so its target is created and the link is kept.
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/dangling"
 ln -s "$WORK/home/work/nowhere" "$WORK/home/work/dangling"
 h rigs-up
-expect "dangling symlink: the resolved target is created, and the message names it" 'shared_dirs: created .*/work/nowhere'
+expect "dangling symlink: the resolved target is created, and the message names it" 'vm_shared_dirs: created .*/work/nowhere'
 if [ -d "$WORK/home/work/nowhere" ] && [ "$(stat -c %a "$WORK/home/work/nowhere")" = 700 ] && [ -L "$WORK/home/work/dangling" ]; then
   PASS=$((PASS + 1)); echo "  ok    dangling symlink: target exists with mode 700, the link is kept"
 else FAIL=$((FAIL + 1)); echo "  FAIL  dangling symlink: target exists with mode 700, the link is kept"; fi
@@ -2281,7 +2281,7 @@ shared_rigs "repos:
   - name: order-repo
 tools:
   - go@1.23.4
-shared_dirs:
+vm_shared_dirs:
   - path: ~/work/order-dir"
 stub mise "echo \"mise \$* dir=\$( [ -d '$WORK/home/work/order-dir' ] && echo yes || echo no)\" >> '$CALLS'"
 # git passes through to the real git; the log line says whether the directory existed at that call.
@@ -2317,7 +2317,7 @@ print("notes: all ok" if not bad else "notes: " + "; ".join(bad))
 PY
 }
 echo "  seat notes: each Claude or Codex seat gets its note with its directories, the others none"
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
   - path: ~/work/reviews"
@@ -2331,7 +2331,7 @@ expect "notes: a Claude seat's note names both directories with their access" '~
 expect "notes: the read-only directory says so" '~/work/reviews \(read only, do not write there\)' <(cat "$NOTES_DIR"/shared-dirs/*.md)
 expect "notes: the spec's startup entry is a send_text note" 'delivery_hint: send_text' "$NOTES_DIR/rig.yaml"
 # Codex and another runtime: the Codex seats get a note, the pi seat gets none.
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write"
 python3 - "$WORK/home/rigs/rigs/example-team/rig.yaml" <<'PY'
@@ -2350,14 +2350,14 @@ expect "notes, Codex: the Codex seats get a note, the pi seat none" '^notes: all
 # Restricted seat: its note names only the directories it is given.
 cat >"$WORK/home/rigs/rigs.yaml" <<'YAML'
 version: 1
-shared_dirs:
+vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
   - path: ~/work/reviews
 rigs:
   - name: team-a
     spec: rigs/example-team/rig.yaml
-    seat_shared_dirs:
+    seat_access:
       dev.impl:
         - path: ~/work/specs
 YAML
@@ -2369,7 +2369,7 @@ expect "notes, restricted seat: its note keeps the specs directory" '~/work/spec
 # shellcheck disable=SC2088 # the ~ is text in the note, not a path
 expect "notes, not restricted: the other seats keep both" '~/work/reviews' "$NOTES_DIR/shared-dirs/spec-req.md"
 # Two seats in one working directory: each has its own note and startup path, so nothing overwrites.
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write"
 python3 - "$WORK/home/rigs/rigs/example-team/rig.yaml" <<'PY'
@@ -2397,13 +2397,13 @@ else FAIL=$((FAIL + 1)); echo "  FAIL  notes, removed: no note and no startup en
 write_rigs_yaml() {
   cat >"$WORK/home/rigs/rigs.yaml"
 }
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write"
 h rigs-up
 write_rigs_yaml <<'YAML'
 version: 1
-shared_dirs:
+vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
   - path: ~/work/reviews
@@ -2439,7 +2439,7 @@ unset TEAM_STOPPED
 echo "  existing rigs: the notes are never written through a symlink in the staged copy (A27)"
 # notes_rig: team-a launched with ~/work/specs (so its seats have notes), then the list gains ~/work/reviews.
 notes_rig() {
-  shared_rigs "shared_dirs:
+  shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write"
   h rigs-up
@@ -2487,7 +2487,7 @@ shared_rigs ""
 h rigs-up
 write_rigs_yaml <<'YAML'
 version: 1
-shared_dirs:
+vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
 rigs:
@@ -2522,21 +2522,21 @@ bad_entry "an unknown key: the message names docs" "  - path: ~/work/specs
 shared_rigs ""
 write_rigs_yaml <<'YAML'
 version: 1
-shared_dirs:
+vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
     docs: true
 rigs:
   - name: team-a
     spec: rigs/example-team/rig.yaml
-    seat_shared_dirs:
+    seat_access:
       dev.impl:
         - path: ~/work/specs
           docs: false
 YAML
 h rigs-up
 expect "docs on a seat's entry: refused, names the entry and the team's entry" \
-  'rig team-a, seat dev.impl, entry 1: `docs` belongs on the team.s shared_dirs entry for this directory'
+  'rig team-a, seat dev.impl, entry 1: `docs` belongs on the team.s vm_shared_dirs entry for this directory'
 expect_not "docs on a seat's entry: no traceback" 'Traceback'
 expect_not "docs on a seat's entry: nothing started" '^rig up' "$CALLS"
 # note_golden <seat>: the note of a seat with ~/work/specs (read-write) and ~/work/reviews (read) and no
@@ -2548,13 +2548,13 @@ note_golden() {
     "Use them for the files your work needs (specs, reviews, notes) instead of asking for a path each time." \
     "Anything outside this list still needs approval."
 }
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
   - path: ~/work/reviews"
 h rigs-up
 expect "no docs: the note is the one before, byte for byte" '^ok$' <(note_golden dev-impl | cmp -s - "$NOTES_DIR/shared-dirs/dev-impl.md" && echo ok)
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
     docs: false
@@ -2565,7 +2565,7 @@ expect "docs: false: the same note, byte for byte" '^ok$' <(note_golden spec-req
 mkdir -p "$WORK/home/work/notes"
 write_rigs_yaml <<'YAML'
 version: 1
-shared_dirs:
+vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
     docs: true
@@ -2575,7 +2575,7 @@ shared_dirs:
 rigs:
   - name: team-a
     spec: rigs/example-team/rig.yaml
-    seat_shared_dirs:
+    seat_access:
       dev.impl:
         - path: ~/work/notes
       dev.review:
@@ -2600,21 +2600,21 @@ expect "docs, a seat restricted to a read-only copy: the team's flag follows" \
 expect_not "docs, a seat without the folder: its note doesn't name it" '~/work/(specs|reviews)' "$N/dev-impl.md"
 expect_not "docs, a seat without any document folder: no marker, no paragraph" 'the person you work for reads' "$N/dev-impl.md"
 echo "  document folders: a docs change alone is a note change, not a permission change"
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write"
 h rigs-up
 STATE_SD="$WORK/home/.local/state/omarig/shared-dirs/team-a.json"
 cp "$STATE_SD" "$WORK/state-before.json"
 staged team-a >"$WORK/staged-before.txt"
-shared_rigs_keep "shared_dirs:
+shared_rigs_keep "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
     docs: true"
 TEAM_STOPPED=1 h rigs-up
 expect "docs flipped: the staged note is updated, with the existing message" \
   'Note: dev-impl@team-a: its shared-directory note is updated in the staged copy\.'
-expect_not "docs flipped: no permission change is reported" 'permissions apply at its next launch|shared_dirs changed'
+expect_not "docs flipped: no permission change is reported" 'permissions apply at its next launch|vm_shared_dirs changed'
 expect "docs flipped: the permission record is unchanged" '^ok$' <(cmp -s "$STATE_SD" "$WORK/state-before.json" && echo ok)
 expect "docs flipped: the staged permissions are unchanged" '^ok$' <(staged team-a | cmp -s - "$WORK/staged-before.txt" && echo ok)
 expect "docs flipped: the new note has the marker" 'the person you work for reads this folder' "$NOTES_DIR/shared-dirs/dev-impl.md"
@@ -2623,7 +2623,7 @@ expect "docs flipped: nothing written into the team repo" '^ok$' <([ ! -e "$WORK
 rm -f "$WORK/state-before.json" "$WORK/staged-before.txt"
 
 echo "  translation: Claude rules for the example team (the staged spec)"
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
   - path: ~/work/reviews
@@ -2657,10 +2657,10 @@ expect "rules keep the spec's shape: allow and deny lists" 'exit=0'
 
 echo "  inherit and restrict"
 # Own rules stay (merged, no duplicates); a seat with its own deny is kept.
-shared_rigs "shared_dirs: []"
+shared_rigs "vm_shared_dirs: []"
 cat >"$WORK/home/rigs/rigs.yaml" <<YAML
 version: 1
-shared_dirs:
+vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
   - path: ~/work/reviews
@@ -2668,7 +2668,7 @@ shared_dirs:
 rigs:
   - name: team-a
     spec: rigs/example-team/rig.yaml
-    seat_shared_dirs:
+    seat_access:
       orch.lead: []
       spec.req:
         - path: ~/work/reviews
@@ -2690,27 +2690,27 @@ PY
 expect "restrict: the lead gets nothing, the requirements seat only reviews, the implementer both" '^restricted as specified$' "$WORK/check.txt"
 cat >"$WORK/home/rigs/rigs.yaml" <<YAML
 version: 1
-shared_dirs:
+vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
 rigs:
   - name: team-a
     spec: rigs/example-team/rig.yaml
-    seat_shared_dirs:
+    seat_access:
       spec.req:
         - path: ~/work/other
 YAML
 h rigs-up
-expect "restrict: a path the team doesn't list refused" 'not in the team.s shared_dirs'
+expect "restrict: a path the team doesn't list refused" 'not in the team.s vm_shared_dirs'
 cat >"$WORK/home/rigs/rigs.yaml" <<YAML
 version: 1
-shared_dirs:
+vm_shared_dirs:
   - path: ~/work/reviews
     access: read
 rigs:
   - name: team-a
     spec: rigs/example-team/rig.yaml
-    seat_shared_dirs:
+    seat_access:
       spec.req:
         - path: ~/work/reviews
           access: read-write
@@ -2719,19 +2719,19 @@ h rigs-up
 expect "restrict: a seat can't raise access" "can't raise its access"
 cat >"$WORK/home/rigs/rigs.yaml" <<YAML
 version: 1
-shared_dirs:
+vm_shared_dirs:
   - path: ~/work/specs
 rigs:
   - name: team-a
     spec: rigs/example-team/rig.yaml
-    seat_shared_dirs:
+    seat_access:
       nope.x: []
 YAML
 h rigs-up
 expect "restrict: a seat key the spec doesn't have refused" 'no seat of rigs/example-team/rig.yaml'
 
 echo "  translation: Codex envelopes, and the other runtimes"
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write"
 python3 - "$WORK/home/rigs/rigs/example-team/rig.yaml" <<'PY'
@@ -2762,19 +2762,19 @@ ok = (impl == {"sandbox": "workspace-write", "approval": "on-request", "network_
 print("codex as specified" if ok else "codex differs: " + json.dumps(rows, sort_keys=True))
 PY
 expect "codex: envelope for the implementer, read-only envelope kept, other runtime untouched" '^codex as specified$' "$WORK/check.txt"
-expect "other runtimes: one note line names the seat" 'shared_dirs apply to Claude Code and Codex seats only; not to: dev-review'
+expect "other runtimes: one note line names the seat" 'vm_shared_dirs apply to Claude Code and Codex seats only; not to: dev-review'
 
 echo "  --example: the team home's directories, nothing else"
 h rigs-up --example
 expect "--example: starts" 'rig up .*example-team' "$CALLS"
-expect_not "--example: no shared_dirs note" 'shared_dirs'
+expect_not "--example: no vm_shared_dirs note" 'vm_shared_dirs'
 if grep -q 'codex_permissions' "$WORK/home/.local/state/omarig/rigs/example-team/rigs/example-team/rig.yaml" \
    || ! grep -q 'claude_permissions' "$WORK/home/.local/state/omarig/rigs/example-team/rigs/example-team/rig.yaml"; then
   FAIL=$((FAIL + 1)); echo "  FAIL  --example: the staged spec has the team home's Claude rules, no Codex envelope"
 else PASS=$((PASS + 1)); echo "  ok    --example: the staged spec has the team home's Claude rules, no Codex envelope"; fi
 
 echo "  existing rigs: changed permissions reach the seats, once"
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write"
 export TEAM_STOPPED=1
@@ -2782,21 +2782,21 @@ h rigs-up
 expect "existing rig: the seats get their rules" 'rig seat set-permissions dev-impl@team-a --rules ' "$CALLS"
 expect "existing rig: each Claude seat, by its name" 'rig seat set-permissions spec-req@team-a --rules ' "$CALLS"
 expect "existing rig: the change is applied before the rig comes back" 'seat set-permissions' <(sed -n '1,/rig up team-a --existing/p' "$CALLS")
-expect "existing rig: a restart note, once" 'shared_dirs changed for team-a: the permissions apply at its next launch'
+expect "existing rig: a restart note, once" 'vm_shared_dirs changed for team-a: the permissions apply at its next launch'
 if [ -f "$WORK/home/.local/state/omarig/shared-dirs/team-a.json" ]; then PASS=$((PASS + 1)); echo "  ok    existing rig: state recorded"
 else FAIL=$((FAIL + 1)); echo "  FAIL  existing rig: state recorded"; fi
 h rigs-up
 expect_not "existing rig: a second run calls nothing for the seats" 'seat set-permissions' "$CALLS"
-expect_not "existing rig: a second run prints no restart note" 'shared_dirs changed'
+expect_not "existing rig: a second run prints no restart note" 'vm_shared_dirs changed'
 rm -f "$WORK/home/.local/state/omarig/shared-dirs/team-a.json"
 SP_FAIL=1 h rigs-up
-expect "a failing set-permissions: stops with a message, non-zero" 'shared_dirs not applied: team-a'
+expect "a failing set-permissions: stops with a message, non-zero" 'vm_shared_dirs not applied: team-a'
 expect_not "a failing set-permissions: no state recorded" 'exit=0' "$OUT"
 if [ ! -f "$WORK/home/.local/state/omarig/shared-dirs/team-a.json" ]; then PASS=$((PASS + 1)); echo "  ok    a failing call leaves no state"
 else FAIL=$((FAIL + 1)); echo "  FAIL  a failing call leaves no state"; fi
 unset SP_FAIL
 h rigs-up
-expect "a retry after the failure applies again" 'shared_dirs changed for team-a'
+expect "a retry after the failure applies again" 'vm_shared_dirs changed for team-a'
 printf 'version: 1\nshared_dirs: []\nrigs:\n  - name: team-a\n    spec: rigs/example-team/rig.yaml\n' >"$WORK/home/rigs/rigs.yaml"
 export TEAM_STOPPED=1
 h rigs-up
@@ -2805,7 +2805,7 @@ unset TEAM_STOPPED
 
 echo "  running rigs: the state is written at launch, and nothing is called without a change (OMARIG-81)"
 STATE_A="$WORK/home/.local/state/omarig/shared-dirs/team-a.json"
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write"
 h rigs-up
@@ -2819,31 +2819,31 @@ expect "running, unchanged: skipped" 'team-a: already running, skipped'
 expect_not "running, unchanged: no seat call (AC2)" 'seat set-permissions' "$CALLS"
 expect_not "running, unchanged: no warning (AC2)" 'WARNING|not applied|not fully started'
 expect "running, unchanged: all rigs are running" 'All rigs from rigs.yaml are running'
-shared_rigs_keep "shared_dirs:
+shared_rigs_keep "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
   - path: ~/work/reviews"
 h rigs-up
 expect "running, changed: the seats get their rules, with --operator (AC3)" 'rig seat set-permissions dev-impl@team-a --rules .* --operator omarig' "$CALLS"
-expect "running, changed: the message says when it applies (AC3)" 'shared_dirs changed for team-a: the permissions apply at its next launch'
+expect "running, changed: the message says when it applies (AC3)" 'vm_shared_dirs changed for team-a: the permissions apply at its next launch'
 expect_not "running, changed: no warning" 'WARNING|not applied|not fully started'
 expect "running, changed: exit 0" '^exit=0$'
 expect "running, changed: the state has the new directory" '/work/reviews/\*\*' "$STATE_A"
 h rigs-up
 expect_not "running, after the change: nothing called again" 'seat set-permissions' "$CALLS"
-shared_rigs_keep "shared_dirs:
+shared_rigs_keep "vm_shared_dirs:
   - path: ~/work/specs"
 SP_FAIL=1 h rigs-up
-expect "a failing call: the message names shared_dirs (AC4)" 'shared_dirs not applied: team-a'
+expect "a failing call: the message names vm_shared_dirs (AC4)" 'vm_shared_dirs not applied: team-a'
 expect_not "a failing call: the rig is not called unstarted (AC4)" 'not fully started'
 unset SP_FAIL
 h rigs-up
-expect "after the failure: the next run applies it" 'shared_dirs changed for team-a'
+expect "after the failure: the next run applies it" 'vm_shared_dirs changed for team-a'
 expect_not "after the failure: no warning" 'WARNING|not applied'
 
 echo "  running rigs without a state file: the staged spec is the baseline (OMARIG-75, AC5)"
 unset TEAM_RUNNING
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write
   - path: ~/work/reviews"
@@ -2852,10 +2852,10 @@ rm -f "$STATE_A"
 export TEAM_RUNNING=1
 h rigs-up
 expect_not "no state file, unchanged: no seat call" 'seat set-permissions' "$CALLS"
-expect_not "no state file, unchanged: no warning" 'WARNING|not applied|shared_dirs changed'
+expect_not "no state file, unchanged: no warning" 'WARNING|not applied|vm_shared_dirs changed'
 expect "no state file, unchanged: the baseline is recorded" '"spec-req@team-a": \["claude"' "$STATE_A"
 rm -f "$STATE_A"
-shared_rigs_keep "shared_dirs:
+shared_rigs_keep "vm_shared_dirs:
   - path: ~/work/specs
     access: read-write"
 h rigs-up
@@ -2870,7 +2870,7 @@ if [ ! -e "$STATE_A" ]; then PASS=$((PASS + 1)); echo "  ok    launch without a 
 else FAIL=$((FAIL + 1)); echo "  FAIL  launch without a list: an old state file is removed"; fi
 
 echo "  existing rigs: nothing restaged without a list, and bad files stop with one message"
-# No shared_dirs and no state: an existing rig is left alone (its staged folder keeps its files).
+# No vm_shared_dirs and no state: an existing rig is left alone (its staged folder keeps its files).
 shared_rigs ""
 mkdir -p "$WORK/home/.local/state/omarig/rigs/team-a" && echo keep >"$WORK/home/.local/state/omarig/rigs/team-a/marker"
 export TEAM_STOPPED=1
@@ -2884,19 +2884,19 @@ h rigs-up
 expect "no list, no state, broken spec: the existing rig still comes back" 'rig up team-a --existing' "$CALLS"
 expect_not "no list, no state, broken spec: no error" "can't be read|Traceback|is not a mapping"
 # A spec that isn't YAML, one that is empty, and a damaged state file: one message each, no traceback.
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs"
 printf 'pods: [\n  - id: [\n' >"$WORK/home/rigs/rigs/example-team/rig.yaml"
 h rigs-up
 expect "a spec that isn't YAML: one message" "rig spec .*can't be read: ParserError|can't be read: YAMLError"
 expect_not "a spec that isn't YAML: no traceback" 'Traceback'
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs"
 : >"$WORK/home/rigs/rigs/example-team/rig.yaml"
 h rigs-up
 expect "an empty spec: one message" 'is not a mapping'
 expect_not "an empty spec: no traceback" 'Traceback'
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs"
 mkdir -p "$WORK/home/.local/state/omarig/shared-dirs" && echo '{not json' >"$WORK/home/.local/state/omarig/shared-dirs/team-a.json"
 h rigs-up
@@ -2905,7 +2905,7 @@ expect_not "a damaged state file: no traceback" 'Traceback'
 expect_not "a damaged state file: no seat call" 'seat set-permissions' "$CALLS"
 # Ids in the spec become seat names and file names: a path or an option in one is refused.
 for bad_id in "../pwn" "-x"; do
-  shared_rigs "shared_dirs:
+  shared_rigs "vm_shared_dirs:
   - path: ~/work/specs"
   python3 - "$WORK/home/rigs/rigs/example-team/rig.yaml" "$bad_id" <<'PY'
 import sys, yaml
@@ -2920,7 +2920,7 @@ PY
   expect_not "a pod id $bad_id: no seat call" 'seat set-permissions' "$CALLS"
 done
 # A trailing newline is not a plain name: `$` alone would let it through.
-shared_rigs "shared_dirs:
+shared_rigs "vm_shared_dirs:
   - path: ~/work/specs"
 python3 - "$WORK/home/rigs/rigs/example-team/rig.yaml" <<'PY'
 import sys, yaml
@@ -3016,15 +3016,15 @@ th_team() {
   rm -rf "$WORK/home/work" "$WORK/home/rigs" "$WORK/home/.local/state/omarig"
   cp -R "$REPO_ROOT/templates/team-rigs" "$WORK/home/rigs"
 }
-# no_layout_keys: drops team_home, project_dirs and every seat_shared_dirs from the team repo's rigs.yaml.
+# no_layout_keys: drops team_home, repo_dirs and every seat_access from the team repo's rigs.yaml.
 no_layout_keys() {
   python3 - "$WORK/home/rigs/rigs.yaml" <<'PY'
 import sys, yaml
 data = yaml.safe_load(open(sys.argv[1]))
 data.pop("team_home", None)
-data.pop("project_dirs", None)
+data.pop("repo_dirs", None)
 for rig in data.get("rigs") or []:
-    rig.pop("seat_shared_dirs", None)
+    rig.pop("seat_access", None)
 yaml.safe_dump(data, open(sys.argv[1], "w"), sort_keys=False)
 PY
 }
@@ -3086,7 +3086,7 @@ done
 expect "the repo is cloned into projects/<name>/repo" '^ok$' <([ -d "$WORK/home/work/projects/example-project/repo/.git" ] && echo ok)
 expect "OMARIG-15 applies to that clone" '^/CLAUDE\.md$' "$WORK/home/work/projects/example-project/repo/.git/info/exclude"
 expect "no ~/work/<name> clone besides it" '^ok$' <([ ! -e "$WORK/home/work/example-project" ] && echo ok)
-expect "project_dirs: only repo, specs, spikes and reviews in the project" '^repo reviews specs spikes$' <(find "$WORK/home/work/projects/example-project" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | paste -sd' ')
+expect "repo_dirs: only repo, specs, spikes and reviews in the project" '^repo reviews specs spikes$' <(find "$WORK/home/work/projects/example-project" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | paste -sd' ')
 expect "the rules: a rig startup file of the staged spec, merged as guidance, required" \
   "^\[\{'path': 'omarig-team-rules.md', 'delivery_hint': 'guidance_merge', 'required': True\}\]\$" <(rig_startup)
 expect "the rules: copied beside the staged spec, the team repo's text" '^ok$' <(cmp -s "$RULES_SRC" "$RULES_STAGED" && echo ok)
@@ -3099,7 +3099,7 @@ expect "the rules: results only in the project's result folders" "Work results g
 expect "the rules: a seat folder is throwaway" 'can be thrown away' "$RULES_STAGED"
 expect_not "the template's culture, roles and rules name no project" 'example-project' \
   <(cat "$WORK/home/rigs/rigs/example-team/CULTURE.md" "$WORK/home/rigs/agents"/*/guidance/role.md "$RULES_SRC")
-expect_not "the template's culture and rules name no result folder (project_dirs is the team's)" 'specs|reviews/' \
+expect_not "the template's culture and rules name no result folder (repo_dirs is the team's)" 'specs|reviews/' \
   <(cat "$WORK/home/rigs/rigs/example-team/CULTURE.md" "$RULES_SRC")
 expect "the lead names the project in every task" 'Every queue item you send names the project' "$WORK/home/rigs/agents/lead/guidance/role.md"
 for seat in orch-lead spec-req dev-impl dev-review; do
@@ -3257,50 +3257,166 @@ expect "a symlink at a seat note's name: replaced by the note" '^ok$' \
   <(f="$(dirname "$SPEC_STAGED")/shared-dirs/dev-impl.md" && [ -f "$f" ] && [ ! -L "$f" ] && grep -q 'Setup note for dev-impl' "$f" && echo ok)
 expect "a symlink at a seat note's name: nothing written through it" '^ok$' <([ -z "$(ls -A "$WORK/elsewhere-dir")" ] && echo ok)
 rm -rf "$WORK/elsewhere-dir"
-echo "  project_dirs: the team's own folders"
+echo "  repo_dirs: the team's own folders"
 th_team
-set_manifest 'data["project_dirs"] = ["drafts", "notes"]; [r.pop("seat_shared_dirs") for r in data["rigs"]]'
+set_manifest 'data["repo_dirs"] = ["drafts", "notes"]; [r.pop("seat_access") for r in data["rigs"]]'
 h rigs-up
 expect "other names: their folders, owner only" '^700 700$' <(stat -c %a "$WORK/home/work/projects/example-project/drafts" "$WORK/home/work/projects/example-project/notes" | paste -sd' ')
 expect "other names: no specs or reviews" '^drafts notes repo$' <(find "$WORK/home/work/projects/example-project" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort | paste -sd' ')
 expect "other names: shared read-write with every seat" '^4$' <(grep -c "Edit(/$RH/work/projects/example-project/drafts/\*\*)" "$SPEC_STAGED")
 expect "other names: the repo stays read-only for every seat" '^4$' <(deny_rules | grep -c "Edit(/$RH/work/projects/example-project/repo/\*\*)")
 th_team
-set_manifest 'data.pop("project_dirs"); [r.pop("seat_shared_dirs") for r in data["rigs"]]'
+set_manifest 'data.pop("repo_dirs"); [r.pop("seat_access") for r in data["rigs"]]'
 h rigs-up
-expect "no project_dirs: the project has only its repo" '^repo$' <(ls "$WORK/home/work/projects/example-project")
-expect "no project_dirs: only the repo is shared" '^ok$' <(grep -qE "/example-project/(specs|reviews)" "$SPEC_STAGED" || echo ok)
+expect "no repo_dirs: the project has only its repo" '^repo$' <(ls "$WORK/home/work/projects/example-project")
+expect "no repo_dirs: only the repo is shared" '^ok$' <(grep -qE "/example-project/(specs|reviews)" "$SPEC_STAGED" || echo ok)
 th_team
-set_manifest 'data.pop("project_dirs")'
+set_manifest 'data.pop("repo_dirs")'
 h rigs-up
-expect "no project_dirs, the template's seat_shared_dirs: refused, names project_dirs" 'seat orch.lead, entry 2: the directory is not in the team.s shared_dirs .*projects/<name>/repo and the folders in project_dirs'
-expect_not "no project_dirs, the template's seat_shared_dirs: nothing started" '^rig up' "$CALLS"
-# bad_dirs <name> <python value> <pattern>: a bad project_dirs is refused before any folder.
+expect "no repo_dirs, the template's seat_access: refused, names repo_dirs" 'seat orch.lead, entry 2: the directory is not in the team.s vm_shared_dirs .*projects/<name>/repo and the folders in repo_dirs'
+expect_not "no repo_dirs, the template's seat_access: nothing started" '^rig up' "$CALLS"
+# bad_dirs <name> <python value> <pattern>: a bad repo_dirs is refused before any folder.
 bad_dirs() {
   th_team
-  set_manifest "data['project_dirs'] = $2"
+  set_manifest "data['repo_dirs'] = $2"
   h rigs-up
   expect "$1" "$3"
   expect_not "$1: no traceback" 'Traceback'
   expect_not "$1: nothing started" '^rig up' "$CALLS"
   expect "$1: nothing made" '^ok$' <([ ! -e "$WORK/home/work" ] && echo ok)
 }
-bad_dirs "project_dirs: a text, not a list" "'specs'" 'rigs.yaml: `project_dirs:` must be a list of folder names'
-bad_dirs "project_dirs: a path" "['specs/x']" 'rigs.yaml: project_dirs: entry 1 must be a plain folder name'
-bad_dirs "project_dirs: .." "['specs', '..']" 'rigs.yaml: project_dirs: entry 2 must be a plain folder name'
-bad_dirs "project_dirs: a dot folder" "['.hidden']" 'rigs.yaml: project_dirs: entry 1 must be a plain folder name'
-bad_dirs "project_dirs: a number" "[7]" 'rigs.yaml: project_dirs: entry 1 must be a plain folder name'
-bad_dirs "project_dirs: 65 characters" "['a' * 65]" 'rigs.yaml: project_dirs: entry 1 must be a plain folder name'
-bad_dirs "project_dirs: repo" "['specs', 'repo']" 'rigs.yaml: project_dirs: `repo` is the project.s checkout'
-bad_dirs "project_dirs: a duplicate" "['specs', 'reviews', 'specs']" 'rigs.yaml: project_dirs: duplicate folder name: specs'
-bad_dirs "project_dirs: 17 folders" "[f'd{i}' for i in range(17)]" 'rigs.yaml: project_dirs: at most 16 folders \(got 17\)'
+bad_dirs "repo_dirs: a text, not a list" "'specs'" 'rigs.yaml: `repo_dirs:` must be a list of folder names'
+bad_dirs "repo_dirs: a path" "['specs/x']" 'rigs.yaml: repo_dirs: entry 1 must be a plain folder name'
+bad_dirs "repo_dirs: .." "['specs', '..']" 'rigs.yaml: repo_dirs: entry 2 must be a plain folder name'
+bad_dirs "repo_dirs: a dot folder" "['.hidden']" 'rigs.yaml: repo_dirs: entry 1 must be a plain folder name'
+bad_dirs "repo_dirs: a number" "[7]" 'rigs.yaml: repo_dirs: entry 1 must be a plain folder name'
+bad_dirs "repo_dirs: 65 characters" "['a' * 65]" 'rigs.yaml: repo_dirs: entry 1 must be a plain folder name'
+bad_dirs "repo_dirs: repo" "['specs', 'repo']" 'rigs.yaml: repo_dirs: `repo` is the project.s checkout'
+bad_dirs "repo_dirs: a duplicate" "['specs', 'reviews', 'specs']" 'rigs.yaml: repo_dirs: duplicate folder name: specs'
+bad_dirs "repo_dirs: 17 folders" "[f'd{i}' for i in range(17)]" 'rigs.yaml: repo_dirs: at most 16 folders \(got 17\)'
 th_team
 no_layout_keys
-set_manifest 'data["project_dirs"] = ["specs"]'
+set_manifest 'data["repo_dirs"] = ["specs"]'
 old_cwds
 h rigs-up
-expect "project_dirs without team_home: refused with the fix" 'rigs.yaml: `project_dirs:` needs a team_home.*Add e\.g\. team_home: ~/work, or delete project_dirs'
-expect_not "project_dirs without team_home: nothing started" '^rig up' "$CALLS"
+expect "repo_dirs without team_home: refused with the fix" 'rigs.yaml: `repo_dirs:` needs a team_home.*Add e\.g\. team_home: ~/work, or delete repo_dirs'
+expect_not "repo_dirs without team_home: nothing started" '^rig up' "$CALLS"
+echo "  old names of the folder keys (OMARIG-108)"
+OLDN="$WORK/oldnames"
+# old_new_run <old|new> <python statement>: the template with a shared directory and the statement,
+# with the old key names or the new ones; runs rigs up and keeps what it made in $OLDN/<old|new>.
+old_new_run() {
+  th_team
+  set_manifest "data['vm_shared_dirs'] = [{'path': '~/work/team-notes', 'access': 'read'}]; $2"
+  [ "$1" = old ] && set_manifest 'data["shared_dirs"] = data.pop("vm_shared_dirs"); data["project_dirs"] = data.pop("repo_dirs")
+for r in data["rigs"]:
+    if "seat_access" in r: r["seat_shared_dirs"] = r.pop("seat_access")
+    if "repo_dirs" in r: r["project_dirs"] = r.pop("repo_dirs")'
+  h rigs-up
+  mkdir -p "$OLDN/$1"
+  cp "$OUT" "$OLDN/$1/out"
+  cp "$SPEC_STAGED" "$OLDN/$1/spec"
+  th_list >"$OLDN/$1/tree"
+  grep -E '^rig ' "$CALLS" >"$OLDN/$1/calls"
+}
+for variant in "top level" "a rig's own repo_dirs"; do
+  stmt=''
+  [ "$variant" = "top level" ] || stmt='data["rigs"][0]["repo_dirs"] = ["specs", "spikes", "reviews", "drafts"]'
+  old_new_run new "$stmt"
+  old_new_run old "$stmt"
+  expect "old names, $variant: rigs up succeeds" '^exit=0$' "$OLDN/old/out"
+  same_out "old names, $variant: the same output as the new names" "$OLDN/new/out" "$OLDN/old/out"
+  same_out "old names, $variant: the same staged spec (permissions, notes)" "$OLDN/new/spec" "$OLDN/old/spec"
+  same_out "old names, $variant: the same folders" "$OLDN/new/tree" "$OLDN/old/tree"
+  same_out "old names, $variant: the same rig calls" "$OLDN/new/calls" "$OLDN/old/calls"
+done
+expect "old names, a rig's own repo_dirs: its folder is made" '^700$' <(stat -c %a "$WORK/home/work/projects/example-project/drafts" 2>&1)
+# both_names <name> <python statement> <pattern>: both names at one place stop before anything.
+both_names() {
+  th_team
+  set_manifest "data['vm_shared_dirs'] = [{'path': '~/work/team-notes'}]; $2"
+  h rigs-up
+  expect "$1: refused, names both" "$3"
+  expect "$1: exit 1" '^exit=1$'
+  expect_not "$1: nothing started" '^rig up' "$CALLS"
+  expect "$1: nothing made" '^ok$' <([ ! -e "$WORK/home/work" ] && echo ok)
+}
+both_names "both shared_dirs and vm_shared_dirs" 'data["shared_dirs"] = data["vm_shared_dirs"]' \
+  '^omarig-vm: rigs\.yaml: `shared_dirs:` and `vm_shared_dirs:` are the same setting; keep `vm_shared_dirs:` and delete `shared_dirs:`$'
+both_names "both project_dirs and repo_dirs at the top" 'data["project_dirs"] = ["specs"]' \
+  'rigs\.yaml: `project_dirs:` and `repo_dirs:` are the same setting; keep `repo_dirs:` and delete `project_dirs:`$'
+both_names "both project_dirs and repo_dirs under a rig" 'data["rigs"][0]["project_dirs"] = ["a"]; data["rigs"][0]["repo_dirs"] = ["b"]' \
+  'rigs\.yaml: `project_dirs:` and `repo_dirs:` are the same setting; keep `repo_dirs:` and delete `project_dirs:` \(rig example-team: under the rig\)$'
+both_names "both seat_shared_dirs and seat_access" 'data["rigs"][0]["seat_shared_dirs"] = data["rigs"][0]["seat_access"]' \
+  'rigs\.yaml: `seat_shared_dirs:` and `seat_access:` are the same setting; keep `seat_access:` and delete `seat_shared_dirs:` \(rig example-team: under the rig\)$'
+# as_written <name> <python statement> <pattern>: an error names the key as rigs.yaml writes it.
+as_written() {
+  th_team
+  set_manifest "$2"
+  h rigs-up
+  expect "$1" "$3"
+  expect_not "$1: nothing started" '^rig up' "$CALLS"
+}
+as_written "a bad entry under shared_dirs: the message says shared_dirs" \
+  'data["shared_dirs"] = [{"path": "~/work/x", "colour": "red"}]' 'rigs\.yaml: shared_dirs: entry 1 has an unknown key'
+as_written "a bad entry under vm_shared_dirs: the message says vm_shared_dirs" \
+  'data["vm_shared_dirs"] = [{"path": "~/work/x", "colour": "red"}]' 'rigs\.yaml: vm_shared_dirs: entry 1 has an unknown key'
+as_written "project_dirs not a list: the message says project_dirs" \
+  'data["project_dirs"] = data.pop("repo_dirs") and "specs"' 'rigs\.yaml: `project_dirs:` must be a list of folder names, e\.g\. project_dirs: \[specs, reviews\]'
+as_written "a rig's project_dirs with a path: the message says project_dirs" \
+  'data["rigs"][0]["project_dirs"] = ["a/b"]' 'rigs\.yaml: rig example-team: project_dirs: entry 1 must be a plain folder name'
+as_written "seat_shared_dirs with an unknown seat: the message says seat_shared_dirs" \
+  'r = data["rigs"][0]; r.pop("seat_access"); r["seat_shared_dirs"] = {"no.seat": []}' 'rigs\.yaml: rig example-team: seat_shared_dirs has a key that is no seat'
+as_written "a bad seat entry under seat_shared_dirs: the message says seat_shared_dirs" \
+  'r = data["rigs"][0]; r["seat_shared_dirs"] = r.pop("seat_access"); r["seat_shared_dirs"]["orch.lead"] = [{"path": "projects/example-project/specs", "colour": "red"}]' \
+  'rigs\.yaml: seat_shared_dirs: rig example-team, seat orch\.lead, entry 1 has an unknown key'
+as_written "seat_access with an unknown seat: the message says seat_access" \
+  'data["rigs"][0]["seat_access"] = {"no.seat": []}' 'rigs\.yaml: rig example-team: seat_access has a key that is no seat'
+as_written "old names, a seat path the team doesn't list: names shared_dirs and project_dirs" \
+  'data["project_dirs"] = data.pop("repo_dirs"); data["shared_dirs"] = []; r = data["rigs"][0]; r["seat_shared_dirs"] = r.pop("seat_access"); r["seat_shared_dirs"]["orch.lead"] = [{"path": "projects/example-project/notes"}]' \
+  'the directory is not in the team.s shared_dirs .*the folders in project_dirs;'
+as_written "mixed: old names at the top, the rig's own repo_dirs: names the rig's repo_dirs" \
+  'data["project_dirs"] = data.pop("repo_dirs"); r = data["rigs"][0]; r["repo_dirs"] = ["specs", "spikes", "reviews", "drafts"]; r["seat_access"]["orch.lead"] = [{"path": "projects/example-project/notes"}]' \
+  'the directory is not in the team.s vm_shared_dirs .*the folders in repo_dirs;'
+as_written "mixed: a rig's own project_dirs, the top level's repo_dirs: names the rig's project_dirs" \
+  'r = data["rigs"][0]; r["project_dirs"] = ["specs", "spikes", "reviews", "drafts"]; r["seat_access"]["orch.lead"] = [{"path": "projects/example-project/notes"}]' \
+  'the directory is not in the team.s vm_shared_dirs .*the folders in project_dirs;'
+# Where the old name is not valid, the new one is not either: ignored, as before.
+th_team
+set_manifest 'data["seat_access"] = {"no.seat": []}; data["rigs"][0]["vm_shared_dirs"] = [{"path": "/"}]'
+h rigs-up
+expect "new names at a place where the old ones aren't valid: ignored, rigs up succeeds" '^exit=0$'
+expect_not "new names at the wrong place: nothing about them" 'no seat|vm_shared_dirs: entry'
+echo "  legacy-keys"
+# lk <name> <rigs.yaml for printf %b, - for none, = to keep it> <expected lines for printf %b, or
+# empty>: the query's answer.
+lk() {
+  if [ "$2" != = ]; then
+    rm -f "$WORK/home/rigs/rigs.yaml"
+    [ "$2" = - ] || printf '%b' "$2" >"$WORK/home/rigs/rigs.yaml"
+  fi
+  hq legacy-keys >"$HQ/lk"
+  expect "legacy-keys, $1: exit 0" '^0$' "$HQ/rc"
+  if [ -z "$3" ]; then expect_empty "legacy-keys, $1: no output" "$HQ/lk"
+  else same_out "legacy-keys, $1: the lines" <(printf '%b\n' "$3") "$HQ/lk"; fi
+}
+th_team
+lk "the template: only the new names" = ''
+lk "no file" - ''
+lk "not YAML" 'rigs: [\n  - {name: a\n' ''
+lk "a list, not a mapping" '- shared_dirs: []\n' ''
+lk "not UTF-8" 'shared_dirs: "\xff\xfe"\n' ''
+lk "one old key" 'version: 1\nshared_dirs: []\n' 'legacy\tshared_dirs'
+lk "two old keys, in the table's order" 'version: 1\nrigs:\n  - name: a\n    seat_shared_dirs: {}\nproject_dirs: [specs]\n' 'legacy\tproject_dirs\nlegacy\tseat_shared_dirs'
+lk "three old keys" 'seat_shared_dirs: 1\nproject_dirs: []\nshared_dirs: []\nrigs:\n  - {name: a, seat_shared_dirs: {}}\n' 'legacy\tshared_dirs\nlegacy\tproject_dirs\nlegacy\tseat_shared_dirs'
+lk "the same key at the top and under two rigs: one line" 'project_dirs: []\nrigs:\n  - {name: a, project_dirs: [x]}\n  - {name: b, project_dirs: [y]}\n' 'legacy\tproject_dirs'
+lk "an old key at a place where it isn't valid: not reported" 'seat_shared_dirs: {}\nrigs:\n  - {name: a, shared_dirs: []}\n' ''
+lk "a hostile rig name and values: only names from the table" \
+  'rigs:\n  - name: "$(id)"\n    project_dirs: ["\\e]0;x\\a", "legacy\\tshared_dirs\\nlegacy\\tfoo"]\n    "legacy\\tfoo": 1\n' 'legacy\tproject_dirs'
+expect_not "legacy-keys: nothing from the file reaches the output" 'id|foo|x' "$HQ/lk"
+h legacy-keys extra
+expect "legacy-keys with an argument: refused as a usage error" '^exit=64$'
+th_team
 echo "  explicit cwd, Codex, the old clone"
 th_team
 set_members "$WORK/home/rigs/rigs/example-team/rig.yaml" \
@@ -3386,15 +3502,15 @@ sed -i 's|path: projects/example-project/|path: ~/work/projects/example-project/
 h rigs-up
 expect "absolute share paths still work: the same staged spec as the relative ones" '^ok$' <(cmp -s "$SPEC_STAGED" "$WORK/staged-relative" && echo ok)
 th_team
-set_manifest 'data["shared_dirs"] = [{"path": "notes", "access": "read-write"}]; [r.pop("seat_shared_dirs") for r in data["rigs"]]'
+set_manifest 'data["vm_shared_dirs"] = [{"path": "notes", "access": "read-write"}]; [r.pop("seat_access") for r in data["rigs"]]'
 h rigs-up
-expect "shared_dirs: a relative path is made under team_home" '^700$' <(stat -c %a "$WORK/home/work/notes" 2>&1)
-expect "shared_dirs: a relative path is granted there" "Edit\(/$RH/work/notes/\*\*\)" "$SPEC_STAGED"
+expect "vm_shared_dirs: a relative path is made under team_home" '^700$' <(stat -c %a "$WORK/home/work/notes" 2>&1)
+expect "vm_shared_dirs: a relative path is granted there" "Edit\(/$RH/work/notes/\*\*\)" "$SPEC_STAGED"
 th_team
-set_manifest 'data["shared_dirs"] = [{"path": "projects/example-project/specs", "access": "read"}]; [r.pop("seat_shared_dirs") for r in data["rigs"]]'
+set_manifest 'data["vm_shared_dirs"] = [{"path": "projects/example-project/specs", "access": "read"}]; [r.pop("seat_access") for r in data["rigs"]]'
 h rigs-up
 PW="$RH/work/projects/example-project"
-expect "a project_dirs folder listed as read: the team's entry wins, no seat writes it" '^ok$' <(python3 - "$SPEC_STAGED" "$PW" <<'PY'
+expect "a repo_dirs folder listed as read: the team's entry wins, no seat writes it" '^ok$' <(python3 - "$SPEC_STAGED" "$PW" <<'PY'
 import sys, yaml
 spec, pw = yaml.safe_load(open(sys.argv[1])), sys.argv[2]
 ms = [m for pod in spec["pods"] for m in pod["members"]]
@@ -3406,10 +3522,10 @@ print("ok" if ms and ok else "no")
 PY
 )
 echo "  document folders derived from the layout, per rig and per project (OMARIG-100)"
-# Two projects, a second rig with its own project_dirs, one derived folder switched off by the team's own
+# Two projects, a second rig with its own repo_dirs, one derived folder switched off by the team's own
 # entry and one folder of the team's own with docs: true.
 th_team
-set_manifest 'data["repos"].append({"name": "second-project"}); [r.pop("seat_shared_dirs") for r in data["rigs"]]; data["rigs"].append(dict(data["rigs"][0], name="second-team", project_dirs=["drafts"])); data["shared_dirs"] = [{"path": "projects/example-project/reviews", "access": "read-write"}, {"path": "notes", "access": "read-write", "docs": True}]'
+set_manifest 'data["repos"].append({"name": "second-project"}); [r.pop("seat_access") for r in data["rigs"]]; data["rigs"].append(dict(data["rigs"][0], name="second-team", repo_dirs=["drafts"])); data["vm_shared_dirs"] = [{"path": "projects/example-project/reviews", "access": "read-write"}, {"path": "notes", "access": "read-write", "docs": True}]'
 h rigs-up
 expect_not "derived docs: no refusal" 'omarig-vm:|Traceback'
 # marked <note file>: the shown paths whose line carries the marker, sorted, on one line.
@@ -3418,7 +3534,7 @@ marked() {
 }
 NA="$(dirname "$SPEC_STAGED")/shared-dirs/dev-impl.md"
 NB="$WORK/home/.local/state/omarig/rigs/second-team/rigs/example-team/shared-dirs/dev-impl.md"
-expect "derived docs: every project's project_dirs folders are marked, the switched-off one and the repos not" \
+expect "derived docs: every project's repo_dirs folders are marked, the switched-off one and the repos not" \
   '^notes projects/example-project/specs projects/example-project/spikes projects/second-project/reviews projects/second-project/specs projects/second-project/spikes$' <(marked "$NA")
 expect "derived docs: the switched-off folder is still shared, without the marker" \
   '^- ~/work/projects/example-project/reviews \(read and write\)$' "$NA"
@@ -3426,17 +3542,17 @@ expect "derived docs: a repo is shared, never marked" '^- ~/work/projects/second
 expect "derived docs: the second rig has its own folders" '^notes projects/example-project/drafts projects/second-project/drafts$' <(marked "$NB")
 expect_not "derived docs: the second rig has none of the first rig's folders" '/(specs|spikes) ' "$NB"
 th_team
-set_manifest 'data["rigs"][0]["seat_shared_dirs"]["dev.impl"] = [{"path": "~/elsewhere/specs"}]'
+set_manifest 'data["rigs"][0]["seat_access"]["dev.impl"] = [{"path": "~/elsewhere/specs"}]'
 h rigs-up
-expect "a seat's path outside team_home: the message names team_home" 'seat dev.impl, entry 1: the directory is not in the team.s shared_dirs \(it lies outside team_home, ~/work\)\..*write them relative to team_home, e\.g\. path: projects/<name>/repo'
+expect "a seat's path outside team_home: the message names team_home" 'seat dev.impl, entry 1: the directory is not in the team.s vm_shared_dirs \(it lies outside team_home, ~/work\)\..*write them relative to team_home, e\.g\. path: projects/<name>/repo'
 expect_not "a seat's path outside team_home: nothing started" '^rig up' "$CALLS"
 th_team
-set_manifest 'data["rigs"][0]["seat_shared_dirs"]["dev.impl"] = [{"path": "projects/other/repo"}]'
+set_manifest 'data["rigs"][0]["seat_access"]["dev.impl"] = [{"path": "projects/other/repo"}]'
 h rigs-up
-expect "a seat's path inside team_home but not listed: says inside" 'seat dev.impl, entry 1: the directory is not in the team.s shared_dirs \(it lies inside team_home, ~/work\)'
+expect "a seat's path inside team_home but not listed: says inside" 'seat dev.impl, entry 1: the directory is not in the team.s vm_shared_dirs \(it lies inside team_home, ~/work\)'
 for bad in "../x" "projects/../x" "~x" ".hidden"; do
   th_team
-  set_manifest "data['rigs'][0]['seat_shared_dirs']['dev.impl'] = [{'path': '$bad'}]"
+  set_manifest "data['rigs'][0]['seat_access']['dev.impl'] = [{'path': '$bad'}]"
   h rigs-up
   expect "a relative path $bad: refused" 'seat dev.impl, entry 1: (write the path plainly|the path must start with|no part of the path may start with)'
   expect_not "a relative path $bad: nothing started" '^rig up' "$CALLS"
@@ -3488,23 +3604,23 @@ expect "a symlinked seats/: nothing written outside" '^ok$' <([ -z "$(ls -A "$WO
 expect_not "a symlinked seats/: nothing started" '^rig up' "$CALLS"
 expect "a symlinked seats/: no other folder made before the stop (S3)" '^seats$' <(ls "$WORK/home/work")
 th_team && mkdir -p "$WORK/home/work/projects" && ln -sfn "$WORK/outside" "$WORK/home/work/projects/example-project"
-set_manifest '[r.pop("seat_shared_dirs") for r in data["rigs"]]'   # those entries would refuse the link first
+set_manifest '[r.pop("seat_access") for r in data["rigs"]]'   # those entries would refuse the link first
 h rigs-up
 expect "a symlinked project folder: stops (A27)" 'team_home: ~/work/projects/example-project is not a plain directory'
 expect "a symlinked project folder: no seats/ made before the stop (S3)" '^projects$' <(ls "$WORK/home/work")
 expect "a symlinked project folder: nothing written outside" '^ok$' <([ -z "$(ls -A "$WORK/outside")" ] && echo ok)
 th_team && mkdir -p "$WORK/home/work/projects/example-project" && ln -sfn "$WORK/outside" "$WORK/home/work/projects/example-project/specs"
-set_manifest '[r.pop("seat_shared_dirs") for r in data["rigs"]]'   # those entries would refuse the link first
+set_manifest '[r.pop("seat_access") for r in data["rigs"]]'   # those entries would refuse the link first
 h rigs-up
-expect "a symlinked project_dirs folder: stops (A27)" 'team_home: ~/work/projects/example-project/specs is not a plain directory'
-expect_not "a symlinked project_dirs folder: nothing started" '^rig up' "$CALLS"
-expect "a symlinked project_dirs folder: nothing written outside" '^ok$' <([ -z "$(ls -A "$WORK/outside")" ] && echo ok)
+expect "a symlinked repo_dirs folder: stops (A27)" 'team_home: ~/work/projects/example-project/specs is not a plain directory'
+expect_not "a symlinked repo_dirs folder: nothing started" '^rig up' "$CALLS"
+expect "a symlinked repo_dirs folder: nothing written outside" '^ok$' <([ -z "$(ls -A "$WORK/outside")" ] && echo ok)
 th_team && sed -i '0,/- id: lead/s//- id: "le\/ad"/' "$WORK/home/rigs/rigs/example-team/rig.yaml"
 python3 - "$WORK/home/rigs/rigs.yaml" <<'PY'
 import sys, yaml
 data = yaml.safe_load(open(sys.argv[1]))
 for rig in data["rigs"]:
-    rig.pop("seat_shared_dirs", None)
+    rig.pop("seat_access", None)
 yaml.safe_dump(data, open(sys.argv[1], "w"), sort_keys=False)
 PY
 h rigs-up
@@ -3532,7 +3648,7 @@ PY
 }
 ST="$WORK/home/.local/state/omarig/rigs"
 OLD='data["repos"] = [{"name": "old-project"}]; data["rigs"] = [R("old-team", "rigs/old-team/rig.yaml")'
-NEW='R("new-team", team_home="~/team-new", project_dirs=["specs"], repos=[{"name": "new-project"}])'
+NEW='R("new-team", team_home="~/team-new", repo_dirs=["specs"], repos=[{"name": "new-project"}])'
 echo "  side by side (AC 2)"
 m49 "$OLD, $NEW]"
 h rigs-up
@@ -3551,7 +3667,7 @@ same_out "side by side: the old rig's staged spec as without the new rig" "$WORK
 grep ' old-team' "$CALLS" >"$WORK/old-calls49b"
 same_out "side by side: the old rig's rig calls as without the new rig" "$WORK/old-calls49" "$WORK/old-calls49b"
 echo "  no shares across rigs (AC 3)"
-TWO='data["rigs"] = [R("a-team", team_home="~/team-a", project_dirs=["specs"], repos=[{"name": "pa"}]), R("b-team", team_home="~/team-b", project_dirs=["specs"], repos=[{"name": "pb"}])'
+TWO='data["rigs"] = [R("a-team", team_home="~/team-a", repo_dirs=["specs"], repos=[{"name": "pa"}]), R("b-team", team_home="~/team-b", repo_dirs=["specs"], repos=[{"name": "pb"}])'
 m49 "$TWO]"
 h rigs-up
 expect "two homes: exit 0" '^exit=0$'
@@ -3584,10 +3700,10 @@ expect "two running rigs: b-team's recorded list holds its own project" "/$RH/te
 expect_not "two running rigs: a-team's recorded list has nothing of b-team" 'team-b|/pb' "$WORK/home/.local/state/omarig/shared-dirs/a-team.json"
 expect_not "two running rigs: b-team's recorded list has nothing of a-team" 'team-a|/pa' "$WORK/home/.local/state/omarig/shared-dirs/b-team.json"
 cp "$WORK/rig.keep49" "$WORK/bin/rig"
-m49 "$TWO]; data[\"rigs\"][0][\"seat_shared_dirs\"] = {\"dev.impl\": [{\"path\": \"~/team-b/projects/pb/specs\"}]}"
+m49 "$TWO]; data[\"rigs\"][0][\"seat_access\"] = {\"dev.impl\": [{\"path\": \"~/team-b/projects/pb/specs\"}]}"
 h rigs-up
-expect "seat_shared_dirs into another rig's layout: refused as unlisted" "rig a-team, seat dev\.impl, entry 1: the directory is not in the team's shared_dirs"
-expect_not "seat_shared_dirs into another rig's layout: nothing started" '^rig up' "$CALLS"
+expect "seat_access into another rig's layout: refused as unlisted" "rig a-team, seat dev\.impl, entry 1: the directory is not in the team's vm_shared_dirs"
+expect_not "seat_access into another rig's layout: nothing started" '^rig up' "$CALLS"
 echo "  one repo in two rigs (AC 4)"
 m49 'data["rigs"] = [R("a-team", team_home="~/team-a", repos=[{"name": "both"}]), R("b-team", team_home="~/team-b", repos=[{"name": "both"}])]'
 h rigs-up
@@ -3605,24 +3721,24 @@ h rigs-up
 expect "no home: one clone in ~/work" '^1 ok$' <(grep -c 'creating an empty local repo' "$OUT" | tr '\n' ' '; [ -d "$WORK/home/work/both/.git" ] && echo ok)
 expect_not "no home: no derived share" 'claude_permissions|work/both/' "$ST/a-team/rigs/old-team/rig.yaml"
 echo "  per key: the rig's own value, else the top-level one"
-m49 'data.update(team_home="~/work", project_dirs=["specs"], repos=[{"name": "top-p"}]); data["rigs"] = [R("a-team", repos=[{"name": "own-p"}]), R("b-team")]'
+m49 'data.update(team_home="~/work", repo_dirs=["specs"], repos=[{"name": "top-p"}]); data["rigs"] = [R("a-team", repos=[{"name": "own-p"}]), R("b-team")]'
 h rigs-up
-expect "own repos, top-level home and project_dirs" '^ok$' <([ -d "$WORK/home/work/projects/own-p/repo/.git" ] && [ -d "$WORK/home/work/projects/own-p/specs" ] && echo ok)
+expect "own repos, top-level home and repo_dirs" '^ok$' <([ -d "$WORK/home/work/projects/own-p/repo/.git" ] && [ -d "$WORK/home/work/projects/own-p/specs" ] && echo ok)
 expect "no own keys: the top-level repos" '^ok$' <([ -d "$WORK/home/work/projects/top-p/repo/.git" ] && echo ok)
 expect_not "a-team gets only its own repo" 'top-p' "$ST/a-team/rigs/example-team/rig.yaml"
 expect_not "b-team only the top-level one" 'own-p' "$ST/b-team/rigs/example-team/rig.yaml"
 m49 'data.update(team_home="~/work", repos=[{"name": "top-p"}]); data["rigs"] = [R("a-team", repos=[{"name": "own-p"}])]'
 h rigs-up
 expect "a top-level repo no rig uses: not cloned" '^ok$' <([ ! -e "$WORK/home/work/projects/top-p" ] && echo ok)
-m49 'data.update(repos=[{"name": "top-p"}], project_dirs=["specs"]); data["rigs"] = [R("a-team", team_home="~/team-a")]'
+m49 'data.update(repos=[{"name": "top-p"}], repo_dirs=["specs"]); data["rigs"] = [R("a-team", team_home="~/team-a")]'
 h rigs-up
-expect "top-level project_dirs with a rig's home: used there" '^ok$' <([ -d "$WORK/home/team-a/projects/top-p/specs" ] && echo ok)
-m49 'data.update(repos=[{"name": "top-p"}], project_dirs=["specs"]); data["rigs"] = [R("a-team", "rigs/old-team/rig.yaml")]'
+expect "top-level repo_dirs with a rig's home: used there" '^ok$' <([ -d "$WORK/home/team-a/projects/top-p/specs" ] && echo ok)
+m49 'data.update(repos=[{"name": "top-p"}], repo_dirs=["specs"]); data["rigs"] = [R("a-team", "rigs/old-team/rig.yaml")]'
 h rigs-up
-expect "top-level project_dirs without any team home: refused" 'rigs.yaml: `project_dirs:` needs a team_home'
-m49 'data["rigs"] = [R("a-team", "rigs/old-team/rig.yaml", project_dirs=["specs"])]'
+expect "top-level repo_dirs without any team home: refused" 'rigs.yaml: `repo_dirs:` needs a team_home'
+m49 'data["rigs"] = [R("a-team", "rigs/old-team/rig.yaml", repo_dirs=["specs"])]'
 h rigs-up
-expect "a rig's project_dirs without a home: refused, the rig named" 'rigs.yaml: rig a-team: `project_dirs:` needs a team_home'
+expect "a rig's repo_dirs without a home: refused, the rig named" 'rigs.yaml: rig a-team: `repo_dirs:` needs a team_home'
 m49 "$OLD, $NEW, R(\"seat-team\")]"
 h rigs-up
 expect "@seat in a rig without a home: refused, the fix under the rig" 'rig seat-team: a member has cwd: "@seat" .*but the rig has no team_home .*Add team_home under the rig'
@@ -4653,7 +4769,7 @@ ln -s README.md "$DOC/link-in.md"
 mkfifo "$DOC/fifo.md"
 python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$DOC/sock"
 touch "$DOC/bad-$(printf '\xff')name.md" "$DOC/tab$(printf '\t')name.md"
-team $'shared_dirs:\n  - path: ~/work/docs1\n    access: read-write\n    docs: true\n  - path: ~/work/plain\n    access: read-write\n  - path: ~/work/docs2\n    docs: true\n  - path: ~/work/docs-missing\n    docs: true'
+team $'vm_shared_dirs:\n  - path: ~/work/docs1\n    access: read-write\n    docs: true\n  - path: ~/work/plain\n    access: read-write\n  - path: ~/work/docs2\n    docs: true\n  - path: ~/work/docs-missing\n    docs: true'
 printf 'p@x\t%s\n' "$P/r" >>"$DV/panes"
 dv GET /s/p@x/diff.json
 expect "docs: 200" '^status=200$'
@@ -4778,14 +4894,14 @@ expect "walk: 11 folders deep: the files down to the 10th, not the 11th, cut sho
 chmod 700 "$L/closed"; rm -rf "$L"
 
 echo "  document folders: every seat's page shows all of them, of every rig, each once; the 40"
-team $'shared_dirs:\n  - path: ~/work/docs1\n    access: read-write\n    docs: true\n  - path: ~/work/docs2\n    docs: true'
+team $'vm_shared_dirs:\n  - path: ~/work/docs1\n    access: read-write\n    docs: true\n  - path: ~/work/docs2\n    docs: true'
 cat >>"$WORK/home/rigs/rigs.yaml" <<'YAML'
-    seat_shared_dirs:
+    seat_access:
       dev.impl: []
   - name: team-q
     spec: rigs/example-team/rig.yaml
     team_home: ~/tq
-    project_dirs: [specs, reviews]
+    repo_dirs: [specs, reviews]
     repos:
       - name: pq
 YAML
@@ -4806,7 +4922,7 @@ expect "a rigs.yaml that no longer validates: the seat's own repos still shown" 
 # 38 own repos and 8 folders: 2 folders fit in the 40, 6 are cut off; 40 own repos: no folder.
 Q="$WORK/home/work/q38"
 for i in $(seq 1 38); do mkdir -p "$Q/r$i"; gitc "$Q/r$i" init -q -b main; done
-team "shared_dirs:
+team "vm_shared_dirs:
 $(for i in $(seq 1 8); do printf '  - path: ~/work/dq%s\n    docs: true\n' "$i"; mkdir -p "$WORK/home/work/dq$i"; done)"
 printf 'q38@x\t%s\n' "$Q" >>"$DV/panes"
 dv GET /s/q38@x/diff.json
@@ -5120,7 +5236,7 @@ rm "$WORK/home/work/inbox"; mkdir -p "$WORK/home/work/inbox"; : >"$IB"
 hput 'n.md' "$WORK/put.txt"
 expect "put, a file where the inbox goes: refused" '^exit=1$'
 rm -f "$IB"
-set_manifest 'data.pop("team_home"); data.pop("project_dirs", None); [r.pop("seat_shared_dirs", None) for r in data["rigs"]]'
+set_manifest 'data.pop("team_home"); data.pop("repo_dirs", None); [r.pop("seat_access", None) for r in data["rigs"]]'
 hput 'n.md' "$WORK/put.txt"
 expect "put, a rig without team_home: exit 4" '^exit=4$'
 rm -f "$WORK/home/rigs/rigs.yaml"
@@ -5140,7 +5256,7 @@ expect "put, four racing writers of one name: five files, none lost" '^5$' <(inb
 expect "put, racing writers: no .put- file left" '^0$' <(inbox_ls | grep -c '^\.put-')
 # The grant: rigs up gives the rig its inbox to read (team_home_shared), that rig only.
 th_team
-set_manifest '[r.pop("seat_shared_dirs", None) for r in data["rigs"]]'
+set_manifest '[r.pop("seat_access", None) for r in data["rigs"]]'
 h rigs-up
 expect "rigs up: the inbox made, owner only" '^700$' <(stat -c %a "$IB")
 expect "rigs up: the inbox read-only for every seat" '^4$' <(deny_rules | grep -c "Edit(/$RH/work/inbox/example-team/\*\*)")

@@ -116,7 +116,8 @@ doctor::secrets() {
 
 # Doctor's Rigs section: one line per rig, from omarig-vm rig-status, and a
 # note for each rig omarig doesn't manage. Only lines of its fixed shapes are
-# printed (A11, A21); an out-of-date helper is a failure with the fix.
+# printed (A11, A21); an out-of-date helper is a failure with the fix. Then
+# rigs::legacy_keys' warning for old folder keys in rigs.yaml, not a failure.
 # Globals:
 #   DOCTOR_SEAT_NAME_MAX, SECRET_BYTES_MAX, SECRET_LIST_MAX,
 #   VM_HELPER_STALE_HEAD, VM_LINES, VM_LINES_CUT (read)
@@ -153,6 +154,7 @@ doctor::check_rigs() {
         "rigs: the VM's answer was longer than ${SECRET_LIST_MAX} lines or" \
         "${SECRET_BYTES_MAX} bytes; only the start is shown"
   fi
+  rigs::legacy_keys doctor
   return 0
 }
 

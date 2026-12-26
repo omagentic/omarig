@@ -25,7 +25,7 @@ its date, and the tag carries its text.
   lists, tables, code, quotes, links) with the **Read** switch.
 - `omarig open` lists your teams with numbers, sorted by name, and the commands to open one;
   `omarig open 2` opens the team with number 2. `omarig menu` lists the teams in the same order.
-- A rig in your team's `rigs.yaml` can have its own `team_home`, `project_dirs` and `repos`; a
+- A rig in your team's `rigs.yaml` can have its own `team_home`, `repo_dirs` and `repos`; a
   key it leaves out falls back to the top level. With `rig_agents_md_additional` it adds rules of
   its own after the shared team rules. `omarig rigs up` stops before it makes anything when two
   rigs clone to one folder with a different `url` or `ref`, when a team home is, or lies inside,
@@ -43,17 +43,22 @@ its date, and the tag carries its text.
   with `rig seat set-model` in the VM. Then they show each seat's Claude Code version and model.
   `--now` doesn't wait.
 - The diff add-on shows the documents the seats write for you: put `docs: true` on a
-  `shared_dirs` entry in `rigs.yaml`, and every seat's page in the diff view lists that folder
+  `vm_shared_dirs` entry in `rigs.yaml`, and every seat's page in the diff view lists that folder
   under **Documents**, Markdown in the reading view and other text as text. Each seat's startup
   note names the folder and tells the seat to put its specs, spike results, reviews and reports
-  there. The `project_dirs` folders of a team home are shown without it; to hide one, list its
-  path under `shared_dirs` without `docs: true`.
+  there. The `repo_dirs` folders of a team home are shown without it; to hide one, list its
+  path under `vm_shared_dirs` without `docs: true`.
 
 ### Changed
 
 - The team template's projects get a third result folder, `spikes/`, for spike and research
-  documents, written by the implementer seat (`project_dirs: [specs, spikes, reviews]`). This is
+  documents, written by the implementer seat (`repo_dirs: [specs, spikes, reviews]`). This is
   for new team repos; an existing one keeps its folders until you add `spikes` yourself.
+- The folder keys of `rigs.yaml` have clearer names: `vm_shared_dirs` (was `shared_dirs`),
+  `repo_dirs` (was `project_dirs`) and `seat_access` (was `seat_shared_dirs`). The old names keep
+  working until omarig 1.0; `omarig rigs pull`, `rigs up`, `setup` and `doctor` tell you which
+  ones your team rigs repo still uses and how to rename them: ask Claude Code on your computer
+  (omarig skill), or by hand (`MIGRATIONS.md`, section 0.4).
 - OpenRig is installed in the VM with pnpm (pinned) instead of npm, so none of its dependencies'
   install scripts run, only OpenRig's own check. `omarig setup` moves an existing VM over and
   restarts the OpenRig daemon once; running seats keep working. `omarig setup` downloads pnpm,

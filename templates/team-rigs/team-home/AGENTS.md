@@ -9,7 +9,7 @@ The team home is the folder above `seats/`; you start in your own seat folder in
 
 - `projects/<project>/repo/`: the project's checkout, for reading.
 - `projects/<project>/<folder>/`: the project's result folders, beside its `repo/` (the team
-  names them in `project_dirs`).
+  names them in `repo_dirs`).
 - `seats/<rig>/<seat>/`: your own folder.
 
 Your startup note from omarig lists the folders you may use, with your access to each.

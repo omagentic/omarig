@@ -49,7 +49,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `forge-login` | `forge-login.sh` | `omarig-vm forge-login`, `forge-status` |
 | `git-token` | `git-token.sh` | |
 | `secret` | `secret.sh` | `omarig-vm secret-set`, `secret-list`, `secret-remove` |
-| `rigs` | `rigs.sh` | `omarig-vm rigs-pull`, `rigs-up` |
+| `rigs` | `rigs.sh` | `omarig-vm rigs-pull`, `rigs-up`, `legacy-keys` (`rigs::legacy_keys`, the hint on old folder keys, which `setup` and `doctor` print too) |
 | `open` | `open.sh`, `open-list.sh`, `open-herdr.sh`, `open-grid.sh`, `open-cmux.sh` | `omarig-vm rig-list` (the numbered list, through `load_rigs` in `lib/common.sh`, which `menu` uses too), `omarig-vm seat-names`, `omarig-vm attach` (in each tab); `lib/py/kv_state.py`, `herdr_state.py`, `cmux_ref.py` |
 | `bridge` | `bridge.sh` | `lib/py/seat_known.py`, `omarig open` |
 | `doctor` | `doctor.sh`, `doctor-isolation.sh`, `doctor-net.sh`, `doctor-ssh.sh`, `doctor-openrig.sh`, `doctor-signin.sh`, `doctor-seats.sh` | `omarig-vm rig-status`, `secret-check`, `compact-check` (with its `pane` lines), `firewall-allow`, `auth-check`, `forge-status` |
@@ -109,7 +109,7 @@ Run: omarig setup"; `status --short` prints `"rigs":null` instead. omarig report
 runs `setup` itself.
 
 Raise both numbers in the commit that changes the output format of one of these queries
-(`rig-count`, `rig-list`, `seat-names`, `rig-status`); `tests/vm-helper.sh` keeps them equal and
+(`rig-count`, `rig-list`, `seat-names`, `rig-status`, `legacy-keys`); a new query doesn't raise them: an older helper refuses it as a usage error, and the host treats that as no answer. `tests/vm-helper.sh` keeps them equal and
 pins each format. The other subcommands (`rigs-up`, `secret-check`, …) take no number. A command that needs
 a newer subcommand asks for it first: `require_git_access` (`lib/common.sh`) runs
 `omarig-vm git-access --check` before `git-setup`, `git-token` or `forge-login` asks for a token, and an

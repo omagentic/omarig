@@ -480,5 +480,6 @@ setup::main() {
   setup::vm
   # omarig vm add prints its own next steps.
   [[ "${added}" = 1 ]] || setup::report
+  [[ "${added}" = 1 ]] || rigs::legacy_keys
   [[ "${updated}" != 1 ]] || setup::other_vms
 }

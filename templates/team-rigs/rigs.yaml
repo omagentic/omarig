@@ -8,15 +8,15 @@ version: 1
 team_home: ~/work
 
 # Folders for the work results, made in every project beside its repo (projects/<name>/<folder>)
-# and shared with every seat to read and write; restrict them per seat with seat_shared_dirs.
+# and shared with every seat to read and write; restrict them per seat with seat_access.
 # Plain names only. Without this line a project has only its repo. Specifications, spikes and
 # reviews are a good start for a software team; name the folders your team's work needs. With other
-# names, change the paths in seat_shared_dirs below and the folder each role writes to
+# names, change the paths in seat_access below and the folder each role writes to
 # (agents/requirements, agents/implementer and agents/reviewer, guidance/role.md) to match; the
 # rules and the culture name no folder. These are the folders you read: the seats' startup note
 # says documents go there, and the diff add-on shows them. To switch one off, leave it out here,
-# or write its path under shared_dirs without `docs`.
-project_dirs: [specs, spikes, reviews]
+# or write its path under vm_shared_dirs without `docs`.
+repo_dirs: [specs, spikes, reviews]
 
 # Project repos the seats work on. Cloned to <team_home>/projects/<name>/repo (without team_home:
 # ~/work/<name>) inside the VM with the VM's SSH key, i.e. the agents' machine account.
@@ -52,12 +52,12 @@ repos:
 # Directories the seats may read (or read and write) without asking for approval each time.
 # `omarig rigs up` creates a missing one (owner only) and leaves an existing one as it is. Only
 # below your home directory, never a dot directory. Every seat gets the list; a rig can restrict a
-# seat with seat_shared_dirs (see the README). With team_home, omarig adds per project its repo
-# (read) and the project_dirs (read-write) itself; list only directories beyond those here. With
+# seat with seat_access (see the README). With team_home, omarig adds per project its repo
+# (read) and the repo_dirs (read-write) itself; list only directories beyond those here. With
 # team_home, a path without ~/ or / is relative to it (projects/<name>/specs), so it follows team_home.
 # `docs: true` marks a folder you read: the seats are told to put their documents there, and the
-# diff add-on shows it (the project_dirs folders count as docs: true by themselves).
-# shared_dirs:
+# diff add-on shows it (the repo_dirs folders count as docs: true by themselves).
+# vm_shared_dirs:
 #   - path: ~/work/notes
 #     access: read-write            # read (the default) or read-write
 #     docs: true                    # optional: a folder of documents you read
@@ -76,7 +76,7 @@ rigs:
     # and the other results go to specs and reviews. Who writes a folder is your team's choice:
     # its access here. A seat's own folder is always writable; it is where it starts. The paths
     # are relative to team_home, so changing team_home moves them too.
-    seat_shared_dirs:
+    seat_access:
       orch.lead:
         - path: projects/example-project/repo
         - path: projects/example-project/specs
@@ -109,14 +109,14 @@ rigs:
     #   default: off                # every seat not named below (without this line: on)
     #   orch.lead: on               # <pod>.<member>, as the spec names it
 
-  # A second team in this VM with its own layout: under its entry, team_home, project_dirs and repos
+  # A second team in this VM with its own layout: under its entry, team_home, repo_dirs and repos
   # each replace the top-level value for that rig; without them the top-level one applies.
   # rig_agents_md_additional adds the rig's own rules file to team-home/AGENTS.md (the shared
   # rules first, then this one).
   # - name: team-b
   #   spec: rigs/team-b/rig.yaml
   #   team_home: ~/team-b
-  #   project_dirs: [specs]
+  #   repo_dirs: [specs]
   #   repos:
   #     - name: other-project
   #   rig_agents_md_additional: team-home/my-rig.md   # added to team-home/AGENTS.md

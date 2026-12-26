@@ -159,6 +159,9 @@ omarig-vm() {
     if [ "$3" = layout ] && [ -n "${LAYOUT_ANSWER+x}${LAYOUT_EXIT:-}" ]; then
       printf "%b" "${LAYOUT_ANSWER-}"; return "${LAYOUT_EXIT:-0}"
     fi
+    # LEGACY_ANSWER (printf %b) replaces the answer of legacy-keys (OMARIG-108), to test lines the
+    # host must not trust (A27); without it the real helper reads $WORK/home/rigs/rigs.yaml.
+    if [ "$3" = legacy-keys ] && [ -n "${LEGACY_ANSWER+x}" ]; then printf "%b" "$LEGACY_ANSWER"; return 0; fi
     # RIG_NODES and RIG_JSON stand for a VM that answers anything: its helper passes the names on
     # unchecked (raw-query.py), so the cases test the checks of the host itself (A10, A21, A22).
     # HELPER_REAL=1 sends them through the real helper instead.
@@ -171,6 +174,8 @@ omarig-vm() {
   # secret-*: values in $GH_STATE/secret_<NAME>; SECRET_LIST and SECRET_CHECK replace what the
   # VM answers, to test answers the host must not trust. firewall-allow: see below.
   case $1 in
+    # RIGS_FAIL=1: rigs-pull and rigs-up stop with an error (a broken rigs.yaml).
+    rigs-pull | rigs-up) [ -z "${RIGS_FAIL:-}" ] || { echo "omarig-vm: rigs.yaml: broken" >&2; return 1; } ;;
     secret-set) IFS= read -r v; w=stored; [ ! -f "$GH_STATE/secret_$2" ] || w=replaced
       printf "%s" "$v" >"$GH_STATE/secret_$2"; echo "$w $2"; return ;;
     secret-list) printf "%b" "${SECRET_LIST-API_TOKEN\n}"; [ -z "${SECRET_FAIL:-}" ] || return 1; return ;;
@@ -495,7 +500,62 @@ expect "rigs up: the VM gets omarig's own name (OMARIG-46)" "OMARIG_CMD='omarig'
 o rigs pull
 expect "rigs pull: the VM's output passed on" 'omarig-vm: <rigs-pull>$'
 expect "rigs pull: the VM gets omarig's own name (OMARIG-46)" "OMARIG_CMD='omarig' omarig-vm rigs-pull\$" "$GH_STATE/ssh_argv"
+expect_not "rigs pull, no old folder keys: no hint" 'old key names'
+echo "  old folder keys in rigs.yaml (OMARIG-108)"
+# hint <old>…: the hint for these old keys, as rigs pull and up print it, then the exit line.
+hint() {
+  echo "rigs.yaml uses old key names; they stop working with omarig 1.0:"
+  for k in "$@"; do
+    case $k in
+      shared_dirs) echo "  shared_dirs      -> vm_shared_dirs" ;;
+      project_dirs) echo "  project_dirs     -> repo_dirs" ;;
+      seat_shared_dirs) echo "  seat_shared_dirs -> seat_access" ;;
+    esac
+  done
+  echo 'Ask Claude Code on your computer (omarig skill): "Rename the old folder keys in my team rigs repo for omarig 0.4",'
+  echo "or rename them by hand in your team rigs repo (steps and an example: $(cd "$REPO" && pwd -P)/MIGRATIONS.md, section 0.4)"
+}
+printf 'version: 1\nshared_dirs: []\nrigs:\n  - {name: a, spec: rigs/a/rig.yaml, seat_shared_dirs: {}}\n' >"$WORK/home/rigs/rigs.yaml"
+for c in pull up; do
+  o rigs "$c"
+  check "rigs $c, old keys: the hint last, only the keys the file uses" [ "$(tail -n 6 "$OUT")" = "$(hint shared_dirs seat_shared_dirs; echo exit=0)" ]
+  RIGS_FAIL=1 o rigs "$c"
+  expect "rigs $c failing: its error" 'omarig-vm: rigs.yaml: broken'
+  expect_not "rigs $c failing: no hint" 'old key names'
+  expect "rigs $c failing: exit 1" '^exit=1$'
+  for st in 78 2 127; do
+    HELPER_EXIT=$st o rigs "$c"
+    expect_not "rigs $c, helper exit $st: no hint" 'old key names|out of date'
+    expect "rigs $c, helper exit $st: exit 0" '^exit=0$'
+  done
+done
+o rigs up --example
+expect_not "rigs up --example: no hint (the example uses the new names)" 'old key names'
+printf 'version: 1\nproject_dirs: [specs]\nshared_dirs: []\nrigs:\n  - {name: a, spec: rigs/a/rig.yaml, seat_shared_dirs: {}, project_dirs: [x]}\n' >"$WORK/home/rigs/rigs.yaml"
+o rigs up
+check "rigs up, three old keys: in the table's order" [ "$(tail -n 7 "$OUT")" = "$(hint shared_dirs project_dirs seat_shared_dirs; echo exit=0)" ]
+# A forged answer: only the three exact lines count; nothing else of it is printed.
+LEGACY_ANSWER='legacy\tfoo\nlegacy\tshared_dirs \nlegacy\tshared_dirs\tx\nxlegacy\tproject_dirs\nlegacy\tseat_shared_dirs\033[2J\nlegacy\tvm_shared_dirs\n\033]0;owned\a\n' o rigs up
+expect_not "a forged answer: no hint" 'old key names'
+expect_not "a forged answer: nothing of it printed" 'foo|owned|vm_shared_dirs|legacy'
+check "a forged answer: no control characters" [ "$(LC_ALL=C tr -d '\n\t\040-\176' <"$OUT" | wc -c)" = 0 ]
+LEGACY_ANSWER='legacy\tfoo\nlegacy\tproject_dirs\nlegacy\tproject_dirs\n$(id)\n' o rigs up
+check "a forged answer with one good line: only that key, once" [ "$(tail -n 5 "$OUT")" = "$(hint project_dirs; echo exit=0)" ]
+expect_not "a forged answer with one good line: nothing else of it" 'foo|\$\(id\)'
+printf 'version: 1\nvm_shared_dirs: []\nrepo_dirs: []\n' >"$WORK/home/rigs/rigs.yaml"
+o rigs up
+expect_not "rigs up, new keys only: no hint" 'old key names'
 rm -rf "$WORK/home/rigs"
+o rigs up --example
+expect_not "no team repo: no hint" 'old key names'
+# AK 5: the docs, the template and the skill name only the new keys; the old ones only in
+# MIGRATIONS.md, CHANGELOG.md and the hint, so the docs can't drift back.
+old_in_docs=$(cd "$REPO" && grep -rlE '(^|[^A-Za-z0-9_])(shared_dirs|project_dirs|seat_shared_dirs)([^A-Za-z0-9_]|$)' \
+  README.md SETUP.md AGENTS.md CONTRIBUTING.md REVIEW.md config.example.env docs templates skills)
+check "the docs, the template and the skill name no old folder key${old_in_docs:+ (found in: $old_in_docs)}" [ -z "$old_in_docs" ]
+for k in shared_dirs:vm_shared_dirs project_dirs:repo_dirs seat_shared_dirs:seat_access; do
+  check "MIGRATIONS.md, section 0.4: ${k%%:*} becomes ${k#*:}" grep -qF "| \`${k%%:*}\` | \`${k#*:}\` |" "$REPO/MIGRATIONS.md"
+done
 
 echo "setup checks (before anything is installed)"
 set_cfg VM_CPUS 9999
@@ -3800,6 +3860,34 @@ expect "rigs: rig ps failing with the daemon up is a failure" '^  FAIL  rig ps -
 expect "rigs: one failure counted" '^fails=1$'
 dc 'doctor_daemon=0; doctor::check_rigs'
 expect "rigs: the daemon down is only a note" '^  note  no rigs yet \(daemon not running\)$'
+echo "  old folder keys in rigs.yaml (OMARIG-108): doctor, setup"
+mkdir -p "$WORK/home/rigs" && printf 'version: 1\nshared_dirs: []\n' >"$WORK/home/rigs/rigs.yaml"
+pre ':'
+dc 'doctor_daemon=1; doctor::check_rigs; doctor::summary'
+expect "doctor, old keys: one warn line" '^  warn  rigs\.yaml uses old key names; they stop working with omarig 1\.0:$'
+expect "doctor, old keys: the key as a note" '^  note    shared_dirs      -> vm_shared_dirs$'
+expect "doctor, old keys: the Claude Code way first, as a note" '^  note  Ask Claude Code on your computer \(omarig skill\): "Rename the old folder keys in my team rigs repo for omarig 0\.4",$'
+check "doctor, old keys: the Claude Code way before the steps by hand" [ "$(grep -n -m1 'Ask Claude Code' "$OUT" | cut -d: -f1)" -lt "$(grep -n -m1 'by hand' "$OUT" | cut -d: -f1)" ]
+expect "doctor, old keys: still all good" '^doctor: all good$'
+expect "doctor, old keys: exit 0" '^exit=0$'
+check "doctor, old keys: one warn line only" [ "$(grep -c '^  warn ' "$OUT")" = 1 ]
+dc 'doctor_daemon=0; doctor::check_rigs'
+expect "doctor, old keys, daemon down: the warning too" '^  warn  rigs\.yaml uses old key names'
+dc 'doctor_daemon=1; doctor::check_rigs' HELPER_EXIT=2
+expect "doctor, old keys, stale helper: the helper's failure" '^  FAIL  The VM helper is out of date'
+expect_not "doctor, old keys, stale helper: no warning" 'old key names'
+dc 'omarig_cmd() { echo "omarig --vm second"; }; rigs::legacy_keys'
+check "a second VM: the same text (it names no omarig command)" [ "$(sed '$d' "$OUT" | sed '$d')" = "$(hint shared_dirs)" ]
+dc 'setup::parse_args() { :; }; setup::check() { :; }; setup::host() { :; }; setup::vm() { :; }
+  setup::report() { echo REPORT; }; setup::main'
+check "setup, old keys: the report, then the hint last" [ "$(sed '$d' "$OUT" | sed '$d')" = "$(echo REPORT; hint shared_dirs)" ]
+dc 'setup::parse_args() { :; }; setup::check() { :; }; setup::host() { :; }; setup::vm() { :; }
+  setup::report() { echo REPORT; }; OMARIG_VM_ADD=1 setup::main'
+expect_not "setup under vm add: no hint (a new VM has no team repo)" 'old key names'
+printf 'version: 1\nvm_shared_dirs: []\nrepo_dirs: []\n' >"$WORK/home/rigs/rigs.yaml"
+dc 'doctor_daemon=1; doctor::check_rigs'
+expect_not "doctor, new keys only: no warning" 'old key names|^  warn'
+rm -rf "$WORK/home/rigs"
 
 echo "doctor: no login yet is a warning, hints name the checked VM (OMARIG-90)"
 # The sign-in check: claude auth status or claude.env says whether a login exists; claude -p

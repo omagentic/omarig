@@ -4,7 +4,7 @@ This repository holds our team's OpenRig rigs for [omarig](https://github.com/om
 
 | Path | What |
 |---|---|
-| `rigs.yaml` | manifest: the team home (`team_home`) and its project folders (`project_dirs`), project repos (cloned to `<team_home>/projects/<name>/repo` in the VM), tools for the agents (installed with mise) and rigs in start order |
+| `rigs.yaml` | manifest: the team home (`team_home`) and its project folders (`repo_dirs`), project repos (cloned to `<team_home>/projects/<name>/repo` in the VM), tools for the agents (installed with mise) and rigs in start order |
 | `team-home/AGENTS.md` | the team rules for every seat and project; omarig hands them to every seat at its start (Claude Code and Codex) |
 | `rigs/<name>/rig.yaml` | rig spec (RigSpec 0.2, `rig export` format) and its `CULTURE.md`; each member's `model: opus` is an alias that follows Claude Code's newest Opus, a full ID pins it (omarig's README, [Models](https://github.com/omagentic/omarig#models)) |
 | `rigs/<name>/layout.yaml` | optional: the tabs and panes of `omarig open <name> --panes` |
@@ -23,7 +23,7 @@ rigs up`. To try local changes first: `omarig rigs push <this clone> && omarig r
 The agents' own git account needs read access to this repo.
 
 To let the seats read or write a directory without an approval prompt each time, list it under
-`shared_dirs` in `rigs.yaml` (the template has a commented example). `omarig rigs up` creates a missing
+`vm_shared_dirs` in `rigs.yaml` (the template has a commented example). `omarig rigs up` creates a missing
 directory itself, owner only; an existing one is left as it is. omarig also tells each seat about its
 directories, so no role file needs a line for them.
 
@@ -35,26 +35,26 @@ and seats the file leaves out open in the grid tab `all`. `rigs/example-team/lay
 ## Team home
 
 Files you send with `omarig put <file> <rig>` appear for that rig's seats under
-`inbox/<rig>/` in the team home, to read (a seat with its own `seat_shared_dirs` list needs it listed).
+`inbox/<rig>/` in the team home, to read (a seat with its own `seat_access` list needs it listed).
 
 With `team_home: ~/work` (set in this template) each project gets a folder in the VM, with its
-checkout (`repo/`, for reading) and the folders for its results that `project_dirs` names (here
+checkout (`repo/`, for reading) and the folders for its results that `repo_dirs` names (here
 `specs/`, `spikes/` and `reviews/`; name the ones your team's work needs, and change the
-`seat_shared_dirs` paths and the requirements, implementer and reviewer roles to match), and each
+`seat_access` paths and the requirements, implementer and reviewer roles to match), and each
 seat starts in a
 folder of its own (`seats/<rig>/<pod>-<member>/`, where a developer keeps its clone). Each member's
 `cwd: "@seat"` in `rig.yaml` stands for that folder and follows `team_home` (OpenRig needs a `cwd`
 for every member), and
-`seat_shared_dirs` in `rigs.yaml` sets who reads and writes what, with paths relative to
+`seat_access` in `rigs.yaml` sets who reads and writes what, with paths relative to
 `team_home` (`projects/<name>/specs`), so `team_home` is the one place to change. The rules
 in `team-home/AGENTS.md` tell the seats what goes where and that each task names its project;
 omarig gives them to every seat at its start, whatever its runtime. Edit them there. omarig's
-`docs/team-layout.md` explains the layout. The `project_dirs` folders are where the seats put
+`docs/team-layout.md` explains the layout. The `repo_dirs` folders are where the seats put
 what you read, and the diff add-on shows them to you (omarig's README, "Documents: how specs and
 spike results reach you").
 
 For your own project, change `repos:` in `rigs.yaml` and the `projects/example-project/` paths
-under `seat_shared_dirs`. Nothing else names the project: the culture, the roles and the rules
+under `seat_access`. Nothing else names the project: the culture, the roles and the rules
 speak of `projects/<project>/`, and the lead names the project in each task.
 
 ## Team structure
