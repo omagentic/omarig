@@ -355,8 +355,10 @@ setup::provision() {
   # (macOS). Root-owned under /opt, so the agent user can read but not change
   # them. Unpacked next to it and swapped in with mv: a broken transfer leaves
   # the old files in place (the systemd units point there).
+  # The VM's calls, this one and the two below, go through the host's filter
+  # (A11, OMARIG-117): stdout and stderr, streamed, with the exit status kept.
   # long-line: one command string for the VM
-  COPYFILE_DISABLE=1 tar -C "${tmp}" -cf - . | vm_admin sudo sh -c "set -e; rm -rf ${VM_DIR}.new ${VM_DIR}.old; mkdir -p ${VM_DIR}.new
+  COPYFILE_DISABLE=1 tar -C "${tmp}" -cf - . | filtered vm_admin sudo sh -c "set -e; rm -rf ${VM_DIR}.new ${VM_DIR}.old; mkdir -p ${VM_DIR}.new
     tar -xf - --no-same-owner -C ${VM_DIR}.new
     chmod -R a+rX,go-w ${VM_DIR}.new
     chmod 755 ${VM_DIR}.new/*.sh ${VM_DIR}.new/omarig-vm ${VM_DIR}.new/omarig-cmux ${VM_DIR}.new/omarig-herdr-watch
@@ -365,9 +367,9 @@ setup::provision() {
     rm -rf ${VM_DIR}.old"
   rm -rf "${tmp}"
   info "System provisioning (as admin)"
-  vm_admin sudo bash "${VM_DIR}/provision-system.sh"
+  filtered vm_admin sudo bash "${VM_DIR}/provision-system.sh"
   info "User provisioning (as ${AGENT_USER})"
-  vm_ssh "bash ${VM_DIR}/provision-user.sh"
+  filtered vm_ssh "bash ${VM_DIR}/provision-user.sh"
 }
 
 # Prints the first step without a team rigs repo: the sentence for Claude Code;

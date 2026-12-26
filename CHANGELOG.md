@@ -52,6 +52,8 @@ its date, and the tag carries its text.
 - `omarig editor` and the VS Code and Zed entries of `omarig menu` warn before the editor opens:
   it logs in as the agents' user, so an agent in the VM can make it run commands on your
   computer (see `docs/security.md`, A41). The editor still opens.
+- `omarig setup` no longer passes control characters from the VM's provisioning output to your
+  terminal. Its error output now goes to standard output, like `doctor` and `status`.
 
 ### Changed
 

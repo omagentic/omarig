@@ -3067,6 +3067,58 @@ o status extra
 expect "status: usage errors keep their message and status" 'Usage: omarig status \[--short\]'
 expect "status: usage error exits 1" 'exit=1'
 
+echo "setup: the VM's provisioning output through the filter (A11, OMARIG-117)"
+# The two VM calls of setup::provision as stubs; ADMIN_MODE and USER_MODE choose what emit prints.
+PROV_STUBS="$WORK/prov-stubs.sh"
+cat >"$PROV_STUBS" <<'STUBS'
+require_running() { :; }
+emit() {
+  case "$1" in
+    hostile) printf 'ok\n\033]52;c;ZXZpbA==\a\033[2J\033]0;owned\a\xc2\x9b31m\000\ndone\n'; printf 'err\033]0;x\a\033[2J\000\nerrdone\n' >&2 ;;
+    fail) printf 'ok\n'; printf 'E: something failed\n' >&2; return 7 ;;
+    order) printf 'out1\n'; printf 'err1\n' >&2; printf 'out2\n' ;;
+    long) head -c 10000 /dev/zero | tr '\0' x; printf '\nshort\n' ;;
+    *) printf 'ok\n' ;;
+  esac
+}
+vm_admin() { cat >/dev/null; emit "${ADMIN_MODE:-ok}"; }
+vm_ssh() { emit "${USER_MODE:-ok}"; }
+STUBS
+# prov <admin mode> <user mode>: setup::provision with the stubs; output in $OUT (with exit=)
+prov() { export ADMIN_MODE=$1 USER_MODE=$2; vx '' ". '$PROV_STUBS'; setup::provision"; }
+prov hostile hostile
+expect "setup, hostile VM output: the text around the controls shows" '^ok$'
+expect "setup, hostile VM output: the last line shows" '^done$'
+expect "setup, hostile VM error output: its last line shows (stderr goes through the filter)" '^errdone$'
+expect "setup, hostile VM output: exit 0" '^exit=0$'
+clean_check "setup, hostile VM output: no control characters" "$OUT"
+prov ok fail
+expect "setup, a failing step: its message is shown" 'E: something failed'
+expect "setup, a failing step: setup stops with that step's status" '^exit=7$'
+prov ok long
+grep -v '^exit=' "$OUT" | tr -cd x | wc -c >"$WORK/xcount"
+expect "setup, a 10000-character line: all of it shows" '^ *10000$' "$WORK/xcount"
+expect "setup, a 10000-character line: the line after it shows" '^short$'
+prov ok order
+check "setup, stdout and stderr keep their order" awk '/^out1$/{a=NR} /^err1$/{b=NR} /^out2$/{c=NR} END{exit !(a && b && c && a<b && b<c)}' "$OUT"
+prov ok ok
+expect "setup, a clean provisioning: exit 0" '^exit=0$'
+if command -v stdbuf >/dev/null 2>&1; then
+  (cd "$REPO" && bash -c '. lib/common.sh; filtered sh -c "printf \"first\n\"; sleep 3; printf \"second\n\""' </dev/null >"$WORK/stream" 2>&1) &
+  stream_pid=$!
+  sleep 1
+  expect "setup, streaming: a line shows before the step ends" '^first$' "$WORK/stream"
+  wait "$stream_pid"
+  expect "setup, streaming: the line after it shows" '^second$' "$WORK/stream"
+else
+  echo "  skip  setup, streaming: no stdbuf on this machine (listed as untested in the README)"
+fi
+# Static: no call to the VM in setup::provision without the filter; setup::main (the prompts) has none.
+awk '/^setup::provision\(\)/,/^}/' "$REPO/lib/cmd/setup.sh" | grep -E 'vm_(admin|ssh)' | grep -v filtered >"$WORK/unfiltered-vm" || true
+expect_not "setup::provision: every VM call goes through filtered" '.' "$WORK/unfiltered-vm"
+awk '/^setup::main\(\)/,/^}/' "$REPO/lib/cmd/setup.sh" | grep -c filtered >"$WORK/main-filtered" || true
+expect "setup::main: no filter around the questions and the steps" '^0$' "$WORK/main-filtered"
+
 echo "host_port_owner on macOS (lsof, stubbed uname and lsof)"
 # Own stub folder, so no later case sees Darwin. lsof ends with 1 when nothing listens; under
 # set -euo pipefail that must give an empty owner, not end the caller (setup, doctor).
