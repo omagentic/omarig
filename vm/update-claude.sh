@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Updates Claude Code in the VM with `claude update` and prints what changed.
-# Runs as the agent user, from provision-user.sh on every setup; OMARIG-115
-# reuses it as a step of its own. A failed or slow update is a warning,
-# never an error: the installed version keeps working. Expects nothing but the
+# Runs as the agent user, from provision-user.sh on every setup and from
+# omarig update-claude (OMARIG-115). A failed or slow update is a warning,
+# not an error: the installed version keeps working. Expects nothing but the
 # environment: OMARIG_CMD (the omarig command the hints name, default omarig),
 # OMARIG_NO_HINT (set: print the result line only), UPDATE_CLAUDE_SECONDS (the
-# time limit, default 120).
+# time limit, default 120), UPDATE_CLAUDE_STRICT (1: exit 3 after a failed
+# update), UPDATE_CLAUDE_RETRY (the omarig command the warning says to run
+# again, default setup).
 set -euo pipefail
 
 # Prints the installed Claude Code version, or nothing when it can't be read.
@@ -45,7 +47,7 @@ run_update() {
 
 # Prints the warning for a failed update, with its reason and the fix.
 # Globals:
-#   OMARIG_CMD (read), UPDATE_CLAUDE_SECONDS (read)
+#   OMARIG_CMD, UPDATE_CLAUDE_RETRY, UPDATE_CLAUDE_SECONDS (read)
 # Arguments:
 #   $1: the exit status of claude update; $2: the file of its output; $3: the
 #   version that stays installed.
@@ -65,7 +67,8 @@ report_failure() {
   fi
   printf '==> Warning: could not update Claude Code (it stays at %s): %s\n' \
     "${stays}" "${reason}"
-  printf 'Run %s setup again when the network is back.\n' "${OMARIG_CMD}"
+  printf 'Run %s %s again when the network is back.\n' "${OMARIG_CMD}" \
+    "${UPDATE_CLAUDE_RETRY:-setup}"
   return 0
 }
 
@@ -91,13 +94,14 @@ print_hint() {
 
 # Updates Claude Code if it is installed, and prints the result.
 # Globals:
-#   OMARIG_CMD (set to omarig when unset)
+#   OMARIG_CMD (set to omarig when unset), UPDATE_CLAUDE_STRICT (read)
 # Arguments:
 #   none (any argument is a wrong call: usage, status 2)
 # Outputs:
 #   The result line (or the warning) to stdout.
 # Returns:
-#   0 after an update, a failure or a missing claude; 2 on a wrong call.
+#   0 after an update, a failure or a missing claude; 2 on a wrong call; 3
+#   after a failure with UPDATE_CLAUDE_STRICT=1.
 main() {
   if [[ $# -gt 0 ]]; then
     echo "usage: update-claude.sh (takes no arguments)" >&2
@@ -116,6 +120,7 @@ main() {
   new=$(claude_version)
   if [[ "${rc}" -ne 0 ]]; then
     report_failure "${rc}" "${log}" "${new:-${old:-unknown}}"
+    [[ "${UPDATE_CLAUDE_STRICT:-}" != 1 ]] || return 3
   elif [[ -z "${old}" || -z "${new}" ]]; then
     echo "==> Claude Code (version unknown)"
   elif [[ "${old}" == "${new}" ]]; then

@@ -352,6 +352,7 @@ what the team needs, with the shortest practical expiry. A worked example:
 | `omarig attach orch-lead@example-team [--read-only]` | **One seat in this terminal**<br>No herdr-app needed; leave without stopping the seat with `Ctrl-b`, then `d` |
 | `omarig resume orch-lead@example-team` | **Claude quit in a seat**<br>After Ctrl-C, `/exit` or a crash the seat's terminal shows a shell. This has OpenRig stop the seat and launch it again from its snapshot (`rig seat stop`, `rig launch`), so Claude continues the same conversation at the same address with the same queue and the rig's own launch arguments (permission mode, settings). The seat gets a new terminal: run `omarig open <rig>` to attach to it again. It does nothing when Claude still runs or when it can't tell what runs there, and says so in one line. Claude seats only; `omarig doctor` names the seats that need it |
 | `omarig restart example-team`<br>`omarig restart --all` | **Restart a team's Claude seats**<br>Helpful when all seats need a restart, for example after a Claude Code update or after a seat's model was changed with `rig seat set-model` in the VM. Restarts the team's Claude seats one after another, each in the same conversation (the same stop and launch as `omarig resume`), once the team is quiet: every seat idle at its prompt, none holding a queue row in progress or waiting for an answer. It waits up to 10 minutes for that, then stops before touching anything and names who is busy and why. `--now` restarts at once: a turn in progress is lost, the conversation continues. `--all` restarts every team and then OpenRig's own `kernel`, after checking all of them. Without a name and with one team it restarts that team. At the end, per seat, the Claude Code version it runs and the model it is set to, and which seats did not come back. Codex seats are left as they are. Run `omarig open <rig>` to attach again |
+| `omarig update-claude`<br>`omarig update-claude --check opus` | **Update Claude Code and restart the seats**<br>Updates Claude Code in the VM, then restarts the Claude seats of every team and the `kernel` as `omarig restart --all` does: in the same conversations, once they are quiet. It restarts them only if the update brought a new version or a seat still runs an older one, for example after `omarig setup` updated it; otherwise it restarts nothing. `--now` doesn't wait: a turn in progress is lost. If the update fails, nothing is restarted. `--check <model>` tests whether a model (an alias such as `opus` or a full ID) works with your Claude account. It changes nothing and sends one short request through your account |
 
 **See what's running**
 
@@ -1306,12 +1307,13 @@ failed. Fix: run `omarig login` or `omarig login --token`, then restart the affe
 `omarig rig down <rig>` and `omarig rig up <rig> --existing`.
 
 **Claude Code updated:** seats that were running keep the old version until they restart. `omarig
-setup` names the command that restarts them, `omarig restart --all`. The kernel rig (OpenRig's operator and advisor) also keeps the old version until it restarts; setup does not restart it, `omarig restart --all` does. If the update failed (no network, or it took
+setup` names the command that restarts them, `omarig restart --all`. The kernel rig (OpenRig's operator and advisor) also keeps the old version until it restarts; setup does not restart it, `omarig restart --all` does. `omarig update-claude` does both steps, the update and the restarts. If the update failed (no network, or it took
 longer than two minutes), setup says so, keeps the version it has and goes on; run
 `omarig setup` again when the network is back.
 
 **Restart after an update:** a running seat keeps the Claude Code it started with. After
-`omarig setup` (or `omarig shell claude update`) updated it, run `omarig restart --all` (or `omarig restart <team>`): it waits
+`omarig setup` (or `omarig shell claude update`) updated it, run `omarig restart --all` (or `omarig restart <team>`), or
+`omarig update-claude`, which updates and restarts in one step. The restart waits
 until the team is quiet, restarts each Claude seat in the same conversation, and prints the
 version and model each one runs now. `--now` doesn't wait, and a seat in the middle of a turn
 loses that turn (files it already wrote stay; its conversation continues). A seat with no model
@@ -1824,6 +1826,12 @@ conveniences, and the others are [planned](#next-steps).
 - the provisioning sets the threshold 70, also without the setting in `vm.env` (`tests/vm-helper.sh`); `omarig doctor` notes a seat from 90 % (`tests/cli.sh`)
 - not run for real yet: `omarig setup` with an old `40` against a real VM, and a real compaction at 70 %
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-26: `omarig update-claude` (OMARIG-115, A46):**
+- the update runs first, then one line names the teams and the kernel, then the seats restart with the steps and the table of `omarig restart --all`; nothing new and every seat on the installed version: nothing restarted, exit 0; an unchanged version with a seat on an older one: restarted; a busy team: the wait, nothing restarted, exit 1, and a later run restarts; `--now`; a failed update, a missing or old update script, no Claude Code, no team, no running Claude seat and an unreachable VM: one line each, nothing restarted; `--vm work` in the hints (`tests/cli.sh`)
+- `--check`: only `model-check` reaches the VM; works, failed with its reason, no answer in time, no Claude Code; a reason with an escape sequence and 5000 characters printed clean and cut at 200; an answer outside the fixed words never printed; bad arguments send nothing (`tests/cli.sh`)
+- `omarig-vm model-check`: the exact `claude -p` arguments, the stored token (never printed), a failure that ends with exit 0, an answer that is not JSON, the time limit, a bad model refused before `claude` runs; `auth-check` as before; the update script's strict mode (`tests/vm-helper.sh`)
+- not run for real yet: an update to a newer Claude Code with a team running, a second run right after, a busy seat and `--now`, `--check` with a working model, an unknown model and without a sign-in, and the network off during the update
+
 **Untested by the team: macOS.** Checklist for the first run:
 - [ ] `host/install.sh` on Apple Silicon and Intel: Homebrew present, `brew install lima`, note about `~/.local/bin` in PATH
 - [ ] `host/install.sh --dev`: shellcheck, shfmt and gitleaks from the darwin releases (aarch64/arm64 and x86_64/amd64)
@@ -1841,6 +1849,7 @@ conveniences, and the others are [planned](#next-steps).
 - [ ] `omarig rigs push` from a host clone
 - [ ] `omarig resume <seat@rig>` after `/exit` in a seat: one line, Claude back in the same conversation
 - [ ] `omarig restart <team>` on bash 3.2: the wait, the table and `omarig open` afterwards
+- [ ] `omarig update-claude` and `omarig update-claude --check opus` on bash 3.2
 - [ ] `tests/smoke.sh` green
 - [ ] `omarig logs -f` shows lines as they come (no `stdbuf` there: `tr` in the output filter may buffer); `omarig logs` and `omarig status` print no escape sequences from the VM; the `strip_ctl` awk tests with BSD awk
 - [ ] `OPEN_IN=cmux` with a real cmux: `omarig open <rig>` and `<seat@rig>`, running again, the web

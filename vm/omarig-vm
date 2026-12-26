@@ -11,6 +11,8 @@ in the VM as ~/.local/bin/omarig-vm.
   omarig-vm rigs-root                Path of the active team rigs directory
   omarig-vm login-token              Token from stdin to ~/.config/omarig/claude.env
   omarig-vm auth-check               Check the Claude sign-in with `claude -p`
+  omarig-vm model-check <model>      One short `claude -p` request with that model; prints one word,
+                                     after failed a second line with the reason
   omarig-vm forge-login <github|gitlab> <host>
                                      Sign gh/glab in with a token from stdin
   omarig-vm forge-status             Show which account gh/glab use per host
@@ -2079,7 +2081,9 @@ def cmd_login_token():
     say(f"==> Token stored: {CLAUDE_ENV} (0600)")
 
 
-def cmd_auth_check():
+def claude_print(args, seconds):
+    """Runs `claude` with args in omarig's own folder, with the stored token if there is one; returns
+    the finished process and its environment. TimeoutExpired after `seconds`."""
     env = dict(os.environ)
     if os.path.exists(CLAUDE_ENV):
         with open(CLAUDE_ENV) as fh:
@@ -2088,9 +2092,13 @@ def cmd_auth_check():
                     env["CLAUDE_CODE_OAUTH_TOKEN"] = line.split("=", 1)[1].strip()
     tmp = os.path.join(HOME, ".cache", "omarig", "auth-check")
     os.makedirs(tmp, exist_ok=True)
+    return subprocess.run(["claude"] + args, cwd=tmp, env=env, text=True, errors="replace",
+                          capture_output=True, timeout=seconds), env
+
+
+def cmd_auth_check():
     try:
-        res = subprocess.run(["claude", "-p", "Reply with only: pong", "--max-turns", "1"],
-                             cwd=tmp, env=env, text=True, capture_output=True, timeout=120)
+        res, env = claude_print(["-p", "Reply with only: pong", "--max-turns", "1"], 120)
     except subprocess.TimeoutExpired:
         die("claude -p: timed out")
     out = (res.stdout or "").strip()
@@ -2098,6 +2106,45 @@ def cmd_auth_check():
         die(f"claude -p failed (exit {res.returncode}): {(out or res.stderr or '').strip()[:300]}")
     source = "token (claude.env)" if "CLAUDE_CODE_OAUTH_TOKEN" in env else "sign-in (claude auth login)"
     say(f"ok: Claude Code responds ({source})")
+
+
+# Seconds model-check waits for Claude's answer; tests make it shorter.
+MODEL_CHECK_SECONDS = float(os.environ.get("OMARIG_MODEL_CHECK_SECONDS", "90"))
+
+
+def cmd_model_check(args):
+    """Asks Claude for one short answer with the model (`omarig update-claude --check`): prints one
+    word, after failed a second line with the reason; exit 0 only for works (A46)."""
+    if len(args) != 1 or not MODEL_RE.fullmatch(args[0]):
+        die("usage: omarig-vm model-check <model>", 2)
+    word, reason = model_check(args[0])
+    print(word if reason is None else f"{word}\n{reason}")
+    sys.exit(0 if word == "works" else 1)
+
+
+def model_check(model):
+    """(word, reason or None) for the model. Claude's answer itself is never returned. The JSON output
+    is needed: a failed sign-in can end with exit 0 and its error as the result
+    (https://code.claude.com/docs/en/headless)."""
+    try:
+        res, _ = claude_print(["-p", "--model", model, "--output-format", "json",
+                               "--no-session-persistence", "--max-turns", "1", "ok"], MODEL_CHECK_SECONDS)
+    except subprocess.TimeoutExpired:
+        return "timeout", None
+    except FileNotFoundError:
+        return "no-claude", None
+    try:
+        answer = json.loads(res.stdout)
+    except ValueError:
+        answer = None
+    if (res.returncode == 0 and isinstance(answer, dict) and answer.get("type") == "result"
+            and answer.get("is_error") is not True):
+        return "works", None
+    text = answer.get("result") if isinstance(answer, dict) else None
+    if not isinstance(text, str) or not text.strip():
+        text = (res.stderr.strip().splitlines() or [""])[-1]
+    text = "".join(ch for ch in " ".join(text.split()) if ch.isprintable())[:200]
+    return "failed", text or f"exit {res.returncode}"
 
 
 # ── Machine account (gh / glab) ─────────────────────────────────────────────
@@ -4757,6 +4804,7 @@ def main():
         "rigs-root": lambda args: print(rigs_root()),
         "login-token": cmd_login_token,
         "auth-check": cmd_auth_check,
+        "model-check": cmd_model_check,
         "forge-login": cmd_forge_login,
         "forge-status": cmd_forge_status,
         "git-access": cmd_git_access,
@@ -4809,7 +4857,8 @@ def main():
     name, args = argv[0], argv[1:]
     if name in ("rigs-pull", "rigs-up", "rigs-root", "forge-login", "git-access", "ui-labels",
                 "secret-set", "secret-get", "secret-remove", "firewall-allow", "attach",
-                "resume-seat", "restart-status", "restart-seat", "diff-serve", "fetch-pinned"):
+                "resume-seat", "restart-status", "restart-seat", "diff-serve", "fetch-pinned",
+                "model-check"):
         cmds[name](args)
     elif args:
         die(f"{name}: no arguments expected")
