@@ -16,6 +16,8 @@ its date, and the tag carries its text.
 
 ### Added
 
+- `omarig put <file> <team>` sends a file from your computer to a team: it lands in the VM in
+  `<team_home>/inbox/<team>/`, where the team's seats can read it, and never overwrites an earlier one.
 - The `diff` add-on: `omarig diff <seat@rig>` opens a page in your browser with a seat's changes,
   against main or uncommitted only, for its repos and their git worktrees, with the team's shared
   repos in their own group (`omarig addon enable diff`, then `omarig setup`).

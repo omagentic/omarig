@@ -34,6 +34,9 @@ and seats the file leaves out open in the grid tab `all`. `rigs/example-team/lay
 
 ## Team home
 
+Files you send with `omarig put <file> <rig>` appear for that rig's seats under
+`inbox/<rig>/` in the team home, to read (a seat with its own `seat_shared_dirs` list needs it listed).
+
 With `team_home: ~/work` (set in this template) each project gets a folder in the VM, with its
 checkout (`repo/`, for reading) and the folders for its results that `project_dirs` names (here
 `specs/` and `reviews/`; name the ones your team's work needs, and change the `seat_shared_dirs`

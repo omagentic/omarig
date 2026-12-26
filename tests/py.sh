@@ -76,7 +76,7 @@ PYCHECK
 )
   expect "$n: its docstring names its attack-pattern row, or why it has none" 'A[0-9]+|No attack-pattern row' <(python3 -I -c 'import ast, sys; print(ast.get_docstring(ast.parse(open(sys.argv[1]).read())) or "")' "$f")
 done
-expect "eight programs: one per moved snippet, other_vms.py (OMARIG-35), vm_defaults.py and vm_list.py (OMARIG-40), config_edit.py (OMARIG-44)" '^8$' <(find "$PY" -name '*.py' | wc -l)
+expect "nine programs: one per moved snippet, other_vms.py (OMARIG-35), vm_defaults.py and vm_list.py (OMARIG-40), config_edit.py (OMARIG-44), put_name.py (OMARIG-102)" '^9$' <(find "$PY" -name '*.py' | wc -l)
 
 echo "kv_state.py (omarig open's state files)"
 ORACLE_KV='
@@ -342,6 +342,44 @@ n64=$(printf 'a%.0s' $(seq 64)); n65=$(printf 'b%.0s' $(seq 65))
 printf '%s Running\n%s Running\n' "$n64" "$n65" | r other_vms.py "$L" omarig
 expect "a 64-byte name is listed" "^$n64	running	\$"
 expect_not "a 65-byte name is skipped" "$n65"
+
+echo "put_name.py (omarig put, A44)"
+# pn <args…>: put_name.py; stdout in $OUT, exit status in $WORK/rc
+pn() { python3 -I "$PY/put_name.py" "$@" >"$OUT" 2>"$WORK/err"; echo $? >"$WORK/rc"; }
+pn name 'my notes.md'
+expect "a plain name: its hex" '^6d79206e6f7465732e6d64$'
+expect "a plain name: exit 0" '^0$' "$WORK/rc"
+pn name "$(printf 'Gr\303\274\303\237e.md')"
+expect "an umlaut: its UTF-8 bytes as hex" '^4772c3bcc39f652e6d64$'
+for n in "$(printf 'a\033[31mb')" "$(printf 'a\302\205b')" .hidden . .. "$(printf 'x%.0s' $(seq 1 256))" "$(printf 'a\377b')"; do
+  pn name "$n"
+  expect "the name $(printf '%q' "${n:0:16}"): refused" '^1$' "$WORK/rc"
+  expect "the name $(printf '%q' "${n:0:16}"): the rule, nothing of the name" '^(the file name (contains a control character|starts with a dot|is not valid UTF-8)|a file name has 1 to 255 bytes)$'
+done
+pn hex 6e6f7465732e6d64 6e6f7465732e6d64
+expect "hex from the VM: the name" '^notes\.md$'
+pn hex 6e6f7465732d39392e6d64 6e6f7465732e6d64
+expect "hex from the VM: notes-99.md for notes.md" '^notes-99\.md$'
+# Valid names, but not ones the VM may store notes.md as: other.md, notes-100.md, notes-1.md,
+# notes.md-2, a reversed name (U+202E).
+for h in 6f746865722e6d64 6e6f7465732d3130302e6d64 6e6f7465732d312e6d64 6e6f7465732e6d642d32 e280ae646d2e7365746f6e73; do
+  pn hex "$h" 6e6f7465732e6d64
+  expect "hex '$h' from the VM for notes.md: refused" '^1$' "$WORK/rc"
+  expect_empty "hex '$h' from the VM for notes.md: nothing printed"
+done
+for h in 1b5b33316d 2e78 6E6F 6e6 '' 2f 6e00; do
+  pn hex "$h" "$h"
+  expect "hex '$h' from the VM: refused" '^1$' "$WORK/rc"
+  expect_empty "hex '$h' from the VM: nothing printed"
+done
+pn
+expect "no arguments: exit 2" '^2$' "$WORK/rc"
+pn hex 6e6f7465732e6d64
+expect "hex without the name sent: exit 2" '^2$' "$WORK/rc"
+# The VM's helper needs PyYAML, which a host may lack; tests/vm-helper.sh runs the same check then.
+if python3 -I -c 'import yaml' 2>/dev/null; then
+  expect "the VM's rules and the host's agree on one list" '^ok$' <(python3 -I "$REPO_ROOT/tests/put-names.py" "$REPO_ROOT/vm/omarig-vm" "$PY/put_name.py")
+else echo "  skip  the VM's rules against the host's (no PyYAML)"; fi
 
 echo "vm_defaults.py (omarig vm add, A32)"
 D="$WORK/vmcfg"

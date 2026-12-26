@@ -107,6 +107,7 @@ main() {
     resume) resume::main "$@" ;;
     restart) restart::main "$@" ;;
     diff) diff::main "$@" ;;
+    put) put::main "$@" ;;
     dashboard)
       [[ $# -eq 0 ]] || die "Usage: omarig dashboard"
       attach::main operator-human@kernel

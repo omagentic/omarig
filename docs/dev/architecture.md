@@ -43,6 +43,7 @@ and the group headings there, each command's entry from its module's `<ns>::help
 | `logs` | `logs.sh` | |
 | `ui` | `ui.sh` | |
 | `diff` | `diff.sh` | nothing: it prints the link to the diff view (`omarig-vm diff-serve` in the VM, `vm/omarig-diffview.service`); no `ssh` or `limactl` |
+| `put` | `put.sh` | `omarig-vm put` with the file on stdin, `lib/py/put_name.py`, `die_no_team` (`lib/common.sh`) |
 | `login` | `login.sh` | `omarig-vm login-token`, `bridge::start` |
 | `git-setup` | `git-setup.sh`, `git-setup-account.sh`, `git-setup-access.sh`, `git-setup-gitlab.sh` | `gh` on the host (GitHub), `forge-login.sh` (GitLab), `omarig-vm forge-login`, `forge-status` |
 | `forge-login` | `forge-login.sh` | `omarig-vm forge-login`, `forge-status` |

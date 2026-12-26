@@ -4675,6 +4675,124 @@ expect "provision-user.sh runs the update script" '^bash "\$\{here\}/update-clau
 expect_not "provision-user.sh no longer prints the old 'present' line for Claude Code" 'Claude Code .*present' "$REPO_ROOT/vm/provision-user.sh"
 expect "provision-user.sh exports the omarig command for the hint" '^export OMARIG_CMD=' "$REPO_ROOT/vm/provision-user.sh"
 
+echo "omarig put: the file into the team's inbox (OMARIG-102, A44)"
+# hput <name as printf %b> <content file> [size] [sha256] [team]: one put stream into the helper.
+hput() {
+  local hex size sum
+  hex=$(printf '%b' "$1" | od -An -tx1 -v | tr -d ' \n')
+  size=${3:-$(wc -c <"$2" | tr -d ' ')}
+  sum=${4:-$(sha256sum "$2" | cut -d' ' -f1)}
+  { printf 'put\t%s\t%s\t%s\t%s\n' "${5:-example-team}" "$hex" "$size" "$sum"; cat "$2"; } >"$WORK/put-in"
+  h put <"$WORK/put-in"
+}
+IB="$WORK/home/work/inbox/example-team"
+# inbox_ls: the inbox's entries, hidden ones too, one per line.
+inbox_ls() { find "$IB" -mindepth 1 -maxdepth 1 -printf '%f\n' 2>/dev/null | LC_ALL=C sort; }
+# hexof <text>: the text's bytes as lowercase hex.
+hexof() { printf '%s' "$1" | od -An -tx1 -v | tr -d ' \n'; }
+th_team
+printf 'hello\n' >"$WORK/put.txt"
+hput 'notes.md' "$WORK/put.txt"
+expect "put: exit 0" '^exit=0$'
+expect "put: one answer line of the exact shape" "^put	$RH/work/inbox/example-team	$(hexof notes.md)	$(sha256sum "$WORK/put.txt" | cut -d' ' -f1)$"
+expect "put: the file stored, byte for byte" '^same$' <(cmp -s "$WORK/put.txt" "$IB/notes.md" && echo same)
+expect "put: the inbox and its parent made, owner only" '^700 700$' <(stat -c %a "$WORK/home/work/inbox" "$IB" | paste -sd' ')
+expect "put: the file 0600" '^600$' <(stat -c %a "$IB/notes.md")
+expect "put: nothing else in the inbox" '^notes\.md$' <(inbox_ls | paste -sd' ')
+hput 'notes.md' "$WORK/put.txt"
+expect "put, the same name again: notes-2.md" "	$(hexof notes-2.md)	"
+hput 'notes.md' "$WORK/put.txt"
+expect "put, a third time: notes-3.md" '^notes-2\.md notes-3\.md notes\.md$' <(inbox_ls | paste -sd' ')
+hput 'a.tar.gz' "$WORK/put.txt"; hput 'a.tar.gz' "$WORK/put.txt"
+expect "put: a.tar.gz again is a.tar-2.gz" '^yes$' <([ -f "$IB/a.tar-2.gz" ] && echo yes)
+hput 'x' "$WORK/put.txt"; hput 'x' "$WORK/put.txt"
+expect "put: a name without a dot gets -2" '^yes$' <([ -f "$IB/x-2" ] && echo yes)
+long=$(printf 'b%.0s' $(seq 1 251)).txt
+hput "$long" "$WORK/put.txt"
+expect "put: a 255-byte name stored unchanged" '^yes$' <([ -f "$IB/$long" ] && echo yes)
+hput "$long" "$WORK/put.txt"
+expect "put: its copy shortened to 255 bytes, still valid" '^255$' <(inbox_ls | grep -- '-2\.txt$' | grep '^bbbb' | tr -d '\n' | wc -c)
+for n in 'with space.md' '-leading.md' 'Gr\0303\0274\0303\0237e.md'; do
+  hput "$n" "$WORK/put.txt"
+  expect "put: the name '$n' stored unchanged" '^yes$' <([ -f "$IB/$(printf '%b' "$n")" ] && echo yes)
+done
+rm -rf "$IB"; mkdir -p "$IB"
+for n in "$(printf 'c%.0s' $(seq 1 256))" 'a/b' 'a\0000b' 'a\nb' 'a\0033b' 'a\0177b' 'a\0302\0205b' '.' '..' '.hidden' 'a\0377b'; do
+  hput "$n" "$WORK/put.txt"
+  expect "put: the name '${n:0:20}' refused" '^exit=(1|64)$'
+  expect "put: the name '${n:0:20}': nothing stored" '^0$' <(inbox_ls | wc -l)
+done
+hput 'w.md' "$WORK/put.txt" 6 "$(printf '0%.0s' $(seq 1 64))"
+expect "put, a wrong hash: refused" '^exit=6$'
+expect "put, a wrong hash: one line, nothing stored" "nothing stored: the file's sha256 differs"
+hput 'w.md' "$WORK/put.txt" 9
+expect "put, a short stream: refused" '^exit=6$'
+hput 'w.md' "$WORK/put.txt" 3
+expect "put, a long stream: refused" '^exit=6$'
+# A file that grew after the host hashed it: the first bytes match the header's hash, more follow.
+hput 'grew.md' "$WORK/put.txt" 3 "$(head -c 3 "$WORK/put.txt" | sha256sum | cut -d' ' -f1)"
+expect "put, longer than its header, the first bytes matching: refused" '^exit=6$'
+expect "put, longer than its header: the reason" 'the stream is longer than its header says'
+expect "put, longer than its header: nothing stored" '^no$' <([ -e "$IB/grew.md" ] && echo yes || echo no)
+expect "put, wrong streams: nothing left, no .put- file" '^0$' <(inbox_ls | wc -l)
+asum=$(printf 'a' | sha256sum | cut -d' ' -f1)
+for hd in 'put\texample-team\t61\t1\t%s\tx\n' 'put\texample-team\tzz\t1\t%s\n' 'put\texample-team\t6A\t1\t%s\n' \
+  'put\texample-team\t61\t+1\t%s\n' 'put\texample-team\t61\t01\t%s\n' 'put\t-team\t61\t1\t%s\n' 'PUT\texample-team\t61\t1\t%s\n'; do
+  # shellcheck disable=SC2059 # the header pattern is the case
+  printf "$hd" "$asum" >"$WORK/put-in"; printf a >>"$WORK/put-in"
+  h put <"$WORK/put-in"
+  expect "put, the header '${hd:0:30}': refused" '^exit=64$'
+done
+printf 'put\texample-team\t%s\t1\t%s\n' "$(printf '61%.0s' $(seq 1 350))" "$asum" >"$WORK/put-in"
+h put <"$WORK/put-in"
+expect "put, a header over 700 bytes: refused" '^exit=64$'
+hput 'big.bin' "$WORK/put.txt" 104857601
+expect "put, over the limit by its header: refused" '^exit=1$'
+expect "put, over the limit: the limit named" 'over 104857600 bytes'
+expect "put, refused headers: nothing stored" '^0$' <(inbox_ls | wc -l)
+hput 'n.md' "$WORK/put.txt" '' '' no-such-team
+expect "put, a team that is no rig: exit 3" '^exit=3$'
+# No query tells the host which VM has a team: put goes to the VM the user chose (A44).
+h --api 1 inbox example-team
+expect "no inbox query: usage" '^exit=64$'
+rm -rf "$WORK/home/work/inbox"; mkdir -p "$WORK/home/work/elsewhere"; ln -s "$WORK/home/work/elsewhere" "$WORK/home/work/inbox"
+hput 'n.md' "$WORK/put.txt"
+expect "put, a link where the inbox goes: refused" '^exit=1$'
+expect "put, a link: nothing written behind it" '^0$' <(find "$WORK/home/work/elsewhere" -mindepth 1 | wc -l)
+rm "$WORK/home/work/inbox"; mkdir -p "$WORK/home/work/inbox"; : >"$IB"
+hput 'n.md' "$WORK/put.txt"
+expect "put, a file where the inbox goes: refused" '^exit=1$'
+rm -f "$IB"
+set_manifest 'data.pop("team_home"); data.pop("project_dirs", None); [r.pop("seat_shared_dirs", None) for r in data["rigs"]]'
+hput 'n.md' "$WORK/put.txt"
+expect "put, a rig without team_home: exit 4" '^exit=4$'
+rm -f "$WORK/home/rigs/rigs.yaml"
+hput 'n.md' "$WORK/put.txt"
+expect "put, no rigs.yaml: exit 5" '^exit=5$'
+# Four puts of one name at once: every one stored, under its own name.
+th_team
+printf 'one\n' >"$WORK/put1.txt"; printf 'two\n' >"$WORK/put2.txt"
+hput 'race.md' "$WORK/put1.txt"
+for i in 1 2 3 4; do
+  f="$WORK/put$((i % 2 + 1)).txt"
+  { printf 'put\texample-team\t%s\t4\t%s\n' "$(hexof race.md)" "$(sha256sum "$f" | cut -d' ' -f1)"; cat "$f"; } \
+    | HOME="$WORK/home" python3 -I "$WORK/opt/omarig-vm" put >/dev/null 2>&1 &
+done
+wait
+expect "put, four racing writers of one name: five files, none lost" '^5$' <(inbox_ls | grep -c '^race')
+expect "put, racing writers: no .put- file left" '^0$' <(inbox_ls | grep -c '^\.put-')
+# The grant: rigs up gives the rig its inbox to read (team_home_shared), that rig only.
+th_team
+set_manifest '[r.pop("seat_shared_dirs", None) for r in data["rigs"]]'
+h rigs-up
+expect "rigs up: the inbox made, owner only" '^700$' <(stat -c %a "$IB")
+expect "rigs up: the inbox read-only for every seat" '^4$' <(deny_rules | grep -c "Edit(/$RH/work/inbox/example-team/\*\*)")
+expect "team_home_shared: the inbox of that rig only, to read" "^\[\{'path': '/h/inbox/a', 'access': 'read'\}\]$" \
+  <(python3 -I -c 'import importlib.machinery, sys; m = importlib.machinery.SourceFileLoader("ovm", sys.argv[1]).load_module(); print(m.team_home_shared("/h", [], [], "a"))' "$WORK/opt/omarig-vm")
+# The host's name rules and the VM's agree on one list (tests/py.sh holds lib/py/put_name.py to it too).
+expect "put_name_error: the VM's rules and the host's agree" '^ok$' \
+  <(python3 -I "$REPO_ROOT/tests/put-names.py" "$WORK/opt/omarig-vm" "$REPO_ROOT/lib/py/put_name.py")
+
 echo "The host's git config (OMARIG-95)"
 expect "git is sandboxed" '^sandboxed$' <(git_sandbox)
 expect "the host's git config is unchanged" '^same$' <([ "$(host_git_state)" = "$HOST_GIT_BEFORE" ] && echo same)

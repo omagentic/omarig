@@ -1372,6 +1372,27 @@ first fresh seat after each daemon start (`ensureServerDefaults` in
 with a line from `setup` and a warning from `doctor`. When OpenRig gets its own switch, this can
 go.
 
+## Sending a file to a team: a header on SSH's stdin, stored with `link`
+
+**Choice:** `omarig put` sends one header line of plain tokens (the name as hex) and the file's
+bytes on the stdin of one fixed SSH command, `omarig-vm put`. The VM writes a temporary file, checks
+size and sha256, and stores it with `os.link`, which never replaces an existing name
+([A44](security.md#attack-patterns)).
+
+**Why**
+- **No user text in a command line:** the name and the team never reach a shell; the only remote
+  command is fixed. All host-VM traffic stays on the one SSH connection (no `scp`, no second channel).
+- **All or nothing:** the VM stores the file only after the byte count and the hash match; the host
+  checks the hash again in the answer.
+- **No overwrite, no race:** `link` fails on an existing name, so a second file becomes `name-2.ext`
+  and two puts of one name both land.
+
+**Rejected**
+- `scp` or `rsync`: the remote path is parsed by a shell or by their own rules, and they replace an
+  existing file by default.
+- `cat > <path>` over SSH: the path would be part of the remote command line.
+- `rename` instead of `link`: it replaces an existing name silently.
+
 ## Dependencies omarig inherits
 
 These are not omarig's choices but requirements of OpenRig, listed for completeness:

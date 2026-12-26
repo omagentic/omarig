@@ -102,7 +102,8 @@ elif [ "$*" = "-axww -o command=" ]; then
 else exec env PATH=/usr/bin:/bin ps "$@"; fi'
 # ssh: -G answers like the include line is set; otherwise the remote string runs
 # in bash with fake rig/tail, so the test sees the exact argv the VM gets.
-# SSH_EXIT=<status>: ssh itself fails with it (255: the VM unreachable), for calls into the VM.
+# SSH_EXIT=<status>: ssh itself fails with it (255: the VM unreachable), for calls into the VM;
+# SSH_STDERR is its error line then.
 stub ssh '[ -z "${SSH_HANG:-}" ] || exec sleep 30
 printf "%s\n" "$*" >>"$GH_STATE/ssh_argv"
 # UNSAVED_OUT=<lines>: the unsaved-work check in a running VM prints them (uninstall, OMARIG-60).
@@ -111,10 +112,10 @@ case "$*" in *"NOT SAVED"*) printf "%b" "${UNSAVED_OUT:-}"
   [ -z "${UNSAVED_EXIT:-}" ] || { echo "ssh: connect to host: Connection refused" >&2; exit "$UNSAVED_EXIT"; }
   exit 0 ;; esac
 for a in "$@"; do [ "$a" = -G ] && { echo "hostname 127.0.0.1"; exit 0; }; done
-while [ $# -gt 0 ]; do case $1 in -t) shift ;; -F) shift 2 ;; -O) [ "${2:-}" != check ] || [ -z "${MASTER_HANG:-}" ] || exec sleep 30; [ "${2:-}" != check ] || [ -z "${MASTER_PID:-}" ] || echo "Master running (pid=$MASTER_PID)" >&2; exit 0 ;; lima-*) shift; break ;; *) shift ;; esac; done
+while [ $# -gt 0 ]; do case $1 in -t) shift ;; -F) shift 2 ;; -O) [ "${2:-}" != check ] || [ -z "${MASTER_HANG:-}" ] || exec sleep 30; [ "${2:-}" != check ] || [ -z "${MASTER_PID:-}" ] || echo "Master running (pid=$MASTER_PID)" >&2; exit 0 ;; lima-*) export SSH_VM=${1#lima-}; shift; break ;; *) shift ;; esac; done
 # SSH_FAIL_MOUNTS=1: the mounts check in doctor fails in the VM (exit 255), with no output.
 case "$*" in *proc/mounts*) [ -z "${SSH_FAIL_MOUNTS:-}" ] || exit 255 ;; esac
-[ -z "${SSH_EXIT:-}" ] || exit "$SSH_EXIT"
+[ -z "${SSH_EXIT:-}" ] || { [ -z "${SSH_STDERR:-}" ] || echo "$SSH_STDERR" >&2; exit "$SSH_EXIT"; }
 # TMUX_CLIP=<answer>: what the VM answers to the doctor query for the tmux clipboard (OMARIG-126, A43; printf
 # %b); unset, the good answer, so no case reaches a real tmux or /etc/tmux.conf.
 case "$*" in *set-clipboard*) printf "%b\n" "${TMUX_CLIP-value=external hook=yes file=yes}"; exit 0 ;; esac
@@ -140,6 +141,21 @@ omarig-vm() {
     [ -z "${HELPER_EXIT:-}" ] || { echo "omarig-vm: exit $HELPER_EXIT"; return "$HELPER_EXIT"; }
     # LAYOUT_ANSWER (printf %b) and LAYOUT_EXIT replace the answer of layout, to test lines the host
     # must not trust (A36); without them the real helper reads $WORK/home/rigs.
+    # put (OMARIG-102): the stream goes to $GH_STATE/put_in, the VM to put_vm; PUT_ANSWER (printf %b) and
+    # PUT_EXIT replace the answer (PUT_STDERR: a line on stderr too), else the real helper stores
+    # it under $GH_STATE/puthome. PUT_FLOOD=out or err: 3 MB on that stream, then PUT_EXIT; out
+    # writes 3,000 chunks of 1 KiB and counts them in $GH_STATE/flood_n (a closed pipe stops it).
+    if [ "$3" = put ]; then
+      cat >"$GH_STATE/put_in"; printf "%s\n" "$SSH_VM" >"$GH_STATE/put_vm"
+      case ${PUT_FLOOD:-} in
+        out) n=0; while [ "$n" -lt 3000 ]; do head -c 1024 /dev/zero | tr "\0" x || break
+            n=$((n + 1)); echo "$n" >"$GH_STATE/flood_n"; done; return "${PUT_EXIT:-0}" ;;
+        err) head -c 3000000 /dev/zero | tr "\0" y >&2; return "${PUT_EXIT:-0}" ;;
+      esac
+      [ -z "${PUT_ANSWER+x}" ] || { printf "%b" "$PUT_ANSWER"; [ -z "${PUT_STDERR:-}" ] || printf "%b\n" "$PUT_STDERR" >&2
+        return "${PUT_EXIT:-0}"; }
+      HOME="$GH_STATE/puthome" python3 -I "'"$REPO"'/vm/omarig-vm" "$@" <"$GH_STATE/put_in"; return
+    fi
     if [ "$3" = layout ] && [ -n "${LAYOUT_ANSWER+x}${LAYOUT_EXIT:-}" ]; then
       printf "%b" "${LAYOUT_ANSWER-}"; return "${LAYOUT_EXIT:-0}"
     fi
@@ -3956,6 +3972,175 @@ clipq "a file with one of the two lines" external "$HOOK" partial 'value=externa
 mv "$CQ/vm/omarig-tmux.conf" "$CQ/vm/omarig-tmux.conf.away"
 clipq "/etc/tmux.conf there, omarig's own copy missing" external "$HOOK" partial 'value=external hook=yes file=no'
 mv "$CQ/vm/omarig-tmux.conf.away" "$CQ/vm/omarig-tmux.conf"
+
+
+echo "omarig put: a file into a team's inbox (OMARIG-102, A44)"
+P="$WORK/put"
+mkdir -p "$P"
+rm -rf "$GH_STATE/puthome"; mkdir -p "$GH_STATE/puthome"
+cp -R "$REPO/templates/team-rigs" "$GH_STATE/puthome/rigs"
+PIB="$GH_STATE/puthome/work/inbox/example-team"
+printf 'hello\n' >"$P/notes.md"
+# put_none <label>: put stopped before any SSH call.
+put_none() { expect "$1: exit 1" '^exit=1$'; expect_not "$1: nothing sent over ssh" 'put' "$GH_STATE/ssh_argv"; }
+: >"$GH_STATE/ssh_argv"
+o put
+expect "put without arguments and no terminal: the usage" 'Usage: omarig put <file> <team>'
+put_none "put without arguments"
+o put "$P/notes.md"
+put_none "put with one argument"
+o put "$P/notes.md" example-team extra
+put_none "put with three arguments"
+o put "$P" example-team
+expect "put, a directory: make an archive" 'put sends one file; make an archive first \(tar -czf <name>\.tar\.gz <folder>\)'
+put_none "put, a directory"
+mkfifo "$P/fifo"
+o put "$P/fifo" example-team
+expect "put, a FIFO: a regular file only" 'put sends a regular file'
+put_none "put, a FIFO"
+o put "$P/missing.md" example-team
+expect "put, a missing file: named" 'no such file: .*/missing\.md'
+put_none "put, a missing file"
+printf x >"$P/locked.md"; chmod 000 "$P/locked.md"
+if [ ! -r "$P/locked.md" ]; then
+  o put "$P/locked.md" example-team
+  expect "put, an unreadable file: named" "can't read .*/locked\.md"
+  put_none "put, an unreadable file"
+fi
+chmod 600 "$P/locked.md"
+truncate -s 104857601 "$P/big.bin"
+o put "$P/big.bin" example-team
+expect "put, over 100 MiB: the limit named" 'has 104857601 bytes; put sends at most 100 MiB \(104857600 bytes\)'
+put_none "put, over the limit"
+rm -f "$P/big.bin"
+for n in "$(printf 'a\nb')" "$(printf 'a\033[31mb')" "$(printf 'a\177b')" .hidden; do
+  printf x >"$P/$n"
+  o put "$P/$n" example-team
+  expect "put, the name $(printf '%q' "$n"): refused with the rule" "the file name (contains a control character|starts with a dot); rename it first"
+  put_none "put, the name $(printf '%q' "$n")"
+  rm -f "$P/$n"
+done
+for t in -x 'a b' 'a;id' '$(id)' "$(printf 'a%.0s' $(seq 1 65))"; do
+  o put "$P/notes.md" "$t"
+  expect "put, the team $(printf '%q' "${t:0:12}"): refused" "a team is a rig's name"
+  put_none "put, the team $(printf '%q' "${t:0:12}")"
+done
+o put "$P/notes.md" example-team
+expect "put: exit 0" '^exit=0$'
+expect "put: the stored path, the size and the hash" "^==> Stored in VM omarig: $GH_STATE/puthome/work/inbox/example-team/notes\.md \(6 bytes, sha256 $(sha256sum "$P/notes.md" | cut -c1-12)…\)$"
+expect "put: the seats can read it" '^==> The seats of example-team can read it \(they get the inbox with omarig rigs up\)$'
+expect "put: the header the VM gets, exactly" "^put	example-team	6e6f7465732e6d64	6	$(sha256sum "$P/notes.md" | cut -d' ' -f1)$" <(head -n 1 "$GH_STATE/put_in")
+expect "put: the bytes after it are the file" '^same$' <(sed 1d "$GH_STATE/put_in" | cmp -s - "$P/notes.md" && echo same)
+expect "put: a fixed command line, no argument from the user" '^omarig-vm --api 1 put$' <(grep 'omarig-vm --api 1 put' "$GH_STATE/ssh_argv" | sed 's/.* \(omarig-vm --api 1 put\)$/\1/' | sort -u)
+expect "put: stored by the helper" '^same$' <(cmp -s "$PIB/notes.md" "$P/notes.md" && echo same)
+o put "$P/notes.md" example-team
+expect "put, the same name again: the new name and why" '^==> Stored as notes-2\.md because notes\.md exists$'
+printf 'x\n' >"$P/-dash x.md"
+o put "$P/-dash x.md" example-team
+expect "put, a name with a leading dash and a space: stored unchanged" '^yes$' <([ -f "$PIB/-dash x.md" ] && echo yes)
+(cd "$P" && HOME="$WORK/home" XDG_STATE_HOME="$WORK/state" XDG_CONFIG_HOME="$WORK/home/.config" \
+  PATH="$WORK/bin:$WORK/tools" bash "$REPO/bin/omarig" put "-dash x.md" example-team >"$OUT" 2>&1; echo "exit=$?" >>"$OUT")
+expect "put, a relative name with a leading dash: sent, not taken as an option" '^==> Stored as -dash x-2\.md because -dash x\.md exists$'
+# Forged answers from the VM: nothing of them printed, exit 1.
+sum=$(sha256sum "$P/notes.md" | cut -d' ' -f1)
+for a in "put\t$PIB\t6e6f7465732e6d64\t$(printf '0%.0s' $(seq 1 64))" "put\t/tmp/elsewhere\t6e6f7465732e6d64\t$sum" \
+  "put\t/h/../inbox/example-team\t6e6f7465732e6d64\t$sum" "put\t/h/inbox/other\t6e6f7465732e6d64\t$sum" \
+  "put\t/h/inbox/example-team\t1b5b33316d78\t$sum" "put\t/h/inbox/example-team\t2e78\t$sum" \
+  "put\t/h/inbox/example-team\t6e6f7465732e6d64\t$sum\nput\t/h/inbox/example-team\t6e6f7465732e6d64\t$sum" \
+  "" "PUT\t/h/inbox/example-team\t6e6f7465732e6d64\t$sum" "put\t/h/inbox/example-team\t6E6F\t$sum" \
+  "put\t/h/inbox/\$(id)/example-team\t6e6f7465732e6d64\t$sum" \
+  "put\t/h/inbox/example-team\t6f746865722e6d64\t$sum" "put\t/h/inbox/example-team\t6e6f7465732d3130302e6d64\t$sum" \
+  "put\t/h/inbox/example-team\te280ae646d2e7365746f6e73\t$sum" "put\t/h/inbox/example-team\t6e6f7465732e6d642d32\t$sum"; do
+  PUT_ANSWER="$a" o put "$P/notes.md" example-team
+  expect "put, a forged answer ${a:0:36}: refused" "the VM's answer was not what put expects; the file may be stored, check with omarig shell"
+  expect "put, a forged answer ${a:0:36}: exit 1" '^exit=1$'
+  expect_not "put, a forged answer ${a:0:36}: nothing of it printed" 'elsewhere|other|\$\(id\)|Stored'
+  expect_not "put, a forged answer ${a:0:36}: no escape sequence" $'\033'
+done
+# The stored name must be the one sent or a -N variant of it (other.md, notes-100.md, a reversed
+# name and notes.md-2 above are refused); notes-7.md is one the VM may choose.
+PUT_ANSWER="put\t/h/inbox/example-team\t6e6f7465732d372e6d64\t$sum" o put "$P/notes.md" example-team
+expect "put, the answer names notes-7.md: accepted as a variant of notes.md" '^==> Stored as notes-7\.md because notes\.md exists$'
+# Every exit of the VM's helper: one fixed line.
+for c in "3:VM omarig has no team example-team\." \
+  "4:team example-team has no team_home in rigs\.yaml, so it has no inbox \(docs/team-layout\.md\)" \
+  "5:VM omarig has no team rigs repo yet: omarig rigs pull" \
+  "6:the file did not arrive whole \(or changed while it was sent\); nothing was stored\. Run put again" \
+  "7:99 files of that name are in the inbox already; rename the file" \
+  "78:The VM helper is out of date" "64:The VM helper is out of date" "1:the VM could not store the file \(exit 1, see above\)"; do
+  PUT_ANSWER="" PUT_EXIT="${c%%:*}" o put "$P/notes.md" example-team
+  expect "put, the helper exits ${c%%:*}: its message" "${c#*:}"
+  expect "put, the helper exits ${c%%:*}: exit 1" '^exit=1$'
+done
+# What the VM prints is read with a bound (A44): 3 MB on stdout or stderr reach neither memory nor
+# the terminal.
+rm -f "$GH_STATE/flood_n"
+PUT_FLOOD=out o put "$P/notes.md" example-team
+expect "put, a flood on stdout: refused as a wrong answer" "the VM's answer was not what put expects"
+expect "put, a flood on stdout: exit 1" '^exit=1$'
+expect "put, a flood on stdout: little output" '^small$' <([ "$(wc -c <"$OUT")" -lt 2000 ] && echo small)
+# Only the cut in vm_ssh_capped stops the VM early; without it all 3,000 chunks are read (and held).
+expect "put, a flood on stdout: the host stops reading after the bound" '^cut$' \
+  <([ "$(cat "$GH_STATE/flood_n" 2>/dev/null || echo 0)" -gt 0 ] && [ "$(cat "$GH_STATE/flood_n")" -lt 100 ] && echo cut)
+PUT_FLOOD=err PUT_EXIT=1 o put "$P/notes.md" example-team
+expect "put, a flood on stderr: the fixed line" 'the VM could not store the file \(exit [0-9]+, see above\)'
+expect "put, a flood on stderr: at most 4 KiB of it shown" '^small$' <([ "$(wc -c <"$OUT")" -lt 6000 ] && echo small)
+# The helper's or ssh's own error comes only where no fixed line explains the exit.
+for c in 2 64 78; do
+  PUT_ANSWER="" PUT_EXIT=$c PUT_STDERR="usage: omarig-vm --api <number> rig-count" o put "$P/notes.md" example-team
+  expect "put, the helper exits $c: the fixed line" 'The VM helper is out of date'
+  expect_not "put, the helper exits $c: not its usage line" 'usage: omarig-vm'
+done
+SSH_EXIT=255 SSH_STDERR="ssh: connect to host 127.0.0.1 port 60022: Connection refused" o --vm omarig put "$P/notes.md" example-team
+expect "put, ssh fails: the fixed line" 'the VM did not answer: omarig status'
+expect_not "put, ssh fails: not ssh's own line" 'Connection refused'
+PUT_ANSWER="" PUT_EXIT=1 PUT_STDERR="omarig-vm: disk full" o put "$P/notes.md" example-team
+expect "put, another exit: the helper's line first, as the fixed line says" '^omarig-vm: disk full$'
+# Which VM (A44): the default one, or --vm's, as for every command; no other VM is asked, so a second
+# VM of this checkout with a team of the same name gets no call.
+VC="$WORK/home/.config/omarig/vm-config"
+mkdir -p "$VC"
+for v in second third; do
+  grep -v '^VM_NAME=\|^UI_HOST_PORT=\|^DIFF_HOST_PORT=' "$REPO/config.env" >"$VC/$v.env"
+  printf 'VM_NAME=%s\nUI_HOST_PORT=%s\nDIFF_HOST_PORT=%s\n' "$v" "$([ "$v" = second ] && echo 17435 || echo 17437)" \
+    "$([ "$v" = second ] && echo 17436 || echo 17438)" >>"$VC/$v.env"
+done
+: >"$GH_STATE/ssh_argv"
+o put "$P/notes.md" example-team
+expect "put, other VMs in the checkout: sent to the default VM" '^omarig$' "$GH_STATE/put_vm"
+expect "put, other VMs in the checkout: no ssh to them" '^0$' <(grep -cE 'lima-(second|third|work)( |$)' "$GH_STATE/ssh_argv")
+expect_not "put, other VMs in the checkout: no line about another VM" 'Team example-team is in VM'
+: >"$GH_STATE/ssh_argv"
+o --vm second put "$P/notes.md" example-team
+expect "put --vm: that VM only" '^second$' "$GH_STATE/put_vm"
+expect "put --vm: its name in the result" '^==> Stored in VM second: '
+expect "put --vm: no ssh to another VM" '^0$' <(grep -cE 'lima-(omarig|third|work)( |$)' "$GH_STATE/ssh_argv")
+: >"$GH_STATE/ssh_argv"
+LIMA_STATUS=Stopped o --vm second put "$P/notes.md" example-team
+expect "put --vm, that VM stopped: the command to start it" 'VM second is not running: omarig --vm second up'
+put_none "put --vm, that VM stopped"
+# The VM has no team of that name (exit 3): a ready command for every other VM of this checkout,
+# from its settings files, the file quoted; nothing of the VM's own text.
+cp "$P/notes.md" "$P/my notes.md"
+PUT_ANSWER="example-team in VM evil" PUT_EXIT=3 o put "$P/my notes.md" example-team
+expect "put, no such team: the first sentence" 'VM omarig has no team example-team\. A team in another VM:$'
+expect "put, no such team: a command for another VM, the file quoted" "^  omarig --vm second put .*/my\\\\ notes\\.md example-team$"
+expect "put, no such team: the third VM too" "^  omarig --vm third put .*/my\\\\ notes\\.md example-team$"
+expect_not "put, no such team: not the VM it asked" '^  omarig put '
+expect_not "put, no such team: nothing of the VM's answer" 'evil'
+expect "put, no such team: exit 1" '^exit=1$'
+PUT_ANSWER="" PUT_EXIT=3 o --vm second put "$P/notes.md" example-team
+expect "put --vm, no such team: the default VM's command" "^  omarig put .*/notes\\.md example-team$"
+expect_not "put --vm, no such team: not the VM it asked" '^  omarig --vm second '
+mv "$VC" "$VC.off"
+PUT_ANSWER="" PUT_EXIT=3 o put "$P/notes.md" example-team
+expect "put, no such team, one VM only: the first sentence alone" 'VM omarig has no team example-team\.$'
+expect_not "put, no such team, one VM only: no other VM named" 'another VM'
+mv "$VC.off" "$VC"
+rm -f "$VC/second.env" "$VC/third.env"
+expect "menu: put on the teams page, asking for its arguments" '^t\|f\|Send a file to a team\|take\|\|put$' "$REPO/lib/cmd/menu.sh"
+o --help
+expect "help: put under Team rigs" '^  put <file> <team>  Send a file to a team'
 
 echo "the VM helper's API (OMARIG-22)"
 pre ':'
