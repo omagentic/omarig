@@ -49,6 +49,7 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 ```bash
 tests/smoke.sh                       # static checks; VM checks too if the VM runs
 tests/smoke.sh --herdr --restart     # full run incl. herdr-app paths and down/up (needs a set-up VM)
+tests/smoke.sh --vm <name> --herdr --restart   # the same, against that VM only; the default VM is untouched
 tests/installer.sh [-v]              # installer on apt/pacman/dnf/zypper + failure paths, no host changes
 tests/cli.sh [-v]                    # CLI against stubs: pass-through, setup checks, herdr-app tabs, keyboard menu
 tests/desktop.sh [-v]                # Omarchy hotkey and bar icon in a sandbox HOME, no host changes
@@ -210,7 +211,8 @@ that says what ran, where (OS, real or stubbed) and the result; anything not run
    run it yourself (sudo, an interactive prompt, a VM you don't have), ask the user to run it with
    `! <command>` and read the output. The change isn't done before that.
 3. **VM changes** (`vm/`, provisioning, firewall, template): `omarig setup` twice (the second run
-   is quick and changes nothing), `omarig doctor` green, `tests/smoke.sh --herdr --restart`.
+   is quick and changes nothing), `omarig doctor` green, `tests/smoke.sh --herdr --restart` (with
+   `--vm <name>` if your default VM runs a team).
 4. **Failure paths, caught before acting.** Every predictable failure the user has to fix on their
    own system (missing tool, outdated package database, no network, no sudo, missing permission,
    missing `~/.ssh/config` include) is detected before omarig runs anything, and ends with one short

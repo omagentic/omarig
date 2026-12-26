@@ -6,6 +6,7 @@
 tests/smoke.sh                     # shellcheck, script conventions, template variants, stubbed tests, (VM checks if running)
 tests/smoke.sh --herdr             # + omarig open, web UI → bridge (cmux and herdr paths)
 tests/smoke.sh --herdr --restart   # + omarig down && omarig up, then all VM checks again
+tests/smoke.sh --vm <name> --herdr --restart   # the same, against a second VM; the default VM is untouched
 ```
 
 The VM checks expect a set-up VM: `omarig setup`, `omarig login`, `omarig rigs pull && omarig
@@ -138,5 +139,5 @@ cat "$d/home/.local/state/omarig/cmux-calls.log"
    - `omarig-vm ui-labels` prints no `note:` lines;
    - OpenRig's qualified Herdr version (`daemon/docs/reference/terminal-sessions.md`) matches
      `HERDR_VERSION`.
-4. `tests/smoke.sh --herdr --restart`.
+4. `tests/smoke.sh --herdr --restart` (`--vm <name>` on a machine whose default VM runs a team).
 5. Update the test status in `README.md`.
