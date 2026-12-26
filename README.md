@@ -428,7 +428,7 @@ How it works: inside the VM, both of OpenRig's terminal providers lead to one fi
 | `omarig bridge start` / `stop` | **Start, stop**<br>Started by `setup`, `up` and `login` when the app named in `OPEN_IN` is installed, stopped by `down` |
 
 The bridge is not supported by OpenRig: it imitates the cmux commands OpenRig 0.7 uses. Check it
-after OpenRig upgrades (`tests/smoke.sh --herdr`).
+after OpenRig upgrades (`tests/smoke.sh --herdr`, or `--vm <name> --herdr` against a second VM).
 
 **Labels and icon.** OpenRig's per-seat button is a cmux button. With `OPEN_IN=herdr`, `omarig
 setup` rewrites its labels in OpenRig's built web UI to "Open in herdr" and shows the Herdr logo
@@ -482,6 +482,7 @@ code for all of them.
 | `mkdir -p ~/.config/omarig/vm-config && cp config.example.env ~/.config/omarig/vm-config/work.env` | **Or by hand: settings for VM `work`**<br>The file `vm add` writes, for settings it has no option for. Run it in your checkout. The file replaces `config.env` for that VM, so it is a full copy: a setting it leaves out takes omarig's default, not the default VM's value. Set `VM_NAME=work` (or leave it out), a free `UI_HOST_PORT` (`17434`, say), `VM_MEMORY` and `RIGS_REPO_URL`. A name uses A-Z, a-z, 0-9 and `-`, not first. A `vm-config/<name>.env` for the default VM's name is ignored: `config.env` wins |
 | `omarig --vm work setup` | **Create it (by hand) or apply changed settings**<br>`setup` stops early if the name belongs to another checkout or the port is taken, and names the `config set` command for a free one. The hotkey and the bar icon stay the default VM's: on Omarchy, setup says so in one line and changes neither |
 | `omarig --vm work status`, `omarig --vm work open example-team`, … | **Use it**<br>Every command, for that VM. `--vm` counts only right after `omarig`: `omarig --vm work rig ps --vm x` passes `--vm x` on to OpenRig. Its herdr spaces and tabs carry ` (work)` |
+| `tests/smoke.sh --vm work --herdr --restart` | **Test a VM without touching the others**<br>The real run for a change under `vm/`: use a second VM so your working team is not restarted. It reads only that VM's settings file; a checkout without `config.env` is fine |
 | `omarig menu`, section "Other VMs" | **Switch between VMs**<br>Each VM's menu lists the others with their state and command; `V` opens another VM's menu. A VM shows there once `setup` has run for it (it writes `~/.config/omarig/vms/<vm>`) |
 | `omarig self-update` | **Update all VMs**<br>Updates the checkout once and runs `setup` for the VM you chose (the default VM without `--vm`), then lists every other VM of this checkout as `omarig --vm <vm> setup`: run that for each when it suits you |
 
@@ -506,7 +507,7 @@ for each, with the `--vm` form that replaces it.
 | `omarig logs --journal` | **systemd unit**<br>`journalctl --user -u openrig-daemon`, with the same filter |
 | `omarig rig daemon logs` | **OpenRig's own view** |
 | `omarig rig crash-cart` | **Daemon dead?** |
-| `tests/smoke.sh [--herdr] [--restart]` | **Smoke test**<br>For contributors, from the omarig repo |
+| `tests/smoke.sh [--vm <name>] [--herdr] [--restart]` | **Smoke test**<br>For contributors, from the omarig repo. `--vm work` checks that VM and runs `down`/`up`/`open` against it only, so a team in your other VM keeps running |
 
 ### Opening seats in cmux on macOS (`OPEN_IN=cmux`, not yet fully covered)
 On a Mac you can use cmux on the host instead of herdr-app. Set `OPEN_IN=cmux` in `config.env`, then
@@ -1677,6 +1678,19 @@ conveniences, and the others are [planned](#next-steps).
   editors still open at the VM folder; an unknown app and a missing `code` command behave as before
 - `tests/smoke.sh`: `smoke: 207 ok, 0 failed` (Linux, no VM)
 - Not run for real: VS Code or Zed on a real desktop, connected to the VM
+
+**Stubbed and static only, 2026-12-26: `tests/smoke.sh --vm <name>` (OMARIG-93):**
+- `tests/smoke.sh` against a stubbed `omarig`, `ssh`, `curl` and `limactl`: with `--vm work`
+  the six omarig calls of `--herdr --restart` (doctor, open, bridge status, down, up, doctor)
+  each carry `--vm work`; without it the same six calls as before; work's settings load without
+  `config.env`; a missing name, a bad name, a second `--vm`, an unknown option and a VM without a
+  settings file stop before the first check; a stopped chosen VM fails with
+  `omarig --vm work up`, also when the whole VM part loads work's settings in a checkout without
+  `config.env`; a missing `limactl` with `--vm` names `host/install.sh`; the default VM is
+  still skipped
+- `tests/smoke.sh`: `smoke: 235 ok, 0 failed` (Linux, no VM; 22 of them new)
+- Not run for real: `tests/smoke.sh --vm work --herdr --restart` against a second VM while the
+  default VM's team works, a checkout without `config.env`, a stopped chosen VM
 
 ---
 

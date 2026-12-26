@@ -34,6 +34,7 @@ privately as described in [SECURITY.md](SECURITY.md).
 git clone https://github.com/omagentic/omarig.git && cd omarig
 host/install.sh --dev        # host dependencies plus shellcheck, shfmt and gitleaks, and the commit hook (no sudo)
 tests/smoke.sh               # static checks, installer and CLI tests; VM checks if a VM runs
+tests/smoke.sh --vm <name> --herdr --restart   # the full run against a second VM; the default VM is untouched
 bin/omarig setup             # creates config.env from the example, then the VM
 ```
 
@@ -68,7 +69,8 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
    `tests/hooks.sh`).
 2. Every changed command has run for real at least once, on the platform you have. Say which one.
 3. Changes under `vm/` or to provisioning: `omarig setup` twice (the second run changes nothing),
-   `omarig doctor` green, `tests/smoke.sh --herdr --restart`.
+   `omarig doctor` green, `tests/smoke.sh --herdr --restart` (with `--vm <name>` if your default VM
+   runs a team).
 4. A failure the user has to fix on their own system is caught before omarig acts and ends with one
    short message that names the fix, with a test case for it.
 5. Docs change in the same pull request: `omarig --help`, the README (cheatsheet, configuration,

@@ -4,6 +4,11 @@
 #   tests/smoke.sh               static checks (+ VM checks if the VM is running)
 #   tests/smoke.sh --restart     additionally: omarig down && omarig up, then check again
 #   tests/smoke.sh --herdr       additionally: omarig open and the web UI → bridge → herdr tab path
+#   tests/smoke.sh --vm <name> [--herdr] [--restart]
+#                                the same against that VM only, from its own settings file (no
+#                                config.env needed): every omarig call of the run gets --vm, so
+#                                the default VM is not touched. Without it the default VM is used.
+#   tests/smoke.sh --help        this text
 #
 # The VM checks expect: omarig setup, login, rigs pull && rigs up done.
 # Checks switched off for the whole file:
@@ -19,14 +24,29 @@ REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 . "$REPO_ROOT/lib/constants.sh"
 OMARIG="$REPO_ROOT/bin/omarig"
 
-RESTART=0 HERDR=0
-for a in "$@"; do
-  case $a in
+RESTART=0 HERDR=0 SMOKE_VM="" vm_given=0
+while [ $# -gt 0 ]; do
+  case $1 in
     --restart) RESTART=1 ;;
     --herdr) HERDR=1 ;;
-    *) die "unknown option: $a" ;;
+    --vm)
+      [ "$vm_given" = 0 ] || die "tests/smoke.sh: --vm only once"
+      # A31: the name is checked as bin/omarig checks it, before any config, ssh or limactl.
+      valid_vm_name "${2:-}" \
+        || die "tests/smoke.sh --vm <name>; a name uses A-Z, a-z, 0-9 and - (not first), at most ${VM_NAME_MAX} characters"
+      SMOKE_VM=$2 vm_given=1
+      shift
+      ;;
+    -h | --help)
+      sed -n '4,/^#$/p' "$0" | sed '$d; s/^# \{0,1\}//'
+      exit 0
+      ;;
+    *) die "unknown option: $1 (tests/smoke.sh --help)" ;;
   esac
+  shift
 done
+# A chosen VM without a settings file stops now, with config::choose's message, not after the static checks.
+if [ -n "$SMOKE_VM" ]; then (SELECTED_VM=$SMOKE_VM && config::choose) || exit 1; fi
 
 PASS=0 FAIL=0
 # Counts and prints a passed check.
@@ -476,9 +496,14 @@ check "the check catches a section the README doesn't have (a renamed heading)" 
 rm -rf "$skilldir"
 
 # ── 4. VM ────────────────────────────────────────────────────────────────────
+# Runs bin/omarig for the chosen VM (--vm), or for the default VM without the option (OMARIG-93).
+omarig_run() {
+  if [ -n "$SMOKE_VM" ]; then "$OMARIG" --vm "$SMOKE_VM" "$@"; else "$OMARIG" "$@"; fi
+}
+# Checks the running VM: doctor, then rig and the seats over SSH.
 vm_checks() {
   echo "VM: omarig doctor"
-  if "$OMARIG" doctor; then t_ok "omarig doctor"; else t_bad "omarig doctor"; fi
+  if omarig_run doctor; then t_ok "omarig doctor"; else t_bad "omarig doctor"; fi
   echo "VM: interfaces"
   check "ssh $SSH_ALIAS rig ps --json (no login shell)" ssh "$SSH_ALIAS" rig ps --json
   local ps
@@ -488,42 +513,164 @@ vm_checks() {
   check "dashboard session operator-human@kernel present" ssh "$SSH_ALIAS" rig ps --nodes --rig kernel --json --fields canonicalSessionName \| grep -q operator-human@kernel
   check "seat orch-lead@example-team readable (rig capture)" ssh "$SSH_ALIAS" rig capture orch-lead@example-team --lines 5
 }
-
-if [ ! -f "$REPO_ROOT/config.env" ]; then
-  echo "config.env missing – VM checks skipped."
-else
-  load_config
-  if ! command -v limactl >/dev/null 2>&1 || [ "$(vm_status)" != Running ]; then
-    echo "VM $VM_NAME is not running – VM checks skipped."
-  else
-    vm_checks
-    if [ "$HERDR" = 1 ]; then
-      echo "herdr-app"
-      if "$OMARIG" open orch-lead@example-team --read-only >/dev/null; then t_ok "omarig open orch-lead@example-team (herdr tab)"
-      else t_bad "omarig open orch-lead@example-team"; fi
-      # Web UI "Open in cmux" → cmux stand-in → omarig bridge → herdr-app tab
-      log="${XDG_STATE_HOME:-$HOME/.local/state}/omarig/bridge-$VM_NAME.log"
-      rig_id=$(ssh "$SSH_ALIAS" rig ps --json | python3 -c 'import json,sys; print([r["rigId"] for r in json.load(sys.stdin) if r["name"]=="example-team"][0])')
-      before=$(grep -c "open dev-review@example-team" "$log" 2>/dev/null || true)
-      check "bridge running" "$OMARIG" bridge status
-      check "web UI open-cmux (dev.review)" curl -fsS -X POST "http://127.0.0.1:$UI_HOST_PORT/api/rigs/$rig_id/nodes/dev.review/open-cmux" -H 'Content-Type: application/json' -d '{}'
-      sleep 5
-      check "bridge opened dev-review@example-team" bash -c '[ "$(grep -c "open dev-review@example-team" "$1")" -gt "$2" ]' _ "$log" "${before:-0}"
-      # Web UI "Open in herdr" → Herdr server in the VM → watcher → bridge
-      before=$(grep -c "open orch-lead@example-team" "$log" 2>/dev/null || true)
-      check "web UI terminal open, provider herdr" curl -fsS -X POST "http://127.0.0.1:$UI_HOST_PORT/api/terminal/open" -H 'Content-Type: application/json' -d '{"provider":"herdr","view":"rig:example-team"}'
-      sleep 10
-      check "bridge opened orch-lead@example-team (herdr)" bash -c '[ "$(grep -c "open orch-lead@example-team" "$1")" -gt "$2" ]' _ "$log" "${before:-0}"
-      check "VM Herdr workspace closed again" bash -c '! ssh "$1" herdr workspace list | grep -q workspace_id' _ "$SSH_ALIAS"
-    fi
-    if [ "$RESTART" = 1 ]; then
-      echo "Restart: omarig down && omarig up"
-      if "$OMARIG" down && "$OMARIG" up; then t_ok "down/up"; else t_bad "down/up"; fi
-      sleep 20
-      vm_checks
-    fi
+# Checks omarig open and the web UI → bridge → herdr tab path (--herdr).
+herdr_checks() {
+  local log rig_id before
+  echo "herdr-app"
+  if omarig_run open orch-lead@example-team --read-only >/dev/null; then t_ok "omarig open orch-lead@example-team (herdr tab)"
+  else t_bad "omarig open orch-lead@example-team"; fi
+  # Web UI "Open in cmux" → cmux stand-in → omarig bridge → herdr-app tab
+  log="${XDG_STATE_HOME:-$HOME/.local/state}/omarig/bridge-$VM_NAME.log"
+  rig_id=$(ssh "$SSH_ALIAS" rig ps --json | python3 -c 'import json,sys; print([r["rigId"] for r in json.load(sys.stdin) if r["name"]=="example-team"][0])')
+  before=$(grep -c "open dev-review@example-team" "$log" 2>/dev/null || true)
+  check "bridge running" omarig_run bridge status
+  check "web UI open-cmux (dev.review)" curl -fsS -X POST "http://127.0.0.1:$UI_HOST_PORT/api/rigs/$rig_id/nodes/dev.review/open-cmux" -H 'Content-Type: application/json' -d '{}'
+  sleep 5
+  check "bridge opened dev-review@example-team" bash -c '[ "$(grep -c "open dev-review@example-team" "$1")" -gt "$2" ]' _ "$log" "${before:-0}"
+  # Web UI "Open in herdr" → Herdr server in the VM → watcher → bridge
+  before=$(grep -c "open orch-lead@example-team" "$log" 2>/dev/null || true)
+  check "web UI terminal open, provider herdr" curl -fsS -X POST "http://127.0.0.1:$UI_HOST_PORT/api/terminal/open" -H 'Content-Type: application/json' -d '{"provider":"herdr","view":"rig:example-team"}'
+  sleep 10
+  check "bridge opened orch-lead@example-team (herdr)" bash -c '[ "$(grep -c "open orch-lead@example-team" "$1")" -gt "$2" ]' _ "$log" "${before:-0}"
+  check "VM Herdr workspace closed again" bash -c '! ssh "$1" herdr workspace list | grep -q workspace_id' _ "$SSH_ALIAS"
+}
+# Restarts the VM and checks it again (--restart).
+restart_checks() {
+  echo "Restart: omarig down && omarig up"
+  if omarig_run down && omarig_run up; then t_ok "down/up"; else t_bad "down/up"; fi
+  sleep 20
+  vm_checks
+}
+# Runs the VM checks the options ask for when the VM runs. A VM chosen with --vm that doesn't run
+# fails with the command that starts it; the default VM is skipped, as before.
+vm_run() {
+  if [ -n "$SMOKE_VM" ] && ! command -v limactl >/dev/null 2>&1; then
+    t_bad "limactl not found: install Lima with host/install.sh"
+    return 0
   fi
-fi
+  if ! command -v limactl >/dev/null 2>&1 || [ "$(vm_status)" != Running ]; then
+    if [ -n "$SMOKE_VM" ]; then t_bad "VM $VM_NAME is not running: omarig --vm $VM_NAME up"
+    else echo "VM $VM_NAME is not running – VM checks skipped."; fi
+    return 0
+  fi
+  vm_checks
+  if [ "$HERDR" = 1 ]; then herdr_checks; fi
+  if [ "$RESTART" = 1 ]; then restart_checks; fi
+}
+# Runs the VM part: loads the chosen VM's settings (the default VM's without --vm), then its checks.
+# Without --vm and without config.env it is skipped, as before.
+vm_part() {
+  if [ -z "$SMOKE_VM" ] && [ ! -f "$REPO_ROOT/config.env" ]; then
+    echo "config.env missing – VM checks skipped."
+    return 0
+  fi
+  # Empty: the default VM, as bin/omarig does without --vm. Set only here: render_variant's
+  # load_config above must read its own config.env.
+  SELECTED_VM=$SMOKE_VM
+  load_config
+  vm_run
+}
+
+echo "VM part, stubbed (OMARIG-93): --vm reaches every omarig call, the default VM stays as before"
+vmt=$(mktemp -d)
+cat >"$vmt/omarig" <<STUB
+#!/bin/sh
+printf '%s\n' "\$*" >>"$vmt/calls"
+STUB
+chmod +x "$vmt/omarig"
+# vm_stubbed <vm, or empty for none>: the VM checks with --herdr and --restart against stubbed omarig,
+# ssh, curl and sleep; prints the omarig calls they made.
+vm_stubbed() {
+  rm -f "$vmt/calls"
+  (
+    OMARIG="$vmt/omarig" SMOKE_VM=$1 VM_NAME=${1:-omarig} SSH_ALIAS=lima-stub UI_HOST_PORT=1 XDG_STATE_HOME="$vmt/state"
+    # Answers rig ps like a VM with the example team; every other call succeeds silently.
+    ssh() { if [ "$*" = "lima-stub rig ps --json" ]; then echo '[{"name":"example-team","rigId":"r1","status":"running"}]'; fi; }
+    # Succeeds without a request.
+    # shellcheck disable=SC2329 # called by name through check "$@" in herdr_checks
+    curl() { :; }
+    # Returns at once.
+    sleep() { :; }
+    export -f ssh curl
+    vm_checks
+    herdr_checks
+    restart_checks
+  ) >/dev/null 2>&1 || true
+  cat "$vmt/calls" 2>/dev/null || true
+}
+check "--vm work: the six omarig calls, each with --vm work" diff <(vm_stubbed work) <(printf -- '--vm work %s\n' doctor \
+  'open orch-lead@example-team --read-only' 'bridge status' down up doctor)
+check "--vm work: no omarig call without --vm work" bash -c '[ "$(grep -vc "^--vm work " <<<"$1")" = 0 ]' _ "$(vm_stubbed work)"
+check "no --vm: the same six calls without --vm, as before" diff <(vm_stubbed "") <(printf '%s\n' doctor \
+  'open orch-lead@example-team --read-only' 'bridge status' down up doctor)
+# A checkout without config.env and a sandbox home with only work's settings file.
+mkdir -p "$vmt/repo" "$vmt/home/.config/omarig/vm-config"
+cp "$REPO_ROOT/versions.env" "$vmt/repo/"
+sed 's/^VM_NAME=.*/VM_NAME=work/' "$REPO_ROOT/config.example.env" >"$vmt/home/.config/omarig/vm-config/work.env"
+# loads_vm <vm>: load_config for that VM in the copy without config.env; prints VM_NAME and SSH_ALIAS.
+loads_vm() {
+  (
+    REPO_ROOT="$vmt/repo" HOME="$vmt/home" SELECTED_VM=$1
+    load_config
+    echo "$VM_NAME $SSH_ALIAS"
+  ) 2>&1
+}
+check "--vm work without config.env: work's settings load (VM_NAME, SSH_ALIAS)" grep -qx 'work lima-work' <(loads_vm work)
+check "--vm other without its settings file: the message names it" grep -q 'no settings file for VM other: create .*/vm-config/other\.env' <(loads_vm other)
+if loads_vm other >/dev/null; then t_bad "--vm other without its settings file: stops"; else t_ok "--vm other without its settings file: stops"; fi
+# parse_stops <args…>: tests/smoke.sh with these arguments exits 1 with one line, before the first check.
+parse_stops() {
+  local out rc=0
+  out=$(HOME="$vmt/home" bash "$REPO_ROOT/tests/smoke.sh" "$@" 2>&1) || rc=$?
+  [ "$rc" = 1 ] && [ "$(printf '%s\n' "$out" | wc -l)" -eq 1 ] && ! grep -q ShellCheck <<<"$out"
+}
+for args in "--vm" "--vm|bad name" "--vm|-x" "--vm|a|--vm|b" "--bogus" "--vm|nope"; do
+  IFS='|' read -r -a av <<<"$args"
+  check "tests/smoke.sh ${args//|/ }: stops before the first check, one line, exit 1" parse_stops "${av[@]}"
+done
+check "tests/smoke.sh --vm nope: names its settings file" bash -c 'HOME="$2" bash "$1" --vm nope 2>&1 | grep -q "no settings file for VM nope: create .*/vm-config/nope\.env"' \
+  _ "$REPO_ROOT/tests/smoke.sh" "$vmt/home"
+check "tests/smoke.sh --help: exit 0, names --vm <name>" bash -c 'bash "$1" --help | grep -q -- "--vm <name>"' _ "$REPO_ROOT/tests/smoke.sh"
+# vm_stopped <vm, or empty> [whole]: vm_run with limactl answering Stopped and VM_NAME preset; with
+# "whole", vm_part instead, in the checkout copy without config.env and the sandbox home that has only
+# work's settings, so VM_NAME comes from load_config. Prints what it printed, then "omarig call: <args>"
+# for each omarig call of that run.
+vm_stopped() {
+  rm -f "$vmt/calls"
+  (
+    OMARIG="$vmt/omarig" SMOKE_VM=$1
+    # Reports the VM as stopped.
+    limactl() { echo Stopped; }
+    if [ "${2:-}" = whole ]; then
+      REPO_ROOT="$vmt/repo" HOME="$vmt/home"
+      unset VM_NAME SSH_ALIAS SELECTED_VM
+      vm_part
+    else
+      VM_NAME=${1:-omarig}
+      vm_run
+    fi
+  ) 2>&1
+  if [ -e "$vmt/calls" ]; then sed 's/^/omarig call: /' "$vmt/calls"; fi
+}
+out=$(vm_stopped work)
+check "--vm work, VM stopped: a failed check that names omarig --vm work up" grep -q '^  FAIL  VM work is not running: omarig --vm work up$' <<<"$out"
+check "--vm work, VM stopped: no omarig call" bash -c '! grep -q "^omarig call: " <<<"$1"' _ "$out"
+out=$(vm_stopped "")
+check "no --vm, VM stopped: skipped as before, no failed check" bash -c 'grep -q "^VM omarig is not running – VM checks skipped\.$" <<<"$1" && ! grep -q FAIL <<<"$1"' _ "$out"
+out=$(vm_stopped work whole)
+check "--vm work, no config.env: the VM part loads work's settings and names omarig --vm work up" grep -q '^  FAIL  VM work is not running: omarig --vm work up$' <<<"$out"
+check "--vm work, no config.env: that line only, no other output, no omarig call" bash -c '[ "$1" = "  FAIL  VM work is not running: omarig --vm work up" ]' _ "$out"
+out=$(vm_stopped "" whole)
+check "no --vm, no config.env: the VM part is skipped as before" bash -c '[ "$1" = "config.env missing – VM checks skipped." ]' _ "$out"
+# shellcheck disable=SC2123 # an empty PATH on purpose, in this subshell only: no limactl
+out=$( (PATH="$vmt/no-tools" SMOKE_VM=work VM_NAME=work && vm_run) 2>&1)
+check "--vm work without limactl: a failed check that names host/install.sh" grep -qx '  FAIL  limactl not found: install Lima with host/install.sh' <<<"$out"
+# shellcheck disable=SC2123 # an empty PATH on purpose, in this subshell only: no limactl
+out=$( (PATH="$vmt/no-tools" SMOKE_VM="" VM_NAME=omarig && vm_run) 2>&1)
+check "no --vm without limactl: skipped as before" grep -qx 'VM omarig is not running – VM checks skipped.' <<<"$out"
+rm -rf "$vmt"
+
+vm_part
 
 echo
 echo "smoke: $PASS ok, $FAIL failed"
