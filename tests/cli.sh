@@ -101,6 +101,9 @@ while [ $# -gt 0 ]; do case $1 in -t) shift ;; -F) shift 2 ;; -O) [ "${2:-}" != 
 # SSH_FAIL_MOUNTS=1: the mounts check in doctor fails in the VM (exit 255), with no output.
 case "$*" in *proc/mounts*) [ -z "${SSH_FAIL_MOUNTS:-}" ] || exit 255 ;; esac
 [ -z "${SSH_EXIT:-}" ] || exit "$SSH_EXIT"
+# TMUX_CLIP=<answer>: what the VM answers to the doctor query for the tmux clipboard (OMARIG-126, A43; printf
+# %b); unset, the good answer, so no case reaches a real tmux or /etc/tmux.conf.
+case "$*" in *set-clipboard*) printf "%b\n" "${TMUX_CLIP-value=external hook=yes file=yes}"; exit 0 ;; esac
 # Fake rig: prints its argv, seats of the asked rig for `rig ps --nodes`, and rigs for `rig ps --json`
 # (RIG_JSON and RIG_NODES replace the lists, to test names the VM must not be trusted with).
 rig() {
@@ -3864,6 +3867,71 @@ PY
 )
 expect "doctor: no hard-coded omarig command in a message" '^0$' <(printf '%s' "$hard" | grep -c .)
 [ -z "$hard" ] || printf '%s\n' "$hard"
+
+echo "doctor: the tmux clipboard setting (OMARIG-126, A43)"
+pre ':'
+# clip <name> <answer> <pattern>: the check with the VM's answer; the line, and never a failure.
+clip() {
+  dc doctor::isolation_clipboard TMUX_CLIP="$2"
+  expect "clipboard, $1" "$3"
+  expect "clipboard, $1: nothing counted" '^fails=0$'
+  expect "clipboard, $1: doctor goes on" '^exit=0$'
+}
+clip "external with the hook" 'value=external hook=yes file=yes' \
+  '^  ok    tmux clipboard: what seat panes show can.t write your clipboard \(set-clipboard external\)$'
+clip "off with the hook" 'value=off hook=yes file=yes' \
+  '^  ok    tmux clipboard: what seat panes show can.t write your clipboard \(set-clipboard off\)$'
+clip "on" 'value=on hook=yes file=yes' \
+  '^  warn  tmux set-clipboard is on: a seat pane can write your clipboard \(omarig setup\)$'
+clip "another value" 'value=other hook=yes file=yes' '^  warn  tmux set-clipboard has an unexpected value \(omarig setup\)$'
+clip "the hook gone" 'value=external hook=no file=yes' \
+  '^  warn  tmux clipboard: the guard against OpenRig setting it on again is gone \(omarig setup\)$'
+clip "the file without omarig's lines" 'value=external hook=yes file=no' \
+  "^  warn  tmux clipboard: /etc/tmux.conf lacks omarig's lines, so the next tmux server lets seat panes write your clipboard \(omarig setup\)$"
+clip "no server, the file in place" 'value=none hook=no file=yes' \
+  '^  ok    tmux clipboard: what seat panes show can.t write your clipboard \(/etc/tmux.conf; applies when the first seat starts\)$'
+clip "no server, no file" 'value=none hook=no file=no' "^  warn  tmux clipboard: /etc/tmux.conf lacks omarig's lines"
+# Answers the host must not trust: only the exact words count, and none of them is printed.
+for bad in '' 'value=on' 'value=on hook=yes file=yes\nvalue=external hook=yes file=yes' 'value=$(id) hook=yes file=yes' \
+  'value=on\033]52;c;eA==\a hook=yes file=yes' 'value=external hook=yes file=yes ' 'VALUE=external hook=yes file=yes'; do
+  clip "the answer '$bad'" "$bad" '^  note  tmux clipboard setting could not be read$'
+  expect_not "clipboard, the answer '$bad': nothing of it printed" 'value=|\$\(id\)|52;|warn|  ok  '
+done
+dc doctor::isolation_clipboard SSH_EXIT=255
+expect "clipboard, ssh fails: a note" '^  note  tmux clipboard setting could not be read$'
+expect "clipboard, ssh fails: nothing counted" '^fails=0$'
+pre 'VM_NAME=second'
+dc doctor::isolation_clipboard TMUX_CLIP='value=on hook=no file=yes'
+expect "clipboard, another VM: the fix names it" '^  warn  tmux set-clipboard is on: .*\(omarig --vm second setup\)$'
+# The VM side of the query, run in bash against a fake tmux and a sandboxed /etc/tmux.conf.
+pre 'vm_ssh() { printf "%s" "$1" >"$WORK/clip-query"; }'
+dc doctor::isolation_clipboard WORK="$WORK"
+CQ="$WORK/clipq"
+mkdir -p "$CQ/bin" "$CQ/vm"
+cp "$REPO/vm/omarig-tmux.conf" "$CQ/vm/"
+sed -e "s|/opt/omarig/vm/|$CQ/vm/|g" -e "s|/etc/tmux.conf|$CQ/tmux.conf|g" "$WORK/clip-query" >"$CQ/query.sh"
+# clipq <name> <value or -: no server> <hook line> <tmux.conf: repo|partial|none> <answer>: the VM's answer
+clipq() {
+  printf '#!/bin/sh\ncase "$1" in\n  show-options) [ "%s" = - ] && exit 1; echo "%s" ;;\n  show-hooks) echo '"'%s'"' ;;\nesac\n' \
+    "$2" "$2" "$3" >"$CQ/bin/tmux"
+  chmod +x "$CQ/bin/tmux"
+  rm -f "$CQ/tmux.conf"
+  case $4 in
+    repo) cp "$CQ/vm/omarig-tmux.conf" "$CQ/tmux.conf" ;;
+    partial) grep -m1 -v '^#' "$CQ/vm/omarig-tmux.conf" >"$CQ/tmux.conf" ;;
+  esac
+  PATH="$CQ/bin:/usr/bin:/bin" bash "$CQ/query.sh" >"$OUT" 2>&1
+  expect "clipboard query, $1" "^$5\$"
+}
+HOOK='after-set-option[0] if-shell -F "#{==:#{set-clipboard},on}" "set -s set-clipboard external"'
+clipq "external with the hook and the file" external "$HOOK" repo 'value=external hook=yes file=yes'
+clipq "on, no hook" on '' repo 'value=on hook=no file=yes'
+clipq "an odd value" 'x;y' "$HOOK" repo 'value=other hook=yes file=yes'
+clipq "no server, no file" - '' none 'value=none hook=no file=no'
+clipq "a file with one of the two lines" external "$HOOK" partial 'value=external hook=yes file=no'
+mv "$CQ/vm/omarig-tmux.conf" "$CQ/vm/omarig-tmux.conf.away"
+clipq "/etc/tmux.conf there, omarig's own copy missing" external "$HOOK" partial 'value=external hook=yes file=no'
+mv "$CQ/vm/omarig-tmux.conf.away" "$CQ/vm/omarig-tmux.conf"
 
 echo "the VM helper's API (OMARIG-22)"
 pre ':'

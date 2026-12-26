@@ -147,6 +147,45 @@ if [[ "$(loginctl show-user "${agent}" -p Linger --value \
   loginctl enable-linger "${agent}"
 fi
 
+# tmux clipboard: a seat pane must not write your computer's clipboard with
+# OSC 52 (A43, docs/security.md#attack-patterns). tmux reads /etc/tmux.conf at
+# every server start, and its hook undoes OpenRig's set-clipboard on. A file
+# there that omarig didn't write is left alone; doctor then warns. A running
+# server of the agent user gets the file as that user while its value is
+# neither external nor off or its hook is gone (someone removed it), so a failed
+# apply is tried again by the next setup.
+tmux_conf=/etc/tmux.conf
+tmux_mark=$(head -n 1 "${here}/omarig-tmux.conf")
+tmux_ok=1
+if [[ ! -e "${tmux_conf}" && ! -L "${tmux_conf}" ]] \
+  || [[ -f "${tmux_conf}" && ! -L "${tmux_conf}" &&
+    "$(head -n 1 "${tmux_conf}")" == "${tmux_mark}" ]]; then
+  if ! cmp -s "${here}/omarig-tmux.conf" "${tmux_conf}"; then
+    install -m 0644 "${here}/omarig-tmux.conf" "${tmux_conf}"
+    echo "==> tmux: ${tmux_conf} installed (what seat panes show" \
+      "can't write your clipboard)"
+  fi
+else
+  while IFS= read -r line; do
+    grep -qxF -- "${line}" "${tmux_conf}" 2>/dev/null || tmux_ok=0
+  done < <(grep -v '^#' "${here}/omarig-tmux.conf")
+  if [[ "${tmux_ok}" -eq 0 ]]; then
+    echo "${tmux_conf} exists and is not omarig's, so the clipboard" \
+      "protection is not installed. Add the two lines of" \
+      "vm/omarig-tmux.conf to it, then run omarig setup." >&2
+  fi
+fi
+tmux_now=$(runuser -u "${agent}" -- env -u TMUX -u TMUX_TMPDIR \
+  tmux show-options -sv set-clipboard 2>/dev/null) || tmux_now=none
+tmux_hook=$(runuser -u "${agent}" -- env -u TMUX -u TMUX_TMPDIR \
+  tmux show-hooks -g after-set-option 2>/dev/null) || tmux_hook=""
+if [[ "${tmux_ok}" -eq 1 && "${tmux_now}" != none ]] \
+  && [[ "${tmux_now}" != external && "${tmux_now}" != off ||
+    "${tmux_hook}" != *"set -s set-clipboard external"* ]]; then
+  runuser -u "${agent}" -- env -u TMUX -u TMUX_TMPDIR \
+    tmux source-file "${tmux_conf}" >/dev/null 2>&1 || true
+fi
+
 # Firewall: no path from the VM to the host's loopback (A3) or to private
 # networks (A4), except the addresses in PRIVATE_NET_ALLOW
 # (docs/security.md#attack-patterns). The value came from the host, so omarig-vm

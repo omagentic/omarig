@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # omarig doctor: the isolation checks (mounts, the agent user, the firewall,
-# the host's localhost, port forwards).
+# the host's localhost, port forwards, the tmux clipboard).
 
 # Doctor's isolation section. Every command and message of these checks is a
 # security check (docs/security.md); they only moved into functions.
@@ -12,6 +12,7 @@ doctor::check_isolation() {
   doctor::isolation_firewall
   doctor::isolation_localhost
   doctor::isolation_ports
+  doctor::isolation_clipboard
   return 0
 }
 
@@ -163,6 +164,59 @@ doctor::isolation_ports() {
     doctor::ok "only VM ports ${guests} forwarded (to host ports ${hosts})"
   fi
   doctor::isolation_diff
+  return 0
+}
+
+# Doctor's tmux clipboard check (A43): the agents' tmux server keeps
+# set-clipboard external (or off) with omarig's hook, and /etc/tmux.conf has
+# omarig's lines for the next server. The VM answers with fixed words only; any
+# other answer is "could not be read" and never printed.
+# Globals:
+#   VM_DIR (read)
+# Outputs:
+#   Check results and text to stdout.
+doctor::isolation_clipboard() {
+  local q ans re fix
+  q="v=\$(tmux show-options -sv set-clipboard 2>/dev/null) || v=none;"
+  q+=" case \$v in external | off | on | none) ;; *) v=other ;; esac;"
+  q+=" h=no; tmux show-hooks -g after-set-option 2>/dev/null"
+  q+=" | grep -qF 'set -s set-clipboard external' && h=yes;"
+  q+=" f=no; grep -v '^#' ${VM_DIR}/omarig-tmux.conf"
+  q+=" | grep -qvxF -f /etc/tmux.conf 2>/dev/null || f=yes;"
+  q+=" [ -f /etc/tmux.conf ] && [ -f ${VM_DIR}/omarig-tmux.conf ] || f=no;"
+  q+=" echo \"value=\$v hook=\$h file=\$f\""
+  ans=$(vm_ssh "${q}" 2>/dev/null || true)
+  re='^value=(external|off|on|other|none) hook=(yes|no) file=(yes|no)$'
+  fix="($(omarig_cmd) setup)"
+  if [[ ! "${ans}" =~ ${re} ]]; then
+    doctor::hint "tmux clipboard setting could not be read"
+    return 0
+  fi
+  case ${BASH_REMATCH[1]}:${BASH_REMATCH[2]}:${BASH_REMATCH[3]} in
+    external:yes:yes | off:yes:yes)
+      doctor::ok "tmux clipboard: what seat panes show can't write your" \
+        "clipboard (set-clipboard ${BASH_REMATCH[1]})"
+      ;;
+    external:yes:no | off:yes:no | none:*:no)
+      doctor::warn "tmux clipboard: /etc/tmux.conf lacks omarig's lines, so" \
+        "the next tmux server lets seat panes write your clipboard ${fix}"
+      ;;
+    external:no:* | off:no:*)
+      doctor::warn "tmux clipboard: the guard against OpenRig setting it on" \
+        "again is gone ${fix}"
+      ;;
+    on:*)
+      doctor::warn "tmux set-clipboard is on: a seat pane can write your" \
+        "clipboard ${fix}"
+      ;;
+    other:*)
+      doctor::warn "tmux set-clipboard has an unexpected value ${fix}"
+      ;;
+    none:*:yes)
+      doctor::ok "tmux clipboard: what seat panes show can't write your" \
+        "clipboard (/etc/tmux.conf; applies when the first seat starts)"
+      ;;
+  esac
   return 0
 }
 

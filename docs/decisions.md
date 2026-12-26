@@ -1345,6 +1345,33 @@ process with its timeout and a 256 MiB memory cap (a normal 64 KiB file needs un
 slow or greedy file gets a note, and the diffs and every other file keep working. Reference-style links, HTML and GFM
 task lists show as text. It is two more apt packages while the add-on is on.
 
+## tmux clipboard: `/etc/tmux.conf` with a hook
+
+**Choice:** a root-owned `/etc/tmux.conf` (`vm/omarig-tmux.conf`, installed by
+`provision-system.sh`) sets `set-clipboard external` and an `after-set-option` hook that turns
+`on` back into `external` ([A43](security.md#attack-patterns)). OpenRig 0.7.13 sets `on` at its
+first fresh seat after each daemon start (`ensureServerDefaults` in
+`daemon/dist/domain/tmux-option-defaults.js`) and has no setting to turn that off.
+
+**Why**
+- **No moment to get right:** tmux reads the file at every server start, and the hook undoes `on`
+  whoever sets it and whenever: OpenRig's first seat, its restarts, a seat that comes back, `rig up`
+  in `omarig shell`. With the setting alone, OpenRig's `on` wins (measured with tmux 3.4).
+- **Out of the agents' reach:** they have no root, so they can't edit the file.
+- **No cost found:** tmux's copy mode and Claude Code's `/copy` (which copies through
+  `tmux load-buffer -w` inside tmux) still reach your clipboard.
+
+**Rejected**
+- `ExecStartPost` in the daemon's unit: it runs before the first seat, and OpenRig sets `on` after it.
+- Setting it in `rigs up`, `restart` or `attach`: misses every launch that isn't omarig's, and
+  `attach` comes after a pane may already have written.
+- A file in the agent's home: the agents can change it.
+- Setting it again on a timer: `on` stays live in between, and it needs another service.
+
+**Trade-off:** a root-written file outside `/opt/omarig`; a foreign `/etc/tmux.conf` is left alone,
+with a line from `setup` and a warning from `doctor`. When OpenRig gets its own switch, this can
+go.
+
 ## Dependencies omarig inherits
 
 These are not omarig's choices but requirements of OpenRig, listed for completeness:

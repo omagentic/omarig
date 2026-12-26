@@ -64,6 +64,9 @@ its date, and the tag carries its text.
 
 ### Security
 
+- What programs in a seat print can no longer change your computer's clipboard, so an agent can't
+  slip a command into your next paste. Copying text yourself still works (tmux's copy mode, Claude
+  Code's `/copy`). `omarig doctor` warns if this protection is off (see `docs/security.md`, A43).
 - `omarig editor` and the VS Code and Zed entries of `omarig menu` warn before the editor opens:
   it logs in as the agents' user, so an agent in the VM can make it run commands on your
   computer (see `docs/security.md`, A41). The editor still opens.
