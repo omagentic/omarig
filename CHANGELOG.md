@@ -48,6 +48,9 @@ its date, and the tag carries its text.
   note names the folder and tells the seat to put its specs, spike results, reviews and reports
   there. The `repo_dirs` folders of a team home are shown without it; to hide one, list its
   path under `vm_shared_dirs` without `docs: true`.
+- `MIGRATIONS.md` lists, for every version, what to change in `config.env`, `rigs.yaml` and your
+  team repo when you update; ask Claude Code on your computer (omarig skill) and it shows the
+  changes before it makes them.
 
 ### Changed
 

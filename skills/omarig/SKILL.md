@@ -1,6 +1,6 @@
 ---
 name: omarig
-description: Use when the user mentions omarig, wants to configure, start, stop, check or troubleshoot their omarig VM, asks which omarig settings or commands exist, wants seats or rigs opened in herdr-app or cmux from omarig, wants a language or tool installed in the VM for the agents (e.g. "install Go in my omarig VM"), says the agents can't reach a server in their home or company network (an internal git server, a mirror), wants to create their first team ("Create my first omarig team rigs repo"), or wants to move an existing OpenRig setup (rigs on the host, ~/.openrig) or a rig that runs in the VM outside rigs.yaml into an omarig team rigs repository.
+description: Use when the user mentions omarig, wants to configure, start, stop, check or troubleshoot their omarig VM, asks which omarig settings or commands exist, wants seats or rigs opened in herdr-app or cmux from omarig, wants a language or tool installed in the VM for the agents (e.g. "install Go in my omarig VM"), says the agents can't reach a server in their home or company network (an internal git server, a mirror), wants to create their first team ("Create my first omarig team rigs repo"), or wants to move an existing OpenRig setup (rigs on the host, ~/.openrig) or a rig that runs in the VM outside rigs.yaml into an omarig team rigs repository, or has just updated omarig and asks what to change in `config.env`, `rigs.yaml` or the team rigs repo (for example "Rename the old folder keys in my team rigs repo for omarig 0.4").
 ---
 
 # omarig
@@ -45,6 +45,7 @@ command in the table. Read the smaller source first.
 | Something doesn't work (DNS on macOS, SSH hangs, sign-in, no access to the team repo, daemon reported as not running) | only the "Troubleshooting" section: `sed -n '/^## Troubleshooting/,/^## /p' "$OMARIG_ROOT/README.md"` |
 | Team rigs repo format | `$OMARIG_ROOT/templates/team-rigs/README.md` first, then only the "Team rigs repo" section: `sed -n '/^## Team rigs repo/,/^## /p' "$OMARIG_ROOT/README.md"`; the template is `$OMARIG_ROOT/templates/team-rigs/` |
 | Team layout: `team_home`, `repo_dirs`, `repos`, `rig_agents_md_additional`, top-level or per rig | `$OMARIG_ROOT/docs/team-layout.md` |
+| What to change after an update | `$OMARIG_ROOT/MIGRATIONS.md`, only the sections up to the installed version (`sed -n '/^## <version>/,/^## /p' "$OMARIG_ROOT/MIGRATIONS.md"`), then [references/update-omarig.md](references/update-omarig.md) |
 | Tabs and panes for `omarig open <rig> --panes` (herdr layout) | `$OMARIG_ROOT/templates/team-rigs/README.md` and `$OMARIG_ROOT/templates/team-rigs/rigs/example-team/layout.yaml` |
 
 ## Running commands: show, then run
@@ -88,7 +89,7 @@ guessing.
 | `team_home:`, `repo_dirs:` or `repos:` in the team's `rigs.yaml`, at the top or under a rig, or a rig's `rig_agents_md_additional:` | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; running rigs keep their directories (see "A team home") |
 | `seat_herdr_status:` under a rig in the team's `rigs.yaml` | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; it counts for the tabs `omarig open` makes from their next opening (an open tab keeps what it had), no VM restart (see "Which seats report to herdr-app") |
 | `docs:` on a `vm_shared_dirs` entry in the team's `rigs.yaml` (`true` marks a folder the user reads) | `omarig rigs push` (or commit and `omarig rigs pull`), then `omarig rigs up`; the diff add-on's page shows it after a reload, and running seats read the new note at their next fresh start. A `docs` change alone changes no permission |
-| Rename the old folder keys of the team's `rigs.yaml` (omarig 0.4; `omarig rigs pull`, `rigs up`, `setup` or `doctor` names the ones still used) | read only section 0.4 of `$OMARIG_ROOT/MIGRATIONS.md` (`sed -n '/^## 0.4/,/^## /p' "$OMARIG_ROOT/MIGRATIONS.md"`); find the team rigs repo as `references/tools.md`, "2. Which team rigs repo", does; make the renames there as the section says (whole keys only), show the user the diff and leave the commit to them; then `omarig rigs push` (or commit and `omarig rigs pull`), `omarig rigs up` and `omarig doctor` |
+| Rename the old folder keys of the team's `rigs.yaml` (omarig 0.4; `omarig rigs pull`, `rigs up`, `setup` or `doctor` names the ones still used) | follow [references/update-omarig.md](references/update-omarig.md) with section 0.4 of `$OMARIG_ROOT/MIGRATIONS.md`: show the changes, make them when the user agrees, leave the commit to them; then `omarig rigs push` (or commit and `omarig rigs pull`), `omarig rigs up` and `omarig doctor` |
 | `secrets:` in the team's `rigs.yaml` (names only) | the user stores each value: `! omarig secret set <NAME>`; `omarig rigs up` and `doctor` name the missing ones |
 | a file the agents should have (a spec, a log, an archive): "give the agents a file" | nothing to apply: `omarig put <file> <team>` stores it in `<team_home>/inbox/<team>/`, which the team's seats read (granted by `omarig rigs up`; a rig that is already running gets it at its next launch) |
 | `VM_DISK`, `VM_NAME` | only for a new VM; explain and don't apply silently. A second VM: `omarig vm add <vm>` (the user runs it; it calls `setup`), or by hand a settings file `~/.config/omarig/vm-config/<vm>.env` (a full copy of `config.example.env` with its own `VM_NAME` and `UI_HOST_PORT`), then `omarig --vm <vm> setup` (README, "A second VM") |
@@ -226,5 +227,7 @@ fields that must be rewritten for the VM. It also applies when a rig runs in the
   set the same variable in `config.env` (and remove it later, or `setup` keeps warning).
 - Copying `~/.openrig` (database, transcripts, accounts, secrets) into the VM or a repo. Only specs,
   agents, culture and context files move.
+- Applying a migration from `MIGRATIONS.md` without showing it first, or committing or pushing the
+  change for the user: show the diff, change the file after a yes, and leave the commit to them.
 - Modifying anything under `~/.openrig` on the host, or starting/stopping the host's OpenRig daemon
   without asking.

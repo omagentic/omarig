@@ -1664,6 +1664,11 @@ conveniences, and the others are [planned](#next-steps).
 - two rigs side by side, one with its own team home: the other's staged spec and `rig` calls are the same as without it; two rigs with their own homes: no path of one in the other's staged spec, seat notes or recorded permissions, both on launch and when the rigs exist (stopped or running), and a seat path into the other's layout is refused; one repo in two rigs (two homes: two clones; one home or none: one); each key falls back to the top level; refused with nothing made: one clone folder with two urls, a team home inside another's `projects/` or `seats/`, a team home in or at the `~/work` clone of a rig without one, such a clone in or at a home's `projects/` or `seats/`; a rig's own `rig_agents_md_additional`, added to the shared rules: both files delivered in order (shared first), without the key only the shared one, without `team-home/AGENTS.md` only the rig's own, both refreshed in a running rig, each stale entry in the team's spec kept once, the shared file named as the rig's delivered once, a folder at either staged name refused; refused when missing, with `..`, through a symlink out of the repo, with a part that starts with `.` or through a symlink into a dot directory, or without a team home (`tests/vm-helper.sh`: 1595 ok, 0 failed, on main addddcc)
 - Not yet run for real: `omarig rigs up` with two teams in one VM (the commands are in the pull request)
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-26: `MIGRATIONS.md` for every version and the skill that applies it (OMARIG-110):**
+- `tests/cli.sh`: sections 0.4, 0.3 and 0.2 each with `config.env`, `rigs.yaml`, `Your team repo` and `By hand` in that order, a section for every release of `CHANGELOG.md` but the first; the rule in `AGENTS.md`, `CONTRIBUTING.md` and `REVIEW.md` word for word; the skill's procedure (a diff first, no `git commit`), its link and rename row, and the hint's Claude Code sentence in the skill's description
+- `tests/cli.sh`: 2067 ok, 0 failed; `tests/smoke.sh`: 213 ok, 0 failed
+- Not yet run for real: Claude Code on a computer, given the sentence, loading the skill, showing the diff and asking before it changes a file (the commands are in the pull request)
+
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-26: new names for the folder keys of `rigs.yaml` (`vm_shared_dirs`, `repo_dirs`, `seat_access`, OMARIG-108):**
 - `tests/vm-helper.sh`: the names before 0.4 give the same `rigs up` (output, staged spec, folders, rig calls) as the new ones; both names at one place stop it with nothing made; error texts name a key as the file writes it, also in a file that mixes old and new names; `omarig-vm legacy-keys` prints only names from its table, in order and once, and nothing for a missing, broken or new-style file;
 - `tests/cli.sh`: the hint (see [MIGRATIONS.md](MIGRATIONS.md)) after `rigs pull` and `rigs up`, none after a failure, for `--example` or with an out-of-date helper; a forged answer prints nothing of its own; `doctor` warns and stays "all good"; `setup` prints it last; no doc, template or skill file names an old key;
@@ -1921,7 +1926,8 @@ Features omarig works on next, in order. Ideas and requests are welcome as
 
 What each release brought, and what is coming: [CHANGELOG.md](CHANGELOG.md). `omarig version`
 shows which one you have.
-What to change in your team rigs repo after an update: [MIGRATIONS.md](MIGRATIONS.md).
+Steps you have to do when you update are in [MIGRATIONS.md](MIGRATIONS.md); ask Claude Code on
+your computer (omarig skill) to apply them.
 `omarig rigs pull`, `rigs up`, `setup` and `doctor` tell you when something there is left to do.
 
 ---

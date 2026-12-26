@@ -1,15 +1,31 @@
 # Migrations
 
-What to change in your team rigs repo when you update omarig. Each section belongs to the
-omarig version that brings the change. omarig keeps working without it until the version the
-section names, and `omarig doctor` tells you while something is left to do.
+What to change in your files when you update omarig: your `config.env`, your team rigs repo's
+`rigs.yaml` and the rest of that repo. Each section belongs to the omarig version that brings
+the change. omarig keeps working without it until the version the section names, and
+`omarig doctor` tells you while something is left to do.
 
-## 0.4: new names for the folder keys of `rigs.yaml`
+Sections for versions you skipped all apply; start at the one after your version
+(`omarig version` shows the installed one, `git -C <your omarig clone> describe --tags` the
+checkout's). Each section has the same four parts: `config.env`, `rigs.yaml`, your team repo,
+and what you do by hand. A table's first column is the text to look for in that file. Steps
+marked "Optional:" are yours to choose.
+
+## 0.4 (from 0.3)
+
+Rename three keys in your team repo's `rigs.yaml`; the old names keep working until omarig 1.0.
+
+### config.env
+
+Nothing to do. `DIFF_PORT_FORWARD` and `DIFF_HOST_PORT` are new; without their lines the diff
+add-on is off, and `omarig setup` leaves your file as it is.
+
+### rigs.yaml
 
 Three keys of `rigs.yaml` have new names. They mean the same as before, are valid at the same
 places and are checked the same way:
 
-| Old name | New name | Where |
+| Look for | Change to | Where |
 |---|---|---|
 | `shared_dirs` | `vm_shared_dirs` | top level |
 | `project_dirs` | `repo_dirs` | top level and under a rig |
@@ -33,7 +49,8 @@ rigs:
 ```
 
 Ask Claude Code on your computer (omarig skill): "Rename the old folder keys in my team rigs
-repo for omarig 0.4". It makes the renames, shows you the diff and leaves the commit to you.
+repo for omarig 0.4". It shows you the changes, makes them when you agree and leaves the commit
+to you.
 
 Or by hand, on your computer:
 
@@ -48,3 +65,90 @@ Or by hand, on your computer:
 3. Commit, then `omarig rigs pull` (or `omarig rigs push <path>` for a local clone) and
    `omarig rigs up`.
 4. `omarig doctor`: the warning about old key names is gone.
+
+New and optional, no step: a rig's own `team_home`, `repo_dirs` and `repos`,
+`rig_agents_md_additional` (a rig's own rules file added to `team-home/AGENTS.md`),
+`seat_herdr_status` (which seats report to herdr-app) and `docs: true` on a `vm_shared_dirs`
+entry (a folder the diff add-on shows under **Documents**).
+
+### Your team repo
+
+Ask Claude Code on your computer (omarig skill): "What do I have to change after updating
+omarig?". It lists these optional steps and makes the ones you agree to. Or by
+hand:
+
+Optional: the template's projects have a third folder, `spikes/` (`repo_dirs: [specs, spikes,
+reviews]`), where the implementer writes its spike results. Your repo keeps its folders until
+you add `spikes` to its `repo_dirs` yourself. If you add it, copy the template's lines that go
+with it too: the `spikes` entries under `seat_access`, and the spike sentences in
+`agents/implementer/guidance/role.md` (where a spike is written), `agents/lead/guidance/role.md`
+and `agents/reviewer/guidance/role.md` (where they read one). Without them no role knows the
+folder.
+
+Optional: the template's `team-home/AGENTS.md` has new rules. A new team gets them; copy them into
+your own `team-home/AGENTS.md` if you want them:
+
+- rule 6, `pnpm instead of npm; allow install scripts only per project in pnpm-workspace.yaml.`
+- the end of rule 3: write results for the person you work for to read (Markdown, a clear title,
+  what and why first), in the folders the startup note marks.
+
+### By hand
+
+Nothing to do.
+
+## 0.3 (from 0.2)
+
+Nothing to do unless your own scripts call `omarig shell` with several words.
+
+### config.env
+
+Nothing to do. `UI_PORT_FORWARD=off` is the default for new installs only; a missing line still
+means on, so your install keeps its web UI. Optional: to switch it off, `omarig addon disable
+web-ui`, then `omarig setup`.
+
+### rigs.yaml
+
+Nothing to do.
+
+### Your team repo
+
+Nothing to do. (The template's `hooks/post-pull.sh` has a new comment only; a copy in your repo
+keeps working.)
+
+### By hand
+
+Ask Claude Code on your computer (omarig skill): "What do I have to change after updating
+omarig?" and tell it where you keep your scripts. It names what to change and
+edits a file only when you ask. Or by hand:
+
+`omarig shell` with several words passes each word on unchanged now, so `omarig shell ls
+'~/work'` lists a folder named `~/work` (no `~` expansion). Write one quoted command line
+instead. A single argument is unchanged. Look in your shell aliases, your scripts and the team
+repo's hooks for `omarig shell`:
+
+| Look for | Change to |
+|---|---|
+| `omarig shell ls '~/work'` (several words) | `omarig shell 'ls ~/work'` (one quoted command line) |
+
+## 0.2 (from 0.1)
+
+Nothing to do.
+
+### config.env
+
+Nothing to do (no setting changed between the two versions).
+
+### rigs.yaml
+
+Nothing to do.
+
+### Your team repo
+
+Optional: `rigs/<team>/layout.yaml` sets the tabs and panes of `omarig open <rig> --panes`.
+Ask Claude Code on your computer (omarig skill): "What do I have to change after updating
+omarig?", or copy it by hand from the template's
+`rigs/example-team/layout.yaml`. Without it, `--panes` uses the default.
+
+### By hand
+
+Nothing to do.
