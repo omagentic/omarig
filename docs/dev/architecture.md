@@ -20,6 +20,13 @@ vm/omarig-vm          the VM-side helper (Python, root-owned in the VM); the hos
                       over SSH
 ```
 
+Two Claude Code skills come with the CLI, and no command calls them:
+
+| Folder | What | Installed by |
+|---|---|---|
+| `skills/omarig/` | helps users with settings and commands | `host/install.sh`, after asking |
+| `skills/omarig-host-test/` | tests the installed omarig on a real computer; its scripts are its own and use nothing from `lib/` | the user, who copies it |
+
 `bin/omarig` sources `lib/common.sh`, `lib/constants.sh` and every `lib/cmd/*.sh`; a module only
 defines functions. `omarig --help` is assembled by `help::usage` (`lib/cmd/help.sh`): the header
 and the group headings there, each command's entry from its module's `<ns>::help`.
@@ -122,7 +129,9 @@ old helper's exit 2 becomes "Run omarig setup first".
    `<ns>::main` last, and `<ns>::help` with the command's entry for `omarig --help`.
 2. A line in `bin/omarig`'s `case`, and the entry under its group in `help::usage`.
 3. The README cheatsheet, `skills/omarig/` (`references/commands.md`, the apply table in
-   `SKILL.md`) and a row in the table above.
+   `SKILL.md`) and a row in the table above. In `skills/omarig-host-test/references/`, a step in
+   `test-list.tsv` that names the module, or a line in `scope-map.tsv` that says it is not covered
+   (`tests/smoke.sh` fails without one of them).
 4. Cases in `tests/cli.sh`: what reaches the VM, every failure path it catches before acting.
 5. If it reads anything from the VM: a row in `docs/security.md` → "Attack patterns", and the
    checks on the host.

@@ -5297,6 +5297,115 @@ expect "menu popup: the menu waits for a key after Zed" 'Press any key to return
 check "menu popup: Zed is not started in a new window" test ! -s "$LAUNCH_LOG"
 rm -f "$WORK/bin/omarchy-launch-tui"
 
+echo "The host-test skill (OMARIG-131, A47)"
+check "nothing that omarig installs or runs names the skill" \
+  bash -c '! grep -rq omarig-host-test "$1/bin" "$1/lib" "$1/host" "$1/vm" "$1/install.sh"' _ "$REPO_ROOT"
+SWAP="$REPO_ROOT/skills/omarig-host-test/scripts/swap.sh"
+ST="$WORK/swap"
+# A home with one entry point of each kind: a link, a folder, a file, and ~/.ssh/config as a link into
+# a dotfiles folder. ST_CHANGE does to them what setup and the installer do, and more.
+mkdir -p "$ST/home/.local/bin" "$ST/home/.claude/skills/omarig/references" "$ST/home/.ssh" \
+  "$ST/home/.config/omarig" "$ST/home/.config/hypr" "$ST/dotfiles" "$ST/new" "$ST/b"
+ln -s /srv/checkout/bin/omarig "$ST/home/.local/bin/omarig"
+echo skill >"$ST/home/.claude/skills/omarig/SKILL.md"
+chmod 700 "$ST/home/.claude/skills/omarig"
+echo "Host a" >"$ST/dotfiles/config" && chmod 600 "$ST/dotfiles/config"
+ln -s ../../dotfiles/config "$ST/home/.ssh/config"
+echo old >"$ST/home/.ssh/config.bak-omarig-20260101000000"
+echo keys >"$ST/home/.config/hypr/bindings.lua"
+cat >"$ST/change" <<'SH'
+cd "$HOME"
+ln -sfn /srv/other/bin/omarig .local/bin/omarig
+echo changed >.claude/skills/omarig/SKILL.md; echo new >.claude/skills/omarig/new.md
+echo "Include x" >../dotfiles/config
+echo "Include y" >../new/config; mv -f ../new/config .ssh/config
+echo new >.ssh/config.bak-omarig-20260202000000
+chmod 644 .config/hypr/bindings.lua; echo more >>.config/hypr/bindings.lua
+echo new >.config/hypr/bindings.lua.omarig-backup-20260202000000
+touch .config/omarig/skill-declined
+mkdir -p .config/omarchy/plugins/omarig.bar; echo x >.config/omarchy/plugins/omarig.bar/manifest.json
+SH
+# Prints every path, mode, link target and content of that home.
+st_state() {
+  (cd "$ST" && find home dotfiles ! -path home/.config/omarchy ! -path home/.config/omarchy/plugins | LC_ALL=C sort | while read -r p; do
+    printf '%s %s %s\n' "$p" "$(/bin/ls -ld "$p" | cut -c1-10)" "$(readlink "$p")"
+    [ ! -f "$p" ] || cksum <"$p"
+  done)
+}
+chmod 600 "$ST/home/.config/hypr/bindings.lua"
+ST_BEFORE=$(st_state)
+# Succeeds if that home is as it was at the start.
+st_same() { [ "$(st_state)" = "$ST_BEFORE" ]; }
+# swap <args…>: swap.sh with that home; output in $OUT, exit status in $WORK/rc.
+swap() { HOME="$ST/home" "$SWAP" "$@" >"$OUT" 2>&1; echo $? >"$WORK/rc"; }
+swap guard "$ST/b/ok" -- bash -c '. "$1"; [ "$(cat "$HOME/.ssh/config")" = "Include y" ]' _ "$ST/change"
+expect "guard: the command ran and changed the home; its exit 0 is returned" '^0$' "$WORK/rc"
+check "guard: link, folder, file, mode and the linked config are back, new files are gone" st_same
+expect "guard: restore.txt says so" '^restored: yes$' "$ST/b/ok/restore.txt"
+check "guard: no pending marker is left" test ! -e "$ST/b/ok/pending"
+swap guard "$ST/b/fail" -- bash -c '. "$1"; exit 7' _ "$ST/change"
+expect "guard: a failed command's status is returned" '^7$' "$WORK/rc"
+check "guard: restored after a failed command" st_same
+swap guard "$ST/b/ok" -- touch "$ST/ran"
+expect "guard: a used backup folder is refused" '^2$' "$WORK/rc"
+swap guard "$ST/b/none" --
+expect "guard: no command is refused" '^2$' "$WORK/rc"
+swap guard "$ST/b/input" -- bash -c 'read -r x; echo "input=$x"'
+expect "guard: the command gets no input" '^input=$'
+(umask 022 && swap guard "$ST/b/umask" -- bash -c 'echo "umask=$(umask)"')
+expect "guard: the command runs with the caller's umask" '^umask=0022$'
+check "guard: the backup itself is private" [ "$(/bin/ls -ld "$ST/b/umask/items" | cut -c1-10)" = drwx------ ]
+# st_start <name>: the guard in the background on a command that changes the home, then waits; returns
+# when the change is done. Job control, so that bash doesn't make it ignore SIGINT; Python sets INT and
+# HUP back to their default, because a suite started with nohup or "&" passes on that they are ignored,
+# and bash can't trap a signal that was ignored when it started.
+st_start() {
+  set -m
+  HOME="$ST/home" python3 -I -c 'import os, signal, sys
+for s in (signal.SIGINT, signal.SIGHUP): signal.signal(s, signal.SIG_DFL)
+os.execv(sys.argv[1], sys.argv[1:])' "$SWAP" guard "$ST/b/$1" -- bash -c '. "$1"; touch "$2"; exec sleep 20' _ "$ST/change" "$ST/$1-changed" >"$OUT" 2>&1 &
+  ST_PID=$!
+  set +m
+  for _ in $(seq 100); do [ -e "$ST/$1-changed" ] && break; sleep 0.1; done
+}
+for sig in TERM:143 INT:130 HUP:129; do
+  st_start "${sig%:*}"
+  kill "-${sig%:*}" "$ST_PID"
+  wait "$ST_PID" 2>/dev/null; echo $? >"$WORK/rc"
+  expect "guard: SIG${sig%:*} ends the command (exit ${sig#*:})" "^${sig#*:}\$" "$WORK/rc"
+  check "guard: restored after SIG${sig%:*}" st_same
+done
+st_start killed
+kill -KILL "$ST_PID"; wait "$ST_PID" 2>/dev/null
+check "a killed guard restores nothing by itself" bash -c '! "$@"' _ test ! -e "$ST/b/killed/pending"
+swap restored "$ST/b"
+expect "restored: says no after a killed run" '^Original restored: no$'
+expect "restored: names the command" "^run: swap\.sh restore $ST/b/killed\$"
+swap guard "$ST/b/next" -- touch "$ST/ran"
+expect "guard: refused while a killed run is not restored" '^2$' "$WORK/rc"
+check "guard: a refused command never ran" test ! -e "$ST/ran"
+swap check "$ST/b/killed"
+expect "check: names a changed path" "^differs: $ST/home/\.local/bin/omarig\$"
+expect "check: names a new path" "^differs: $ST/home/\.config/omarig/skill-declined\$"
+expect_not "check: not a path that is as it was" 'menu-key-declined'
+swap restore "$ST/b/killed"
+expect "restore: exit 0" '^0$' "$WORK/rc"
+check "restore: the home is as it was" st_same
+swap restore "$ST/b/killed"
+expect "restore again: nothing to do" '^nothing to restore'
+swap restored "$ST/b"
+expect "restored: yes for every backup" '^Original restored: yes$'
+# A path that can't be put back: its copy in the backup is gone.
+swap guard "$ST/b/broken" -- bash -c '. "$1"; mv "$2/items" "$2/items-away"' _ "$ST/change" "$ST/b/broken"
+expect "a path can't be put back: its own exit status" '^75$' "$WORK/rc"
+expect "a path can't be put back: restored: no" '^restored: no$' "$ST/b/broken/restore.txt"
+expect "a path can't be put back: named" "^differs: $ST/home/\.local/bin/omarig\$" "$ST/b/broken/restore.txt"
+mv "$ST/b/broken/items-away" "$ST/b/broken/items"
+swap restore "$ST/b/broken"
+check "with the copy back, restore works" st_same
+swap restore "$ST/b/nothing"
+expect "restore: a folder without a backup: exit 2" '^2$' "$WORK/rc"
+
 echo "The host's git config (OMARIG-95)"
 check "git is sandboxed" [ "$(git_sandbox)" = sandboxed ]
 check "the tools dir has no hyprctl and no omarchy*" [ -z "$(find "$WORK/tools" -maxdepth 1 \( -name 'omarchy*' -o -name hyprctl \) -print)" ]

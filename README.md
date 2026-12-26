@@ -254,6 +254,47 @@ name is never touched. In any Claude Code session you can then ask, for example:
 It always shows the omarig commands it uses, so you can run them yourself next time. Commands
 that ask for input (`login`, `git-setup`, `forge-login`, `git-token`, `secret set`, `self-destroy`) it leaves to you.
 
+### Test omarig on your computer (opt-in)
+
+A second Claude Code skill, **omarig-host-test**, tests the omarig you have installed: it runs a fixed
+list of steps, writes a report of what failed, and, if you agree, tests a fix and opens a draft pull
+request. omarig never installs it; you copy it yourself, from the checkout your `omarig` command uses:
+
+```bash
+mkdir -p ~/.claude/skills
+cp -R ~/.local/share/omarig/skills/omarig-host-test ~/.claude/skills/   # or from your own clone
+```
+
+Then start it in Claude Code. You choose how much it tests:
+
+| Type | It tests |
+|---|---|
+| `/omarig-host-test all` | everything |
+| `/omarig-host-test previous` | only what changed in your version since the one before it |
+| `/omarig-host-test last 3` | what changed over the last 3 versions (any number from 1 to 99) |
+| `/omarig-host-test` | it asks you which of the three |
+
+- **What it creates:** a folder per run in `~/.local/state/omarig-host-test/` (a copy of omarig, logs, the
+  report) and, if a step needs one, a VM of its own named `omarig-host-test`. That VM takes CPU, memory
+  and disk like any other, and its example team uses your Claude plan. At the end it asks whether to
+  keep both. The logs are the raw output and not cleaned: send the report, not the folder.
+- **What it never does:** touch your checkout, your default VM or its team, read a token, choose the
+  scope for you, or push, open a pull request or send anything without asking.
+- **Your pull request:** you read the text and the changes before anything is pushed. A fix you send to
+  the public omarig repository is licensed under its [MIT licence](LICENSE), like every contribution
+  ([CONTRIBUTING](CONTRIBUTING.md#license)). Sent to another repository, that repository's licence applies.
+- **What changes for a while:** the installer and `setup` are tested for real, so for those steps the
+  `omarig` command and a few files (`~/.ssh/config`, the omarig skill, on Omarchy the hotkey and bar
+  icon) are backed up and put back afterwards. Dependencies the installer adds, such as herdr-app, stay.
+- **The report** leaves out your user name, home folder, host name, addresses, and tokens and passwords
+  in the forms it knows. It stays on your computer. Only the report and the pull request text are cleaned:
+  Claude reads the output of each failed step in your session, like any command you run in Claude Code, so
+  your user name and paths can appear there.
+- **Systems:** Linux and macOS. On Windows, WSL2 included, it stops and tests nothing.
+
+After an update, copy it again; the skill tells you when it doesn't fit your omarig. To remove it:
+`rm -r ~/.claude/skills/omarig-host-test`.
+
 ---
 
 ## Commands (cheatsheet)
@@ -1357,6 +1398,10 @@ conveniences, and the others are [planned](#next-steps).
 | **GitLab** | yes | yes (`glab`) | `omarig git-setup gitlab` (guided) or `forge-login gitlab`; [guide](docs/agent-identity.md#gitlab) |
 | **Bitbucket, Gitea, Forgejo and others** | yes, with the VM's SSH key or `git-token <host>` | no CLI set up; agents would have to call the host's API | by hand: the VM's SSH key or `omarig git-token <host>` |
 
+The [host-test skill](#test-omarig-on-your-computer-opt-in) opens a pull request for a fix on GitHub and
+GitLab, self-managed servers included, with your own `gh` or `glab` sign-in. For every other git host it
+pushes the branch and names the address where you open the pull request.
+
 ### Details
 
 **Tested on Linux (Arch/Omarchy, x86_64, Lima 2.3.0 with QEMU 11.1, OpenRig 0.7.13), 2026-11-20:**
@@ -1687,6 +1732,12 @@ conveniences, and the others are [planned](#next-steps).
 - two rigs side by side, one with its own team home: the other's staged spec and `rig` calls are the same as without it; two rigs with their own homes: no path of one in the other's staged spec, seat notes or recorded permissions, both on launch and when the rigs exist (stopped or running), and a seat path into the other's layout is refused; one repo in two rigs (two homes: two clones; one home or none: one); each key falls back to the top level; refused with nothing made: one clone folder with two urls, a team home inside another's `projects/` or `seats/`, a team home in or at the `~/work` clone of a rig without one, such a clone in or at a home's `projects/` or `seats/`; a rig's own `rig_agents_md_additional`, added to the shared rules: both files delivered in order (shared first), without the key only the shared one, without `team-home/AGENTS.md` only the rig's own, both refreshed in a running rig, each stale entry in the team's spec kept once, the shared file named as the rig's delivered once, a folder at either staged name refused; refused when missing, with `..`, through a symlink out of the repo, with a part that starts with `.` or through a symlink into a dot directory, or without a team home (`tests/vm-helper.sh`: 1595 ok, 0 failed, on main addddcc)
 - Not yet run for real: `omarig rigs up` with two teams in one VM (the commands are in the pull request)
 
+**Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-26: the opt-in skill `omarig-host-test` (OMARIG-131):**
+- `tests/py.sh`: the platform, the repository and its case, the three scopes and the steps each selects, the runner (goes on after a failure, time limits, pauses), the redaction, the commands for a push and a pull request
+- `tests/cli.sh`: backup and restore of the protected files, also when the test fails, is stopped or was killed; nothing in omarig installs or names the skill; `tests/smoke.sh`: the skill's text, its test list and its map cover every command
+- `tests/py.sh`: 741 ok, 0 failed; `tests/cli.sh`: 2794 ok, 0 failed; `tests/smoke.sh`: 264 ok, 0 failed (VM checks and the `host/install.sh` cases skipped); `tests/installer.sh` without its KVM checks: 107 ok, 0 failed
+- Not yet run for real: a run of the skill on Omarchy or macOS, its test VM, the restore on a real computer, a pull request on GitHub or GitLab, the stop on Windows (the commands are in the pull request)
+
 **Tested with stubs on Linux (Ubuntu, x86_64, no real VM), 2026-12-26: `MIGRATIONS.md` for every version and the skill that applies it (OMARIG-110):**
 - `tests/cli.sh`: sections 0.4, 0.3 and 0.2 each with `config.env`, `rigs.yaml`, `Your team repo` and `By hand` in that order, a section for every release of `CHANGELOG.md` but the first; the rule in `AGENTS.md`, `CONTRIBUTING.md` and `REVIEW.md` word for word; the skill's procedure (a diff first, no `git commit`), its link and rename row, and the hint's Claude Code sentence in the skill's description
 - `tests/cli.sh`: 2067 ok, 0 failed; `tests/smoke.sh`: 213 ok, 0 failed
@@ -1979,6 +2030,7 @@ your computer (omarig skill) to apply them.
 omarig doesn't run on Windows today. The VM layer could work through WSL2, but omarig's host side
 (a bash CLI, herdr-app tabs, the bridge) is built for Linux and macOS. This is what Windows support
 would take. The candidates are starting points to evaluate, none of them is tested.
+The [host-test skill](#test-omarig-on-your-computer-opt-in) stops on Windows too.
 
 **1. The VM.** Agents must keep running in a VM without mounts, exactly as on Linux and macOS.
 

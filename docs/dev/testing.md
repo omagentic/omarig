@@ -86,6 +86,18 @@ were measured with markdown-it-py 3.0.0, Ubuntu 24.04's version; with another ve
 prints a `note` line and still runs the cases. Measure the limits again before a new Ubuntu release
 goes into the VM.
 
+## The host-test skill
+
+`skills/omarig-host-test/` runs omarig's real paths on a user's computer. Without such a computer its parts
+are tested on their own: the Python scripts in `tests/py.sh`, `swap.sh` in a sandbox `HOME` in
+`tests/cli.sh`, "omarig doesn't install it" in `tests/installer.sh`, and in `tests/smoke.sh` the skill's
+header, the files its text names, and that `test-list.tsv` and `scope-map.tsv` fit together and cover every
+module of `lib/cmd`.
+
+To run it for real, copy it as the README says and start `/omarig-host-test all`. After a change to
+`swap.sh`, compare `ls -l ~/.local/bin/omarig` and `sha256sum ~/.ssh/config` before and after a run that you
+stop with `kill -TERM`; both must be the same.
+
 ## Manual checks that matter
 
 | Change | Check |

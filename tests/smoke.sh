@@ -58,7 +58,7 @@ check() { local d=$1; shift; if "$@" >/dev/null 2>&1; then t_ok "$d"; else t_bad
 
 # ── 1. ShellCheck ────────────────────────────────────────────────────────────
 echo "ShellCheck"
-scripts=$(cd "$REPO_ROOT" && grep -rlE '^#!/usr/bin/env (bash|sh)' install.sh bin host lib vm tests templates .githooks || true)
+scripts=$(cd "$REPO_ROOT" && grep -rlE '^#!/usr/bin/env (bash|sh)' install.sh bin host lib vm tests templates .githooks skills || true)
 # The command modules have no shebang (they are sourced by bin/omarig): add them by name.
 modules=$(cd "$REPO_ROOT" && ls lib/cmd/*.sh)
 scripts="$scripts $modules"
@@ -106,7 +106,11 @@ if command -v shfmt >/dev/null 2>&1; then
   check "shfmt is the pinned $SHFMT_VERSION_PIN (host/install.sh --dev)" [ "$(shfmt --version 2>/dev/null)" = "v$SHFMT_VERSION_PIN" ]
   check "lib/cmd: all modules are product scripts (shfmt, the Google style)" covered "$product"
   for f in $product; do
-    check "shfmt $f" shfmt -d "$REPO_ROOT/$f"
+    # .editorconfig has no section for skills/: the same rules as options.
+    case $f in
+      skills/*) check "shfmt $f" shfmt -ln bash -i 2 -bn -ci -d "$REPO_ROOT/$f" ;;
+      *) check "shfmt $f" shfmt -d "$REPO_ROOT/$f" ;;
+    esac
   done
   # The check must catch a badly formatted script (the same .editorconfig, a throwaway copy).
   fmtdir=$(mktemp -d)
@@ -524,6 +528,64 @@ sed "s|## Commands (cheatsheet)|## Cheatsheet|" "$REPO_ROOT/skills/omarig/SKILL.
 skill_misses() { ! skill_sources "$1"; }
 check "the check catches a section the README doesn't have (a renamed heading)" skill_misses "$skilldir/SKILL.md"
 rm -rf "$skilldir"
+
+echo "The host-test skill (OMARIG-131, A47)"
+ht="$REPO_ROOT/skills/omarig-host-test"
+check "swap.sh is a product script (shellcheck, shfmt, the Google style)" \
+  bash -c 'printf "%s\n" "$1" | grep -qx skills/omarig-host-test/scripts/swap.sh' _ "$product"
+check "SKILL.md: its name is its folder's" grep -qx "name: $(basename "$ht")" "$ht/SKILL.md"
+check "SKILL.md: Claude Code never starts it by itself" grep -qx 'disable-model-invocation: true' "$ht/SKILL.md"
+check "SKILL.md: gives no tool a permission in advance" bash -c '! grep -q "^allowed-tools" "$1"' _ "$ht/SKILL.md"
+check "SKILL.md: under 500 lines" [ "$(wc -l <"$ht/SKILL.md")" -lt 500 ]
+# Succeeds if every scripts/ and references/ file that the skill's text ($1, a folder) names exists.
+ht_links() {
+  local f missing=""
+  while IFS= read -r f; do
+    [ -e "$ht/$f" ] || missing="$missing $f"
+  done < <(grep -rhoE '(scripts|references)/[a-z_-]+\.(py|sh|md|tsv)' "$1" --include='*.md' | sort -u)
+  [ -z "$missing" ] || { echo "not there:$missing"; return 1; }
+}
+check "every file the skill's text names exists" ht_links "$ht"
+# Succeeds if the list and the map ($1, a folder with both) fit together: every step of the map and of
+# needs is in the list, every step but the ones that always run is reached by a rule or a module, and
+# every module of lib/cmd has a step or a rule of its own. Prints what is wrong.
+ht_tables() {
+  python3 -I - "$ht/scripts/scope.py" "$1" "$REPO_ROOT/lib/cmd" <<'PYTABLES'
+import importlib.util, os, sys
+sys.dont_write_bytecode = True  # no __pycache__ in the skill's folder
+spec = importlib.util.spec_from_file_location("scope", sys.argv[1])
+scope = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(scope)
+steps = scope.read_table(os.path.join(sys.argv[2], "test-list.tsv"))
+rules = scope.read_table(os.path.join(sys.argv[2], "scope-map.tsv"))
+modules = sorted(f[:-3] for f in os.listdir(sys.argv[3]) if f.endswith(".sh"))
+known, bad, reached = [s["id"] for s in steps], [], set(scope.ALWAYS)
+for n, s in enumerate(steps):
+    bad += [f"{s['id']} needs {i}, which is not above it" for i in scope.ids(s["needs"]) if i not in known[:n]]
+    bad += [f"{s['id']} covers {m}, which is no module" for m in scope.ids(s["modules"]) if m not in modules]
+for r in rules:
+    names = scope.ids(r["steps"])
+    bad += [f"{r['glob']} names {i}" for i in names if i != "core" and i not in known]
+    reached |= {i for i in names if i != "core"}
+for m in modules:
+    hits, gaps = scope.file_steps(f"lib/cmd/{m}.sh", rules, steps)
+    reached |= set(hits)
+    if not hits:
+        bad.append(f"lib/cmd/{m}.sh has no step and is not listed as not covered")
+# ssh-config has no module: bin/omarig answers it, so only the core set reaches it.
+bad += [f"no rule selects {i}" for i in known if i not in reached and i != "H10-ssh-config"]
+print("\n".join(bad))
+sys.exit(bool(bad))
+PYTABLES
+}
+check "test list and scope map fit together and cover every command module" ht_tables "$ht/references"
+htdir=$(mktemp -d)
+cp "$ht"/references/*.tsv "$htdir/"
+grep -v '^lib/cmd/editor' "$ht/references/scope-map.tsv" >"$htdir/scope-map.tsv"
+# Succeeds if ht_tables fails on the folder ($1).
+ht_tables_fail() { ! ht_tables "$1"; }
+check "the check catches a command module nobody listed" ht_tables_fail "$htdir"
+rm -rf "$htdir"
 
 # ── 4. VM ────────────────────────────────────────────────────────────────────
 # Runs bin/omarig for the chosen VM (--vm), or for the default VM without the option (OMARIG-93).

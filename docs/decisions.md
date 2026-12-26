@@ -47,6 +47,7 @@ in the [README](../README.md#the-idea).
 - [Firewall in the VM: nftables](#firewall-in-the-vm-nftables)
 - [Task runner in the baseline: task and make](#task-runner-in-the-baseline-task-and-make)
 - [Claude Code skill for the host](#claude-code-skill-for-the-host)
+- [Host-test skill: opt-in, a work copy, a swap of entry points, scopes](#host-test-skill-opt-in-a-work-copy-a-swap-of-entry-points-scopes)
 - [Install and update: a one-line installer and git pull](#install-and-update-a-one-line-installer-and-git-pull)
 - [Versions: pin the infrastructure, keep the harness current](#versions-pin-the-infrastructure-keep-the-harness-current)
 - [Keyboard menu: bash and one key press](#keyboard-menu-bash-and-one-key-press)
@@ -672,6 +673,37 @@ pass.
 the skill is as trusted as omarig's code. `host/install.sh` installs it after asking, and every
 `setup` (so every `self-update`) replaces an unchanged omarig-installed copy with the checkout's
 version without asking again. A copy you changed is left alone.
+
+## Host-test skill: opt-in, a work copy, a swap of entry points, scopes
+
+**Choice:** testing omarig on a real computer is a second Claude Code skill, `skills/omarig-host-test/`,
+that the user copies into `~/.claude/skills/` and starts by name (`disable-model-invocation`). Claude
+reads failures and writes fixes; what has to be exact is in six scripts next to the text ([A47](security.md#attack-patterns)).
+
+**Why**
+- **Opt-in:** it can change entry points, start a VM and open pull requests. Nothing in omarig knows it, so
+  nothing can install it by accident.
+- **A copy, not a link:** a link into the checkout could break while a step points the entry points elsewhere.
+- **A work copy and its own VM:** the tests run in a clone and on the VM `omarig-host-test`. The installed
+  checkout stays where it is, so `self-update` keeps working, and the user's team is never stopped.
+- **A swap of entry points only:** the installer and `setup` write a known set of files outside the checkout.
+  `swap.sh` backs up exactly these, restores them through a trap, and leaves a `pending` mark that makes a
+  run killed with SIGKILL recoverable.
+- **Scopes from git, chosen by the person:** changed files since a release tag select the steps through a
+  table. An unknown file selects the core steps, so a gap in the table tests more, not less.
+- **Argument lists for git, gh and glab:** a branch name or a title never reaches a shell.
+
+**Rejected**
+- A command `omarig host-test`: it would be installed for everyone and need the same care as the others.
+- Offering it in `host/install.sh` like the `omarig` skill: `setup` would ask about it and refresh it.
+- Moving the checkout away for the test: it breaks `self-update`, and a killed run leaves no omarig.
+- Tests on the default VM: they stop and restart the user's team.
+- The CHANGELOG as the source of what changed: it leaves out refactorings, which can break a command.
+- Links to the "new pull request" page of Bitbucket, Gitea or Forgejo: not taken from their docs, so not
+  guessed; the skill pushes the branch and names the repository's address.
+
+**Trade-off:** the second VM costs time, memory and disk, and dependencies the installer adds during a test
+stay on the computer. The skill says both before it starts.
 
 ## Install and update: a one-line installer and git pull
 

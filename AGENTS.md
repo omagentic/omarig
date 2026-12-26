@@ -26,6 +26,7 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | `vm/omarig-diffview.js`, `.css` | The diff view add-on's page (served by `omarig-vm diff-serve`) |
 | `templates/team-rigs/` | Template for a team's own rigs repo |
 | `skills/omarig/` | Claude Code skill for omarig users (config, commands, migrating OpenRig rigs); keep it in sync with CLI and config changes |
+| `skills/omarig-host-test/` | Opt-in Claude Code skill that tests omarig on a real computer and offers fixes; omarig never installs it. A new command gets a step in its `references/test-list.tsv` or a line in `references/scope-map.tsv` |
 | `.githooks/pre-commit` | The commit hook (`host/install.sh --dev` sets `core.hooksPath`): blocks a private author/committer e-mail and, with gitleaks, a secret or foreign e-mail address in the staged changes |
 | `.gitleaks.toml` | gitleaks rules for the hook, CI and smoke: the defaults plus a rule for e-mail addresses (placeholders and noreply allowed) |
 | `.github/workflows/gitleaks.yml` | CI: the same scan over the history with the pinned gitleaks, and a warning for private commit e-mails |
@@ -34,10 +35,10 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | `tests/installer.sh` | `host/install.sh` against stubbed package managers in a sandbox HOME: every distro family and the failure paths |
 | `tests/hooks.sh` | `.githooks/pre-commit` and `.gitleaks.toml` in throwaway repos: identity check, override, missing gitleaks, secret, foreign e-mail, placeholders, `--no-verify` |
 | `tests/vm-helper.sh` | `vm/omarig-vm` against stubbed rig/mise: rigs.yaml validation, tools, example team, the host's queries |
-| `tests/py.sh` | `lib/py/*.py` with plain input: normal, empty, broken and hostile, each against the snippet it replaced; and `tests/osv-diff2html.py` against a local OSV stub |
+| `tests/py.sh` | `lib/py/*.py` with plain input: normal, empty, broken and hostile, each against the snippet it replaced; `tests/osv-diff2html.py` against a local OSV stub; and the Python scripts of `skills/omarig-host-test/` |
 | `tests/lint-scripts.py` | Conventions shellcheck and shfmt don't check: with `--google` the Google Shell Style Guide's rules for the product (line length, `main` last, names, `readonly`, headers), without it the tests' older order (`main` first); in both a comment above every function and reasons on `shellcheck disable` |
 | `tests/desktop.sh` | `host/desktop.sh` in a sandbox HOME against stubbed omarchy/hyprctl: hotkey block, taken key, Hyprland errors, bar plugin |
-| `tests/cli.sh` | `bin/omarig` from a repo copy against stubbed ssh/limactl/herdr-app: argument pass-through, setup checks, tab names and reuse |
+| `tests/cli.sh` | `bin/omarig` from a repo copy against stubbed ssh/limactl/herdr-app: argument pass-through, setup checks, tab names and reuse; and `swap.sh` of `skills/omarig-host-test/` |
 | `config.example.env` | All settings with defaults; the user's copy `config.env` is git-ignored |
 | `versions.env` | Pinned versions of what runs in the VM (OpenRig, Node, mise, gh, glab, task, Herdr); `config.env` may override |
 | `CHANGELOG.md` | What users see changing, release by release (Keep a Changelog): `## Unreleased` gets a bullet per user-visible change, and the release renames it to the version |
