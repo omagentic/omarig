@@ -17,6 +17,8 @@ text; `skills/omarig-host-test/references/changelog-cases/Unreleased.tsv` is ren
 
 ## Unreleased
 
+## 0.4.0 – 2026-12-27
+
 ### Added
 
 - **The new diff add-on shows the file changes the agents made in a browser window.** `omarig diff

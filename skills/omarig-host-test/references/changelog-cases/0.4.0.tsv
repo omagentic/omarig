@@ -1,0 +1,32 @@
+bullet	host	reason	cases
+omarig setup and omarig up wait until your seats are back before they finish	yes	Lima stops and starts the VM on this computer	H10-downup,H06
+omarig bridge status and omarig bridge stop work for a VM with any name	yes	the process list (`ps`) differs between Linux and macOS	H10-bridge,C-bridge-once
+omarig restart tells you what to do right after a team started	no	OpenRig's snapshot timing is the same on every computer; the message is tested by `tests/cli.sh`	-
+The new diff add-on shows the file changes the agents made in a browser window	yes	the port forward on 127.0.0.1 differs between QEMU and vz, and the page needs a browser	C-diff-forward,C-diff-page
+A changed Markdown file in the diff view can be read as formatted text	no	the page's code comes from the VM, the same everywhere	-
+The diff view lists the documents your seats write for you	no	configuration and page in the VM	-
+Choose which seats report to herdr-app	yes	herdr-app shows the status on the host; the value off is covered by stubs	C-herdr-status
+omarig open lists your teams with numbers	yes	herdr-app's tabs on the host	C-open-list,H10-open
+omarig update-claude updates Claude Code in the VM and restarts your seats	yes	the network, the Claude Code installation and the restart of the seats	C-update-claude
+omarig restart <team> restarts a team's Claude seats	yes	restarts the seats of this computer's VM	H10-restart
+omarig put <file> <team> sends a file from your computer to a team	yes	the host's file names, sizes and tools	H10-put,C-put-name,C-put-big
+A rig in rigs.yaml can have its own team home, repos and rules	no	checked in the VM	-
+A rig can share folders with its own seats only	no	happens in the VM	-
+MIGRATIONS.md tells you what to change in your files when you update	no	a document	-
+The opt-in omarig-host-test skill tests omarig on your computer	yes	its scripts and their tests run on the host	H02
+The host-test skill's report opens with a verdict on whether omarig works	yes	its scripts and their tests run on the host	H02
+omarig setup updates Claude Code in the VM to the latest version	yes	the network of the VM; the case shows that Claude Code runs, not that it is the latest	C-claude-pnpm
+Seats compact later by default	no	a setting in the VM	-
+The folder keys of rigs.yaml have clearer names	no	checked in the VM	-
+New team repos get a folder for spike and research documents	no	the template's content	-
+OpenRig is installed with pnpm	yes	a download per architecture (an arm64 VM on Apple silicon); the case shows that pnpm runs, not that OpenRig came with it	C-claude-pnpm
+The example team's Claude seats use the newest Opus	no	the team's configuration	-
+omarig doctor reports a missing Claude Code sign-in as a warning	no	the same check on every host; H06 runs doctor	-
+omarig --vm <name> doctor suggests commands that reach the VM it checked	no	a text	-
+omarig --vm <name> setup uses the settings file of the VM you chose	no	the same file handling on every host, covered by tests/cli.sh	-
+omarig addon list and omarig ui say when a web-UI switch waits	no	reads Lima's state, the same on every host	-
+What programs in a seat print can no longer change your computer's clipboard	yes	depends on the host's terminal (OSC 52)	C-osc52,H06
+omarig editor warns before it opens an editor an agent could use	yes	the desktop and the editor on the host	C-editor-warning
+omarig setup no longer passes control characters from the VM	yes	sed and tr differ between BSD and GNU	H02
+omarig put explains why the example team has no inbox	yes	the host's file names and the tar/dd it uses reach the VM	H10-put,C-put-name
+The diff view shows only the status letter in colour and names each project	yes	the browser	C-diff-page
