@@ -86,7 +86,8 @@ setup::host() {
 }
 
 # Creates the VM or applies its settings to the existing one, starts it,
-# provisions it and starts the bridge.
+# provisions it, waits until the daemon and the seats are back (vm_wait_ready:
+# provisioning restarts the daemon) and starts the bridge.
 # Globals:
 #   RENDERED_YAML, STATE_DIR, VM_CPUS, VM_DISK, VM_MEMORY, VM_NAME (read)
 # Outputs:
@@ -105,6 +106,7 @@ setup::vm() {
   fi
   [[ "$(vm_status)" = Running ]] || limactl start --tty=false "${VM_NAME}"
   setup::provision
+  vm_wait_ready
   bridge::start
 }
 

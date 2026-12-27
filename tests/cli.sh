@@ -57,6 +57,11 @@ cp "$REPO/config.example.env" "$REPO/config.env"
 # Most cases are an install with the web UI on, as every install before OMARIG-66; the web-ui
 # add-on cases set it off themselves.
 sed -i.bak 's/^UI_PORT_FORWARD=.*/UI_PORT_FORWARD=on/' "$REPO/config.env"
+# vm_wait_ready polls without a pause in the copy, so every setup and up case stays fast; the wait's
+# own cases count the polls (OMARIG-134).
+sed -i.bak 's/^readonly VM_POLL_SECONDS=5$/readonly VM_POLL_SECONDS=0/' "$REPO/lib/constants.sh"
+rm -f "$REPO/lib/constants.sh.bak"
+grep -q '^readonly VM_POLL_SECONDS=0$' "$REPO/lib/constants.sh" || { echo "cli: VM_POLL_SECONDS not found" >&2; exit 1; }
 # setup's checks must stop before the installer; if one doesn't, this shows it.
 printf '#!/bin/sh\necho "INSTALLER RAN"\nexit 1\n' >"$REPO/host/install.sh"
 
@@ -1396,6 +1401,59 @@ expect "bridge of work: opens the seat in work" '^omarig --vm work open dev-lead
 vx work 'nohup() { shift; echo "nohup $*" >"'"$WORK"'/nohup-log"; }; bridge::pid() { return 1; }
   have_python3() { :; }; open_in_cmd() { echo sh; }; bridge::start'
 expect "bridge of work: started as omarig --vm work bridge run" "^nohup --vm work bridge run$" "$WORK/nohup-log"
+
+# One bridge per VM (OMARIG-134, A9): stand-in bridges, real processes with the command line
+# bridge::start gives them ("<checkout>/bin/omarig --vm <vm> bridge run", a subshell like the real
+# one's pipeline); found through the real ps.
+echo "bridge: found by VM name, one per VM (OMARIG-134)"
+BF="$WORK/bfake" BO="$WORK/other$WORK/bfake"
+mkdir -p "$BF/bin" "$BO/bin"
+printf '( while :; do sleep 1; done ) &\nwait\n' >"$BF/bin/omarig"
+cp "$BF/bin/omarig" "$BO/bin/omarig"
+# fb <checkout> <vm>: starts a stand-in bridge and prints its pid.
+fb() { bash "$1/bin/omarig" --vm "$2" bridge run </dev/null >/dev/null 2>&1 & echo $!; }
+# gone <pid>: the process ended within 2 s.
+gone() { local i; for i in $(seq 20); do kill -0 "$1" 2>/dev/null || return 0; sleep 0.1; done; return 1; }
+a1=$(fb "$BF" work) a2=$(fb "$BF" work) b1=$(fb "$BF" work2) c1=$(fb "$BO" work)
+sleep 0.5   # the subshells start
+mkdir -p "$WORK/state/omarig" && echo "$a1" >"$WORK/state/omarig/bridge-work.pid"
+bset='REPO_ROOT='"$BF"'; have_python3() { :; }; open_in_cmd() { echo sh; }; nohup() { echo NOHUP; }'
+vx work "$bset; bridge::main status"
+expect "bridge status, VM work: running" "^==> bridge is running \(pid $a1\)"
+expect "bridge status, VM work: exit 0" '^exit=0$'
+vx work "$bset; bridge::pids"
+check "bridge::pids: both bridges of work in this checkout, nothing else" \
+  [ "$(grep -E '^[0-9]+$' "$OUT" | sort | tr '\n' ' ')" = "$(printf '%s\n' "$a1" "$a2" | sort | tr '\n' ' ')" ]
+vx work "$bset; bridge::start"
+expect "bridge start, one running: keeps it" "^==> bridge is running \(pid $a1\)"
+expect_not "bridge start, one running: starts none" 'NOHUP'
+check "bridge start: ends the extra bridge of work" gone "$a2"
+check "bridge start: the kept one runs" kill -0 "$a1"
+a3=$(fb "$BF" work)
+sleep 0.5
+vx work "$bset; bridge::stop"
+expect "bridge stop: says how many bridges ran" '^==> bridge stopped \(2 bridges of this VM were running\)$'
+check "bridge stop: ends the pid file's bridge" gone "$a1"
+check "bridge stop: ends the leftover too" gone "$a3"
+check "bridge stop: the pid file goes" test ! -e "$WORK/state/omarig/bridge-work.pid"
+check "bridge stop: the bridge of VM work2 is left alone" kill -0 "$b1"
+check "bridge stop: the bridge of another checkout is left alone" kill -0 "$c1"
+# Only leftovers, no pid file (an older omarig lost track of them): start adopts one.
+a4=$(fb "$BF" work) a5=$(fb "$BF" work)
+sleep 0.5
+vx work "$bset; bridge::start"
+expect "bridge start, leftovers only: keeps one" '^==> bridge is running \(pid [0-9]+\)'
+expect_not "bridge start, leftovers only: starts none" 'NOHUP'
+check "bridge start, leftovers only: the pid file names one of them" grep -qxE "$a4|$a5" "$WORK/state/omarig/bridge-work.pid"
+kept=$(cat "$WORK/state/omarig/bridge-work.pid") other=$a4
+[ "$kept" != "$a4" ] || other=$a5
+check "bridge start, leftovers only: the other one ends" gone "$other"
+check "bridge start, leftovers only: the kept one runs" kill -0 "$kept"
+vx work "$bset; bridge::stop"
+check "bridge stop: the adopted one ends" gone "$kept"
+vx work "$bset; bridge::main status"
+expect "bridge status after stop: not running" 'bridge is not running'
+for p in "$b1" "$c1"; do kill $(pgrep -P "$p") "$p" 2>/dev/null; done
 vx work 'open::attach_argv dev-lead@example-team ""'
 expect "work's tab: Open it again names omarig --vm work" '"omarig --vm work"'
 vx '' 'open::attach_argv dev-lead@example-team ""'
@@ -3074,7 +3132,7 @@ rw running 0 '^dev-lead@example-team: Claude is already running; nothing to do$'
 rw resumed-unbound 1 '^omarig: dev-lead@example-team: Claude was restarted in the same conversation, but OpenRig does not show the seat as bound yet; wait a moment and run omarig doctor$' 1
 rw unknown 1 "^omarig: dev-lead@example-team: cannot tell what runs in the seat's terminal; nothing changed \(attach with omarig attach dev-lead@example-team and look\)$" 1
 rw resumed-fresh 1 '^omarig: dev-lead@example-team: Claude started again, but in a new conversation: OpenRig had no conversation to resume for the seat in its snapshot$' 1
-rw no-snapshot 1 '^omarig: dev-lead@example-team: OpenRig has no snapshot to resume the seat from; nothing changed$' 1
+rw no-snapshot 1 '^omarig: dev-lead@example-team: OpenRig has not saved this team yet \(it does that a few minutes after a start\); nothing changed\. Wait a few minutes and run omarig resume dev-lead@example-team again, or save it now with omarig rig snapshot example-team$' 1
 rw stop-failed 1 '^omarig: dev-lead@example-team: OpenRig could not stop the seat to restart it; nothing was launched \(omarig rig ps --nodes --rig example-team\)\. OpenRig said: no reason given$' 1
 RESUME_ANSWER='stop-failed\nSeat busy \e]0;PWNED\a now\nthird line\n' RESUME_EXIT=1 r dev-lead@example-team
 expect "stop-failed: OpenRig's reason, without control bytes" '\(omarig rig ps --nodes --rig example-team\)\. OpenRig said: Seat busy \]0;PWNED now$'
@@ -3228,7 +3286,7 @@ mv "$WORK/constants.bak" "$REPO/lib/constants.sh"
 
 # A seat that isn't restarted: named, the others go on, exit 1.
 for w in 'resumed-fresh\n|started again, but in a new conversation: OpenRig had no conversation to resume for it in its snapshot|new conversation' \
-  'no-snapshot\n|not restarted: OpenRig has no snapshot to resume it from|not restarted' \
+  'no-snapshot\n|not restarted: OpenRig has not saved this team yet \(it does that a few minutes after a start\); wait a few minutes and run omarig restart example-team again, or save it now with omarig rig snapshot example-team|not restarted' \
   'no-conversation\n|not restarted: OpenRig has no saved conversation for it|not restarted' \
   'launch-failed\n|stopped, but it did not start again; its conversation is kept: omarig rig ps --nodes --rig example-team, then omarig rig launch example-team <logical id>|stopped' \
   'resumed-unbound\n|restarted in the same conversation, but OpenRig does not show it as bound yet; wait a moment and run omarig doctor|restarted, not bound yet' \
@@ -4375,6 +4433,90 @@ expect "rigs: rig ps failing with the daemon up is a failure" '^  FAIL  rig ps -
 expect "rigs: one failure counted" '^fails=1$'
 dc 'doctor_daemon=0; doctor::check_rigs'
 expect "rigs: the daemon down is only a note" '^  note  no rigs yet \(daemon not running\)$'
+echo "  a team with seats down (OMARIG-134): doctor warns, never fails"
+RIG_JSON='[{"name":"example-team","status":"partial","runningCount":2,"nodeCount":4},{"name":"my-team","status":"stopped","runningCount":0,"nodeCount":3}]'
+pre ':'
+dc 'doctor_daemon=1; doctor::check_rigs; doctor::summary' RIG_JSON="$RIG_JSON"
+expect "partial: the rig line as before" '^   example-team partial 2/4 seats running$'
+expect "partial: one warn line with the command that shows the seats" '^  warn  rig example-team: 2 of 4 seats running; wait a minute and run omarig doctor again, or see which seat is down: omarig rig ps --nodes --rig example-team$'
+expect "partial: a stopped team gets no warning" '^   my-team stopped 0/3 seats running$'
+check "partial: exactly one warn line" [ "$(grep -c '^  warn' "$OUT")" = 1 ]
+expect "partial: doctor stays all good" '^doctor: all good$'
+expect "partial: exit 0" '^exit=0$'
+dc 'VM_NAME=work; DEFAULT_VM=omarig; doctor_daemon=1; doctor::check_rigs' RIG_JSON="$RIG_JSON"
+expect "partial, --vm work: the commands name the VM" 'run omarig --vm work doctor again, or see which seat is down: omarig --vm work rig ps --nodes --rig example-team$'
+# shellcheck disable=SC2016 # the $(id) is the hostile name, sent as is
+hostile='[{"name":"ev$(id)il","status":"partial","runningCount":2,"nodeCount":4},{"name":"x\u001b[2J","status":"partial","runningCount":1,"nodeCount":2},{"name":"big","status":"partial","runningCount":12345678901,"nodeCount":4}]'
+dc 'doctor_daemon=1; doctor::check_rigs' RIG_JSON="$hostile"
+expect_not "partial, hostile lines: no warning from them" '^  warn'
+expect_not "partial, hostile lines: no rig line from them" '^   (ev|x|big) '
+dc_ok "partial, hostile lines"
+
+echo "the wait for the daemon and the seats: up and setup (OMARIG-134)"
+mkdir -p "$WORK/wr"
+# wr <answers> <call>: runs the call with vm_ssh answering the daemon check with 0 and the n-th
+# rig-status query with line n of <answers> (printf %b; the last line once they run out; FAIL: the
+# query fails), sleep and bridge::start recording into $WORK/wr/log. Each query adds "poll" to it.
+wr() {
+  printf '%s\n' "$1" >"$WORK/wr/answers"
+  : >"$WORK/wr/log"
+  pre 'sleep() { echo "sleep $*" >>"'"$WORK"'/wr/log"; }
+bridge::start() { echo "bridge" >>"'"$WORK"'/wr/log"; }
+vm_ssh() {
+  case $1 in
+    *openrig-daemon*) return 0 ;;
+    *rig-status*)
+      echo poll >>"'"$WORK"'/wr/log"
+      local n a; n=$(grep -c "^poll$" "'"$WORK"'/wr/log")
+      a=$(sed -n "${n}p" "'"$WORK"'/wr/answers"); [ -n "$a" ] || a=$(tail -n 1 "'"$WORK"'/wr/answers")
+      [ "$a" != FAIL ] || return 1
+      printf "%b\n" "$a" ;;
+    *) return 1 ;;
+  esac
+}'
+  dc "$2"
+}
+# Prints how many rig-status queries the last wr case made.
+polls() { grep -c '^poll$' "$WORK/wr/log"; }
+wr 'example-team\tpartial\t2\t4\nmy-team\trunning\t3\t3
+example-team\trunning\t4\t4\nmy-team\trunning\t3\t3' up::main
+expect "wait, partial then running: exit 0" '^exit=0$'
+expect "wait: the daemon line as before" '^==> Waiting for the OpenRig daemon$'
+expect "wait: says it waits for the seats" '^==> Waiting for OpenRig to bring the seats back$'
+check "wait, partial then running: three polls (partial, then two without)" [ "$(polls)" = 3 ]
+check "wait: the bridge starts after the last poll" [ "$(tail -n 1 "$WORK/wr/log")" = bridge ]
+check "wait: a pause between the polls" [ "$(grep -c '^sleep 0$' "$WORK/wr/log")" = 2 ]
+expect_not "wait, partial then running: no warning" 'WARNING'
+wr 'example-team\trunning\t4\t4
+example-team\tpartial\t1\t4
+example-team\trunning\t4\t4' vm_wait_ready
+check "wait, a restore that begins after the first poll: waits for it (4 polls)" [ "$(polls)" = 4 ]
+expect "wait, late restore: says it waits" 'Waiting for OpenRig to bring the seats back'
+wr 'example-team\tpartial\t2\t4' vm_wait_ready
+expect "wait, always partial: exit 0" '^exit=0$'
+check "wait, always partial: stops after 60 polls (5 minutes)" [ "$(polls)" = 60 ]
+expect "wait, always partial: one warning that names the rig, doctor and rig ps" '^WARNING: seats of rig example-team are not all running yet \(2 of 4; a seat may wait at a prompt\); give it a minute, then run omarig doctor, or see which seat waits: omarig rig ps --nodes --rig example-team$'
+check "wait, always partial: exactly one warning" [ "$(grep -c WARNING "$OUT")" = 1 ]
+wr 'example-team\tstopped\t0\t4' vm_wait_ready
+check "wait, a stopped team: never waits (two polls)" [ "$(polls)" = 2 ]
+expect_not "wait, stopped: no seats line" 'bring the seats back'
+# shellcheck disable=SC2016 # the $(id) is the hostile name, sent as is
+wr 'ev$(id)il\tpartial\t2\t4\nx\033[2J\tpartial\t1\t2\nbig\tpartial\t12345678901\t4' vm_wait_ready
+check "wait, hostile lines: ignored (two polls)" [ "$(polls)" = 2 ]
+expect_not "wait, hostile lines: nothing printed from them" 'ev|x.\[2J|big|WARNING'
+wr 'FAIL' vm_wait_ready
+check "wait, the query fails: no wait (one poll)" [ "$(polls)" = 1 ]
+expect "wait, the query fails: exit 0" '^exit=0$'
+pre 'sleep() { :; }; vm_ssh() { return 1; }'
+dc vm_wait_ready
+expect "wait, the daemon never answers: the same error as before" '^omarig: Daemon not ready\. Check: omarig shell journalctl --user -u openrig-daemon$'
+expect "wait, the daemon never answers: exit 1" '^exit=1$'
+for f in up setup; do
+  check "$f.sh calls vm_wait_ready" grep -q '^  vm_wait_ready$' "$REPO_ROOT/lib/cmd/$f.sh"
+  check "$f.sh has no wait loop of its own" sh -c '! grep -nE "seq 1|sleep|VM_DAEMON_CHECK" "$1"' _ "$REPO_ROOT/lib/cmd/$f.sh"
+done
+check "setup waits after provisioning and before the bridge" sh -c 'awk "/^setup::vm\\(\\)/,/^}/" "$1" | grep -E "setup::provision|vm_wait_ready|bridge::start" | tr -d " " | tr "\n" , | grep -qx "setup::provision,vm_wait_ready,bridge::start,"' _ "$REPO_ROOT/lib/cmd/setup.sh"
+check "up waits before the bridge" sh -c 'awk "/^up::main\\(\\)/,/^}/" "$1" | grep -E "vm_wait_ready|bridge::start" | tr -d " " | tr "\n" , | grep -qx "vm_wait_ready,bridge::start,"' _ "$REPO_ROOT/lib/cmd/up.sh"
 echo "  old folder keys in rigs.yaml (OMARIG-108): doctor, setup"
 mkdir -p "$WORK/home/rigs" && printf 'version: 1\nshared_dirs: []\n' >"$WORK/home/rigs/rigs.yaml"
 pre ':'

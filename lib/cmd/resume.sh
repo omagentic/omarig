@@ -43,8 +43,10 @@ resume::say() {
         "had no conversation to resume for the seat in its snapshot"
       ;;
     no-snapshot)
-      die "${s}: OpenRig has no snapshot to resume the seat from; nothing" \
-        "changed"
+      die "${s}: OpenRig has not saved this team yet (it does that a few" \
+        "minutes after a start); nothing changed. Wait a few minutes and" \
+        "run ${o} resume ${s} again, or save it now with ${o} rig snapshot" \
+        "${r}"
       ;;
     stop-failed)
       why=$(printf '%s\n' "$3" | strip_ctl)

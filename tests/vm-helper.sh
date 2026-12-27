@@ -5324,8 +5324,16 @@ uc UPDATE_CLAUDE_SECONDS=1
 expect "timeout: the warning says timed out, with the limit" '^==> Warning: could not update Claude Code \(it stays at 2\.1\.350\): timed out after 1 s$'
 expect "timeout: exit 0" '^exit=0$'
 echo 2.1.350 >"$UC/version"; echo bump >"$UC/mode"
-env -u OMARIG_CMD -u OMARIG_NO_HINT UC_DIR="$UC" PATH="$UC/none:/usr/bin:/bin" \
-  bash "$REPO_ROOT/vm/update-claude.sh" >"$OUT" 2>&1; echo "exit=$?" >>"$OUT"
+# The PATH holds only what the script needs without claude (bash), never /usr/bin, where this
+# computer may have a real claude (OMARIG-134, docs/dev/testing.md).
+ln -sfn "$(command -v bash)" "$UC/none/bash"
+if PATH="$UC/none" command -v claude >/dev/null 2>&1; then
+  FAIL=$((FAIL + 1)); echo "  FAIL  no claude: a claude is reachable on the test's PATH; the case is not run"
+else
+  PASS=$((PASS + 1)); echo "  ok    no claude: no claude reachable on the test's PATH"
+  env -u OMARIG_CMD -u OMARIG_NO_HINT UC_DIR="$UC" PATH="$UC/none" \
+    bash "$REPO_ROOT/vm/update-claude.sh" >"$OUT" 2>&1; echo "exit=$?" >>"$OUT"
+fi
 expect "no claude: nothing printed" '^exit=0$'
 # check_no_lines <file>: succeeds when the file has exactly one non-empty line.
 check_no_lines() { [ "$(grep -c . "$1")" = 1 ]; }

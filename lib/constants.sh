@@ -49,6 +49,16 @@ readonly PIN_VARS="OPENRIG_VERSION PNPM_VERSION PNPM_SHA256_X64 PNPM_SHA256_ARM6
 # The daemon runs if `rig ps` works (`rig daemon status` exits 0 even when
 # stopped).
 readonly VM_DAEMON_CHECK='rig ps --json >/dev/null 2>&1'
+# vm_wait_ready: how often it asks for the daemon, and the seconds between two
+# questions (daemon and seats alike).
+readonly VM_DAEMON_POLLS=60
+readonly VM_POLL_SECONDS=5
+# vm_wait_ready: how often it asks for the seats of a rig that OpenRig is
+# still bringing back (status partial): 60 times 5 s, at most 5 minutes.
+readonly VM_SEATS_POLLS=60
+# One line of omarig-vm rig-status: name, status, running seats, seats.
+# long-line: one regular expression
+readonly RIG_STATUS_RE=$'^([A-Za-z0-9][A-Za-z0-9._-]*)\t([a-z][a-z-]{0,31})\t([0-9]{1,9}|[?])\t([0-9]{1,9}|[?])$'
 
 # Request file of the web UI's open buttons in the VM (bridge::run).
 # shellcheck disable=SC2088 # ~ is the VM user's home, expanded there

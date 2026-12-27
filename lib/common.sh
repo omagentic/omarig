@@ -1465,6 +1465,92 @@ vm_helper() {
   return 1
 }
 
+# Waits until the VM's OpenRig daemon answers, then until OpenRig has brought
+# the seats of every rig back (vm_wait_seats). up and setup call it before they
+# start the bridge, so a down right after them finds the seats settled.
+# Globals:
+#   VM_DAEMON_CHECK, VM_DAEMON_POLLS, VM_POLL_SECONDS (read)
+# Outputs:
+#   Progress lines to stdout; the error it stops with to stderr.
+vm_wait_ready() {
+  info "Waiting for the OpenRig daemon"
+  local i
+  for i in $(seq 1 "${VM_DAEMON_POLLS}"); do
+    # long-line: one command string for the VM
+    if vm_ssh "systemctl --user is-active --quiet openrig-daemon && ${VM_DAEMON_CHECK}"; then
+      info "Daemon is running"
+      vm_wait_seats
+      return 0
+    fi
+    [[ "${i}" = "${VM_DAEMON_POLLS}" ]] || sleep "${VM_POLL_SECONDS}"
+  done
+  die "Daemon not ready. Check: omarig shell journalctl --user -u" \
+    "openrig-daemon"
+}
+
+# Waits while a rig has status partial: after a VM start, OpenRig restores the
+# seats only after the daemon answers. Done when no rig is partial on two
+# polls in a row (a restore may not have begun at the first), or after
+# VM_SEATS_POLLS polls with a warning that names the command showing the
+# seats (a seat waiting at a prompt keeps a rig partial); it never fails. A
+# rig stopped on purpose never waits. An answer that can't be read ends the
+# wait.
+# Globals:
+#   VM_POLL_SECONDS, VM_SEATS_POLLS (read)
+# Outputs:
+#   Progress lines to stdout; warnings to stderr.
+# Returns:
+#   0 always.
+vm_wait_seats() {
+  local partial polls=0 quiet=0 told=0 name run all o
+  while :; do
+    partial=$(vm_partial_rigs) || return 0
+    if [[ -z "${partial}" ]]; then
+      quiet=$((quiet + 1))
+      [[ "${quiet}" -lt 2 ]] || return 0
+    else
+      quiet=0
+      if [[ "${told}" = 0 ]]; then
+        info "Waiting for OpenRig to bring the seats back"
+        told=1
+      fi
+    fi
+    polls=$((polls + 1))
+    if [[ "${polls}" -ge "${VM_SEATS_POLLS}" ]]; then
+      while read -r name run all; do
+        [[ -n "${name}" ]] || continue
+        o=$(omarig_cmd)
+        warn "seats of rig ${name} are not all running yet (${run} of" \
+          "${all}; a seat may wait at a prompt); give it a minute, then" \
+          "run ${o} doctor, or see which seat waits: ${o} rig ps --nodes" \
+          "--rig ${name}"
+      done <<<"${partial}"
+      return 0
+    fi
+    sleep "${VM_POLL_SECONDS}"
+  done
+}
+
+# Prints "<rig> <running> <seats>" for each rig with status partial, from
+# omarig-vm rig-status. The VM's answer is untrusted: only lines of the fixed
+# shape count, so only a plain name and digits are printed (A21).
+# Globals:
+#   RIG_STATUS_RE, VM_LINES (read)
+# Outputs:
+#   Its result to stdout.
+# Returns:
+#   0 on success, 1 if the query failed or the helper is out of date.
+vm_partial_rigs() {
+  local line LC_ALL=C
+  vm_helper rig-status </dev/null || return 1
+  while IFS= read -r line; do
+    [[ ${line} =~ ${RIG_STATUS_RE} ]] || continue
+    [[ "${BASH_REMATCH[2]}" = partial ]] || continue
+    printf '%s %s %s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[3]}" \
+      "${BASH_REMATCH[4]}"
+  done <<<"${VM_LINES}"
+}
+
 # Loads the VM's rigs into PICK_NAME and PICK_INFO from omarig-vm rig-list: the
 # teams sorted by name (byte order, the same on every host), the kernel last.
 # omarig open's numbers and the menu's picker both come from here. The names
