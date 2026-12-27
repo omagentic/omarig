@@ -13,7 +13,7 @@ Chores, tests and refactorings add none. Each bullet opens with one bold sentenc
 the change does for users, then the details; a pull request puts its bullet next to the bullets of
 the same feature. At a release, the section is renamed to the version and its date, the bullets of
 `### Added` are sorted by how much they bring users, the biggest first, and the tag carries its
-text.
+text; `skills/omarig-host-test/references/changelog-cases/Unreleased.tsv` is renamed with it.
 
 ## Unreleased
 
@@ -68,6 +68,11 @@ text.
   it into `~/.claude/skills/` yourself and choose what it tests: everything, only what changed
   since the previous version, or the last versions you name. Its report leaves out what is
   personal to your computer, and if you agree, it tests a fix and opens a draft pull request.
+- **The host-test skill's report opens with a verdict on whether omarig works on your computer.**
+  It lists the features of this changelog it checked, with the result of each, and what it
+  could not check. With everything chosen it follows a list of omarig's features and their
+  steps. If you pick the previous or the last versions, it checks only what changed in
+  them. Some checks ask you what you see, for example in your browser or after a paste.
 
 ### Changed
 

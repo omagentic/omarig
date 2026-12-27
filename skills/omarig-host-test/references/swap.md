@@ -23,7 +23,8 @@ protected too. A path that didn't exist before is removed again.
 
 **Not undone:** programs the installer adds because they are missing (Lima, QEMU, python3, herdr-app),
 and the test VM with its files in `~/.lima`, `~/.config/omarig` and `~/.local/state/omarig`, which
-`omarig vm remove` removes.
+`omarig vm remove` removes. If the run opened the example team in herdr-app, its space there stays too:
+`example-team@omarig (omarig-host-test)`. The person closes it.
 
 ## During a run
 

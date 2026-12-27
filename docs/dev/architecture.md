@@ -131,7 +131,7 @@ old helper's exit 2 becomes "Run omarig setup first".
 3. The README cheatsheet, `skills/omarig/` (`references/commands.md`, the apply table in
    `SKILL.md`) and a row in the table above. In `skills/omarig-host-test/references/`, a step in
    `test-list.tsv` that names the module, or a line in `scope-map.tsv` that says it is not covered
-   (`tests/smoke.sh` fails without one of them).
+   (`tests/smoke.sh` fails without one of them), and a row in `features.tsv` (it fails without it).
 4. Cases in `tests/cli.sh`: what reaches the VM, every failure path it catches before acting.
 5. If it reads anything from the VM: a row in `docs/security.md` → "Attack patterns", and the
    checks on the host.

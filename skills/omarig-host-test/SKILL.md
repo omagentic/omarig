@@ -41,8 +41,8 @@ python3 -I "${CLAUDE_SKILL_DIR}/scripts/host_facts.py" platform
 ```
 
 - `linux` or `macos`: go on.
-- `wsl`, `windows`, `unknown`, or there is no `python3` and no `uname`: say "omarig does not support
-  this system yet; nothing was tested" and stop. Create no folder.
+- `wsl`, `windows`, `unknown`, or there is no `python3` and no `uname`: say "Verdict: omarig is not
+  supported on this system yet; nothing was tested" and stop. Create no folder.
 
 The state folder is `${XDG_STATE_HOME:-$HOME/.local/state}/omarig-host-test`. Look for a run that was
 stopped before it could restore:
@@ -135,7 +135,7 @@ git -C "<WORK>" describe --tags --match 'v[0-9]*' --always
 python3 -I "${CLAUDE_SKILL_DIR}/scripts/scope.py" base --scope last:3 --tags "<RUN>/tags" --head-tags "<RUN>/head-tags"
 git -C "<WORK>" diff --name-only --no-renames "<base>..HEAD" > "<RUN>/changed"
 python3 -I "${CLAUDE_SKILL_DIR}/scripts/scope.py" plan --scope last:3 --tags "<RUN>/tags" --head-tags "<RUN>/head-tags" \
-  --describe "<describe>" --changed "<RUN>/changed" > "<RUN>/plan.json"
+  --describe "<describe>" --changed "<RUN>/changed" --changelog "<WORK>/CHANGELOG.md" > "<RUN>/plan.json"
 python3 -I "${CLAUDE_SKILL_DIR}/scripts/scope.py" changelog "<WORK>/CHANGELOG.md" --base "<base>" --tags "<RUN>/tags"
 ```
 
@@ -147,12 +147,16 @@ python3 -I "${CLAUDE_SKILL_DIR}/scripts/scope.py" changelog "<WORK>/CHANGELOG.md
 
 1. the installed version, the case and the target;
 2. the scope with its base, the number of commits and files, and the CHANGELOG sections;
-3. the steps, those added as a prerequisite marked, and from the plan: `notes`, `unmapped` files (they
-   select the core steps) and `not_covered`;
+3. the steps, those added as a prerequisite or as a basic marked, and from the plan: `notes`, `unmapped`
+   files (they select the core steps) and `not_covered`. For `all`, say that the run follows the list of
+   omarig's features and their steps (`feature_rows`), how many there are, and which have no case. Otherwise
+   list the cases (`C-…`) with the bullet that chose each. Say which ask the person something (mode
+   `look`) and that C-update-claude sends one short request through their Claude account;
 4. if `needs_vm` is true: the second VM `omarig-host-test` with its own CPU, memory and disk
    (`VM_CPUS`, `VM_MEMORY` and `VM_DISK` in `config.example.env`), its downloads, that the whole list can
-   take hours, its web UI port on this computer (127.0.0.1 only), and the sign-in, whose example team uses
-   the person's Claude plan. Otherwise: no VM is created;
+   take hours, its web UI port on this computer and, with C-diff-forward, the port of the diff view
+   (127.0.0.1 only), and the sign-in, whose example team uses the person's Claude plan. Otherwise: no VM
+   is created, and the report gives no verdict on this computer;
 5. if H03, H04 or H05 is in the plan: the protected paths ([references/swap.md](references/swap.md)), and
    that the installer answers its own questions with yes. So a missing dependency such as Lima or
    herdr-app gets installed, and **stays** after the test. Run `host_facts.py tools` to see what is missing;
@@ -176,11 +180,15 @@ which step runs, and read the output when it ends. Don't start it twice at the s
 | 2 | wrong call | correct it |
 | 129, 130, 143 | it was stopped | ask whether to go on; the same command goes on after the stopped step |
 
-**Paused before a swap step** (H03, H04, H05, H11): ask. Name the step, the protected paths and that the
-`omarig` command in other terminals points to the test copy while it runs. After a yes add
-`--guard-ok <id>`; for several steps the person agreed to, `--guard-ok H03,H04`. If they say no,
-remove that step from `steps` in `plan.json`: the steps that need it are then skipped. Say so in the
-report.
+**Paused before a swap step** (H03, H04, H05, H11, C-diff-forward, C-self-update-detached): ask.
+Name the step, the protected paths and that the `omarig` command in other terminals points to the test copy
+while it runs. After a yes add
+`--guard-ok <id>`; for several steps the person agreed to, `--guard-ok H03,H04`. If they say no, record
+that; the steps that need it are then skipped, and the report says so:
+
+```bash
+python3 -I "${CLAUDE_SKILL_DIR}/scripts/run_list.py" record --run "<RUN>" --id <id> --status skip
+```
 
 **Paused for the person** (H07, the sign-in): show the printed line for them to type. Then store the
 number after `exit=`:
@@ -189,7 +197,15 @@ number after `exit=`:
 python3 -I "${CLAUDE_SKILL_DIR}/scripts/run_list.py" record --run "<RUN>" --id H07 --status <number>
 ```
 
-If they don't want to sign in, record 1: the steps that need the example team are then skipped.
+If they don't want to sign in, record `skip`: the steps that need the example team are then skipped.
+
+**Paused at a question** (mode `look`): the step printed what the person needs, an address or a line to
+type. Show it, ask the question in their language, and wait. You open no browser and no editor yourself,
+and you never answer for them. Then store their answer; `cannot` is for "I can't check that here":
+
+```bash
+python3 -I "${CLAUDE_SKILL_DIR}/scripts/run_list.py" record --run "<RUN>" --id <id> --answer yes
+```
 
 What each step does and expects: [references/test-list.md](references/test-list.md).
 
@@ -197,7 +213,7 @@ What each step does and expects: [references/test-list.md](references/test-list.
 
 Follow [references/report.md](references/report.md): collect this computer's values, print the report
 through the scripts, judge each failure (omarig or this computer), check that nothing personal is left,
-and show it. If its last line is `Original restored: no`, say that **first** and go to
+and show it, the verdict first. If its last line is `Original restored: no`, say that **first** and go to
 [references/swap.md](references/swap.md).
 
 ## 5. Offer fixes
@@ -226,3 +242,6 @@ Tell the person where the report is. Then ask about each of these; the default i
 2. **The run folder**, only after the VM is gone (the VM belongs to the clone in it) and only if
    `swap.sh restored "<RUN>/backup"` says `Original restored: yes`. Offer to keep `report.md` somewhere
    first. A branch with a fix that was not pushed is lost with the folder: name it.
+
+If the run opened the example team in herdr-app (H09, H10-open, C-open-list, C-herdr-status, C-open-panes),
+its space `example-team@omarig (omarig-host-test)` is still there: tell the person to close it.

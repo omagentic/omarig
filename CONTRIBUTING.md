@@ -82,6 +82,12 @@ reviewers check it with [REVIEW.md](REVIEW.md). In short:
    Changed, Fixed or Security; see the file's header); chores, tests and refactors get none.
    The bullet opens with one bold sentence that says what the change does for users, then the
    details, and goes next to the bullets of the same feature.
+   The bullet also gets a row in
+   `skills/omarig-host-test/references/changelog-cases/Unreleased.tsv`: host-relevant or
+   not, with the reason and the steps that test it (what host-relevant means is in
+   `references/test-list.md` there, "Host-relevant").
+   A new command also gets a row in `skills/omarig-host-test/references/features.tsv`, with its
+   steps or a reason that starts with `no case:`.
    A change that asks something of users when they update (a renamed or removed setting or key, a
    step they must do by hand) also adds it under `## Unreleased` in `MIGRATIONS.md`, in the headings
    `config.env`, `rigs.yaml`, `Your team repo`, `By hand`; the release renames the section to the

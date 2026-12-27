@@ -4,8 +4,9 @@ host answered comes in on stdin.
 
   host_facts.py platform [--uname <s>] [--proc-version <text>] [--wsl <name>]
       linux, macos, wsl, windows or unknown; the options replace what the computer says (tests)
-  host_facts.py tools
-      the OS family, the architecture and the tools' versions; exit 1 if a needed tool is missing
+  host_facts.py tools [--uname <s>] [--os-release <file>] [--product-version <text>]
+      the OS family, the distro and its version, the architecture and the tools' versions; exit 1 if
+      a needed tool is missing; the options replace what the computer says (tests)
   host_facts.py repo --install-sh <file> [--forge github|gitlab] [--parent <path>]
       stdin: the origin's address, not an argument: it can hold a token, and other accounts on the
       computer can list arguments. JSON: the case (a the public repo, b a fork, c anything else), the
@@ -73,6 +74,28 @@ def os_family():
     return "Linux " + (names or "(unknown)") + (f" (like {like})" if like else "")
 
 
+def distro(uname, os_release, product_version):
+    """The distro's ID and version (macOS: its version), only characters such names have: the
+    report's verdict names it."""
+    if platform_name(uname, "", "") == "macos":
+        words = [product_version]
+    else:
+        found = dict(re.findall(r"""^(ID|VERSION_ID)=["']?([^"'\n]*)["']?$""", os_release, re.M))
+        words = [found.get("ID", ""), found.get("VERSION_ID", "")]
+    words = [re.sub(r"[^A-Za-z0-9._-]", "", w)[:40] for w in words]
+    return " ".join(w for w in words if w) or "unknown"
+
+
+def product_version():
+    """The macOS version sw_vers names, or nothing."""
+    try:
+        got = subprocess.run(["sw_vers", "-productVersion"], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return got.stdout.decode("utf-8", "replace").strip()
+
+
 def tool_version(name):
     """The first line a tool prints about its version, or None if it is missing."""
     if not shutil.which(name):
@@ -86,9 +109,14 @@ def tool_version(name):
     return lines[0][:100] if lines else "there (version unknown)"
 
 
-def print_tools():
+def print_tools(args):
     """Prints the facts; 1 if a tool the run needs is missing."""
-    print(f"os: {os_family()}\narch: {os.uname().machine}")
+    uname = args.uname or os.uname().sysname
+    version = args.product_version
+    if version is None and platform_name(uname, "", "") == "macos":
+        version = product_version()
+    print(f"os: {os_family()}\ndistro: {distro(uname, read_text(args.os_release), version or '')}"
+          f"\narch: {os.uname().machine}")
     versions = {name: tool_version(name) for name in NEEDED + OPTIONAL}
     for name, version in versions.items():
         print(f"{name}: {version or 'missing'}")
@@ -208,7 +236,10 @@ def main(argv):
     plat.add_argument("--uname")
     plat.add_argument("--proc-version")
     plat.add_argument("--wsl")
-    sub.add_parser("tools")
+    tools = sub.add_parser("tools")
+    tools.add_argument("--uname")
+    tools.add_argument("--os-release", default="/etc/os-release")
+    tools.add_argument("--product-version")
     repo = sub.add_parser("repo")
     repo.add_argument("--install-sh", required=True)
     repo.add_argument("--forge", choices=("github", "gitlab"))
@@ -225,7 +256,7 @@ def main(argv):
         print(platform_name(uname, proc, wsl))
         return 0
     if args.what == "tools":
-        return print_tools()
+        return print_tools(args)
     if args.what == "project":
         text = sys.stdin.buffer.read().decode("utf-8", "replace")
         print(json.dumps(project_facts(args.forge, text)))

@@ -4,14 +4,17 @@ references/test-list.tsv only; nothing from a file name, a branch or a person's 
 
   run_list.py run --run <dir> --plan <plan.json> [--guard-ok <ids>] [--only <ids>]
       Runs what is left of the plan. Exit 0: all done; 1: all done, something failed; 3: paused, the
-      last lines say for what (a step for the person, or the question before a swap step); 2: wrong
-      arguments, for example no plan.
+      last lines say for what (a step or a question for the person, or the question before a swap
+      step); 2: wrong arguments, for example no plan.
       --guard-ok: the swap steps the person agreed to. --only: these steps again, also outside the
       plan (the retest of a fix).
   run_list.py record --run <dir> --id <id> --status <exit status>
-      Stores the result of a step the person ran.
+      Stores the result of a step the person ran; --status skip for a user or swap step they declined.
+  run_list.py record --run <dir> --id <id> --answer yes|no|cannot
+      Stores the person's answer to the question of a look step.
   run_list.py report --run <dir> --plan <plan.json> --values <values.json> [--facts <facts.json>]
-      The report's facts, table and failures, already through redact.py.
+      The verdict on this computer, then the features, facts, table and failures, already through
+      redact.py.
 
 The run folder holds work/omarig (WORK), inst (INST), backup, logs and results.json. A swap step runs
 inside swap.sh guard. Every step has a time limit; its whole output is in logs/<id>.log.
@@ -39,6 +42,11 @@ INCLUDE = "Include ~/.config/omarig/ssh/*.conf"
 ESCAPES = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-_])")
 # Only omarig's own tests set it, for a list of their own; no option does that (A47).
 LIST_VARIABLE = "OMARIG_HOST_TEST_LIST"
+# The installer, the VM, doctor, the example team, open and down/up: the verdict is about these first.
+BASICS = ("H03", "H04", "H06", "H08", "H10-open", "H10-downup")  # the same as in scope.py
+ELSEWHERE = "not for this host"
+ANSWERS = {"yes": ("ok", "the person said yes"), "no": ("fail", "the person said no"),
+           "cannot": ("skip", "the person could not check")}
 FACTS = ("omarig", "commit", "case", "skill")
 stopped = []  # the signal that asked this program to stop
 
@@ -118,11 +126,14 @@ def places(run):
             "RUN": run, "VM": VM, "SKILL": SKILL}
 
 
-def missing(step):
-    """Why a step can't run on this computer, or None."""
+def for_this_host(step):
+    """Whether the list has the step for this system."""
     here = "macos" if sys.platform == "darwin" else "linux"
-    if here not in step["platforms"].split(","):
-        return f"not on {here}"
+    return here in step["platforms"].split(",")
+
+
+def missing(step):
+    """What a step lacks on this computer, or None."""
     for need in (n for n in step["prerequisite"].split(",") if n != "-"):
         if need == "ssh-include":
             try:
@@ -133,6 +144,12 @@ def missing(step):
                 there = False
             if not there:
                 return "~/.ssh/config lacks omarig's Include line (omarig setup adds it)"
+        elif need == "browser":
+            if not shutil.which("open" if sys.platform == "darwin" else "xdg-open"):
+                return "a browser is missing"
+        elif need == "editor":
+            if not shutil.which("code") and not shutil.which("zed"):
+                return "an editor is missing (VS Code's code or Zed's zed)"
         elif not shutil.which(need):
             hint = ", host/install.sh --dev installs it" if need in DEV_TOOLS else ""
             return f"{need} is missing{hint}"
@@ -200,6 +217,14 @@ def pause(text):
     return 3
 
 
+def ask(run, step):
+    """Ends the call at a question only the person can answer."""
+    return pause(f"{step['id']} ({step['label']}) is a question for the person. The step printed:\n"
+                 f"{cut(plain(read_log(run, step['id'])))}\n"
+                 f"Ask: {step['expected']}?\n"
+                 f"then: run_list.py record --id {step['id']} --answer yes|no|cannot, and run again")
+
+
 def run_steps(args, steps):
     """Runs what is left; the exit status."""
     _, chosen = load_plan(args.plan, steps)
@@ -212,9 +237,14 @@ def run_steps(args, steps):
             if i not in chosen and i not in results:
                 store(run, results, i, "out", reason="out of scope")
     todo = [i for i in steps if i in only] if only else \
-        [i for i in steps if i in chosen and i not in results]
+        [i for i in steps if i in chosen and results.get(i, {"status": "asked"})["status"] == "asked"]
     for i in todo:
         step = steps[i]
+        if i in results and not only:
+            return ask(run, step)
+        if not for_this_host(step):
+            store(run, results, i, "out", reason=ELSEWHERE)
+            continue
         failed = [n for n in step["needs"].split(",")
                   if n != "-" and results.get(n, {}).get("status") != "ok"]
         reason = f"needs {', '.join(failed)}" if failed else missing(step)
@@ -230,23 +260,38 @@ def run_steps(args, steps):
                          f" then run again with --guard-ok {i}")
         print(f"{i} {step['label']} …", flush=True)
         code, seconds, reason = execute(run, step, env)
-        store(run, results, i, "ok" if code == 0 and not reason else "fail", seconds, code, reason)
+        good = "asked" if step["mode"] == "look" else "ok"
+        store(run, results, i, good if code == 0 and not reason else "fail", seconds, code, reason)
         if stopped:
             return 128 + stopped[0]
+        if results[i]["status"] == "asked":
+            return ask(run, step)
     looked = todo if only else chosen
     return 1 if any(results[i]["status"] == "fail" for i in looked) else 0
 
 
 def record(args, steps):
-    """Stores what the person reports about a step they ran."""
-    step = steps.get(args.id)
-    if not step or step["mode"] != "user":
-        raise UsageError("record is for the steps of mode user")
-    if not re.fullmatch(r"[0-9]{1,3}", args.status):
-        raise UsageError("--status is the number after exit=")
-    code = int(args.status)
-    store(args.run, load_results(args.run), args.id, "fail" if code else "ok", code=code,
-          reason="run by the person")
+    """Stores what the person reports: a step they ran or declined, or an answer."""
+    step, results = steps.get(args.id), load_results(args.run)
+    mode = step["mode"] if step else ""
+    if args.answer:
+        got = results.get(args.id, {})
+        if mode != "look" or got.get("status") != "asked":
+            raise UsageError("--answer is for a step of mode look that has asked its question")
+        status, reason = ANSWERS[args.answer]
+        store(args.run, results, args.id, status, got["seconds"], got["exit"], reason)
+    elif args.status == "skip":
+        if mode not in ("user", "swap"):
+            raise UsageError("--status skip is for the steps of mode user and swap")
+        store(args.run, results, args.id, "skip", reason="the person declined")
+    else:
+        if mode != "user":
+            raise UsageError("--status <number> is for the steps of mode user")
+        if not re.fullmatch(r"[0-9]{1,3}", args.status):
+            raise UsageError("--status is the number after exit=, or skip")
+        code = int(args.status)
+        store(args.run, results, args.id, "fail" if code else "ok", code=code,
+              reason="run by the person")
     return 0
 
 
@@ -270,20 +315,128 @@ def cut(text):
     return "\n".join(lines)
 
 
-def excerpt(run, step, values):
-    """A step's output for the report: redacted as a whole, then cut, so that a cut can't leave the
-    half of a value that no rule knows."""
+def read_log(run, step):
+    """The start and the end of a step's output."""
     try:
         with open(os.path.join(run, "logs", step + ".log"), "rb") as f:
             head = f.read(READ_MAX)
             size = f.seek(0, os.SEEK_END)
             f.seek(max(len(head), size - READ_MAX))
-            tail = f.read()
+            return (head + f.read()).decode("utf-8", "replace")
     except OSError:
-        return "(no output)"
-    text = ESCAPES.sub("", (head + tail).decode("utf-8", "replace")).replace("\r", "\n")
-    text = "".join(c for c in text if c in "\n\t" or c.isprintable())
-    return cut(redacted(text, values)) or "(no output)"
+        return ""
+
+
+def plain(text):
+    """A text without terminal sequences and control characters."""
+    text = ESCAPES.sub("", text).replace("\r", "\n")
+    return "".join(c for c in text if c in "\n\t" or c.isprintable())
+
+
+def excerpt(run, step, values):
+    """A step's output for the report: redacted as a whole, then cut, so that a cut can't leave the
+    half of a value that no rule knows."""
+    return cut(redacted(plain(read_log(run, step)), values)) or "(no output)"
+
+
+def cell(text):
+    """A text for a table cell or a list item of the report."""
+    return text.replace("|", "\\|").replace("<", "&lt;")
+
+
+def host_name(system):
+    """What the verdict calls this computer, from H01's lines."""
+    found = dict(line.split(": ", 1) for line in system)
+    words = [found.get("os", "").split(" ")[0], found.get("distro", ""), found.get("arch", "")]
+    return " ".join(words) if all(words) else "this computer"
+
+
+def verdict(plan, chosen, results, host):
+    """The verdict on this computer by one fixed rule (references/test-list.md), and the failed steps."""
+    def status(i):
+        return results.get(i, {}).get("status", "not run")
+
+    def says(works, limits, broken):
+        return broken if any(i in chosen and status(i) == "fail" for i in BASICS) else \
+            works if all(status(i) == "ok" for i in BASICS) and not left else limits
+
+    # Not for this host is the only out a chosen step can have, and it changes nothing.
+    left = [i for i in chosen if status(i) not in ("ok", "out")]
+    failed = [i for i in chosen if status(i) == "fail"]
+    if not any(i in BASICS for i in failed):
+        why = "no step of this scope needs a VM" if "H04" not in chosen else \
+            "the test VM was not created" if status("H04") != "ok" else \
+            "omarig doctor did not run" if status("H06") != "ok" else ""
+        if why:
+            return f"Verdict: none for this computer: {why}. Run `all` for a verdict.", failed
+    if plan["scope"] == "all":
+        return "Verdict: omarig " + says("works", "works with limits", "does not work") \
+            + f" on {host}.", failed
+    base = plan.get("base")
+    since = f"since {base}" if base and base != "root" else "since the first version"
+    return f"Verdict: the changes {since} " + says("work", "work with limits", "do not work") \
+        + f" on {host}. omarig as a whole is judged by an `all` run.", failed
+
+
+def feature_result(cases, results):
+    """One word for a feature or a CHANGELOG bullet from the results of its steps."""
+    got = [results.get(i, {}).get("status", "not run") for i in cases]
+    if not got:
+        return "no case yet"
+    if "fail" in got:
+        return "fail"
+    if set(got) == {"out"}:
+        return ELSEWHERE
+    return "ok" if set(got) <= {"ok", "out"} else "could not check"
+
+
+def feature_table(plan):
+    """The rows of the report's features: the text, the reason and the steps. A scope of everything
+    has omarig's own feature list, its basics first, a narrower one the CHANGELOG's bullets. Then the
+    rows left out."""
+    try:
+        if "feature_rows" in plan:
+            rows = sorted(plan["feature_rows"], key=lambda r: r["basic"] != "yes")
+            named = [(f"`omarig {r['feature']}`" if r["kind"] == "command" else cell(r["feature"]),
+                      r["reason"], r["steps"]) for r in rows if r["host"] == "yes"]
+            return named, len(rows) - len(named)
+        return [(cell(b["bullet"]) + " …", b["reason"], b["cases"]) for s in plan.get("features", [])
+                for b in s["bullets"] if b["host"] == "yes"], 0
+    except (KeyError, TypeError):
+        raise UsageError("the plan's features are not those of scope.py plan")
+
+
+def judged(plan, results):
+    """What a verdict on everything stands on: the counts of the feature list."""
+    if "feature_rows" not in plan:
+        return []
+    got = [feature_result(steps, results) for _, _, steps in feature_table(plan)[0]]
+    return ["", f"Judged on the feature list: {got.count('ok') + got.count('fail')} features checked,"
+                f" {got.count('could not check')} could not be checked,"
+                f" {got.count('no case yet')} have no case yet."]
+
+
+def features(plan, chosen, results):
+    """The report's part on what omarig promises for this computer."""
+    rows, same = feature_table(plan)
+    out = []
+    if rows:
+        head = "Steps" if "feature_rows" in plan else "Cases"
+        out += ["## Features checked", "", f"| Feature | {head} | Result |", "|---|---|---|"]
+        out += [f"| {name} | {', '.join(steps) or '-'} | {feature_result(steps, results)} |"
+                for name, _, steps in rows] + [""]
+    if same:
+        out += [f"{same} more features are the same on every computer, so no step tests them here.", ""]
+    unsure = [(i, results.get(i, {})) for i in chosen]
+    unsure = [f"- {i}: {got.get('reason') or 'not run'}" for i, got in unsure
+              if got.get("status") not in ("ok", "fail", "out")]
+    if unsure:
+        out += ["## Could not check", ""] + unsure + [""]
+    none = [f"- {name}: {cell(reason.replace('no case: ', '', 1))}"
+            for name, reason, steps in rows if not steps]
+    if none:
+        out += ["## No case yet", ""] + none + [""]
+    return out
 
 
 def report(args, steps):
@@ -292,10 +445,15 @@ def report(args, steps):
     facts = load_json(args.facts, "the facts") if args.facts else {}
     results = load_results(args.run)
     log = excerpt(args.run, "H01", args.values).splitlines()
-    system = [line for line in log if line.startswith(("os: ", "arch: "))]
+    system = [line for line in log if line.startswith(("os: ", "distro: ", "arch: "))]
     scope = plan["scope"] + (f", since {plan['base']}" if plan.get("base") else "")
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    out = ["# omarig host test", ""]
+    line, failed = verdict(plan, chosen, results, host_name(system))
+    out = ["# omarig host test", "", line]
+    out += ["", "Failed: " + ", ".join(failed) + "."] if failed else []
+    if not line.startswith("Verdict: none"):
+        out += judged(plan, results)
+    out += [""] + features(plan, chosen, results) + ["## The run", ""]
     out += [f"- {k}: {facts[k]}" for k in FACTS if isinstance(facts.get(k), str)]
     out += [f"- scope: {scope}"] + [f"- {line}" for line in system] + [f"- date: {now}", ""]
     out += ["| Step | What | Result | Seconds | Note |", "|---|---|---|---|---|"]
@@ -340,7 +498,9 @@ def main(argv):
             cmd.add_argument("--only")
         elif name == "record":
             cmd.add_argument("--id", required=True)
-            cmd.add_argument("--status", required=True)
+            what = cmd.add_mutually_exclusive_group(required=True)
+            what.add_argument("--status")
+            what.add_argument("--answer", choices=tuple(ANSWERS))
         else:
             cmd.add_argument("--values", required=True)
             cmd.add_argument("--facts")

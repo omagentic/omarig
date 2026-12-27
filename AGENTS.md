@@ -26,7 +26,7 @@ teams keep their rigs in their own repo. User-facing docs: `README.md`, `SETUP.m
 | `vm/omarig-diffview.js`, `.css` | The diff view add-on's page (served by `omarig-vm diff-serve`) |
 | `templates/team-rigs/` | Template for a team's own rigs repo |
 | `skills/omarig/` | Claude Code skill for omarig users (config, commands, migrating OpenRig rigs); keep it in sync with CLI and config changes |
-| `skills/omarig-host-test/` | Opt-in Claude Code skill that tests omarig on a real computer and offers fixes; omarig never installs it. A new command gets a step in its `references/test-list.tsv` or a line in `references/scope-map.tsv` |
+| `skills/omarig-host-test/` | Opt-in Claude Code skill that tests omarig on a real computer and offers fixes; omarig never installs it. A new command gets a step in its `references/test-list.tsv` or a line in `references/scope-map.tsv`, and a row in `references/features.tsv`; a CHANGELOG bullet gets a row in `references/changelog-cases/` |
 | `.githooks/pre-commit` | The commit hook (`host/install.sh --dev` sets `core.hooksPath`): blocks a private author/committer e-mail and, with gitleaks, a secret or foreign e-mail address in the staged changes |
 | `.gitleaks.toml` | gitleaks rules for the hook, CI and smoke: the defaults plus a rule for e-mail addresses (placeholders and noreply allowed) |
 | `.github/workflows/gitleaks.yml` | CI: the same scan over the history with the pinned gitleaks, and a warning for private commit e-mails |
@@ -247,6 +247,13 @@ that says what ran, where (OS, real or stubbed) and the result; anything not run
    sentence on what the change does for users and sits next to the bullets of the same feature;
    the release sorts `### Added` by benefit when it renames the section to the version. Chores,
    tests and refactors get none; nothing else is left for the release.
+   A user-visible change also adds a row for its bullet to
+   `skills/omarig-host-test/references/changelog-cases/Unreleased.tsv`: host-relevant or
+   not, with the reason and the steps that test it (what host-relevant means is in
+   `references/test-list.md`, "Host-relevant"). The release renames that file to the version, as it
+   renames the section.
+   A new command also gets a row in `skills/omarig-host-test/references/features.tsv`, with its
+   steps or a reason that starts with `no case:`; so does a new principle in `docs/security.md`.
    A change that asks something of users when they update (a renamed or removed setting or key, a
    step they must do by hand) also adds it under `## Unreleased` in `MIGRATIONS.md`, in the headings
    `config.env`, `rigs.yaml`, `Your team repo`, `By hand`; the release renames the section to the
