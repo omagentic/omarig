@@ -116,6 +116,8 @@ text; `skills/omarig-host-test/references/changelog-cases/Unreleased.tsv` is ren
   you turn the web UI on or off, they say that its port is not forwarded yet, or still forwarded,
   until `omarig setup` restarts the VM, and name the command; `omarig doctor` warns about those
   two states instead of failing.
+- **`omarig put` explains why the example team has no inbox.** A team needs a `team_home` in
+  `rigs.yaml` to receive files; the message says so and names the command.
 
 ### Security
 
