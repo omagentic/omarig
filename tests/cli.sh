@@ -4902,13 +4902,19 @@ expect "put, no such team: the third VM too" "^  omarig --vm third put .*/my\\\\
 expect_not "put, no such team: not the VM it asked" '^  omarig put '
 expect_not "put, no such team: nothing of the VM's answer" 'evil'
 expect "put, no such team: exit 1" '^exit=1$'
+# OMARIG-137: after the other VMs, the rule an inbox needs and the next step in this VM.
+expect "put, no such team: the team_home rule and the next step" '^put needs a team with a team_home in rigs\.yaml \(docs/team-layout\.md; the example team has none\)\. To send to example-team in this VM, add it with a team_home to your team rigs repo'"'"'s rigs\.yaml, then: omarig rigs pull$'
+expect "put, no such team: the hint is the last line" '^put needs a team with a team_home' <(grep -v '^exit=' "$OUT" | tail -n 1)
 PUT_ANSWER="" PUT_EXIT=3 o --vm second put "$P/notes.md" example-team
 expect "put --vm, no such team: the default VM's command" "^  omarig put .*/notes\\.md example-team$"
 expect_not "put --vm, no such team: not the VM it asked" '^  omarig --vm second '
+expect "put --vm, no such team: the next step names that VM" '^put needs a team with a team_home in rigs\.yaml \(docs/team-layout\.md; the example team has none\)\. To send to example-team in this VM, add it with a team_home to your team rigs repo'"'"'s rigs\.yaml, then: omarig --vm second rigs pull$'
 mv "$VC" "$VC.off"
 PUT_ANSWER="" PUT_EXIT=3 o put "$P/notes.md" example-team
 expect "put, no such team, one VM only: the first sentence alone" 'VM omarig has no team example-team\.$'
 expect_not "put, no such team, one VM only: no other VM named" 'another VM'
+expect "put, no such team, one VM only: the team_home rule and the next step" '^put needs a team with a team_home in rigs\.yaml \(docs/team-layout\.md; the example team has none\)\. To send to example-team in this VM, add it with a team_home to your team rigs repo'"'"'s rigs\.yaml, then: omarig rigs pull$'
+expect "put, no such team, one VM only: two lines" '^2$' <(grep -cv '^exit=' "$OUT")
 mv "$VC.off" "$VC"
 rm -f "$VC/second.env" "$VC/third.env"
 expect "menu: put on the teams page, asking for its arguments" '^t\|f\|Send a file to a team\|take\|\|put$' "$REPO/lib/cmd/menu.sh"

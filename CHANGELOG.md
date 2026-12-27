@@ -127,7 +127,8 @@ text; `skills/omarig-host-test/references/changelog-cases/Unreleased.tsv` is ren
   until `omarig setup` restarts the VM, and name the command; `omarig doctor` warns about those
   two states instead of failing.
 - **`omarig put` explains why the example team has no inbox.** A team needs a `team_home` in
-  `rigs.yaml` to receive files; the message says so and names the command.
+  `rigs.yaml` to receive files; the message says so and names the command, also when your
+  `rigs.yaml` has no such team: add the team with a `team_home`, then `omarig rigs pull`.
 - **The diff view shows only the status letter in colour and names each project.** New files are
   readable again, and with a team home every project shows its own name instead of `repo`.
 
