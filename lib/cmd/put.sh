@@ -86,7 +86,7 @@ put::send() {
   rm -f "${err}"
   case ${rc} in
     0) put::check_answer "${team}" "${ans}" "${sum}" ;;
-    3) die_no_team "${team}" "put $(printf '%q' "${file}") ${team}" ;;
+    3) put::no_team "${team}" "put $(printf '%q' "${file}") ${team}" ;;
     4) die "team ${team} has no team_home in rigs.yaml, so it has no inbox" \
       "(docs/team-layout.md)" ;;
     5) die "VM ${VM_NAME} has no team rigs repo, so no team has an inbox yet." \
@@ -132,6 +132,20 @@ put::check_answer() {
     info "The seats of ${team} can read it (they get the inbox with" \
       "$(omarig_cmd) rigs up)"
   } | strip_ctl
+}
+
+# Stops for a team the VM's rigs.yaml lacks (exit 3): no_team_text's lines,
+# then the rule an inbox needs and how to give this VM the team.
+# Arguments:
+#   $1: the team
+#   $2: the words after the omarig command (put <file quoted> <team>)
+# Outputs:
+#   The error it stops with to stderr.
+put::no_team() {
+  die "$(no_team_text "$1" "$2")"$'\n'"put needs a team with a team_home" \
+    "in rigs.yaml (docs/team-layout.md; the example team has none). To send" \
+    "to $1 in this VM, add it with a team_home to your team rigs repo's" \
+    "rigs.yaml, then: $(omarig_cmd) rigs pull"
 }
 
 # Prints put's entry in omarig --help (help::usage puts it under its group's

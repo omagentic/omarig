@@ -1612,17 +1612,28 @@ open_in_cmd() {
   fi
 }
 
-# Stops for a team the chosen VM does not have (put and tell, A44), naming the
-# command for each other VM of this checkout, from its local settings only: no
-# other VM is asked, and the VM's own list of rigs is VM data, never printed.
-# Globals:
-#   VM_NAME (read)
+# Stops for a team the chosen VM does not have (put and tell, A44), with
+# no_team_text's lines.
 # Arguments:
 #   $1: the team
 #   $2: the words after the omarig command (put <file quoted> <team>)
 # Outputs:
 #   The error it stops with to stderr.
 die_no_team() {
+  die "$(no_team_text "$1" "$2")"
+}
+
+# The words for a team the chosen VM does not have, naming the command for
+# each other VM of this checkout, from its local settings only: no other VM is
+# asked, and the VM's own list of rigs is VM data, never printed.
+# Globals:
+#   VM_NAME (read)
+# Arguments:
+#   $1: the team
+#   $2: the words after the omarig command (put <file quoted> <team>)
+# Outputs:
+#   The text, without a final newline, to stdout.
+no_team_text() {
   local msg n others=""
   msg="VM ${VM_NAME} has no team $1."
   while IFS= read -r n; do
@@ -1630,7 +1641,7 @@ die_no_team() {
     others="${others}"$'\n'"  $(omarig_cmd "${n}") $2"
   done < <(known_vm_names)
   [[ -z "${others}" ]] || msg="${msg} A team in another VM:${others}"
-  die "${msg}"
+  printf '%s' "${msg}"
 }
 
 # with_timeout <seconds> <command…>: runs an external command, kills it after
