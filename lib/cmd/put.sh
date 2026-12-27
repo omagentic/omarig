@@ -89,7 +89,9 @@ put::send() {
     3) die_no_team "${team}" "put $(printf '%q' "${file}") ${team}" ;;
     4) die "team ${team} has no team_home in rigs.yaml, so it has no inbox" \
       "(docs/team-layout.md)" ;;
-    5) die "VM ${VM_NAME} has no team rigs repo yet: $(omarig_cmd) rigs pull" ;;
+    5) die "VM ${VM_NAME} has no team rigs repo, so no team has an inbox yet." \
+      "put needs a team with a team_home in rigs.yaml (docs/team-layout.md;" \
+      "the example team has none): $(omarig_cmd) rigs pull" ;;
     6) die "the file did not arrive whole (or changed while it was sent);" \
       "nothing was stored. Run put again" ;;
     7) die "99 files of that name are in the inbox already; rename the file" ;;

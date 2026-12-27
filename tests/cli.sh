@@ -4695,7 +4695,7 @@ expect "put, the answer names notes-7.md: accepted as a variant of notes.md" '^=
 # Every exit of the VM's helper: one fixed line.
 for c in "3:VM omarig has no team example-team\." \
   "4:team example-team has no team_home in rigs\.yaml, so it has no inbox \(docs/team-layout\.md\)" \
-  "5:VM omarig has no team rigs repo yet: omarig rigs pull" \
+  "5:VM omarig has no team rigs repo, so no team has an inbox yet\. put needs a team with a team_home in rigs\.yaml \(docs/team-layout\.md; the example team has none\): omarig rigs pull$" \
   "6:the file did not arrive whole \(or changed while it was sent\); nothing was stored\. Run put again" \
   "7:99 files of that name are in the inbox already; rename the file" \
   "78:The VM helper is out of date" "64:The VM helper is out of date" "1:the VM could not store the file \(exit 1, see above\)"; do

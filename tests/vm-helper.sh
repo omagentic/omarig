@@ -4542,6 +4542,35 @@ dv GET /s/n@x/diff.json
 expect "seat n, a rig with its own team_home and repos: 200" '^status=200$'
 expect "seat n: the shared repos are both rigs' clones, each once" "^\\['~/tn/projects/p3/repo', '~/work/s1', '~/work/s2'\\]$" \
   <(dj "sorted(r['path'] for r in d['repos'] if r['group'] == 'shared' and not r['worktree'])")
+expect "seat n: a team home's clone is titled with its project, not repo (OMARIG-135)" '^p3$' \
+  <(dj "next(r['name'] for r in d['repos'] if r['path'] == '~/tn/projects/p3/repo')")
+expect "seat n: a clone elsewhere keeps its folder name" "^\\['s1', 's2'\\]$" \
+  <(dj "sorted(r['name'] for r in d['repos'] if r['path'] in ('~/work/s1', '~/work/s2'))")
+# A seat can name a project folder anything (A38): the title is that name, as data only.
+HN='<img src=x onerror=1>'
+HP="$WORK/home/hx/projects/$HN/repo"
+mkdir -p "$HP"
+gitc "$HP" init -q -b main
+echo x >"$HP/f.txt"
+printf 'hn@x\t%s\n' "$HP" >>"$DV/panes"
+dv GET /s/hn@x/diff.json
+expect "seat hn, a project folder named $HN: its name is the title" '^True$' \
+  <(dj "any(r['name'] == '$HN' and r['path'].endswith('/repo') for r in d['repos'])")
+dv GET /s/hn@x/
+expect "seat hn: the page has the name only escaped" '\\u003cimg src=x onerror=1\\u003e' "$DV/body"
+expect_not "seat hn: no <img tag from the name in the page" '<img src=x' "$DV/body"
+# Only the team home's layout is relabelled: a clone named repo elsewhere keeps its name.
+WR="$WORK/home/work/repo"
+mkdir -p "$WR"
+gitc "$WR" init -q -b main
+printf 'wr@x\t%s\n' "$WR" >>"$DV/panes"
+dv GET /s/wr@x/diff.json
+expect "seat wr: a clone ~/work/repo, not below projects, keeps the title repo" '^repo$' \
+  <(dj "next(r['name'] for r in d['repos'] if r['path'] == '~/work/repo')")
+# The status colours are on the badge only, not on the file's whole row (OMARIG-135).
+expect "page style: each status colour is on the badge" '^4$' \
+  <(grep -oE '\.badge\.st-[NMDR] \{ background' "$REPO_ROOT/vm/omarig-diffview.css" | wc -l)
+expect_not "page style: no status colour without the badge" '(^|[ }])\.st-[NMDR] *\{' "$REPO_ROOT/vm/omarig-diffview.css"
 sed -i '/^    repos:$/,$d' "$WORK/home/rigs/rigs.yaml"
 printf '    repos:\n      - name: p3\n' >>"$WORK/home/rigs/rigs.yaml"
 sed -i 's|^  - name: team-a$|&\n    repos: []|' "$WORK/home/rigs/rigs.yaml"

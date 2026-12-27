@@ -23,7 +23,7 @@ li.closed > .dirname::before { content: "\25B8  "; }
 #tree a:hover, #tree a.active { background: #ddf4ff; }
 .fname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .badge { font: bold 11px monospace; min-width: 16px; text-align: center; border-radius: 3px; color: #fff; cursor: help; }
-.st-N { background: #1a7f37; } .st-M { background: #9a6700; } .st-D { background: #cf222e; } .st-R { background: #8250df; }
+.badge.st-N { background: #1a7f37; } .badge.st-M { background: #9a6700; } .badge.st-D { background: #cf222e; } .badge.st-R { background: #8250df; }
 li.st-D .fname { text-decoration: line-through; color: #656d76; }
 .tag { font-size: 10px; color: #656d76; border: 1px solid #d0d7de; border-radius: 8px; padding: 0 4px; }
 .counts { font: 11px monospace; display: inline-flex; gap: 4px; color: #656d76; }

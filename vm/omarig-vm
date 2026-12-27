@@ -4183,8 +4183,12 @@ def diff_untracked(repo, ws):
 def diff_repo(repo, ws, mode):
     """One repo's changes in the mode: {name, path, head, mode, fallback[, fallbackReason], files,
     untrackedLeftOut} or {name, path, error}. against-main that can't be built here falls back to
-    uncommitted, with the reason."""
+    uncommitted, with the reason. A clone at <team_home>/projects/<name>/repo (repo_dest's layout) is
+    titled with its project's name: a folder name, shown only as text (A38). Any other folder keeps its
+    own name, also one named repo."""
     name = os.path.basename(repo)
+    if name == "repo" and os.path.basename(os.path.dirname(os.path.dirname(repo))) == "projects":
+        name = os.path.basename(os.path.dirname(repo))
     head = diff_git(repo, ["rev-parse", "-q", "--verify", "HEAD"])
     base, reason = None, None
     if mode == "against-main":
