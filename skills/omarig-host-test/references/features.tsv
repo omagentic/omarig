@@ -29,7 +29,7 @@ secret	command	yes	the value goes through the host's stdin and ssh	H10-secret,C-
 rigs	command	yes	ssh and git; push and pull are not tested, they replace ~/rigs in the VM	H08	yes
 put	command	yes	the host's tar and dd, file names and sizes	H10-put,C-put-name,C-put-big	no
 open	command	yes	herdr-app	H10-open,C-open-list,C-open-panes,C-herdr-status,H09	yes
-bridge	command	yes	herdr-app	H10-bridge	no
+bridge	command	yes	herdr-app	H10-bridge,C-bridge-once	no
 diff	command	yes	a port forward and the browser	C-diff-forward,C-diff-page	no
 doctor	command	yes	Lima, the firewall and the host's networks	H06	yes
 ssh-config	command	yes	the host's SSH config	H10-ssh-config	no

@@ -107,6 +107,16 @@ text; `skills/omarig-host-test/references/changelog-cases/Unreleased.tsv` is ren
 
 ### Fixed
 
+- **`omarig setup` and `omarig up` wait until your seats are back before they finish.** A `down`
+  right after a setup that restarted the VM no longer loses a seat's conversation, and
+  `omarig doctor` warns when a running team has a seat down and names the command to see which.
+- **`omarig bridge status` and `omarig bridge stop` work for a VM with any name.** The bridge was
+  only recognised for a VM named `omarig`, so every setup started another one and a click on Open
+  in herdr opened each seat several times; `omarig bridge stop` now also ends such leftover
+  bridges of that VM.
+- **`omarig restart` tells you what to do right after a team started.** OpenRig saves its first
+  snapshot a few minutes after a start; until then the message says to wait or to save one with
+  `omarig rig snapshot <team>`.
 - **`omarig --vm <name> doctor` suggests commands that reach the VM it checked.** Every command it
   suggests carries `--vm <name>` (`login`, `setup`, `secret set …`, `git-setup …`), so a copied
   command reaches the right VM.

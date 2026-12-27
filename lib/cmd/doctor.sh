@@ -116,18 +116,18 @@ doctor::secrets() {
 
 # Doctor's Rigs section: one line per rig, from omarig-vm rig-status, and a
 # note for each rig omarig doesn't manage. Only lines of its fixed shapes are
-# printed (A11, A21); an out-of-date helper is a failure with the fix. Then
-# rigs::legacy_keys' warning for old folder keys in rigs.yaml, not a failure.
+# printed (A11, A21); an out-of-date helper is a failure with the fix. A rig
+# with seats down (status partial) gets a warning, never a failure: it is
+# normal while OpenRig brings the seats back. Then rigs::legacy_keys' warning
+# for old folder keys in rigs.yaml, not a failure.
 # Globals:
-#   DOCTOR_SEAT_NAME_MAX, SECRET_BYTES_MAX, SECRET_LIST_MAX,
+#   DOCTOR_SEAT_NAME_MAX, RIG_STATUS_RE, SECRET_BYTES_MAX, SECRET_LIST_MAX,
 #   VM_HELPER_STALE_HEAD, VM_LINES, VM_LINES_CUT (read)
 #   doctor_daemon (read; doctor::main's local)
 # Outputs:
 #   Check results to stdout.
 doctor::check_rigs() {
-  # long-line: one regular expression
-  local rc=0 line LC_ALL=C \
-    re=$'^([A-Za-z0-9][A-Za-z0-9._-]*)\t([a-z][a-z-]{0,31})\t([0-9]{1,9}|[?])\t([0-9]{1,9}|[?])$'
+  local rc=0 line o LC_ALL=C
   local re_unmanaged=$'^unmanaged\t([A-Za-z0-9][A-Za-z0-9._-]*)$'
   vm_helper rig-status || rc=$?
   if [[ "${rc}" = 2 ]]; then
@@ -138,9 +138,16 @@ doctor::check_rigs() {
     doctor::bad "rig ps --json failed"
   else
     while IFS= read -r line; do
-      if [[ ${line} =~ ${re} ]]; then
+      if [[ ${line} =~ ${RIG_STATUS_RE} ]]; then
         printf '   %s %s %s/%s seats running\n' "${BASH_REMATCH[1]}" \
           "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}" "${BASH_REMATCH[4]}"
+        if [[ "${BASH_REMATCH[2]}" = partial ]]; then
+          o=$(omarig_cmd)
+          doctor::warn "rig ${BASH_REMATCH[1]}: ${BASH_REMATCH[3]} of" \
+            "${BASH_REMATCH[4]} seats running; wait a minute and run ${o}" \
+            "doctor again, or see which seat is down: ${o} rig ps --nodes" \
+            "--rig ${BASH_REMATCH[1]}"
+        fi
       elif [[ ${line} =~ ${re_unmanaged} ]] \
         && [[ "${#BASH_REMATCH[1]}" -le "${DOCTOR_SEAT_NAME_MAX}" ]]; then
         doctor::hint "rig ${BASH_REMATCH[1]}: omarig doesn't manage it. To" \

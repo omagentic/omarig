@@ -136,7 +136,10 @@ restart::say() {
       line="${line} conversation to resume for it in its snapshot"
       ;;
     no-snapshot)
-      line="not restarted: OpenRig has no snapshot to resume it from"
+      line="not restarted: OpenRig has not saved this team yet (it does that"
+      line="${line} a few minutes after a start); wait a few minutes and run"
+      line="${line} ${o} restart ${r} again, or save it now with ${o} rig"
+      line="${line} snapshot ${r}"
       ;;
     no-conversation)
       line="not restarted: OpenRig has no saved conversation for it"

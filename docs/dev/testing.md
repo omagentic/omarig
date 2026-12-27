@@ -24,6 +24,12 @@ and then by call order). A function name that only appears in a string counts as
 `host/install.sh --dev` installs the pinned shellcheck, shfmt and gitleaks; smoke reports a missing
 or different shfmt, and a missing or different gitleaks.
 
+A test must not depend on what the computer it runs on has installed. A test that must not reach a
+real tool builds its `PATH` from stubs and symlinks, never from `/usr/bin`, and first checks that
+the tool is not reachable on that `PATH`. Putting a stub first is not enough: a real tool further
+down the `PATH` is still found once the stub is not called. A tool of the computer that does not
+run, such as a broken `rig`, is skipped with the reason, not counted as an omarig failure.
+
 ## Installer without touching the host
 
 ```bash

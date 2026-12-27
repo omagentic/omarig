@@ -1,4 +1,7 @@
 bullet	host	reason	cases
+omarig setup and omarig up wait until your seats are back before they finish	yes	Lima stops and starts the VM on this computer	H10-downup,H06
+omarig bridge status and omarig bridge stop work for a VM with any name	yes	the process list (`ps`) differs between Linux and macOS	H10-bridge,C-bridge-once
+omarig restart tells you what to do right after a team started	no	OpenRig's snapshot timing is the same on every computer; the message is tested by `tests/cli.sh`	-
 The new diff add-on shows the file changes the agents made in a browser window	yes	the port forward on 127.0.0.1 differs between QEMU and vz, and the page needs a browser	C-diff-forward,C-diff-page
 A changed Markdown file in the diff view can be read as formatted text	no	the page's code comes from the VM, the same everywhere	-
 The diff view lists the documents your seats write for you	no	configuration and page in the VM	-

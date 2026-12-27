@@ -471,7 +471,12 @@ check "provisioning: tmux runs only as the agent user (runuser), never as root" 
 # ── 3. Team template ─────────────────────────────────────────────────────────
 echo "Team rigs template"
 if command -v rig >/dev/null 2>&1; then
-  check "rig spec validate example-team" rig spec validate "$REPO_ROOT/templates/team-rigs/rigs/example-team/rig.yaml"
+  # A rig on this computer that does not run is not omarig's failure (OMARIG-134): skipped, with why.
+  if rig_err=$(rig --version 2>&1 >/dev/null); then
+    check "rig spec validate example-team" rig spec validate "$REPO_ROOT/templates/team-rigs/rigs/example-team/rig.yaml"
+  else
+    echo "  skip  rig spec validate example-team: rig does not run on this computer ($(printf '%s\n' "$rig_err" | head -n 1))"
+  fi
 else
   echo "  (rig not on the host – validation runs in the VM during rigs up)"
 fi
@@ -670,14 +675,23 @@ herdr_checks() {
   before=$(grep -c "open dev-review@example-team" "$log" 2>/dev/null || true)
   check "bridge running" omarig_run bridge status
   check "web UI open-cmux (dev.review)" curl -fsS -X POST "http://127.0.0.1:$UI_HOST_PORT/api/rigs/$rig_id/nodes/dev.review/open-cmux" -H 'Content-Type: application/json' -d '{}'
-  sleep 5
-  check "bridge opened dev-review@example-team" bash -c '[ "$(grep -c "open dev-review@example-team" "$1")" -gt "$2" ]' _ "$log" "${before:-0}"
+  check "bridge opened dev-review@example-team" log_grows "$log" "open dev-review@example-team" "${before:-0}"
   # Web UI "Open in herdr" → Herdr server in the VM → watcher → bridge
   before=$(grep -c "open orch-lead@example-team" "$log" 2>/dev/null || true)
   check "web UI terminal open, provider herdr" curl -fsS -X POST "http://127.0.0.1:$UI_HOST_PORT/api/terminal/open" -H 'Content-Type: application/json' -d '{"provider":"herdr","view":"rig:example-team"}'
-  sleep 10
-  check "bridge opened orch-lead@example-team (herdr)" bash -c '[ "$(grep -c "open orch-lead@example-team" "$1")" -gt "$2" ]' _ "$log" "${before:-0}"
+  check "bridge opened orch-lead@example-team (herdr)" log_grows "$log" "open orch-lead@example-team" "${before:-0}"
   check "VM Herdr workspace closed again" bash -c '! ssh "$1" herdr workspace list | grep -q workspace_id' _ "$SSH_ALIAS"
+}
+# log_grows <log> <text> <count>: succeeds once the log holds the text more than <count> times,
+# polling for up to 30 s (OMARIG-134: a fixed wait was too short on a slow computer, and wasted
+# time on a fast one).
+log_grows() {
+  local i
+  for i in $(seq 1 30); do
+    [ "$(grep -c -- "$2" "$1" 2>/dev/null)" -gt "$3" ] && return 0
+    [ "$i" = 30 ] || sleep 1
+  done
+  return 1
 }
 # Restarts the VM and checks it again (--restart).
 restart_checks() {

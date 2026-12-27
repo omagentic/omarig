@@ -2,9 +2,11 @@
 # omarig bridge: the web UI's open buttons.
 
 # Starts the bridge in the background unless it runs or the OPEN_IN app is
-# missing.
+# missing. One bridge per VM: if one runs, it keeps that one and ends the
+# others of this VM (left by an older omarig), since each would open every
+# request again (A9).
 # Globals:
-#   PYTHON3_HINT, REPO_ROOT (read)
+#   PYTHON3_HINT, REPO_ROOT, VM_NAME (read)
 # Outputs:
 #   Progress lines to stdout; warnings to stderr.
 # Returns:
@@ -17,11 +19,14 @@ bridge::start() {
     return 0
   fi
   local pid
-  if pid=$(bridge::pid); then
+  pid=$(bridge::pid) || pid=$(bridge::pids | sed -n 1p)
+  mkdir -p "$(bridge::state_dir)"
+  if [[ -n "${pid}" ]]; then
+    bridge::end_others "${pid}"
+    echo "${pid}" >"$(bridge::pid_file)"
     info "bridge is running (pid ${pid})"
     return 0
   fi
-  mkdir -p "$(bridge::state_dir)"
   nohup "${REPO_ROOT}/bin/omarig" --vm "${VM_NAME}" bridge run \
     >>"$(bridge::log_file)" 2>&1 </dev/null &
   echo $! >"$(bridge::pid_file)"
@@ -29,14 +34,26 @@ bridge::start() {
     "(log: $(bridge::log_file))"
 }
 
-# Stops the bridge and its child processes.
+# Stops the bridge and its child processes, and every other bridge of this
+# checkout and this VM (left by an older omarig).
 # Outputs:
 #   Progress lines to stdout.
 bridge::stop() {
-  local pid
+  local pid other others n=0
+  others=$(bridge::pids)
   if pid=$(bridge::pid); then
     bridge::kill_tree "${pid}"
+    n=1
+  fi
+  for other in ${others}; do
+    [[ "${other}" != "${pid}" ]] || continue
+    bridge::kill_tree "${other}"
+    n=$((n + 1))
+  done
+  if [[ "${n}" = 1 ]]; then
     info "bridge stopped"
+  elif [[ "${n}" -gt 1 ]]; then
+    info "bridge stopped (${n} bridges of this VM were running)"
   fi
   rm -f "$(bridge::pid_file)"
 }
@@ -66,6 +83,8 @@ bridge::run() {
 }
 
 # Prints the bridge's pid if it runs.
+# Globals:
+#   VM_NAME (read)
 # Outputs:
 #   Its result to stdout.
 # Returns:
@@ -75,10 +94,10 @@ bridge::pid() {
   pid=$(cat "$(bridge::pid_file)" 2>/dev/null) || return 1
   case ${pid} in '' | *[!0-9]*) return 1 ;; esac
   kill -0 "${pid}" 2>/dev/null || return 1
-  # After a reboot the pid may belong to another process: only this bridge
-  # counts.
-  ps -o command= -p "${pid}" 2>/dev/null | grep -q 'omarig bridge run' \
-    || return 1
+  # After a reboot the pid may belong to another process: only this VM's
+  # bridge counts (bridge::start runs it with --vm, also for the default VM).
+  ps -o command= -p "${pid}" 2>/dev/null \
+    | grep -qF -- "--vm ${VM_NAME} bridge run" || return 1
   echo "${pid}"
 }
 
@@ -87,8 +106,42 @@ bridge::pid() {
 #   VM_NAME (read)
 bridge::log_file() { echo "$(bridge::state_dir)/bridge-${VM_NAME}.log"; }
 
+# Prints the pid of each bridge of this checkout and this VM: every process
+# whose command line ends in exactly "<checkout>/bin/omarig --vm <vm> bridge
+# run" and whose parent is not one too (a bridge's subshells have its command
+# line). From the host's process list (ps works so on Linux and macOS), no
+# regex and never a pid from the VM; leaves out this process. A9
+# (docs/security.md#attack-patterns).
+# Globals:
+#   REPO_ROOT, VM_NAME (read)
+# Outputs:
+#   Its result to stdout.
+bridge::pids() {
+  local me="${REPO_ROOT}/bin/omarig --vm ${VM_NAME} bridge run"
+  local pid ppid cmd found
+  found=$(ps -axww -o pid=,ppid=,command= 2>/dev/null \
+    | while read -r pid ppid cmd; do
+      case " ${cmd}" in *" ${me}") echo "${pid} ${ppid}" ;; esac
+    done) || true
+  while read -r pid ppid; do
+    [[ -n "${pid}" ]] && [[ "${pid}" != "$$" ]] || continue
+    case $'\n'"${found}"$'\n' in *$'\n'"${ppid} "*) continue ;; esac
+    echo "${pid}"
+  done <<<"${found}"
+}
+
 # Prints omarig's state directory on the host.
 bridge::state_dir() { echo "${XDG_STATE_HOME:-${HOME}/.local/state}/omarig"; }
+
+# Ends every bridge of this checkout and this VM except the given one.
+# Arguments:
+#   $1: the pid of the bridge to keep
+bridge::end_others() {
+  local pid
+  for pid in $(bridge::pids); do
+    [[ "${pid}" = "$1" ]] || bridge::kill_tree "${pid}"
+  done
+}
 
 # Prints the bridge's pid file.
 # Globals:
