@@ -26,3 +26,4 @@ What programs in a seat print can no longer change your computer's clipboard	yes
 omarig editor warns before it opens an editor an agent could use	yes	the desktop and the editor on the host	C-editor-warning
 omarig setup no longer passes control characters from the VM	yes	sed and tr differ between BSD and GNU	H02
 omarig put explains why the example team has no inbox	yes	the host's file names and the tar/dd it uses reach the VM	H10-put,C-put-name
+The diff view shows only the status letter in colour and names each project	yes	the browser	C-diff-page

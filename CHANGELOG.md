@@ -118,6 +118,8 @@ text; `skills/omarig-host-test/references/changelog-cases/Unreleased.tsv` is ren
   two states instead of failing.
 - **`omarig put` explains why the example team has no inbox.** A team needs a `team_home` in
   `rigs.yaml` to receive files; the message says so and names the command.
+- **The diff view shows only the status letter in colour and names each project.** New files are
+  readable again, and with a team home every project shows its own name instead of `repo`.
 
 ### Security
 
